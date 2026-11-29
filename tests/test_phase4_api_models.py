@@ -29,7 +29,7 @@ def test_an_empty_trends_payload_validates() -> None:
 
 
 def test_an_empty_fitness_payload_validates() -> None:
-    payload = Fitness(items=[], device=[])
+    payload = Fitness(items=[], device=[], latest_device_percentiles=None, populations=[])
     assert payload.items == []
     assert payload.device == []
 
@@ -91,6 +91,7 @@ def test_a_progression_point_states_why_an_effort_is_ineligible() -> None:
         "is_record": False,
         "ineligible_reason": "treadmill",
         "contains_jump": False,
+        "age_grade": None,
     }
     payload = Progression(
         distance_key="5k",

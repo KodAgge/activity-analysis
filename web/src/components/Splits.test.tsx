@@ -5,30 +5,15 @@ import { NO_VALUE, cadence, heartRate } from '../format'
 import { Splits } from './Splits'
 import {
   MIN_PACE_BAR_PERCENT,
+  averageSpeedMps,
   paceBarScale,
   paceBarWidthPercent,
   perKilometreSplits,
   rolesFromPattern,
 } from './splitsMath'
+import { lapFixture } from '../testFixtures'
 
 type Lap = components['schemas']['Lap']
-
-function lap(overrides: Partial<Lap> & { lap_index: number }): Lap {
-  return {
-    start_time_utc: '2026-08-25T15:41:23Z',
-    trigger: null,
-    elapsed_time_s: null,
-    distance_m: null,
-    avg_speed_mps: null,
-    avg_hr_bpm: null,
-    max_hr_bpm: null,
-    avg_cadence_spm: null,
-    ascent_m: null,
-    descent_m: null,
-    calories: null,
-    ...overrides,
-  }
-}
 
 /**
  * The real 14 laps of `6116b2e90f551a6c` (2026-08-25), fetched from a
@@ -40,20 +25,20 @@ function lap(overrides: Partial<Lap> & { lap_index: number }): Lap {
  * version of this fixture claimed to be real and was not.
  */
 const REFERENCE_INTERVAL_LAPS: Lap[] = [
-  lap({ lap_index: 0, start_time_utc: '2026-08-25T15:41:23Z', trigger: 'distance', elapsed_time_s: 465.865, distance_m: 1000.0, avg_speed_mps: 2.147, avg_hr_bpm: 124.0, max_hr_bpm: 147.0, avg_cadence_spm: 148.296875, ascent_m: 6.0, descent_m: 0.0, calories: 87.0 }),
-  lap({ lap_index: 1, start_time_utc: '2026-08-25T15:49:12Z', trigger: 'manual', elapsed_time_s: 257.781, distance_m: 380.86, avg_speed_mps: 1.477, avg_hr_bpm: 142.0, max_hr_bpm: 157.0, avg_cadence_spm: 98.171875, ascent_m: 2.0, descent_m: 0.0, calories: 49.0 }),
-  lap({ lap_index: 2, start_time_utc: '2026-08-25T15:53:28Z', trigger: 'distance', elapsed_time_s: 252.332, distance_m: 1000.0, avg_speed_mps: 3.963, avg_hr_bpm: 171.0, max_hr_bpm: 190.0, avg_cadence_spm: 173.0625, ascent_m: 0.0, descent_m: 2.0, calories: 70.0 }),
-  lap({ lap_index: 3, start_time_utc: '2026-08-25T15:57:42Z', trigger: 'manual', elapsed_time_s: 90.016, distance_m: 163.73, avg_speed_mps: 1.819, avg_hr_bpm: 171.0, max_hr_bpm: 190.0, avg_cadence_spm: 118.265625, ascent_m: 0.0, descent_m: 0.0, calories: 23.0 }),
-  lap({ lap_index: 4, start_time_utc: '2026-08-25T15:59:11Z', trigger: 'distance', elapsed_time_s: 266.639, distance_m: 1000.0, avg_speed_mps: 3.75, avg_hr_bpm: 183.0, max_hr_bpm: 192.0, avg_cadence_spm: 176.421875, ascent_m: 0.0, descent_m: 0.0, calories: 79.0 }),
-  lap({ lap_index: 5, start_time_utc: '2026-08-25T16:03:38Z', trigger: 'manual', elapsed_time_s: 90.414, distance_m: 153.69, avg_speed_mps: 1.7, avg_hr_bpm: 169.0, max_hr_bpm: 191.0, avg_cadence_spm: 102.671875, ascent_m: 0.0, descent_m: 0.0, calories: 23.0 }),
-  lap({ lap_index: 6, start_time_utc: '2026-08-25T16:05:08Z', trigger: 'distance', elapsed_time_s: 265.744, distance_m: 1000.0, avg_speed_mps: 3.763, avg_hr_bpm: 185.0, max_hr_bpm: 192.0, avg_cadence_spm: 174.453125, ascent_m: 0.0, descent_m: 2.0, calories: 80.0 }),
-  lap({ lap_index: 7, start_time_utc: '2026-08-25T16:09:34Z', trigger: 'manual', elapsed_time_s: 92.15, distance_m: 166.89, avg_speed_mps: 1.811, avg_hr_bpm: 172.0, max_hr_bpm: 191.0, avg_cadence_spm: 116.40625, ascent_m: 0.0, descent_m: 0.0, calories: 23.0 }),
-  lap({ lap_index: 8, start_time_utc: '2026-08-25T16:11:06Z', trigger: 'distance', elapsed_time_s: 267.742, distance_m: 1000.0, avg_speed_mps: 3.735, avg_hr_bpm: 185.0, max_hr_bpm: 196.0, avg_cadence_spm: 175.875, ascent_m: 0.0, descent_m: 2.0, calories: 80.0 }),
-  lap({ lap_index: 9, start_time_utc: '2026-08-25T16:15:34Z', trigger: 'manual', elapsed_time_s: 90.954, distance_m: 162.56, avg_speed_mps: 1.787, avg_hr_bpm: 176.0, max_hr_bpm: 193.0, avg_cadence_spm: 110.984375, ascent_m: 2.0, descent_m: 0.0, calories: 23.0 }),
-  lap({ lap_index: 10, start_time_utc: '2026-08-25T16:17:04Z', trigger: 'distance', elapsed_time_s: 272.939, distance_m: 1000.0, avg_speed_mps: 3.664, avg_hr_bpm: 185.0, max_hr_bpm: 195.0, avg_cadence_spm: 176.15625, ascent_m: 0.0, descent_m: 2.0, calories: 80.0 }),
-  lap({ lap_index: 11, start_time_utc: '2026-08-25T16:21:38Z', trigger: 'distance', elapsed_time_s: 816.351, distance_m: 1000.0, avg_speed_mps: 2.276, avg_hr_bpm: 166.0, max_hr_bpm: 193.0, avg_cadence_spm: 143.40625, ascent_m: 2.0, descent_m: 3.0, calories: 97.0 }),
-  lap({ lap_index: 12, start_time_utc: '2026-08-25T16:35:15Z', trigger: 'distance', elapsed_time_s: 411.004, distance_m: 1000.0, avg_speed_mps: 2.433, avg_hr_bpm: 159.0, max_hr_bpm: 168.0, avg_cadence_spm: 150.265625, ascent_m: 4.0, descent_m: 15.0, calories: 87.0 }),
-  lap({ lap_index: 13, start_time_utc: '2026-08-25T16:42:06Z', trigger: 'session_end', elapsed_time_s: 71.636, distance_m: 206.49, avg_speed_mps: 2.882, avg_hr_bpm: 168.0, max_hr_bpm: 174.0, avg_cadence_spm: 164.984375, ascent_m: 4.0, descent_m: 2.0, calories: 18.0 }),
+  lapFixture({ lap_index: 0, start_time_utc: '2026-08-25T15:41:23Z', trigger: 'distance', elapsed_time_s: 465.865, distance_m: 1000.0, avg_speed_mps: 2.147, avg_hr_bpm: 124.0, max_hr_bpm: 147.0, avg_cadence_spm: 148.296875, ascent_m: 6.0, descent_m: 0.0, calories: 87.0 }),
+  lapFixture({ lap_index: 1, start_time_utc: '2026-08-25T15:49:12Z', trigger: 'manual', elapsed_time_s: 257.781, distance_m: 380.86, avg_speed_mps: 1.477, avg_hr_bpm: 142.0, max_hr_bpm: 157.0, avg_cadence_spm: 98.171875, ascent_m: 2.0, descent_m: 0.0, calories: 49.0 }),
+  lapFixture({ lap_index: 2, start_time_utc: '2026-08-25T15:53:28Z', trigger: 'distance', elapsed_time_s: 252.332, distance_m: 1000.0, avg_speed_mps: 3.963, avg_hr_bpm: 171.0, max_hr_bpm: 190.0, avg_cadence_spm: 173.0625, ascent_m: 0.0, descent_m: 2.0, calories: 70.0 }),
+  lapFixture({ lap_index: 3, start_time_utc: '2026-08-25T15:57:42Z', trigger: 'manual', elapsed_time_s: 90.016, distance_m: 163.73, avg_speed_mps: 1.819, avg_hr_bpm: 171.0, max_hr_bpm: 190.0, avg_cadence_spm: 118.265625, ascent_m: 0.0, descent_m: 0.0, calories: 23.0 }),
+  lapFixture({ lap_index: 4, start_time_utc: '2026-08-25T15:59:11Z', trigger: 'distance', elapsed_time_s: 266.639, distance_m: 1000.0, avg_speed_mps: 3.75, avg_hr_bpm: 183.0, max_hr_bpm: 192.0, avg_cadence_spm: 176.421875, ascent_m: 0.0, descent_m: 0.0, calories: 79.0 }),
+  lapFixture({ lap_index: 5, start_time_utc: '2026-08-25T16:03:38Z', trigger: 'manual', elapsed_time_s: 90.414, distance_m: 153.69, avg_speed_mps: 1.7, avg_hr_bpm: 169.0, max_hr_bpm: 191.0, avg_cadence_spm: 102.671875, ascent_m: 0.0, descent_m: 0.0, calories: 23.0 }),
+  lapFixture({ lap_index: 6, start_time_utc: '2026-08-25T16:05:08Z', trigger: 'distance', elapsed_time_s: 265.744, distance_m: 1000.0, avg_speed_mps: 3.763, avg_hr_bpm: 185.0, max_hr_bpm: 192.0, avg_cadence_spm: 174.453125, ascent_m: 0.0, descent_m: 2.0, calories: 80.0 }),
+  lapFixture({ lap_index: 7, start_time_utc: '2026-08-25T16:09:34Z', trigger: 'manual', elapsed_time_s: 92.15, distance_m: 166.89, avg_speed_mps: 1.811, avg_hr_bpm: 172.0, max_hr_bpm: 191.0, avg_cadence_spm: 116.40625, ascent_m: 0.0, descent_m: 0.0, calories: 23.0 }),
+  lapFixture({ lap_index: 8, start_time_utc: '2026-08-25T16:11:06Z', trigger: 'distance', elapsed_time_s: 267.742, distance_m: 1000.0, avg_speed_mps: 3.735, avg_hr_bpm: 185.0, max_hr_bpm: 196.0, avg_cadence_spm: 175.875, ascent_m: 0.0, descent_m: 2.0, calories: 80.0 }),
+  lapFixture({ lap_index: 9, start_time_utc: '2026-08-25T16:15:34Z', trigger: 'manual', elapsed_time_s: 90.954, distance_m: 162.56, avg_speed_mps: 1.787, avg_hr_bpm: 176.0, max_hr_bpm: 193.0, avg_cadence_spm: 110.984375, ascent_m: 2.0, descent_m: 0.0, calories: 23.0 }),
+  lapFixture({ lap_index: 10, start_time_utc: '2026-08-25T16:17:04Z', trigger: 'distance', elapsed_time_s: 272.939, distance_m: 1000.0, avg_speed_mps: 3.664, avg_hr_bpm: 185.0, max_hr_bpm: 195.0, avg_cadence_spm: 176.15625, ascent_m: 0.0, descent_m: 2.0, calories: 80.0 }),
+  lapFixture({ lap_index: 11, start_time_utc: '2026-08-25T16:21:38Z', trigger: 'distance', elapsed_time_s: 816.351, distance_m: 1000.0, avg_speed_mps: 2.276, avg_hr_bpm: 166.0, max_hr_bpm: 193.0, avg_cadence_spm: 143.40625, ascent_m: 2.0, descent_m: 3.0, calories: 97.0 }),
+  lapFixture({ lap_index: 12, start_time_utc: '2026-08-25T16:35:15Z', trigger: 'distance', elapsed_time_s: 411.004, distance_m: 1000.0, avg_speed_mps: 2.433, avg_hr_bpm: 159.0, max_hr_bpm: 168.0, avg_cadence_spm: 150.265625, ascent_m: 4.0, descent_m: 15.0, calories: 87.0 }),
+  lapFixture({ lap_index: 13, start_time_utc: '2026-08-25T16:42:06Z', trigger: 'session_end', elapsed_time_s: 71.636, distance_m: 206.49, avg_speed_mps: 2.882, avg_hr_bpm: 168.0, max_hr_bpm: 174.0, avg_cadence_spm: 164.984375, ascent_m: 4.0, descent_m: 2.0, calories: 18.0 }),
 ]
 
 /** The real `rep_pattern` for `6116b2e90f551a6c`, ANALYSIS_VERSION 4. See docs/reference/math/tags.md. */
@@ -61,14 +46,14 @@ const REFERENCE_INTERVAL_PATTERN = '-WRWRWRWRWR---'
 
 /** The real 8 laps of `854fd775d479ca9f` (2026-08-28), the steady reference: seven even kilometres plus a session-end tail, no manual laps at all. */
 const REFERENCE_STEADY_LAPS: Lap[] = [
-  lap({ lap_index: 0, start_time_utc: '2026-08-28T18:19:14Z', trigger: 'distance', elapsed_time_s: 388.166, distance_m: 1000.0, avg_speed_mps: 2.576, avg_hr_bpm: 129.0, max_hr_bpm: 150.0, avg_cadence_spm: 162.109375, ascent_m: 2.0, descent_m: 9.0, calories: 79.0 }),
-  lap({ lap_index: 1, start_time_utc: '2026-08-28T18:25:43Z', trigger: 'distance', elapsed_time_s: 384.971, distance_m: 1000.0, avg_speed_mps: 2.598, avg_hr_bpm: 149.0, max_hr_bpm: 158.0, avg_cadence_spm: 162.515625, ascent_m: 2.0, descent_m: 7.0, calories: 89.0 }),
-  lap({ lap_index: 2, start_time_utc: '2026-08-28T18:32:08Z', trigger: 'distance', elapsed_time_s: 387.556, distance_m: 1000.0, avg_speed_mps: 2.58, avg_hr_bpm: 157.0, max_hr_bpm: 169.0, avg_cadence_spm: 162.75, ascent_m: 10.0, descent_m: 5.0, calories: 89.0 }),
-  lap({ lap_index: 3, start_time_utc: '2026-08-28T18:38:36Z', trigger: 'distance', elapsed_time_s: 396.262, distance_m: 1000.0, avg_speed_mps: 2.524, avg_hr_bpm: 161.0, max_hr_bpm: 166.0, avg_cadence_spm: 162.296875, ascent_m: 4.0, descent_m: 4.0, calories: 91.0 }),
-  lap({ lap_index: 4, start_time_utc: '2026-08-28T18:45:12Z', trigger: 'distance', elapsed_time_s: 417.89, distance_m: 1000.0, avg_speed_mps: 2.393, avg_hr_bpm: 166.0, max_hr_bpm: 172.0, avg_cadence_spm: 161.65625, ascent_m: 28.0, descent_m: 5.0, calories: 98.0 }),
-  lap({ lap_index: 5, start_time_utc: '2026-08-28T18:52:10Z', trigger: 'distance', elapsed_time_s: 387.914, distance_m: 1000.0, avg_speed_mps: 2.578, avg_hr_bpm: 160.0, max_hr_bpm: 168.0, avg_cadence_spm: 164.015625, ascent_m: 0.0, descent_m: 19.0, calories: 84.0 }),
-  lap({ lap_index: 6, start_time_utc: '2026-08-28T18:58:38Z', trigger: 'distance', elapsed_time_s: 396.726, distance_m: 1000.0, avg_speed_mps: 2.521, avg_hr_bpm: 165.0, max_hr_bpm: 170.0, avg_cadence_spm: 163.765625, ascent_m: 7.0, descent_m: 2.0, calories: 91.0 }),
-  lap({ lap_index: 7, start_time_utc: '2026-08-28T19:05:15Z', trigger: 'session_end', elapsed_time_s: 171.72, distance_m: 456.06, avg_speed_mps: 2.656, avg_hr_bpm: 163.0, max_hr_bpm: 166.0, avg_cadence_spm: 163.1875, ascent_m: 2.0, descent_m: 2.0, calories: 39.0 }),
+  lapFixture({ lap_index: 0, start_time_utc: '2026-08-28T18:19:14Z', trigger: 'distance', elapsed_time_s: 388.166, distance_m: 1000.0, avg_speed_mps: 2.576, avg_hr_bpm: 129.0, max_hr_bpm: 150.0, avg_cadence_spm: 162.109375, ascent_m: 2.0, descent_m: 9.0, calories: 79.0 }),
+  lapFixture({ lap_index: 1, start_time_utc: '2026-08-28T18:25:43Z', trigger: 'distance', elapsed_time_s: 384.971, distance_m: 1000.0, avg_speed_mps: 2.598, avg_hr_bpm: 149.0, max_hr_bpm: 158.0, avg_cadence_spm: 162.515625, ascent_m: 2.0, descent_m: 7.0, calories: 89.0 }),
+  lapFixture({ lap_index: 2, start_time_utc: '2026-08-28T18:32:08Z', trigger: 'distance', elapsed_time_s: 387.556, distance_m: 1000.0, avg_speed_mps: 2.58, avg_hr_bpm: 157.0, max_hr_bpm: 169.0, avg_cadence_spm: 162.75, ascent_m: 10.0, descent_m: 5.0, calories: 89.0 }),
+  lapFixture({ lap_index: 3, start_time_utc: '2026-08-28T18:38:36Z', trigger: 'distance', elapsed_time_s: 396.262, distance_m: 1000.0, avg_speed_mps: 2.524, avg_hr_bpm: 161.0, max_hr_bpm: 166.0, avg_cadence_spm: 162.296875, ascent_m: 4.0, descent_m: 4.0, calories: 91.0 }),
+  lapFixture({ lap_index: 4, start_time_utc: '2026-08-28T18:45:12Z', trigger: 'distance', elapsed_time_s: 417.89, distance_m: 1000.0, avg_speed_mps: 2.393, avg_hr_bpm: 166.0, max_hr_bpm: 172.0, avg_cadence_spm: 161.65625, ascent_m: 28.0, descent_m: 5.0, calories: 98.0 }),
+  lapFixture({ lap_index: 5, start_time_utc: '2026-08-28T18:52:10Z', trigger: 'distance', elapsed_time_s: 387.914, distance_m: 1000.0, avg_speed_mps: 2.578, avg_hr_bpm: 160.0, max_hr_bpm: 168.0, avg_cadence_spm: 164.015625, ascent_m: 0.0, descent_m: 19.0, calories: 84.0 }),
+  lapFixture({ lap_index: 6, start_time_utc: '2026-08-28T18:58:38Z', trigger: 'distance', elapsed_time_s: 396.726, distance_m: 1000.0, avg_speed_mps: 2.521, avg_hr_bpm: 165.0, max_hr_bpm: 170.0, avg_cadence_spm: 163.765625, ascent_m: 7.0, descent_m: 2.0, calories: 91.0 }),
+  lapFixture({ lap_index: 7, start_time_utc: '2026-08-28T19:05:15Z', trigger: 'session_end', elapsed_time_s: 171.72, distance_m: 456.06, avg_speed_mps: 2.656, avg_hr_bpm: 163.0, max_hr_bpm: 166.0, avg_cadence_spm: 163.1875, ascent_m: 2.0, descent_m: 2.0, calories: 39.0 }),
 ]
 
 /**
@@ -107,6 +92,18 @@ function emptyStream(t: number[]) {
   }
 }
 
+describe('averageSpeedMps', () => {
+  it('is distance over elapsed time', () => {
+    expect(averageSpeedMps(1000, 250)).toBe(4)
+    expect(averageSpeedMps(400, 160)).toBe(2.5)
+  })
+
+  it('is null, not Infinity or NaN, for a split with no elapsed time', () => {
+    expect(averageSpeedMps(1000, 0)).toBeNull()
+    expect(averageSpeedMps(0, 0)).toBeNull()
+  })
+})
+
 describe('perKilometreSplits', () => {
   it('is the elapsed seconds between each 1000 m crossing on a known distance ramp', () => {
     // A flat 100 m/s ramp for 25 s: exact crossings at t=10 (1000 m) and
@@ -125,6 +122,9 @@ describe('perKilometreSplits', () => {
     // The remainder below a kilometre is a partial, not padded out to a
     // full 1000 m split it never covered.
     expect(third).toMatchObject({ index: 3, elapsedS: 4, distanceM: 400, partial: true })
+    // Each split carries its own average speed, the partial included.
+    expect(first.avgSpeedMps).toBe(100)
+    expect(third.avgSpeedMps).toBe(100)
   })
 
   it('changes its answer when the ramp speed changes - this is not a hardcoded result', () => {
@@ -160,6 +160,7 @@ describe('perKilometreSplits', () => {
     const [first] = splits
     if (first === undefined) throw new Error('expected at least one split')
     expect(first.elapsedS).toBe(0)
+    expect(first.avgSpeedMps).toBeNull()
     expect(first.elevationChangeM).toBeNull()
   })
 
@@ -205,7 +206,7 @@ describe('rolesFromPattern', () => {
     // tab reading "Laps - 7 reps", and fails here on both the role array
     // and the last rep number.
     const pattern = 'RRWRWRWRWRWRWRW-R-'
-    const laps = pattern.split('').map((_, index) => lap({ lap_index: index }))
+    const laps = pattern.split('').map((_, index) => lapFixture({ lap_index: index }))
 
     const classified = rolesFromPattern(laps, pattern)
     const roles = classified.map((c) => c.role)
@@ -242,7 +243,7 @@ describe('rolesFromPattern', () => {
     expect(withUncountedReps.map((s) => s.label)).toEqual(['session 8', 'session 9'])
 
     for (const session of realSessions) {
-      const laps = session.pattern.split('').map((_, index) => lap({ lap_index: index }))
+      const laps = session.pattern.split('').map((_, index) => lapFixture({ lap_index: index }))
       const classified = rolesFromPattern(laps, session.pattern)
       const reps = classified.filter((c) => c.role === 'rep')
 
@@ -639,7 +640,7 @@ describe('Splits', () => {
     // pins that `Splits` actually calls it with the real value rather
     // than a `?? 0` that would silently turn a missing lap time into
     // "0:00".
-    const noElapsedTime = lap({ lap_index: 0, elapsed_time_s: null, distance_m: 1000 })
+    const noElapsedTime = lapFixture({ lap_index: 0, elapsed_time_s: null, distance_m: 1000 })
     render(
       <Splits
         activityId="fixture-activity"

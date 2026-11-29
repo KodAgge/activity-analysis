@@ -34,7 +34,8 @@ function weeks(): S['Week'][] {
     start_date: start,
     phase: i === 4 ? 'taper' : 'build',
     focus: 'Volume',
-    planned_distance_m: 30000,
+    // Only the outline week states a distance; a detailed week goes as far as its sessions.
+    ...(i === 3 ? { planned_distance_m: 30000 } : {}),
     detailed: i !== 3,
     sessions:
       i === 3
@@ -64,7 +65,6 @@ const INTERVALS: Session = {
   kind: 'intervals',
   title: '6 × 800 m',
   description: 'Warm up with 2 km easy and four strides. Feel: 7-8 out of 10.',
-  planned_distance_m: 10000,
   steps: [
     { role: 'warmup', repeat: 1, distance_m: 2500 },
     { role: 'work', repeat: 6, distance_m: 800, speed: { low_mps: 3.8462, high_mps: 3.9216 }, note: '7-8/10' },
@@ -215,7 +215,8 @@ const THRESHOLD: S['Threshold'] = {
 /**
  * `/api/plans` answers `plans`; `/api/plans/{goal_id}` answers the matching
  * detail or a 404; `/api/activities` answers the `runs` whose UTC date is
- * in `[from, to)` as one page; `/api/training-load` answers `loads` and `weeks`,
+ * in `[from, to)` and whose sport is the one asked for, or any for `all`,
+ * as one page, a run with no sport given counting as running; `/api/training-load` answers `loads` and `weeks`,
  * `/api/threshold` `threshold`, `/api/predictions/history` `history` at
  * whatever distance is asked, and `/api/fitness` no VO2max at all.
  */
@@ -242,13 +243,16 @@ function mockPlans(
       return ok({ distance_m: init?.params?.query?.distance_m, points: history })
     }
     if (path === '/api/threshold') return ok(threshold)
-    if (path === '/api/fitness') return ok({ items: [], device: [] })
+    if (path === '/api/fitness') return ok({ items: [], device: [], latest_device_percentiles: null, populations: [] })
     if (path === '/api/activities') {
-      const { from, to } = init?.params?.query ?? {}
-      const items = runs.filter((r) => {
-        const date = r.start_time_utc.slice(0, 10)
-        return (from === undefined || date >= from) && (to === undefined || date < to)
-      })
+      const { from, to, sport = 'running' } = init?.params?.query ?? {}
+      const items = runs
+        .map((r) => ({ ...r, sport: r.sport === undefined ? 'running' : r.sport }))
+        .filter((r) => {
+          const date = r.start_time_utc.slice(0, 10)
+          const inSpan = (from === undefined || date >= from) && (to === undefined || date < to)
+          return inSpan && (sport === 'all' || r.sport === sport)
+        })
       const page = { total: items.length, limit: 200, offset: 0, items }
       return Promise.resolve({ data: page, error: undefined, response: new Response() })
     }
@@ -264,13 +268,13 @@ function mockPlans(
         response: new Response(null, { status: 404 }),
       })
     }
-    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` }, response: new Response() })
+    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` }, response: new Response(null, { status: 404 }) })
   })
 }
 
 /** What the mocked client is handed: a path's parameters and a query. */
 interface MockInit {
-  params?: { path?: { goal_id?: string }; query?: { from?: string; to?: string; distance_m?: number } }
+  params?: { path?: { goal_id?: string }; query?: { from?: string; to?: string; sport?: string; distance_m?: number } }
 }
 
 function renderPlan(path: string, today: Date) {
@@ -346,6 +350,8 @@ function historyPoint(start: string, bestS: number | null, ordinaryS: number | n
     utc_offset_s: 3600,
     best_efforts_vdot: bestS === null ? null : 38,
     best_efforts_s: bestS,
+    best_efforts_low_s: null,
+    best_efforts_high_s: null,
     ordinary_runs_s: ordinaryS,
     ordinary_runs_low_s: ordinaryS === null ? null : ordinaryS - 60,
     ordinary_runs_high_s: ordinaryS === null ? null : ordinaryS + 60,
@@ -584,7 +590,7 @@ describe('Plan', () => {
       ],
       [detail([{ number: 1, status: 'proposed', plan: proposed }], { goal_id: newGoal, status: 'proposed' })],
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan(`/plan/${newGoal}`, new Date(2027, 1, 19))
 
     expect(await screen.findByRole('heading', { level: 1, name: '10 km under 45:00' })).toBeInTheDocument()
     const panel = await findSection('Proposed: version 1')
@@ -594,6 +600,26 @@ describe('Plan', () => {
     // The active goal is one link away.
     const others = await findSection('Other goals')
     expect(within(others).getByRole('link')).toHaveAttribute('href', `/plan/${GOAL_ID}`)
+  })
+
+  it("/plan opens the active goal while another goal's proposal waits, and points at the proposal", async () => {
+    const newGoal = '10k-2028-04-08'
+    const proposed = planVersion({ number: 1, goalId: newGoal, distanceM: 10000, targetS: 2700, raceDate: '2028-04-08' })
+    mockPlans(
+      [
+        summary({ goal_id: newGoal, status: 'proposed', accepted_version: null, pending_version: 1, distance_m: 10000, target_time_s: 2700 }),
+        summary({ pending_version: null }),
+      ],
+      [
+        detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }]),
+        detail([{ number: 1, status: 'proposed', plan: proposed }], { goal_id: newGoal, status: 'proposed' }),
+      ],
+    )
+    renderPlan('/plan', new Date(2027, 1, 19))
+
+    expect(await screen.findByRole('heading', { level: 1, name: '5 km under 25:00' })).toBeInTheDocument()
+    const others = await findSection('Other goals')
+    expect(within(others).getByRole('link', { name: /10 km under 45:00/ })).toHaveAttribute('href', `/plan/${newGoal}`)
   })
 
   it("another goal's badge states its distance as its title does, to the tenth of a kilometre", async () => {
@@ -667,14 +693,17 @@ describe('Plan', () => {
     renderPlan('/plan', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
-    const link = await within(calendar).findByRole('link', { name: /7\.1 km/ })
-    expect(link).toHaveAttribute('href', '/activities/run-17')
+    // Filed under Tuesday 9 February, whose session it does, so it is drawn
+    // inside that session's block rather than as a chip under it.
+    const session = await within(calendar).findByRole('button', { name: /^Tuesday 9 February.*Run 7\.1 km/ })
+    expect(session).toHaveTextContent('Done')
     const requested = getMock.mock.calls
       .filter((c) => c[0] === '/api/activities')
       .map((c) => (c[1] as { params: { query: unknown } }).params.query)
-    // The plan's own span; the lead-in asks for the weeks before it apart.
+    // The plan's own span, of every sport; the lead-in asks for the runs
+    // before it apart.
     expect(requested).toContainEqual({
-      sport: 'running',
+      sport: 'all',
       from: '2027-02-08',
       to: '2027-03-15',
       limit: 200,
@@ -723,10 +752,45 @@ describe('Plan', () => {
     renderPlan('/plan', new Date(2027, 1, 19))
 
     const volume = await findSection('Weekly distance')
-    const chart = await within(volume).findByRole('img', { name: /W1: 30\.0 km planned, 7\.1 km run/ })
-    expect(chart.getAttribute('aria-label')).toContain('W2: 30.0 km planned, 5.0 km run')
+    // Week 1 plans the intervals, 2.5 km, 6 × 800 m and five 90 s recoveries at
+    // 2.295 m/s, 8.33 km, and the long run, 13 km and 80 s of pickups at 2.7 m/s,
+    // 13.22 km; week 2 the long run alone, since its easy run states no distance.
+    const chart = await within(volume).findByRole('img', { name: /W1: 21\.5 km planned, 7\.1 km run/ })
+    expect(chart.getAttribute('aria-label')).toContain('W2: 13.2 km planned, 5.0 km run')
     expect(volume.querySelectorAll('[data-bar="run"]')).toHaveLength(2)
     expect(within(volume).queryByRole('status')).toBeNull()
+  })
+
+  it('the calendar draws a ride as a small card, and the ride counts toward no session and no distance', async () => {
+    // A ride on the morning of Tuesday 9 February, the intervals' day, and
+    // a run on Tuesday 16 February.
+    const activities = [
+      {
+        activity_id: 'ride',
+        start_time_utc: '2027-02-09T06:30:00Z',
+        utc_offset_s: 3600,
+        sport: 'cycling',
+        recorded_sport: 'cycling',
+        sub_sport: 'indoor_cycling',
+        distance_m: 0,
+        avg_hr_bpm: 128,
+        timer_time_s: 2700,
+        elapsed_time_s: 2800,
+      },
+      { activity_id: 'b', start_time_utc: '2027-02-16T06:30:00Z', utc_offset_s: 3600, distance_m: 5000 },
+    ] as S['ActivitySummary'][]
+    mockPlans([summary()], [REVISED], activities)
+    renderPlan('/plan', new Date(2027, 1, 19))
+
+    const calendar = await findSection('Calendar')
+    expect(await within(calendar).findByRole('link', { name: 'Indoor cycling 45:00 · 128 bpm' })).toHaveAttribute(
+      'href',
+      '/activities/ride',
+    )
+    expect(within(calendar).getByRole('button', { name: /^Tuesday 9 February/ })).not.toHaveTextContent('Done')
+    const volume = await findSection('Weekly distance')
+    const chart = await within(volume).findByRole('img', { name: /W1: 21\.5 km planned, 0\.0 km run/ })
+    expect(chart.getAttribute('aria-label')).toContain('W2: 13.2 km planned, 5.0 km run')
   })
 
   it('the trajectory draws the shown version\'s expected line against the measured ones and the target', async () => {
@@ -929,7 +993,7 @@ describe('Plan', () => {
     // The span's last Sunday, since this endpoint's `to` is inclusive.
     const asked = getMock.mock.calls.filter((c) => c[0] === '/api/training-load').map((c) => c[1])
     // Six weeks before the plan's first Monday, for the fitness chart's lead-in.
-    expect(asked).toContainEqual({ params: { query: { from: '2026-12-28', to: '2027-03-14' } } })
+    expect(asked).toContainEqual({ params: { query: { from: '2026-12-28', to: '2027-03-14', decay: false } } })
     // The versions carry no zones of their own, so the current estimate's label the strides.
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(targetText('150-170 bpm (Z4)'))).toBeInTheDocument()
@@ -998,6 +1062,7 @@ describe('Plan', () => {
     }
     const measured = (start: string, ctl: number): S['LoadWeek'] => ({
       week_start: start,
+      decayed_days: 0,
       days: 7,
       trimp: 7 * ctl,
       ctl_mean: ctl,
@@ -1037,7 +1102,7 @@ describe('Plan', () => {
 
     await findSection('Fitness and fatigue')
     const asked = getMock.mock.calls.filter((c) => c[0] === '/api/training-load').map((c) => c[1])
-    expect(asked).toContainEqual({ params: { query: { from: '2026-11-30', to: '2027-03-14' } } })
+    expect(asked).toContainEqual({ params: { query: { from: '2026-11-30', to: '2027-03-14', decay: false } } })
   })
 
   it('plans the weekly load in TRIMP from the stamped TRIMP per minute', async () => {

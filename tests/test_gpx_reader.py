@@ -55,3 +55,23 @@ def test_missing_extensions_do_not_break_parsing(tmp_path: Path):
     assert record["heart_rate"] is None
     assert record["cadence"] is None
     assert record["altitude_m"] == pytest.approx(10.0)
+
+
+def test_the_track_type_is_read_as_the_sport(reference_gpx: Path):
+    """Strava's GPX export writes FIT's sport name; without it a GPX run is in no running view."""
+    assert read_gpx(reference_gpx).sport == "running"
+
+
+def test_a_track_with_no_type_has_no_sport(tmp_path: Path, reference_gpx: Path):
+    untyped = tmp_path / "untyped.gpx"
+    untyped.write_text(
+        reference_gpx.read_text(encoding="utf-8").replace("<type>running</type>", ""),
+        encoding="utf-8",
+    )
+    assert read_gpx(untyped).sport is None
+
+
+def test_a_gzipped_gpx_is_read_whatever_its_name(reference_gpx: Path, tmp_path: Path):
+    renamed = tmp_path / "activity.gpx"
+    renamed.write_bytes(gzip.compress(reference_gpx.read_bytes()))
+    assert len(read_gpx(renamed).records) == 626

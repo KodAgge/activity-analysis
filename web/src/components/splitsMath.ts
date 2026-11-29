@@ -11,6 +11,8 @@ export interface KmSplit {
   distanceM: number
   /** True for the leftover distance below a full kilometre. */
   partial: boolean
+  /** `distanceM / elapsedS`, null for a split with no elapsed time - see `averageSpeedMps`. */
+  avgSpeedMps: number | null
   avgHrBpm: number | null
   avgCadenceSpm: number | null
   /** End altitude minus start altitude - signed, unlike total ascent. */
@@ -100,6 +102,16 @@ function elevationDelta(altitudeM: (number | null)[], startIndex: number, endInd
 }
 
 /**
+ * Distance over elapsed time, null when no time elapsed. Two kilometre
+ * crossings that resolve to the same sample give a zero-second split, and
+ * a speed divided out of it would be Infinity or NaN rather than a pace.
+ */
+export function averageSpeedMps(distanceM: number, elapsedS: number): number | null {
+  if (elapsedS <= 0) return null
+  return distanceM / elapsedS
+}
+
+/**
  * Per-kilometre splits computed from the 1 Hz grid, never from the
  * device's own laps: a split is the elapsed time
  * between two 1000 m crossings of the run's own odometer, found by
@@ -139,6 +151,7 @@ export function perKilometreSplits(
       elapsedS: endT - startT,
       distanceM: KM_METRES,
       partial: false,
+      avgSpeedMps: averageSpeedMps(KM_METRES, endT - startT),
       avgHrBpm: average(hrBpm, startIndex, endIndex),
       avgCadenceSpm: average(cadenceSpm, startIndex, endIndex),
       elevationChangeM: elevationDelta(altitudeM, startIndex, endIndex),
@@ -160,6 +173,7 @@ export function perKilometreSplits(
       elapsedS: endT - startT,
       distanceM: remainder,
       partial: true,
+      avgSpeedMps: averageSpeedMps(remainder, endT - startT),
       avgHrBpm: average(hrBpm, startIndex, t.length),
       avgCadenceSpm: average(cadenceSpm, startIndex, t.length),
       elevationChangeM: elevationDelta(altitudeM, startIndex, t.length),

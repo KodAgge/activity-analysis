@@ -17,9 +17,12 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from activity_analysis import settings
 from activity_analysis.analysis.fitness import PREDICTION_WINDOW_DAYS
+from activity_analysis.analysis.load import decay_warning
 from activity_analysis.analysis.pipeline import recompute
 from activity_analysis.api import queries
+from activity_analysis.api.load_series import load_series
 from activity_analysis.config import Paths
 from activity_analysis.plan.context import build_context
 from activity_analysis.plan.models import PlanDraft
@@ -114,6 +117,25 @@ def test_context_records_carry_the_fitness_in_force_on_their_day(
     assert checked, "at least one record must carry a VDOT"
 
 
+def test_context_records_carry_the_age_grade_the_api_serves(
+    ingested_store: Paths, api_client: TestClient
+) -> None:
+    settings.write(ingested_store, "default", settings.AthleteSettings(birth_date=date(1990, 1, 1)))
+    assert recompute(ingested_store).errors == []
+    con = connect(ingested_store)
+    try:
+        context = _context(con, ingested_store, _newest_run(ingested_store) + timedelta(days=1))
+    finally:
+        con.close()
+    served = {
+        r["distance_key"]: r["age_grade"] for r in api_client.get("/api/records").json()["items"]
+    }
+    graded = [r for r in context["records"] if r["age_grade"] is not None]
+    assert graded, "a graded store must grade at least one record at a prediction distance"
+    for record in context["records"]:
+        assert record["age_grade"] == served[record["distance_key"]]
+
+
 def test_fitness_on_a_day_before_any_run_is_all_none(cur: duckdb.DuckDBPyConnection) -> None:
     assert queries.fitness_on(cur, on=date(2000, 1, 1)) == {
         "hr_vo2max_smoothed": None,
@@ -130,11 +152,14 @@ def test_context_reports_how_old_the_newest_run_is(
     context = _context(cur, ingested_store, newest + timedelta(days=10))
     assert context["generated_for"] == (newest + timedelta(days=10)).isoformat()
     # The fixtures are single-run files, which carry no resting heart rate.
+    # The load is measured through the newest run and decayed for ten days.
     assert context["freshness"] == {
         "newest_run_local_date": newest.isoformat(),
         "days_since_newest_run": 10,
         "resting_hr_measured_through": None,
         "days_since_resting_hr": None,
+        "load_measured_through": newest.isoformat(),
+        "load_decay_warning": decay_warning(newest),
     }
     # Ten days on, every fixture run is still inside the 84-day window.
     assert len(context["recent_runs"]) == len(_local_dates(ingested_store))
@@ -185,17 +210,52 @@ def test_recent_runs_carry_the_fields_a_plan_is_judged_on(
             "moving_time_s",
             "avg_speed_mps",
             "avg_hr_bpm",
+            "max_hr_bpm",
             "indoor",
             "tags",
             "zone_time_s",
             "decoupling_pct",
+            "longest_prior_30d_m",
+            "longest_prior_30d_ratio",
             "trimp",
             "rest_from_setting",
             "estimated_zone_s",
+            "laps",
         }
         assert isinstance(row["tags"], list) and row["tags"]
         assert isinstance(row["zone_time_s"], list)
+        # The five fixtures fall within 30 days of the first, so the store
+        # cannot know their longest prior run; see test_run_spike.py for
+        # the values themselves.
+        assert row["longest_prior_30d_m"] is None
+        assert row["longest_prior_30d_ratio"] is None
     assert any(row["zone_time_s"] for row in rows)
+
+
+def test_recent_runs_carry_each_laps_peak_heart_rate(
+    cur: duckdb.DuckDBPyConnection, api_client: TestClient
+) -> None:
+    """A rep is judged by its peak, so every lap carries ``max_hr_bpm`` as the
+    activity page serves it, and nothing positional."""
+    rows = queries.recent_runs(cur, since=date(2000, 1, 1), through=date(2100, 1, 1))
+    fields = {
+        "lap_index",
+        "trigger",
+        "elapsed_time_s",
+        "distance_m",
+        "avg_speed_mps",
+        "avg_hr_bpm",
+        "max_hr_bpm",
+    }
+    for row in rows:
+        served = api_client.get(f"/api/activities/{row['activity_id']}").json()
+        assert row["max_hr_bpm"] == served["summary"]["max_hr_bpm"]
+        assert row["laps"], "every fixture run is a FIT file with laps"
+        assert [set(lap) for lap in row["laps"]] == [fields] * len(row["laps"])
+        assert row["laps"] == [{k: lap[k] for k in fields} for lap in served["laps"]]
+        for lap in row["laps"]:
+            if lap["avg_hr_bpm"] is not None:
+                assert lap["max_hr_bpm"] >= lap["avg_hr_bpm"]
 
 
 def test_context_trends_are_the_served_trends_of_the_last_twelve_weeks(
@@ -363,11 +423,18 @@ def test_context_carries_zones_and_daily_load(
     assert zones["lthr_bpm"] == 180.0
     assert zones["boundaries_bpm"] == pytest.approx([153.0, 162.0, 171.0, 180.0])
     assert sorted(r["activity_id"] for r in zones["readings"]) == ["a1", "a2", "a3"]
-    expected = queries.load_days(con, since=today - timedelta(days=84), through=today)
-    assert expected
+    stored = queries.load_days(con, since=today - timedelta(days=84), through=today)
+    assert stored
+    # The stored days as they are, then the days after the last run through
+    # today, decayed, which is what the API serves for the same dates.
+    expected = load_series(con, since=today - timedelta(days=84), through=today, today=today)
+    assert [r["decayed"] for r in expected.days] == [False] * len(stored) + [True] * (
+        len(expected.days) - len(stored)
+    )
+    assert expected.days[-1]["local_date"] == today
     # The skill reads the rolling distance, so the day's own is left out.
     assert context["load"] == _json_ready_rows(
-        [{k: v for k, v in row.items() if k != "distance_m"} for row in expected]
+        [{k: v for k, v in row.items() if k != "distance_m"} for row in expected.days]
     )
     assert set(context["load"][0]) == {
         "local_date",
@@ -376,7 +443,23 @@ def test_context_carries_zones_and_daily_load(
         "atl",
         "form",
         "distance_7d_m",
+        "decayed",
     }
+    freshness = context["freshness"]
+    assert freshness["load_measured_through"] == stored[-1]["local_date"].isoformat()
+    assert "fatigue is understated" in freshness["load_decay_warning"]
+
+
+def test_context_on_the_last_run_day_has_nothing_decayed(
+    synthetic: tuple[Paths, duckdb.DuckDBPyConnection],
+) -> None:
+    paths, con = synthetic
+    last = queries.load_measured_through(con)
+    assert last is not None
+    context = _context(con, paths, last)
+    assert not any(row["decayed"] for row in context["load"])
+    assert context["freshness"]["load_measured_through"] == last.isoformat()
+    assert context["freshness"]["load_decay_warning"] is None
 
 
 def test_context_zones_carry_trimp_per_minute(

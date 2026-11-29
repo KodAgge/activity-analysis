@@ -1,16 +1,22 @@
 import type { components } from '../../api/schema'
+import { DEFAULT_SPORT } from '../../api/activitySearch'
 import {
   NO_VALUE,
   calendarDayOfDate,
   calendarDayOfLocalDate,
   dateOfCalendarDay,
+  distance,
+  duration,
+  heartRate,
   localCalendarDay,
   paceFromSpeed,
+  sportLabel,
   stepAmount,
 } from '../../format'
 import { SMOOTHING_WINDOW_DAYS } from '../../charts/progressionMath'
 import { planEasySpeed, planProfileScale } from '../../charts/sessionProfileMath'
 import type { SessionProfileOptions } from '../../charts/sessionProfileMath'
+import { isRunningSession, sessionDistance, weekDistance } from './planDistance'
 
 /**
  * The pure logic behind the Plan view, kept apart from its components for
@@ -37,15 +43,17 @@ export type RaceResult = Schemas['RaceResult']
 export type ActivitySummary = Schemas['ActivitySummary']
 
 /**
- * The goal the view opens on. A pending version comes first because a new
- * goal's proposal has to be seen before it is accepted, even while another
- * goal is active; then the active goal; then the newest, which is first in
- * the list because `/api/plans` is newest first.
+ * The goal `/plan` opens on: the active goal, the plan being trained to,
+ * even while another goal's proposal waits for a decision; else the first
+ * goal with a pending version, so a first plan is seen before it is
+ * accepted; else the newest, which is first because `/api/plans` is newest
+ * first. The phone page (`snapshot.py`'s `displayed_goal`) holds the same
+ * goal, and `displayedGoalContract.json` holds both to the same cases.
  */
 export function displayedGoal(plans: PlanSummary[]): PlanSummary | null {
   return (
-    plans.find((p) => p.pending_version !== null) ??
     plans.find((p) => p.status === 'active') ??
+    plans.find((p) => p.pending_version !== null) ??
     plans[0] ??
     null
   )
@@ -154,6 +162,58 @@ export function changedSessionIds(accepted: PlanVersion | null, pending: PlanVer
 }
 
 /**
+ * The activities of a plan's span split into its runs and everything else,
+ * the gym, a ride, tennis or a walk. Only the runs count toward a session,
+ * a week's distance or its load; the rest are drawn small on their day so
+ * the calendar shows what else was done.
+ */
+export function splitRuns(activities: ActivitySummary[]): { runs: ActivitySummary[]; others: ActivitySummary[] } {
+  const runs: ActivitySummary[] = []
+  const others: ActivitySummary[] = []
+  for (const a of activities) (a.sport === DEFAULT_SPORT ? runs : others).push(a)
+  return { runs, others }
+}
+
+/** Which of the calendar's two other-sport colours an activity takes. */
+export type OtherSportKind = 'cardio' | 'strength'
+
+/** The gym, Garmin's strength training, else cardio: a ride, tennis, a walk or anything else. */
+export function otherSportKind(activity: ActivitySummary): OtherSportKind {
+  return activity.sub_sport === 'strength_training' ? 'strength' : 'cardio'
+}
+
+/**
+ * An other-sport card's name: the sub-sport where the device names one,
+ * `Strength training`, `Indoor cycling` or `Padel`, else the sport. A
+ * sub-sport fitdecode could not name arrives as its raw number and names
+ * nothing. A walk `recompute` counted from a run keeps its sport,
+ * `Walking`, since its recorded sub-sport, a treadmill for one, describes
+ * the run.
+ */
+export function otherSportName(activity: ActivitySummary): string {
+  const sub = activity.sub_sport
+  const named = sub !== null && sub !== '' && sub !== 'generic' && !/^\d+$/.test(sub) && activity.recorded_sport === activity.sport
+  return sportLabel(named ? sub : activity.sport)
+}
+
+/**
+ * The one or two numbers an other-sport card states. Cardio: its distance,
+ * else its time, as an indoor ride records no distance, then its average
+ * heart rate. The gym: its time and its average heart rate, since the
+ * store keeps no sets or weight. The time is the device's timer, else the
+ * elapsed time; a figure the activity did not record is left out.
+ */
+export function otherSportFigures(activity: ActivitySummary): string[] {
+  const seconds = activity.timer_time_s ?? activity.elapsed_time_s
+  const time = seconds === null ? null : duration(seconds)
+  const metres = activity.distance_m
+  const far = otherSportKind(activity) === 'cardio' && metres !== null && metres > 0 ? distance(metres, 1) : null
+  const hr = activity.avg_hr_bpm === null ? null : heartRate(activity.avg_hr_bpm)
+  const figures = [far ?? time, hr ?? (far === null ? null : time)]
+  return figures.filter((f): f is string => f !== null)
+}
+
+/**
  * Runs filed under the athlete's local calendar day, each day's runs in
  * start order. A day can hold several, and an unplanned run on a rest day
  * still shows.
@@ -197,7 +257,7 @@ export function weeklyDistance(
         for (const r of runsByDay.get(d) ?? []) runM += r.distance_m ?? 0
       }
     }
-    return { startDate: w.start_date, plannedM: w.planned_distance_m, runM }
+    return { startDate: w.start_date, plannedM: weekDistance(w) ?? 0, runM }
   })
 }
 
@@ -268,14 +328,194 @@ export function nextWeek(version: PlanVersion, today: Date): WeekEntry | null {
   return sessions.length === 0 ? null : { week, sessions }
 }
 
-/** The first session dated today or later that is not a rest day. */
-export function nextSession(version: PlanVersion, today: Date): Session | null {
+/**
+ * The first session dated today or later that is not a rest day and that
+ * `states` does not count as done: once today's session has a run, the
+ * next one is the session after it. Without `states`, every session today
+ * or later is still to come.
+ */
+export function nextSession(
+  version: PlanVersion,
+  today: Date,
+  states: Map<string, SessionState> = new Map(),
+): Session | null {
   const todayDay = calendarDayOfLocalDate(today)
   const upcoming = version.weeks
     .flatMap((w) => w.sessions)
     .filter((s) => s.kind !== 'rest' && calendarDayOfDate(s.date) >= todayDay)
+    .filter((s) => !isDone(states.get(s.id)))
     .sort((a, b) => calendarDayOfDate(a.date) - calendarDayOfDate(b.date))
   return upcoming[0] ?? null
+}
+
+/**
+ * Where a session stands against what was run, as the calendar, the week's
+ * counts, the next session and the detail draw it.
+ *
+ * - `judged`: Claude has recorded an outcome, whichever verdict, and that
+ *   verdict is what stands.
+ * - `ran`: a running session with no outcome yet, with a run on its local
+ *   day or one moved to it from the day before or after. It counts as
+ *   done at once, since Claude judges a session only at the next revision
+ *   and a run done today would otherwise read as nothing done for up to a
+ *   week. `runs` are every run on that day, else the one run that did the
+ *   session a day early or late (`movedRuns`).
+ * - `missed`: a running session with no outcome, whose day has ended
+ *   with no run on it or moved to it, while a later day has one. The later
+ *   run is the evidence the runs of that day are in: without it the day
+ *   may simply not be ingested yet, as on the phone's snapshot, whose runs
+ *   stay as they were written while its today moves on.
+ * - `upcoming`: everything else: a session today or later with no run yet,
+ *   a rest day or cross-training with no outcome, and a past session while
+ *   the runs are not known.
+ */
+export type SessionState =
+  | { state: 'judged'; outcome: Outcome }
+  | { state: 'ran'; runs: ActivitySummary[] }
+  | { state: 'missed' }
+  | { state: 'upcoming' }
+
+/**
+ * Every session's state, by id. `runsByDay` is null while the runs are
+ * loading or failed: nothing then reads as run or missed, since a plan
+ * drawn without its runs would otherwise read as every past session missed.
+ */
+export function sessionStates(
+  version: PlanVersion,
+  runsByDay: Map<number, ActivitySummary[]> | null,
+  today: Date,
+): Map<string, SessionState> {
+  const todayDay = calendarDayOfLocalDate(today)
+  const outcomes = outcomeBySession(version)
+  const lastRunDay = runsByDay === null || runsByDay.size === 0 ? null : Math.max(...runsByDay.keys())
+  const moved = runsByDay === null ? new Map<string, ActivitySummary>() : movedRuns(version, runsByDay)
+  const states = new Map<string, SessionState>()
+  for (const s of version.weeks.flatMap((w) => w.sessions)) {
+    states.set(s.id, sessionState(s, outcomes.get(s.id), runsByDay, moved.get(s.id), todayDay, lastRunDay))
+  }
+  return states
+}
+
+function sessionState(
+  session: Session,
+  outcome: Outcome | undefined,
+  runsByDay: Map<number, ActivitySummary[]> | null,
+  moved: ActivitySummary | undefined,
+  todayDay: number,
+  lastRunDay: number | null,
+): SessionState {
+  if (outcome !== undefined) return { state: 'judged', outcome }
+  if (runsByDay === null || !isRunningSession(session)) return { state: 'upcoming' }
+  const day = calendarDayOfDate(session.date)
+  const runs = runsByDay.get(day) ?? []
+  if (runs.length > 0) return { state: 'ran', runs }
+  if (moved !== undefined) return { state: 'ran', runs: [moved] }
+  return day < todayDay && lastRunDay !== null && lastRunDay > day ? { state: 'missed' } : { state: 'upcoming' }
+}
+
+/**
+ * How far a run may be from a session's planned length, as a fraction,
+ * and still be that session run a day early or late: within 25% of its
+ * planned time, else of its planned distance.
+ *
+ * Measured on the real store on 2026-11-27: the five runs that did a
+ * session of the 5 km plan, four on its day and one a day late, moved
+ * 2% under to 11% over the session's planned time. 25% holds them with
+ * room and still tells a long run from an easy one: the plan's easy runs
+ * are 34% to 42% shorter than its long runs.
+ */
+export const MOVED_TOLERANCE = 0.25
+
+/** How far `actual` is from `planned`, as a fraction of `planned`; null without both. */
+function lengthMiss(planned: number | null | undefined, actual: number | null | undefined): number | null {
+  if (planned === null || planned === undefined || planned <= 0) return null
+  if (actual === null || actual === undefined) return null
+  return Math.abs(actual / planned - 1)
+}
+
+/** How far a run is from a session's planned time, else its planned distance; null with neither. */
+function sessionMiss(session: Session, run: ActivitySummary): number | null {
+  if (session.planned_duration_s !== null && session.planned_duration_s !== undefined) {
+    return lengthMiss(session.planned_duration_s, run.moving_time_s)
+  }
+  return lengthMiss(sessionDistance(session), run.distance_m)
+}
+
+/**
+ * The run each session did a day early or late, by session id: the
+ * sessions running ones with no outcome and no run on their own day, the
+ * runs on the day before or after one, on a day with no running session
+ * of its own and named by no outcome, within `MOVED_TOLERANCE` of the
+ * session's planned length (`sessionMiss`). A run after its session
+ * first, so a session run late is not taken by the next one, then the
+ * nearest length, then the earlier session, then the earlier run, each
+ * session taking one run and each run doing one session.
+ *
+ * `snapshot.counted_runs` in Python mirrors it, and
+ * `countedRunsContract.json` holds both to the same answers.
+ */
+function movedRuns(version: PlanVersion, runsByDay: Map<number, ActivitySummary[]>): Map<string, ActivitySummary> {
+  const sessions = version.weeks.flatMap((w) => w.sessions)
+  const outcomes = outcomeBySession(version)
+  const named = new Set(version.outcomes.flatMap((o) => o.activity_ids))
+  const sessionDays = new Set(sessions.filter(isRunningSession).map((s) => calendarDayOfDate(s.date)))
+  const pairs: { session: Session; day: number; run: ActivitySummary; late: boolean; miss: number }[] = []
+  for (const session of sessions) {
+    const day = calendarDayOfDate(session.date)
+    if (!isRunningSession(session) || outcomes.has(session.id) || (runsByDay.get(day) ?? []).length > 0) continue
+    for (const runDay of [day - 1, day + 1]) {
+      if (sessionDays.has(runDay)) continue
+      for (const run of runsByDay.get(runDay) ?? []) {
+        const miss = sessionMiss(session, run)
+        if (named.has(run.activity_id) || miss === null || miss > MOVED_TOLERANCE) continue
+        pairs.push({ session, day, run, late: runDay > day, miss })
+      }
+    }
+  }
+  pairs.sort(
+    (a, b) =>
+      Number(b.late) - Number(a.late) ||
+      a.miss - b.miss ||
+      a.day - b.day ||
+      Date.parse(a.run.start_time_utc) - Date.parse(b.run.start_time_utc),
+  )
+  const moved = new Map<string, ActivitySummary>()
+  const taken = new Set<string>()
+  for (const { session, run } of pairs) {
+    if (moved.has(session.id) || taken.has(run.activity_id)) continue
+    moved.set(session.id, run)
+    taken.add(run.activity_id)
+  }
+  return moved
+}
+
+/** Run in some form: a run on its day or moved to it, or any verdict of Claude's but `missed`. */
+export function isDone(state: SessionState | undefined): boolean {
+  if (state === undefined) return false
+  if (state.state === 'ran') return true
+  return state.state === 'judged' && state.outcome.verdict !== 'missed'
+}
+
+/** Not run: a past day with no run, or Claude's `missed`. */
+export function isMissed(state: SessionState | undefined): boolean {
+  if (state === undefined) return false
+  if (state.state === 'missed') return true
+  return state.state === 'judged' && state.outcome.verdict === 'missed'
+}
+
+/**
+ * The runs a done session counts, for the calendar to fold into its block
+ * rather than leave as chips under it: a `ran` session's runs on its day,
+ * else the one run that did it a day early or late (`movedRuns`), or the
+ * ones Claude's outcome names that `runs` holds. Empty for any other state.
+ */
+export function countedRuns(state: SessionState | undefined, runs: ActivitySummary[]): ActivitySummary[] {
+  if (state === undefined) return []
+  if (state.state === 'ran') return state.runs
+  if (state.state === 'judged' && state.outcome.verdict !== 'missed') {
+    return runs.filter((r) => state.outcome.activity_ids.includes(r.activity_id))
+  }
+  return []
 }
 
 /** Whole days from today to the race, negative once it has passed. */
@@ -330,6 +570,24 @@ export function latestBestEffortsS(history: PredictionHistoryPoint[]): number | 
 }
 
 /**
+ * The band around `latestBestEffortsS`, from the same point: its fast and
+ * slow edges in seconds, or null when that point has no prediction or the
+ * history was too short to measure a band.
+ */
+export function latestBestEffortsBand(history: PredictionHistoryPoint[]): { low: number; high: number } | null {
+  const last = history.at(-1)
+  if (
+    last === undefined ||
+    last.best_efforts_s === null ||
+    last.best_efforts_low_s === null ||
+    last.best_efforts_high_s === null
+  ) {
+    return null
+  }
+  return { low: last.best_efforts_low_s, high: last.best_efforts_high_s }
+}
+
+/**
  * Where a version's measured lines start: one smoothing window before its
  * first week or its `data_through`, whichever is earlier (the race for a
  * version with no weeks), so a plan that starts this week still shows the
@@ -351,10 +609,10 @@ export interface CheckpointSession {
   date: string
   kind: Session['kind']
   /**
-   * The distance the target is for. A time trial's is its work step's: the
-   * session's own planned distance also holds the warm-up and cool-down.
-   * Null for a time trial without a single work step of one repeat with a
-   * distance, and for a session with no planned distance.
+   * The distance the target is for. A time trial's, and a race's with steps,
+   * is its work step's: the session's own distance also holds the warm-up and
+   * cool-down. Null for such a session without a single work step of one
+   * repeat with a distance, and for a session with no planned distance.
    */
   targetDistanceM: number | null
   description: string
@@ -363,7 +621,7 @@ export interface CheckpointSession {
 
 /** The distance a checkpoint's target is at: see `CheckpointSession.targetDistanceM`. */
 function targetDistance(s: Session): number | null {
-  if (s.kind !== 'time_trial') return s.planned_distance_m ?? null
+  if (s.kind !== 'time_trial' && !(s.kind === 'race' && s.steps.length > 0)) return sessionDistance(s)
   const work = s.steps.filter((step) => step.role === 'work')
   const only = work.length === 1 ? work[0] : undefined
   return only !== undefined && only.repeat === 1 ? (only.distance_m ?? null) : null
@@ -456,6 +714,8 @@ export interface CalendarDay {
   day: number
   sessions: Session[]
   runs: ActivitySummary[]
+  /** The day's activities of other sports, which no session counts. */
+  others: ActivitySummary[]
 }
 
 /** One row of the calendar. */
@@ -471,6 +731,8 @@ export interface CalendarWeek {
    * still has to show what was run in it.
    */
   outlineRuns: ActivitySummary[]
+  /** The activities of other sports done in an outline week, in date order. */
+  outlineOthers: ActivitySummary[]
 }
 
 /**
@@ -478,7 +740,11 @@ export interface CalendarWeek {
  * their own date rather than by the week that lists them, so a session
  * the file lists under a neighbouring week still lands on its day.
  */
-export function calendarWeeks(version: PlanVersion, runsByDay: Map<number, ActivitySummary[]>): CalendarWeek[] {
+export function calendarWeeks(
+  version: PlanVersion,
+  runsByDay: Map<number, ActivitySummary[]>,
+  othersByDay: Map<number, ActivitySummary[]> = new Map(),
+): CalendarWeek[] {
   const sessionsByDay = new Map<number, Session[]>()
   for (const s of version.weeks.flatMap((w) => w.sessions)) {
     const day = calendarDayOfDate(s.date)
@@ -489,10 +755,21 @@ export function calendarWeeks(version: PlanVersion, runsByDay: Map<number, Activ
     const start = calendarDayOfDate(week.start_date)
     const span = [0, 1, 2, 3, 4, 5, 6].map((offset) => start + offset)
     if (!week.detailed) {
-      return { number: i + 1, week, days: [], outlineRuns: span.flatMap((day) => runsByDay.get(day) ?? []) }
+      return {
+        number: i + 1,
+        week,
+        days: [],
+        outlineRuns: span.flatMap((day) => runsByDay.get(day) ?? []),
+        outlineOthers: span.flatMap((day) => othersByDay.get(day) ?? []),
+      }
     }
-    const days = span.map((day) => ({ day, sessions: sessionsByDay.get(day) ?? [], runs: runsByDay.get(day) ?? [] }))
-    return { number: i + 1, week, days, outlineRuns: [] }
+    const days = span.map((day) => ({
+      day,
+      sessions: sessionsByDay.get(day) ?? [],
+      runs: runsByDay.get(day) ?? [],
+      others: othersByDay.get(day) ?? [],
+    }))
+    return { number: i + 1, week, days, outlineRuns: [], outlineOthers: [] }
   })
 }
 
@@ -509,6 +786,6 @@ export function sessionTarget(session: Session): string | null {
     const amount = stepAmount(work.repeat, work.distance_m ?? null, work.duration_s ?? null)
     if (amount !== NO_VALUE) return amount
   }
-  const planned = stepAmount(1, session.planned_distance_m ?? null, session.planned_duration_s ?? null)
+  const planned = stepAmount(1, sessionDistance(session), session.planned_duration_s ?? null)
   return planned === NO_VALUE ? null : planned
 }

@@ -40,5 +40,9 @@ class FrontendBuildHook(BuildHookInterface):
             subprocess.run([npm, "run", "build"], cwd=web, check=True)
         if not (dist / "index.html").is_file():
             raise RuntimeError(f"no frontend build at {dist}, and no web/package.json to make one")
+        # `plan snapshot` reads its template from the same build; a wheel
+        # without it would install a command that can only fail.
+        if not (dist / "plan-snapshot.html").is_file():
+            raise RuntimeError(f"no plan-snapshot.html in {dist}; build it with 'npm run build'")
         target = "activity_analysis/web" if self.target_name == "wheel" else "web/dist"
         build_data["force_include"][str(dist)] = target

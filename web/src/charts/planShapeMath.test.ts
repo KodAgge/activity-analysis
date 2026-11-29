@@ -15,11 +15,11 @@ import {
   runCategory,
   sessionMix,
   sideBySide,
-  stepDistance,
   todayInPlan,
   weeklyMix,
 } from './planShapeMath'
-import { DEFAULT_EASY_MPS, WORK_FACTOR } from './sessionProfileMath'
+import { DEFAULT_EASY_MPS, RECOVERY_FACTOR, WORK_FACTOR } from './sessionProfileMath'
+import { activitySummaryFixture } from '../testFixtures'
 
 type S = components['schemas']
 
@@ -92,32 +92,6 @@ describe('planDays and todayInPlan', () => {
   })
 })
 
-describe('stepDistance', () => {
-  const tempo = session('t', '2026-03-04', { kind: 'tempo' })
-
-  it('is distance times repeats', () => {
-    expect(stepDistance(tempo, { role: 'work', repeat: 6, distance_m: 800 }, null)).toBe(4800)
-  })
-
-  it('is duration times repeats times the middle of the speed range for a timed step with a speed', () => {
-    expect(
-      stepDistance(tempo, { role: 'work', repeat: 2, duration_s: 600, speed: { low_mps: 3.0, high_mps: 3.4 } }, null),
-    ).toBeCloseTo(2 * 600 * 3.2, 9)
-  })
-
-  it('times a timed step without a speed at the speed the workout profile draws its role at', () => {
-    const work = { role: 'work', repeat: 4, duration_s: 300, heart_rate: { low_bpm: 160, high_bpm: 170 } } as const
-    expect(stepDistance(tempo, work, null)).toBeCloseTo(4 * 300 * DEFAULT_EASY_MPS * WORK_FACTOR, 9)
-    expect(stepDistance(tempo, work, 3.0)).toBeCloseTo(4 * 300 * 3.0 * WORK_FACTOR, 9)
-    // The work of an easy run is easy running, drawn at easy speed.
-    expect(stepDistance(session('e', '2026-03-03'), work, 3.0)).toBeCloseTo(4 * 300 * 3.0, 9)
-  })
-
-  it('counts nothing for a step with neither a distance nor a duration', () => {
-    expect(stepDistance(tempo, { role: 'recovery', repeat: 1 }, null)).toBe(0)
-  })
-})
-
 function expectMix(actual: { easyM: number; qualityM: number; raceM: number }, expected: typeof actual): void {
   expect(actual.easyM).toBeCloseTo(expected.easyM, 6)
   expect(actual.qualityM).toBeCloseTo(expected.qualityM, 6)
@@ -139,10 +113,9 @@ describe('sessionMix', () => {
       }),
       null,
     )
-    // The recoveries are timed at the profile's recovery speed and the
-    // planned distance they leave uncovered is easy too, so all but the
-    // 5000 m of work is easy.
-    expectMix(mix, { easyM: 5000, qualityM: 5000, raceM: 0 })
+    // The steps are the whole session, whatever it states: the four
+    // recoveries run between five reps are timed at the recovery speed.
+    expectMix(mix, { easyM: 2000 + 4 * 120 * DEFAULT_EASY_MPS * RECOVERY_FACTOR + 1500, qualityM: 5000, raceM: 0 })
   })
 
   it('counts a tempo held by heart rate alone as quality, timed at the profile\'s work speed', () => {
@@ -156,7 +129,7 @@ describe('sessionMix', () => {
       ],
     })
     const workM = 1200 * DEFAULT_EASY_MPS * WORK_FACTOR
-    expectMix(sessionMix(tempo, null), { easyM: 10000 - workM, qualityM: workM, raceM: 0 })
+    expectMix(sessionMix(tempo, null), { easyM: 4000, qualityM: workM, raceM: 0 })
   })
 
   it('counts the work of a time trial or a race as race', () => {
@@ -189,7 +162,7 @@ describe('sessionMix', () => {
     })
   })
 
-  it('never takes away distance when the steps run past the planned distance', () => {
+  it('goes as far as the steps whatever distance a stored version states', () => {
     const over = session('i', '2026-03-03', {
       kind: 'tempo',
       planned_distance_m: 5000,
@@ -232,7 +205,7 @@ describe('weeklyMix', () => {
       }),
     ]
     expect(weeklyMix(plan(weeks))).toEqual([
-      { startDate: '2026-03-02', easyM: 8000 + 9000 - 4200, qualityM: 4200, raceM: 0, outlineM: null },
+      { startDate: '2026-03-02', easyM: 8000, qualityM: 4200, raceM: 0, outlineM: null },
       { startDate: '2026-03-09', easyM: 0, qualityM: 0, raceM: 0, outlineM: 30000 },
     ])
   })
@@ -343,12 +316,10 @@ describe('barSlots and sideBySide', () => {
 })
 
 function run(id: string, startUtc: string, distanceM: number, over: Partial<S['ActivitySummary']> = {}): S['ActivitySummary'] {
-  return {
+  return activitySummaryFixture({
     activity_id: id,
     start_time_utc: startUtc,
     utc_offset_s: 3600,
-    sport: 'running',
-    recorded_sport: 'running',
     sub_sport: null,
     name: null,
     distance_m: distanceM,
@@ -364,10 +335,8 @@ function run(id: string, startUtc: string, distanceM: number, over: Partial<S['A
     avg_cadence_spm: null,
     calories: null,
     source: 'garmin_fit',
-    pr_distance_keys: [],
-    effort_tags: [],
     ...over,
-  }
+  })
 }
 
 describe('leadInSpan', () => {

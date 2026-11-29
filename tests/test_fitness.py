@@ -10,10 +10,15 @@ import pandas as pd
 import pytest
 
 from activity_analysis.analysis.fitness import (
+    BAND_HORIZON_DAYS,
+    BAND_QUANTILES,
+    MIN_BAND_SCORED_DAYS,
     ORDINARY_RUN_CALIBRATION_INTERCEPT,
     ORDINARY_RUN_CALIBRATION_SLOPE,
     ORDINARY_RUN_RESIDUAL_VDOT,
     _prediction_vdots,
+    best_efforts_band,
+    best_efforts_band_s,
     fitness_rows,
     hr_vo2max,
     predict_from_ordinary_run,
@@ -606,3 +611,70 @@ def test_a_held_fall_waits_for_the_best_runs_to_leave_the_window() -> None:
     assert series[84] < 42.0
     assert series[128] > 40.0
     assert series[129] == pytest.approx(40.0, abs=1e-9)
+
+
+def test_the_band_scores_each_day_against_the_best_run_of_the_next_four_weeks() -> None:
+    """A run every day at VDOT i on day i, so the best run in the 28 days
+    after day i is day i + 28's. With the series at i + c on day i, each
+    day's error is 28 - c, and the band is the quantiles of those errors."""
+    days = 500
+    scored = days - BAND_HORIZON_DAYS
+    offsets = np.arange(scored) % 10
+    series = np.arange(days, dtype=float)
+    series[:scored] += offsets
+    band = best_efforts_band(series, np.arange(days, dtype=float))
+    assert band == pytest.approx(np.quantile(BAND_HORIZON_DAYS - offsets, BAND_QUANTILES))
+
+
+def test_a_band_needs_a_year_of_days_whose_four_weeks_have_passed() -> None:
+    """The newest 28 days cannot have seen their best run yet, so they are not
+    scored, and below a year of scored days there is no band."""
+    series = np.full(MIN_BAND_SCORED_DAYS + BAND_HORIZON_DAYS, 40.0)
+    assert best_efforts_band(series, series.copy()) == (0.0, 0.0)
+    assert best_efforts_band(series[:-1], series[:-1].copy()) is None
+
+
+def test_a_day_with_no_run_ahead_or_no_prediction_is_not_scored() -> None:
+    """Runs only on even days: every day still has a run ahead. A NaN series
+    day and a day whose four weeks hold no run are left out, not read as 0."""
+    days = 2 * MIN_BAND_SCORED_DAYS
+    day_best = np.where(np.arange(days) % 2 == 0, 41.0, np.nan)
+    series = np.full(days, 40.0)
+    series[:10] = np.nan
+    assert best_efforts_band(series, day_best) == (1.0, 1.0)
+    day_best[: days // 2] = np.nan
+    assert best_efforts_band(series, day_best) is None
+
+
+def test_the_stored_band_is_the_series_plus_its_offsets() -> None:
+    """A run every day at 40 and one at 46 every 60 days, so the series and
+    the best run ahead both move. Every row's edges sit the band's two offsets,
+    measured over the same days, from its own value. Too short a history
+    stores no band."""
+    days = MIN_BAND_SCORED_DAYS + BAND_HORIZON_DAYS + 200
+    start = pd.Timestamp("2026-01-01")
+    rows = pd.DataFrame(
+        {
+            "local_date": [(start + pd.Timedelta(days=d)).date() for d in range(days)],
+            "hr_vo2max_smoothed": [np.nan] * days,
+        }
+    )
+    run_vdot = pd.Series(np.where(np.arange(days) % 60 == 0, 46.0, 40.0))
+    out = _prediction_vdots(rows, run_vdot)
+    band = best_efforts_band(out["best_efforts_vdot"].to_numpy(), run_vdot.to_numpy())
+    assert band is not None
+    low, high = band
+    assert low < high
+    assert np.allclose(out["best_efforts_low_vdot"] - out["best_efforts_vdot"], low)
+    assert np.allclose(out["best_efforts_high_vdot"] - out["best_efforts_vdot"], high)
+    short = _prediction_vdots(rows.iloc[:200], run_vdot.iloc[:200])
+    assert short["best_efforts_low_vdot"].isna().all()
+    assert short["best_efforts_high_vdot"].isna().all()
+
+
+def test_the_band_in_seconds_needs_both_edges_and_puts_the_high_vdot_first() -> None:
+    low_s, high_s = best_efforts_band_s(5000.0, 40.0, 44.0)
+    assert low_s == pytest.approx(time_for_vdot(5000.0, 44.0))
+    assert high_s == pytest.approx(time_for_vdot(5000.0, 40.0))
+    assert best_efforts_band_s(5000.0, 40.0, None) == (None, None)
+    assert best_efforts_band_s(5000.0, float("nan"), 44.0) == (None, None)

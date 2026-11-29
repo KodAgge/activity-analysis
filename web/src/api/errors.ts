@@ -1,10 +1,11 @@
 /**
- * An API failure that also carries the HTTP status, for the one place a
- * caller needs to tell a genuine "this does not exist" 404 apart from a
- * real failure (a 503, or a network error that never reaches an HTTP
- * response at all) that would otherwise render as an identical-looking
- * message. `ActivityDetail`'s stream panels used to frame both the same
- * way - a stopped server mid-page read `Failed to fetch` inside a dashed
+ * An API failure that also carries the HTTP status, which every
+ * `queries.ts` query function throws on a failed response, so a caller can
+ * tell a genuine "this does not exist" 404 apart from a real failure (a
+ * 503, or a network error that never reaches an HTTP response at all) that
+ * would otherwise render as an identical-looking message.
+ * `ActivityDetail`'s stream panels used to frame both the same way - a
+ * stopped server mid-page read `Failed to fetch` inside a dashed
  * "this is absent" note, the same as a genuine 404, while the page's own
  * detail-query failure one section up rendered as an alert for the exact
  * same underlying fact.
@@ -57,6 +58,15 @@ export function isNotFoundError(error: unknown): boolean {
  * exists instead.
  */
 export function describeApiError(error: unknown): string {
+  // An `Error` thrown with no message, or an empty string body, would
+  // otherwise end the banner on nothing, as if it had been cut off.
+  const described = describeNonEmpty(error)
+  return described.trim() === '' ? UNKNOWN_ERROR : described
+}
+
+const UNKNOWN_ERROR = 'an unknown error'
+
+function describeNonEmpty(error: unknown): string {
   if (error instanceof Error) return error.message
   if (typeof error === 'string') return error
   if (error !== null && typeof error === 'object' && 'detail' in error) {
@@ -82,5 +92,5 @@ export function describeApiError(error: unknown): string {
         .join('; ')
     }
   }
-  return 'an unknown error'
+  return UNKNOWN_ERROR
 }

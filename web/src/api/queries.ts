@@ -16,27 +16,46 @@ const EVERY_ACTIVITY_PAGE = 200
  * - The query key is the path plus the parameters object, so a different
  *   set of activity filters or a different activity id is a different cache
  *   entry rather than something a component has to invalidate by hand.
- * - Every `queryFn` throws on `openapi-fetch`'s `error` so TanStack Query
- *   sees a rejection and renders its error state. Returning
+ * - Every `queryFn` throws on a failed response, through `dataOrThrow`, so
+ *   TanStack Query sees a rejection and renders its error state. Returning
  *   `{ data: undefined }` on a failed request would instead render an empty
  *   chart or table, indistinguishable from a real empty result.
  *
  * `staleTime` and `retry` are not set per query here: every endpoint reads
- * an immutable, per-process view of the store, so the same reasoning
- * applies to all of them identically. See the `QueryClient` construction in
+ * the store as of its last `recompute`, so the same reasoning applies to
+ * all of them identically. See the `QueryClient` construction in
  * `main.tsx` for that argument stated once rather than repeated per query.
  */
 
 export type { ActivitySearch as ActivitiesFilters } from './activitySearch'
+
+/**
+ * A successful response's body, or an `ApiError` carrying the status.
+ *
+ * Failure is read from `response.ok`, not from whether `error` is truthy:
+ * `openapi-fetch` resolves an error response with no body to `error: ''`,
+ * or to `error: undefined` when it says `Content-Length: 0`, and a
+ * truthiness check let both through as a query resolved to `undefined`. A
+ * Vite dev server whose API is down answers every request with such a 502.
+ *
+ * Every failure carries its status, so a view that states a 404 as an
+ * absence can tell it apart from a 503 or a network error; see
+ * `api/errors.ts`'s `isNotFoundError`.
+ */
+function dataOrThrow<D>(result: { data?: D; error?: unknown; response: Response }): D {
+  if (!result.response.ok) throw new ApiError(result.error, result.response.status)
+  // Only an empty success body leaves `data` undefined, and no endpoint
+  // this application reads answers with one.
+  return result.data as D
+}
 
 export const queries = {
   health: () =>
     queryOptions({
       queryKey: ['/api/health'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/health')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/health')
+        return dataOrThrow(result)
       },
     }),
 
@@ -44,9 +63,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/sports'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/sports')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/sports')
+        return dataOrThrow(result)
       },
     }),
 
@@ -54,9 +72,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/overview'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/overview')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/overview')
+        return dataOrThrow(result)
       },
     }),
 
@@ -64,9 +81,17 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/records'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/records')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/records')
+        return dataOrThrow(result)
+      },
+    }),
+
+  athlete: () =>
+    queryOptions({
+      queryKey: ['/api/athlete'],
+      queryFn: async () => {
+        const result = await api.GET('/api/athlete')
+        return dataOrThrow(result)
       },
     }),
 
@@ -74,9 +99,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/basemap'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/basemap')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/basemap')
+        return dataOrThrow(result)
       },
     }),
 
@@ -84,9 +108,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/plans'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/plans')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/plans')
+        return dataOrThrow(result)
       },
     }),
 
@@ -94,13 +117,12 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/plans/{goal_id}', goalId],
       queryFn: async () => {
-        const { data, error, response } = await api.GET('/api/plans/{goal_id}', {
+        const result = await api.GET('/api/plans/{goal_id}', {
           params: { path: { goal_id: goalId } },
         })
-        // Wrapped with the status like `streams`: a goal id from a stale
-        // link is a 404 the Plan view states, not a failure.
-        if (error) throw new ApiError(error, response.status)
-        return data
+        // A goal id from a stale link is a 404 the Plan view states, not a
+        // failure.
+        return dataOrThrow(result)
       },
     }),
 
@@ -119,10 +141,11 @@ export const queries = {
       queryFn: async () => {
         const items: components['schemas']['ActivitySummary'][] = []
         for (;;) {
-          const { data, error } = await api.GET('/api/activities', {
-            params: { query: { ...safe, limit: EVERY_ACTIVITY_PAGE, offset: items.length } },
-          })
-          if (error) throw error
+          const data = dataOrThrow(
+            await api.GET('/api/activities', {
+              params: { query: { ...safe, limit: EVERY_ACTIVITY_PAGE, offset: items.length } },
+            }),
+          )
           items.push(...data.items)
           if (data.items.length === 0 || items.length >= data.total) return items
         }
@@ -144,11 +167,10 @@ export const queries = {
     return queryOptions({
       queryKey: ['/api/activities', safe],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/activities', {
+        const result = await api.GET('/api/activities', {
           params: { query: safe },
         })
-        if (error) throw error
-        return data
+        return dataOrThrow(result)
       },
     })
   },
@@ -157,11 +179,21 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/activities/{activity_id}', activityId],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/activities/{activity_id}', {
+        const result = await api.GET('/api/activities/{activity_id}', {
           params: { path: { activity_id: activityId } },
         })
-        if (error) throw error
-        return data
+        return dataOrThrow(result)
+      },
+    }),
+
+  laps: (activityId: string) =>
+    queryOptions({
+      queryKey: ['/api/activities/{activity_id}/laps', activityId],
+      queryFn: async () => {
+        const result = await api.GET('/api/activities/{activity_id}/laps', {
+          params: { path: { activity_id: activityId } },
+        })
+        return dataOrThrow(result)
       },
     }),
 
@@ -169,16 +201,14 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/activities/{activity_id}/streams', activityId],
       queryFn: async () => {
-        const { data, error, response } = await api.GET('/api/activities/{activity_id}/streams', {
+        const result = await api.GET('/api/activities/{activity_id}/streams', {
           params: { path: { activity_id: activityId } },
         })
-        // Wrapped with the HTTP status, not thrown bare like every other
-        // query above: `ActivityDetail` is the one caller that has to tell
-        // a genuine 404 - a stated absence - apart from a real failure (a
-        // 503, or a network error) that would otherwise render identically.
-        // See `api/errors.ts`'s `ApiError` and `isNotFoundError`.
-        if (error) throw new ApiError(error, response.status)
-        return data
+        // `ActivityDetail` tells a genuine 404 - a stated absence - apart
+        // from a real failure (a 503, or a network error) that would
+        // otherwise render identically, from the status `dataOrThrow`
+        // carries. See `api/errors.ts`'s `ApiError` and `isNotFoundError`.
+        return dataOrThrow(result)
       },
     }),
 
@@ -186,9 +216,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/trends'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/trends')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/trends')
+        return dataOrThrow(result)
       },
     }),
 
@@ -196,9 +225,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/fitness'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/fitness')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/fitness')
+        return dataOrThrow(result)
       },
     }),
 
@@ -206,9 +234,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/predictions'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/predictions')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/predictions')
+        return dataOrThrow(result)
       },
     }),
 
@@ -216,11 +243,10 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/predictions/history', { distanceM }],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/predictions/history', {
+        const result = await api.GET('/api/predictions/history', {
           params: { query: { distance_m: distanceM } },
         })
-        if (error) throw error
-        return data
+        return dataOrThrow(result)
       },
     }),
 
@@ -228,16 +254,14 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/progression/{distance_key}', { distanceKey }],
       queryFn: async () => {
-        const { data, error, response } = await api.GET('/api/progression/{distance_key}', {
+        const result = await api.GET('/api/progression/{distance_key}', {
           params: { path: { distance_key: distanceKey } },
         })
-        // Wrapped with the status like `streams` above, for the same reason:
-        // the endpoint 404s for a distance with no efforts (`marathon` on
+        // As for `streams` above, the status matters here: the endpoint 404s for a distance with no efforts (`marathon` on
         // the real store) and for a key the extractor does not know, and
         // `Progression` renders both as a stated absence rather than as the
         // failure a 503 or a network error is. See `api/errors.ts`.
-        if (error) throw new ApiError(error, response.status)
-        return data
+        return dataOrThrow(result)
       },
     }),
 
@@ -245,21 +269,19 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/threshold'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/threshold')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/threshold')
+        return dataOrThrow(result)
       },
     }),
 
   // `runs: false` leaves the per-run rows out, for a reader of the daily and
   // weekly series alone: their heart rate histograms are most of the body.
-  trainingLoad: (range: { from?: string; to?: string; runs?: boolean } = {}) =>
+  trainingLoad: (range: { from?: string; to?: string; runs?: boolean; decay?: boolean } = {}) =>
     queryOptions({
-      queryKey: ['/api/training-load', range.from ?? null, range.to ?? null, range.runs ?? true],
+      queryKey: ['/api/training-load', range.from ?? null, range.to ?? null, range.runs ?? true, range.decay ?? true],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/training-load', { params: { query: range } })
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/training-load', { params: { query: range } })
+        return dataOrThrow(result)
       },
     }),
 
@@ -267,9 +289,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/distributions'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/distributions')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/distributions')
+        return dataOrThrow(result)
       },
     }),
 
@@ -277,9 +298,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/routes'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/routes')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/routes')
+        return dataOrThrow(result)
       },
     }),
 
@@ -287,9 +307,8 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/territory'],
       queryFn: async () => {
-        const { data, error } = await api.GET('/api/territory')
-        if (error) throw error
-        return data
+        const result = await api.GET('/api/territory')
+        return dataOrThrow(result)
       },
     }),
 
@@ -297,17 +316,16 @@ export const queries = {
     queryOptions({
       queryKey: ['/api/routes/{route_id}', routeId],
       queryFn: async () => {
-        const { data, error, response } = await api.GET('/api/routes/{route_id}', {
+        const result = await api.GET('/api/routes/{route_id}', {
           params: { path: { route_id: routeId } },
         })
-        // Wrapped with the status like `streams` and `progression` above: an
+        // As for `streams` and `progression` above, the status matters: an
         // unknown route id is a 404, which the route view states as an
         // absence, while a 503 or a network error is a failure. A route's id
         // is its earliest run's activity id, so a recompute that regroups
         // the runs can retire an id a bookmark still holds - the 404 is
         // ordinary, not a fault.
-        if (error) throw new ApiError(error, response.status)
-        return data
+        return dataOrThrow(result)
       },
     }),
 }

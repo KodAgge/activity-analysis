@@ -1,0 +1,67 @@
+/* The app shell's main column (`components/AppShell.module.css`) without
+   the tab bar or the rail, which the snapshot does not have: the same
+   gutter, so the Plan view's own cancelling of it on a phone lands its
+   cards 16px from the screen's edges as in the app. */
+.main {
+  min-height: 100vh;
+  padding: var(--space-5) var(--gutter) var(--space-8);
+}
+
+.content {
+  max-width: var(--content-max);
+}
+
+/* One line of caption type above the plan, as the shell's store notice
+   is: when the file was written and where its runs end. */
+.strip {
+  max-width: var(--content-max);
+  margin: 0 0 var(--space-4);
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-body);
+}
+
+.absent {
+  max-width: 36rem;
+}
+
+.dim {
+  color: var(--ink-dim);
+}
+
+.link {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (min-width: 60rem) {
+  .main {
+    padding: var(--space-8) var(--space-8) var(--space-10);
+  }
+
+  .content,
+  .strip {
+    margin-inline: auto;
+  }
+}
+
+/* The snapshot prints as the app does: the Plan view's own print styles
+   decide what is on paper, and the strip stays as the PDF's date. */
+@media print {
+  .main {
+    min-height: 0;
+    padding: 0;
+  }
+
+  .content,
+  .strip {
+    max-width: none;
+  }
+}

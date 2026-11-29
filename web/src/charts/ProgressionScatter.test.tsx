@@ -31,6 +31,7 @@ function point(overrides: Partial<ProgressionPoint> = {}): ProgressionPoint {
     is_record: true,
     ineligible_reason: null,
     contains_jump: false,
+    age_grade: null,
     ...overrides,
   }
 }
@@ -280,6 +281,35 @@ describe('ProgressionScatter', () => {
       fireEvent.mouseLeave(circleFor(container, 'fastest'))
     })
     expect(screen.queryByTestId('progression-readout')).toBeNull()
+  })
+
+  it("draws the age-grade bands the efforts cross and the next one up, and reads a point's grade", async () => {
+    // A standard of 1000 s: the efforts run from 1500 s to 1600 s, graded
+    // 62.5% to 66.7%. 60% (1666.7 s) is slower than every one of them, so it
+    // is left out, and 70% (1428.6 s) is drawn as the next step up.
+    const graded = LADDER.filter((p) => p.is_eligible).map((p) =>
+      point({ ...p, age_grade: { grade: 1000 / p.elapsed_time_s, sex: 'male', standard_s: 1000 } }),
+    )
+    const { container } = renderInRouter(
+      <ProgressionScatter points={graded} distanceM={5000} showIneligible ageGradeBands ariaLabel="5 km progression" />,
+    )
+    await screen.findByRole('img', { name: '5 km progression' })
+    const bands = screen.getAllByTestId('age-grade-band')
+    expect(bands.map((band) => band.getAttribute('data-grade'))).toEqual(['0.7'])
+    expect(bands[0]).toHaveTextContent('70% regional class')
+
+    act(() => {
+      fireEvent.mouseEnter(circleFor(container, 'fastest'))
+    })
+    expect(screen.getByTestId('progression-readout')).toHaveTextContent('Age grade66.7%')
+    expect(screen.getByRole('link', { name: /2025.*25:00, age grade 66\.7%, record/ })).toBeInTheDocument()
+  })
+
+  it('draws no band unless asked to', async () => {
+    const graded = [point({ age_grade: { grade: 0.66, sex: 'male', standard_s: 1000 } })]
+    renderInRouter(<ProgressionScatter points={graded} distanceM={5000} showIneligible ariaLabel="5 km progression" />)
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(screen.queryByTestId('age-grade-band')).toBeNull()
   })
 
   it('says why an ineligible effort does not count, and shows the glyph for a missing heart rate', async () => {
@@ -740,6 +770,8 @@ describe('ProgressionScatter focus ring', () => {
         utc_offset_s,
         best_efforts_vdot: null,
         best_efforts_s: best,
+        best_efforts_low_s: null,
+        best_efforts_high_s: null,
         ordinary_runs_s: ordinary,
         ordinary_runs_low_s: null,
         ordinary_runs_high_s: null,
@@ -773,6 +805,21 @@ describe('ProgressionScatter focus ring', () => {
       }
       expect(container.querySelector('polyline[data-series="best_efforts"]')?.getAttribute('stroke')).toBe('var(--series-5)')
       expect(container.querySelector('polyline[data-series="ordinary_runs"]')?.getAttribute('stroke')).toBe('var(--series-2)')
+    })
+
+    it('draws the best-efforts band under the lines where the predictions carry one, and none where they do not', async () => {
+      const banded = INSIDE.map((p) => ({ ...p, best_efforts_low_s: (p.best_efforts_s ?? 0) - 60, best_efforts_high_s: (p.best_efforts_s ?? 0) + 120 }))
+      const { container, unmount } = renderWith(banded)
+      await screen.findByRole('img', { name: '5 km progression' })
+      const band = container.querySelector('polygon[data-series="best_efforts_band"]')
+      expect(band?.getAttribute('points')?.split(' ')).toHaveLength(6)
+      expect(band?.getAttribute('fill')).toBe('var(--series-5)')
+      const marks = Array.from(container.querySelectorAll('[data-series]')).map((m) => m.getAttribute('data-series'))
+      expect(marks.indexOf('best_efforts_band')).toBeLessThan(marks.indexOf('best_efforts'))
+      unmount()
+      const plain = renderWith(INSIDE)
+      await screen.findByRole('img', { name: '5 km progression' })
+      expect(plain.container.querySelector('[data-series="best_efforts_band"]')).toBeNull()
     })
 
     it('draws no prediction line without predictions', async () => {

@@ -5,6 +5,7 @@ import { Absent } from '../components/Absent'
 import { CONFIRMED_JUMP_NOTE } from '../components/recordNotes'
 import {
   NO_VALUE,
+  ageGradePercent,
   distance,
   duration,
   formatLocalShort,
@@ -19,8 +20,12 @@ import {
   DEFAULT_PLOT_WIDTH,
   FASTER_LABEL_DY,
   LADDER_LABEL_DY,
+  PREDICTION_BAND_ALPHA,
   PREDICTION_COLOR_VAR,
   SLOWER_LABEL_Y,
+  ageGradeBandLines,
+  bandPolygon,
+  bandRuns,
   breakAtGaps,
   diamondPath,
   inPaintOrder,
@@ -29,6 +34,7 @@ import {
   scatterLayout,
   splitAtNulls,
   staircase,
+  type AgeGradeStandard,
   type EffortDatum,
   type PointStyle,
 } from './progressionMath'
@@ -53,10 +59,16 @@ interface DistanceSource {
   distanceM: number
   /**
    * `PredictionHistory.points`, verbatim. Drawn as one line per model over
-   * the efforts, inside the efforts' own date span; the ladder widens to
-   * hold them.
+   * the efforts, inside the efforts' own date span, with the best-efforts
+   * band beneath where the points carry one; the ladder widens to hold them.
    */
   predictions?: PredictionHistoryPoint[]
+  /**
+   * Draw the age-grade bands as reference lines, from the points' own
+   * `age_grade`: every band the efforts cross, and the next one above the
+   * best grade. See `progressionMath.ageGradeBandLines`.
+   */
+  ageGradeBands?: boolean
 }
 
 /** Every run on one route, laid out by pace. */
@@ -117,6 +129,8 @@ interface ScatterPoint {
   rows: ReadoutRow[]
   /** The link's accessible name: what the mark says to someone who cannot see it. */
   label: string
+  /** The effort's age-grade standard and grade, null when it was not graded or is not an effort. */
+  standard: { standardS: number; grade: number } | null
 }
 
 /** A reverse run is a diamond and everything else a circle; see `MarkShape`. */
@@ -142,6 +156,8 @@ function fromEffort(p: ProgressionPoint, distanceM: number): ScatterPoint {
   // An eligible effort holding a jump counts only because the measured speed
   // confirmed the distance; saying so keeps it from reading as a clean one.
   const note = p.is_eligible && p.contains_jump === true ? CONFIRMED_JUMP_NOTE : null
+  const grade = p.age_grade
+  const graded = grade === null ? '' : `, age grade ${ageGradePercent(grade.grade)}`
   return {
     id: p.activity_id,
     t: localCalendarTime(p.start_time_utc, p.utc_offset_s),
@@ -161,8 +177,10 @@ function fromEffort(p: ProgressionPoint, distanceM: number): ScatterPoint {
       { label: 'Pace', value: pace(distanceM / p.elapsed_time_s), mono: true },
       { label: 'Heart rate', value: heartRate(p.avg_hr_bpm), mono: true },
       { label: 'Where', value: p.locality ?? NO_VALUE, mono: false },
+      ...(grade === null ? [] : [{ label: 'Age grade', value: ageGradePercent(grade.grade), mono: true }]),
     ],
-    label: `${when}, ${duration(p.elapsed_time_s)}${statusLabel(p.is_record, p.is_eligible, p.ineligible_reason, note)}`,
+    label: `${when}, ${duration(p.elapsed_time_s)}${graded}${statusLabel(p.is_record, p.is_eligible, p.ineligible_reason, note)}`,
+    standard: grade === null ? null : { standardS: grade.standard_s, grade: grade.grade },
   }
 }
 
@@ -194,6 +212,7 @@ function fromRun(r: RouteRun): ScatterPoint {
       { label: 'Direction', value: DIRECTION_LABEL[r.direction], mono: false },
     ],
     label: `${when}, ${pace(r.speed_mps)}, ${DIRECTION_LABEL[r.direction]}${statusLabel(r.is_record, r.eligible, r.ineligible_reason)}`,
+    standard: null,
   }
 }
 
@@ -202,6 +221,10 @@ const PREDICTION_LINES = [
   { model: 'best_efforts', field: 'best_efforts_s', color: `var(${PREDICTION_COLOR_VAR.best_efforts})` },
   { model: 'ordinary_runs', field: 'ordinary_runs_s', color: `var(${PREDICTION_COLOR_VAR.ordinary_runs})` },
 ] as const
+/** How far an age-grade band's label sits in from the plot's left edge and above its line, px. */
+const BAND_LABEL_DX = 4
+const BAND_LABEL_DY = 4
+
 /** A prediction run its neighbours do not join; `PlanTrajectory`'s lone run is the same size. */
 const PREDICTION_DOT_RADIUS_PX = 2.5
 
@@ -468,11 +491,50 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
       runs: splitAtNulls(breakAtGaps(dated.map(({ p, t }) => ({ t, v: p[line.field] })))),
     }))
   }, [predictions, efforts])
-  const predictedTimes = useMemo(() => lines.flatMap((line) => line.runs.flat().map((q) => q.v)), [lines])
+  // The best-efforts band over the same span, where the history carries one.
+  const band = useMemo(() => {
+    if (predictions === undefined || efforts.length === 0) return []
+    const first = Math.min(...efforts.map((e) => e.t))
+    const last = Math.max(...efforts.map((e) => e.t))
+    return bandRuns(
+      predictions
+        .map((p) => ({
+          t: localCalendarTime(p.start_time_utc, p.utc_offset_s),
+          low: p.best_efforts_low_s,
+          high: p.best_efforts_high_s,
+        }))
+        .filter(({ t }) => t >= first && t <= last),
+    )
+  }, [predictions, efforts])
+  const predictedTimes = useMemo(
+    () => [...lines.flatMap((line) => line.runs.flat().map((q) => q.v)), ...band.flat().flatMap((q) => [q.low, q.high])],
+    [lines, band],
+  )
+
+  // Every graded effort, shown or not: the standard is a fact about the
+  // athlete's age on the day, which hiding an ineligible point does not
+  // change, and an ineligible effort is never graded anyway.
+  const wantsBands = props.kind !== 'route' && props.ageGradeBands === true
+  const bands = useMemo(() => {
+    if (!wantsBands || efforts.length === 0) return []
+    const standards: AgeGradeStandard[] = all.flatMap((p) =>
+      p.standard === null ? [] : [{ t: p.t, standardS: p.standard.standardS, grade: p.standard.grade }],
+    )
+    const span: [number, number] = [Math.min(...efforts.map((e) => e.t)), Math.max(...efforts.map((e) => e.t))]
+    return ageGradeBandLines(
+      standards,
+      efforts.map((e) => e.valueS),
+      span,
+    )
+  }, [wantsBands, all, efforts])
+  const extraTimes = useMemo(
+    () => [...predictedTimes, ...bands.flatMap((line) => line.steps.map((q) => q.v))],
+    [predictedTimes, bands],
+  )
 
   const layout = useMemo(
-    () => scatterLayout(efforts, width, height, predictedTimes),
-    [efforts, width, height, predictedTimes],
+    () => scatterLayout(efforts, width, height, extraTimes),
+    [efforts, width, height, extraTimes],
   )
   const stair = useMemo(() => staircase(efforts, layout), [efforts, layout])
 
@@ -588,6 +650,27 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
           >
             FASTER
           </text>
+          {/*
+           * The age-grade bands, under every mark: reference lines, not data.
+           * Each is labelled at its left end with its percentage and its
+           * conventional name, since a dashed line with no words on it
+           * would read as one more prediction.
+           */}
+          {bands.map((gradeBand) => {
+            const first = gradeBand.steps[0]
+            if (first === undefined) return null
+            return (
+              <g key={`band${String(gradeBand.grade)}`} data-testid="age-grade-band" data-grade={gradeBand.grade}>
+                <polyline
+                  className={styles.bandLine}
+                  points={gradeBand.steps.map((q) => `${String(layout.x(q.t))},${String(layout.y(q.v))}`).join(' ')}
+                />
+                <text className={styles.bandLabel} x={layout.plot.left + BAND_LABEL_DX} y={layout.y(first.v) - BAND_LABEL_DY}>
+                  {`${String(Math.round(gradeBand.grade * 100))}% ${gradeBand.name.toLowerCase()}`}
+                </text>
+              </g>
+            )
+          })}
           {dateTicks.map((d, i) => {
             const tickX = layout.x(d)
             const nearLeft = tickX < layout.plot.left + DATE_LABEL_HALF_PX
@@ -655,6 +738,18 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
            * including the record dots, whose centres it passes straight
            * through.
            */}
+          {band.map((run) =>
+            run.length > 1 ? (
+              <polygon
+                key={`band${String(run[0]?.t)}`}
+                className={styles.predictionBand}
+                data-series="best_efforts_band"
+                fill={`var(${PREDICTION_COLOR_VAR.best_efforts})`}
+                fillOpacity={PREDICTION_BAND_ALPHA}
+                points={bandPolygon(run, layout.x, layout.y)}
+              />
+            ) : null,
+          )}
           {lines.map((line) =>
             line.runs.map((run) =>
               run.length > 1 ? (

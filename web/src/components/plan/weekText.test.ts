@@ -9,7 +9,6 @@ function session(id: string, date: string, over: Partial<Session> = {}): Session
 const intervals = session('2026-08-25-intervals', '2026-08-25', {
   kind: 'intervals',
   title: 'Six by 800 m',
-  planned_distance_m: 9000,
   planned_duration_s: 2700,
   description: 'Warm-up:\n- Easy jog\n\nThe reps are the session.',
   steps: [
@@ -26,7 +25,6 @@ const entry: WeekEntry = {
     start_date: '2026-08-24',
     phase: 'build',
     focus: 'Add one quality session.',
-    planned_distance_m: 26000,
     detailed: true,
     sessions: [intervals, rest],
   },
@@ -47,7 +45,7 @@ describe('weekText', () => {
     })
     expect(text.split('\n').slice(0, 4)).toEqual([
       '5 km under 25:00, week of 24 Aug to 30 Aug',
-      'Build. Add one quality session. 26 km planned.',
+      'Build. Add one quality session. 7.8 km planned.',
       'Fitness (CTL) 56.0 -> 57.6, fatigue (ATL) 68.8 -> 66.0, form -12.8 -> -8.4.',
       'Keep Tuesday easy.',
     ])
@@ -57,10 +55,10 @@ describe('weekText', () => {
     expect(weekText('5 km under 25:00', entry, new Date(2026, 7, 23))).toBe(
       [
         '5 km under 25:00, week of 24 Aug to 30 Aug',
-        'Build. Add one quality session. 26 km planned.',
+        'Build. Add one quality session. 7.8 km planned.',
         '',
         'Tuesday 25 August · Intervals · Six by 800 m',
-        'Planned 9 km · 45 min',
+        'Planned 7.8 km · 45 min',
         'Warm-up:',
         '- Easy jog',
         '',

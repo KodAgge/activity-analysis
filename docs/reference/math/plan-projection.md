@@ -10,7 +10,8 @@ The projection runs the measured series' own recursion on planned TRIMP:
 
 $$x_d = x_{d-1} + \alpha\,(T_d - x_{d-1}), \qquad \alpha = 1 - e^{-1/\tau}$$
 
-with $\tau = 42$ days for `ctl` and $\tau = 7$ for `atl`, started from the context's last `load` day, $d_0$, rather than from zero.
+with $\tau = 42$ days for `ctl` and $\tau = 7$ for `atl`, started from the context's last measured `load` day, $d_0$, rather than from zero.
+The context's `decayed` days after it are left out: they are $d_0$ decayed with no training, which the projection does for itself on any day no plan supplies.
 `analysis/load.py`'s `carry_on` is that recursion with a starting value, the one `daily_series` calls from zero, so a projected day and a measured day are computed by one function.
 
 $T_d$ for $d > d_0$ is the day's planned TRIMP.

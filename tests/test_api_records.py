@@ -55,6 +55,16 @@ def store() -> duckdb.DuckDBPyConnection:
         CREATE TABLE activity_tags (
             activity_id VARCHAR, kind VARCHAR, tag VARCHAR, distance_key VARCHAR
         );
+        CREATE TABLE age_grades (
+            activity_id VARCHAR,
+            distance_key VARCHAR,
+            sex VARCHAR,
+            age_years SMALLINT,
+            age_factor DOUBLE,
+            open_standard_s DOUBLE,
+            age_standard_s DOUBLE,
+            age_grade DOUBLE
+        );
         """
     )
     return con
@@ -104,6 +114,24 @@ def test_the_fastest_eligible_effort_is_the_record(store: duckdb.DuckDBPyConnect
     assert record["elapsed_time_s"] == 1400.0
     assert record["activity_id"] == "outdoor-b"
     assert record["effort_count"] == 2
+
+
+def test_the_record_carries_its_stored_age_grade_and_only_its_own(
+    store: duckdb.DuckDBPyConnection,
+):
+    _activity(store, "a", indoor=False)
+    _effort(store, "a", "5k", 1400.0)
+    _effort(store, "a", "1k", 250.0, metres=1000.0)
+    # Graded at 5 km only, and a row at another distance of the same run
+    # must not attach to the 1 km record.
+    store.execute(
+        "INSERT INTO age_grades VALUES ('a', '5k', 'male', 29, 1.0, 769.0, 769.0, 0.5493)"
+    )
+    records = {row["distance_key"]: row for row in queries.records(store.cursor())}
+    # Nested as the model serves it, and without the age: on a dated effort
+    # it would narrow the birth date.
+    assert records["5k"]["age_grade"] == {"grade": 0.5493, "sex": "male", "standard_s": 769.0}
+    assert records["1k"]["age_grade"] is None
 
 
 def test_the_record_is_the_activity_holding_the_most_recent_pr_tag(

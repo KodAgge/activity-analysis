@@ -12,6 +12,11 @@ import { volumeScale } from './volumeBarsMath'
  * 7-day distance are stored columns of `training_load` and its weekly
  * table, served by `GET /api/training-load`; this places them on one
  * calendar axis, picks a week, and solves the ladders they are read on.
+ *
+ * The days after the last loaded run through today are served `decayed`:
+ * the last stored day's values decayed with no training. They are split
+ * into series of their own so the chart draws them apart from the measured
+ * days, since a run since then that is not loaded leaves fatigue understated.
  */
 
 type LoadDay = components['schemas']['LoadDay']
@@ -54,6 +59,35 @@ export interface LoadPlot {
   distance: (number | undefined)[]
   /** The week's mean form, per day, as stored. */
   form: (number | undefined)[]
+  /**
+   * The same four lines over the decayed days and the weeks holding one,
+   * each starting from the last measured point so the two parts join.
+   * All `undefined` when nothing is decayed.
+   */
+  fitnessDecayed: (number | undefined)[]
+  fatigueDecayed: (number | undefined)[]
+  distanceDecayed: (number | undefined)[]
+  formDecayed: (number | undefined)[]
+}
+
+/** Whether a week holds a decayed day, so its means rest partly on days that assume no training. */
+export function isDecayedWeek(week: LoadWeek): boolean {
+  return week.decayed_days > 0
+}
+
+/**
+ * The first decayed day's number, where the chart's decayed band starts, or
+ * `undefined` when no day is decayed: the day after `measured_through` when
+ * a decayed day or week is served.
+ */
+export function decayStart(
+  measuredThrough: string | null,
+  days: readonly LoadDay[],
+  weeks: readonly LoadWeek[],
+): number | undefined {
+  if (measuredThrough === null) return undefined
+  if (!days.some((d) => d.decayed) && !weeks.some(isDecayedWeek)) return undefined
+  return calendarDayOfDate(measuredThrough) + 1
 }
 
 /**
@@ -99,14 +133,52 @@ export function loadPlot(days: readonly LoadDay[], weeks: readonly LoadWeek[]): 
   }
   const x = [...byX.keys()].sort((a, b) => a - b)
   const at = x.map((key) => byX.get(key) ?? {})
+  // The last measured week and day, where each decayed line starts.
+  const firstDecayedWeek = at.findIndex((p) => p.week !== undefined && isDecayedWeek(p.week))
+  const lastMeasuredWeek = lastIndexBefore(at, firstDecayedWeek, (p) => p.week !== undefined)
+  const firstDecayedDay = at.findIndex((p) => p.day?.decayed === true)
+  const lastMeasuredDay = lastIndexBefore(at, firstDecayedDay, (p) => p.day !== undefined)
+  const weekly = (part: 'measured' | 'decayed', value: (w: LoadWeek) => number) =>
+    at.map((p, i) => {
+      if (p.week === undefined) return undefined
+      const decayed = isDecayedWeek(p.week)
+      const shown = part === 'measured' ? !decayed : decayed || i === lastMeasuredWeek
+      return shown ? value(p.week) : undefined
+    })
+  const daily = (part: 'measured' | 'decayed') =>
+    at.map((p, i) => {
+      if (p.day === undefined) return undefined
+      const shown = part === 'measured' ? !p.day.decayed : p.day.decayed || i === lastMeasuredDay
+      return shown ? p.day.distance_7d_m : undefined
+    })
+  const ctl = (w: LoadWeek) => perDayAsWeekly(w.ctl_mean)
+  const atl = (w: LoadWeek) => perDayAsWeekly(w.atl_mean)
+  const form = (w: LoadWeek) => w.form_mean
   return {
     x,
     trimp: at.map((p) => p.week?.trimp),
-    fitness: at.map((p) => (p.week === undefined ? undefined : perDayAsWeekly(p.week.ctl_mean))),
-    fatigue: at.map((p) => (p.week === undefined ? undefined : perDayAsWeekly(p.week.atl_mean))),
-    distance: at.map((p) => p.day?.distance_7d_m),
-    form: at.map((p) => p.week?.form_mean),
+    fitness: weekly('measured', ctl),
+    fatigue: weekly('measured', atl),
+    distance: daily('measured'),
+    form: weekly('measured', form),
+    fitnessDecayed: weekly('decayed', ctl),
+    fatigueDecayed: weekly('decayed', atl),
+    distanceDecayed: daily('decayed'),
+    formDecayed: weekly('decayed', form),
   }
+}
+
+/**
+ * The last index before `end` whose point passes `has`, or -1. With `end`
+ * -1, nothing is decayed and no measured point is a decayed line's start.
+ */
+function lastIndexBefore<T>(points: readonly T[], end: number, has: (p: T) => boolean): number {
+  if (end < 0) return -1
+  for (let i = end - 1; i >= 0; i -= 1) {
+    const p = points[i]
+    if (p !== undefined && has(p)) return i
+  }
+  return -1
 }
 
 /**
@@ -157,12 +229,20 @@ function fromZero(maxValue: number): AxisScale {
  * holds zero, where the panel's zero line is drawn.
  */
 export function loadScales(plot: LoadPlot): LoadScales {
-  const forms = plot.form.filter((v): v is number => v !== undefined && Number.isFinite(v))
+  const forms = [...plot.form, ...plot.formDecayed].filter((v): v is number => v !== undefined && Number.isFinite(v))
   const formLow = Math.min(0, ...forms)
   const formHigh = Math.max(0, ...forms)
   return {
-    load: fromZero(Math.max(largest(plot.trimp), largest(plot.fitness), largest(plot.fatigue))),
-    distance: fromZero(largest(plot.distance)),
+    load: fromZero(
+      Math.max(
+        largest(plot.trimp),
+        largest(plot.fitness),
+        largest(plot.fatigue),
+        largest(plot.fitnessDecayed),
+        largest(plot.fatigueDecayed),
+      ),
+    ),
+    distance: fromZero(Math.max(largest(plot.distance), largest(plot.distanceDecayed))),
     form: axisScale(formLow, formHigh, FORM_MAX_INTERVALS),
   }
 }
@@ -173,8 +253,8 @@ export interface LoadReading {
   week: LoadWeek | undefined
   /**
    * True when `week` holds `today` and is short of seven days: the week in
-   * progress. A short last week that ended before today is where the stored
-   * series stops, the last run's week, and is complete.
+   * progress. A short last week that ended before today is where a series
+   * served without decay stops, the last run's week, and is complete.
    */
   weekInProgress: boolean
   day: LoadDay | undefined

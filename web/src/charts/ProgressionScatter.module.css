@@ -112,6 +112,12 @@
   pointer-events: none;
 }
 
+/* Under the lines and never a hit target, as the lines are. */
+.predictionBand {
+  stroke: none;
+  pointer-events: none;
+}
+
 .staircase {
   fill: none;
   stroke: var(--accent);
@@ -260,4 +266,30 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/*
+ * An age-grade band: a reference line, so dashed, thin and dim, and drawn
+ * under the marks. Not a hit target, for the reason the prediction lines
+ * give.
+ */
+.bandLine {
+  fill: none;
+  stroke: var(--ink-dim);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+
+/*
+ * Its label sits alone on the panel, so proportional figures: tabular ones
+ * set `60%` with a figure-width gap, see "Stat and StatGroup" in
+ * docs/reference/frontend.md.
+ */
+.bandLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-variant-numeric: proportional-nums;
+  pointer-events: none;
 }

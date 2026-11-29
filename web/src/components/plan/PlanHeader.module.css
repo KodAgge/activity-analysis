@@ -123,6 +123,15 @@
   letter-spacing: -0.01em;
 }
 
+/* The prediction's band under its time: a dim caption, since the time is
+   the figure and the band says how far to trust it. */
+.band {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-tight);
+}
+
 /* The sentence that stands in for a missing estimate: a value, but read as
    a line rather than a number. */
 .valueSentence {

@@ -10,16 +10,25 @@ import {
   daysToRace,
   displayedGoal,
   expectedLine,
+  latestBestEffortsBand,
   latestBestEffortsS,
   measuredFrom,
   goalChangesFirst,
+  countedRuns,
+  isDone,
+  isMissed,
   nextSession,
+  sessionStates,
   nextWeek,
   outcomeBySession,
   paceRange,
   planSpan,
   raceSetsEstimate,
+  otherSportFigures,
+  otherSportKind,
+  otherSportName,
   runsByLocalDay,
+  splitRuns,
   sessionEntries,
   sessionEntry,
   sessionTarget,
@@ -27,6 +36,9 @@ import {
   timeTrialDate,
   weeklyDistance,
 } from './planMath'
+import { activitySummaryFixture } from '../../testFixtures'
+import goalContract from './displayedGoalContract.json'
+import countedContract from './countedRunsContract.json'
 
 type S = components['schemas']
 type Session = S['Session']
@@ -81,22 +93,18 @@ function summary(over: Partial<PlanSummary>): PlanSummary {
 }
 
 function run(id: string, start: string, offset: number | null, distance: number): ActivitySummary {
-  return { activity_id: id, start_time_utc: start, utc_offset_s: offset, distance_m: distance } as unknown as ActivitySummary
+  return activitySummaryFixture({ activity_id: id, start_time_utc: start, utc_offset_s: offset, distance_m: distance })
 }
 
+/**
+ * `displayedGoalContract.json`: `tests/test_plan_snapshot.py` holds the
+ * phone page's `displayed_goal` to the same cases, so the app and the
+ * phone open the same goal.
+ */
 describe('displayedGoal', () => {
-  it('prefers a pending proposal over the active goal', () => {
-    const active = summary({ goal_id: 'a' })
-    const proposed = summary({ goal_id: 'b', status: 'proposed', accepted_version: null, pending_version: 1 })
-    expect(displayedGoal([active, proposed])?.goal_id).toBe('b')
-  })
-
-  it('falls back to the active goal, then the newest', () => {
-    const archived = summary({ goal_id: 'x', status: 'archived' })
-    const active = summary({ goal_id: 'a' })
-    expect(displayedGoal([archived, active])?.goal_id).toBe('a')
-    expect(displayedGoal([archived, summary({ goal_id: 'y', status: 'closed' })])?.goal_id).toBe('x')
-    expect(displayedGoal([])).toBeNull()
+  it.each(goalContract.cases)('$name', ({ plans, goal }) => {
+    const summaries = plans.map((p) => summary({ ...p, status: p.status as PlanSummary['status'] }))
+    expect(displayedGoal(summaries)?.goal_id ?? null).toBe(goal)
   })
 })
 
@@ -138,6 +146,62 @@ describe('changedSessionIds', () => {
   })
 })
 
+describe('splitRuns', () => {
+  it('keeps the runs for the plan and sets every other sport aside, a walk and an unknown sport included', () => {
+    const run = activitySummaryFixture({ activity_id: 'run' })
+    const ride = activitySummaryFixture({ activity_id: 'ride', sport: 'cycling' })
+    const walk = activitySummaryFixture({ activity_id: 'walk', sport: 'walking', recorded_sport: 'running' })
+    const unknown = activitySummaryFixture({ activity_id: 'gpx', sport: null })
+    const { runs, others } = splitRuns([ride, run, walk, unknown])
+    expect(runs.map((a) => a.activity_id)).toEqual(['run'])
+    expect(others.map((a) => a.activity_id)).toEqual(['ride', 'walk', 'gpx'])
+  })
+})
+
+describe('the other sports', () => {
+  const ride = activitySummaryFixture({
+    sport: 'cycling',
+    recorded_sport: 'cycling',
+    sub_sport: 'generic',
+    distance_m: 21340,
+    timer_time_s: 3600,
+    elapsed_time_s: 3700,
+    moving_time_s: null,
+    avg_hr_bpm: 131.6,
+  })
+
+  it('names the sub-sport where the device names one, else the sport', () => {
+    expect(otherSportName(ride)).toBe('Cycling')
+    expect(otherSportName({ ...ride, sub_sport: 'indoor_cycling' })).toBe('Indoor cycling')
+    expect(otherSportName({ ...ride, sport: 'training', recorded_sport: 'training', sub_sport: 'strength_training' })).toBe('Strength training')
+    expect(otherSportName({ ...ride, sport: 'racket', recorded_sport: 'racket', sub_sport: 'padel' })).toBe('Padel')
+    expect(otherSportName({ ...ride, sport: null, sub_sport: null })).toBe('Unknown')
+    // fitdecode hands over a sub-sport it cannot name as its raw enum number.
+    expect(otherSportName({ ...ride, sport: 'racket', recorded_sport: 'racket', sub_sport: '84' })).toBe('Racket')
+    // A walk counted from a treadmill run is a walk, not a treadmill.
+    expect(otherSportName({ ...ride, sport: 'walking', recorded_sport: 'running', sub_sport: 'treadmill' })).toBe('Walking')
+  })
+
+  it('takes the gym from strength training and everything else as cardio', () => {
+    expect(otherSportKind({ ...ride, sport: 'training', sub_sport: 'strength_training' })).toBe('strength')
+    expect(otherSportKind({ ...ride, sport: 'training', sub_sport: 'breathing' })).toBe('cardio')
+    expect(otherSportKind(ride)).toBe('cardio')
+  })
+
+  it('states a cardio session by its distance and heart rate, its time where it has no distance', () => {
+    expect(otherSportFigures(ride)).toEqual(['21.3 km', '132 bpm'])
+    expect(otherSportFigures({ ...ride, distance_m: 0 })).toEqual(['1:00:00', '132 bpm'])
+    expect(otherSportFigures({ ...ride, distance_m: null, timer_time_s: null })).toEqual(['1:01:40', '132 bpm'])
+    expect(otherSportFigures({ ...ride, avg_hr_bpm: null })).toEqual(['21.3 km', '1:00:00'])
+    expect(otherSportFigures({ ...ride, distance_m: 0, avg_hr_bpm: null })).toEqual(['1:00:00'])
+  })
+
+  it('states the gym by its time and heart rate, never a distance', () => {
+    const gym = { ...ride, sport: 'training', recorded_sport: 'training', sub_sport: 'strength_training', timer_time_s: 2700 }
+    expect(otherSportFigures(gym)).toEqual(['45:00', '132 bpm'])
+  })
+})
+
 describe('runsByLocalDay', () => {
   it('files each run under the day the athlete saw, with a day\'s runs in start order', () => {
     const late = run('late', '2026-03-28T22:30:00Z', 3600, 1000)
@@ -162,8 +226,8 @@ describe('outcomeBySession', () => {
 describe('weeklyDistance', () => {
   it('sums runs per Monday week and leaves future weeks null', () => {
     const weeks: S['Week'][] = [
-      { start_date: '2027-02-01', phase: 'build', focus: '', planned_distance_m: 30000, detailed: true, sessions: [] },
-      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 32000, detailed: true, sessions: [] },
+      { start_date: '2027-02-01', phase: 'build', focus: '', planned_distance_m: 30000, detailed: false, sessions: [] },
+      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 32000, detailed: false, sessions: [] },
     ]
     const v = version([], { weeks })
     const runs = runsByLocalDay([
@@ -200,6 +264,112 @@ describe('nextSession', () => {
     ])
     expect(nextSession(v, new Date(2027, 1, 6))?.id).toBe('go')
     expect(nextSession(v, new Date(2027, 1, 8))).toBeNull()
+  })
+})
+
+describe('sessionStates', () => {
+  const v = (outcomes: S['Outcome'][] = []): PlanVersion => ({
+    ...version([
+      session('tue', '2027-02-02'),
+      session('wed', '2027-02-03', { kind: 'rest' }),
+      session('thu', '2027-02-04', { kind: 'cross_training' }),
+      session('fri', '2027-02-05'),
+      session('sat', '2027-02-06'),
+    ]),
+    outcomes,
+  })
+  // 06:30 UTC at +01:00 on Tuesday 2 February, and late on Friday 5 February local.
+  const tueRun = activitySummaryFixture({ activity_id: 'a', start_time_utc: '2027-02-02T06:30:00Z', utc_offset_s: 3600 })
+  const friRun = activitySummaryFixture({ activity_id: 'b', start_time_utc: '2027-02-05T22:30:00Z', utc_offset_s: 3600 })
+
+  it('is ran with a run on the day, missed on a past day without one, and upcoming otherwise', () => {
+    const states = sessionStates(v(), runsByLocalDay([tueRun]), new Date(2027, 1, 5))
+    expect(states.get('tue')).toEqual({ state: 'ran', runs: [tueRun] })
+    expect(states.get('wed')).toEqual({ state: 'upcoming' })
+    expect(states.get('thu')).toEqual({ state: 'upcoming' })
+    // Today without a run yet, and a later day.
+    expect(states.get('fri')).toEqual({ state: 'upcoming' })
+    expect(states.get('sat')).toEqual({ state: 'upcoming' })
+    // Friday has passed, but no later day has a run either: its runs may
+    // not be in yet, so it is not missed until a later run shows they are.
+    const later = sessionStates(v(), runsByLocalDay([tueRun]), new Date(2027, 1, 7))
+    expect(later.get('fri')).toEqual({ state: 'upcoming' })
+    const satRun = activitySummaryFixture({ activity_id: 'c', start_time_utc: '2027-02-06T08:00:00Z', utc_offset_s: 3600 })
+    const evidenced = sessionStates(v(), runsByLocalDay([tueRun, satRun]), new Date(2027, 1, 7))
+    expect(evidenced.get('fri')).toEqual({ state: 'missed' })
+    expect(evidenced.get('sat')).toEqual({ state: 'ran', runs: [satRun] })
+  })
+
+  it("files a run by its local day, so a 23:30 run does that day's session", () => {
+    const states = sessionStates(v(), runsByLocalDay([friRun]), new Date(2027, 1, 6))
+    expect(states.get('fri')).toEqual({ state: 'ran', runs: [friRun] })
+  })
+
+  it("lets Claude's outcome stand over the runs, whichever verdict", () => {
+    const missed = { session_id: 'tue', verdict: 'missed' as const, activity_ids: [], note: '' }
+    const states = sessionStates(v([missed]), runsByLocalDay([tueRun]), new Date(2027, 1, 5))
+    expect(states.get('tue')).toEqual({ state: 'judged', outcome: missed })
+    expect(isDone(states.get('tue'))).toBe(false)
+    expect(isMissed(states.get('tue'))).toBe(true)
+  })
+
+  it('reads nothing as run or missed while the runs are not known', () => {
+    const states = sessionStates(v(), null, new Date(2027, 1, 20))
+    expect([...states.values()].every((s) => s.state === 'upcoming')).toBe(true)
+  })
+
+  it('counts a ran session done, and partial, moved and replaced verdicts too', () => {
+    expect(isDone({ state: 'ran', runs: [tueRun] })).toBe(true)
+    for (const verdict of ['done', 'partial', 'moved', 'replaced'] as const) {
+      expect(isDone({ state: 'judged', outcome: { session_id: 'x', verdict, activity_ids: [], note: '' } })).toBe(true)
+    }
+    expect(isDone({ state: 'missed' })).toBe(false)
+    expect(isDone({ state: 'upcoming' })).toBe(false)
+  })
+
+  it("counts a ran session's runs, and the runs a verdict names", () => {
+    expect(countedRuns({ state: 'ran', runs: [tueRun] }, [tueRun, friRun])).toEqual([tueRun])
+    const outcome = { session_id: 'x', verdict: 'moved' as const, activity_ids: ['b'], note: '' }
+    expect(countedRuns({ state: 'judged', outcome }, [tueRun, friRun])).toEqual([friRun])
+    expect(countedRuns({ state: 'judged', outcome: { ...outcome, verdict: 'missed' } }, [friRun])).toEqual([])
+    expect(countedRuns({ state: 'missed' }, [tueRun])).toEqual([])
+  })
+
+  it('moves the next session past one done today', () => {
+    const states = sessionStates(v(), runsByLocalDay([tueRun]), new Date(2027, 1, 2))
+    expect(nextSession(v(), new Date(2027, 1, 2), states)?.id).toBe('thu')
+    expect(nextSession(v(), new Date(2027, 1, 2))?.id).toBe('tue')
+  })
+})
+
+/**
+ * `countedRunsContract.json`: `tests/test_plan_snapshot.py` holds the
+ * phone page's `counted_runs` to the same cases, so the app and the phone
+ * compare a session with the same run.
+ */
+describe('a session run a day early or late', () => {
+  it.each(countedContract.cases)('$name', ({ sessions, outcomes, runs, counted }) => {
+    const summaries = runs.map((r) => activitySummaryFixture(r))
+    const v = { ...version(sessions as Session[]), outcomes: outcomes as S['Outcome'][] }
+    const states = sessionStates(v, runsByLocalDay(summaries), new Date(2027, 2, 31))
+    const got = Object.fromEntries(
+      sessions.map((s) => [s.id, countedRuns(states.get(s.id), summaries).map((r) => r.activity_id)]),
+    )
+    expect(got).toEqual(counted)
+  })
+
+  it('is done but not missed, the day after, and done early before its day', () => {
+    const [first] = countedContract.cases
+    const v = version(first?.sessions as Session[])
+    const fri = activitySummaryFixture(first?.runs[0] ?? {})
+    const states = sessionStates(v, runsByLocalDay([fri]), new Date(2027, 1, 12))
+    expect(states.get('thu-tempo')).toEqual({ state: 'ran', runs: [fri] })
+    expect(isMissed(states.get('thu-tempo'))).toBe(false)
+    // Saturday's session, run on Friday: done early, so it is not next.
+    const sat = version([session('sat-easy', '2027-02-13', { planned_duration_s: 3400 })])
+    const early = sessionStates(sat, runsByLocalDay([fri]), new Date(2027, 1, 12))
+    expect(early.get('sat-easy')).toEqual({ state: 'ran', runs: [fri] })
+    expect(nextSession(sat, new Date(2027, 1, 12), early)).toBeNull()
   })
 })
 
@@ -307,6 +477,8 @@ describe('expectedLine', () => {
       utc_offset_s: offset,
       best_efforts_vdot: bestS === null ? null : 50,
       best_efforts_s: bestS,
+      best_efforts_low_s: null,
+      best_efforts_high_s: null,
       ordinary_runs_s: 3100,
       ordinary_runs_low_s: 3000,
       ordinary_runs_high_s: 3200,
@@ -465,6 +637,21 @@ describe('checkpointSessions target distance', () => {
     ).toBeNull()
     expect(run([])).toBeNull()
     expect(run([{ role: 'work', repeat: 1, duration_s: 1200 }])).toBeNull()
+  })
+
+  it('is the work step of a race with steps, and the whole race without them', () => {
+    expect(
+      target(
+        session('race', '2027-02-04', {
+          kind: 'race',
+          steps: [
+            { role: 'warmup', repeat: 1, distance_m: 2000 },
+            { role: 'work', repeat: 1, distance_m: 5000 },
+          ],
+        }),
+      ),
+    ).toBe(5000)
+    expect(target(session('race', '2027-02-04', { kind: 'race', planned_distance_m: 5000 }))).toBe(5000)
   })
 
   it('stays the planned distance for another kind', () => {
@@ -717,6 +904,8 @@ describe('latestBestEffortsS', () => {
     utc_offset_s: 0,
     best_efforts_vdot: bestS === null ? null : 50,
     best_efforts_s: bestS,
+    best_efforts_low_s: null,
+    best_efforts_high_s: null,
     ordinary_runs_s: 3100,
     ordinary_runs_low_s: 3000,
     ordinary_runs_high_s: 3200,
@@ -728,6 +917,36 @@ describe('latestBestEffortsS', () => {
     expect(latestBestEffortsS([point('2027-01-01T08:00:00Z', 3050), point('2027-01-05T08:00:00Z', null)])).toBeNull()
     expect(latestBestEffortsS([point('2027-01-01T08:00:00Z', null)])).toBeNull()
     expect(latestBestEffortsS([])).toBeNull()
+  })
+})
+
+describe('latestBestEffortsBand', () => {
+  const point = (
+    start: string,
+    bestS: number | null,
+    band: [number, number] | null,
+  ): S['PredictionHistoryPoint'] => ({
+    activity_id: start,
+    start_time_utc: start,
+    utc_offset_s: 0,
+    best_efforts_vdot: bestS === null ? null : 50,
+    best_efforts_s: bestS,
+    best_efforts_low_s: band?.[0] ?? null,
+    best_efforts_high_s: band?.[1] ?? null,
+    ordinary_runs_s: 3100,
+    ordinary_runs_low_s: 3000,
+    ordinary_runs_high_s: 3200,
+  })
+
+  it('reads the band on the newest point, beside latestBestEffortsS', () => {
+    expect(latestBestEffortsBand([point('2027-01-01T08:00:00Z', 3000, [2900, 3200]), point('2027-01-05T08:00:00Z', 3050, [2950, 3250])])).toEqual({
+      low: 2950,
+      high: 3250,
+    })
+    // No band on a short history, and none without the prediction it surrounds.
+    expect(latestBestEffortsBand([point('2027-01-05T08:00:00Z', 3050, null)])).toBeNull()
+    expect(latestBestEffortsBand([point('2027-01-05T08:00:00Z', null, [2950, 3250])])).toBeNull()
+    expect(latestBestEffortsBand([])).toBeNull()
   })
 })
 

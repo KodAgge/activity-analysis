@@ -102,7 +102,24 @@ def _profile_observation(
         "max_hr_bpm": _as_float(zones.get("max_heart_rate")),
         "hr_zone_boundaries": None if boundaries is None else [float(v) for v in boundaries],
         "hr_calc_type": _as_text(zones.get("hr_calc_type")),
+        "sex": _sex(profile.get("gender")),
     }
+
+
+#: FIT's ``gender`` enum as fitdecode names it. Its two values are the two
+#: the age-grade tables are published for.
+_FIT_SEXES = frozenset({"male", "female"})
+
+
+def _sex(value: Any) -> str | None:
+    """FIT ``user_profile.gender`` as ``male`` or ``female``, else None.
+
+    fitdecode returns the raw integer for an enum value it cannot name, the
+    trap CLAUDE.md records for ``sport``. Such a value says nothing this
+    project can grade against, so it is stored as unknown rather than as
+    the number.
+    """
+    return value if value in _FIT_SEXES else None
 
 
 def _first(mapping: dict[str, Any], *names: str) -> Any:
@@ -223,8 +240,8 @@ def _utc_offset_s(activity_message: dict[str, Any]) -> int | None:
     return offset_s
 
 
-def _summarise(session: dict[str, Any], streams: pd.DataFrame) -> dict[str, Any]:
-    """Session values, falling back to the stream when there is no session."""
+def _summarise(session: dict[str, Any], streams: pd.DataFrame, sport: str | None) -> dict[str, Any]:
+    """Session values, falling back to the stream and ``sport`` when there is no session."""
     if session:
         return {
             "sport": _as_text(session.get("sport")),
@@ -252,7 +269,7 @@ def _summarise(session: dict[str, Any], streams: pd.DataFrame) -> dict[str, Any]
     altitude = streams["altitude_m"].dropna()
     climbs = altitude.diff()
     return {
-        "sport": None,
+        "sport": sport,
         "sub_sport": None,
         "start_time_utc": streams["timestamp_utc"].iloc[0].to_pydatetime(),
         "elapsed_time_s": float(streams["t_s"].iloc[-1]),
@@ -282,7 +299,7 @@ def normalize(
 ) -> NormalizedActivity:
     """Convert a parsed source file into canonical activity, laps and streams."""
     streams = _stream_frame(parsed)
-    summary = _summarise(parsed.session, streams)
+    summary = _summarise(parsed.session, streams, parsed.sport)
 
     start_time = pd.Timestamp(summary["start_time_utc"]).tz_convert("UTC").to_pydatetime()
     # Provisional. The pipeline reconciles it against what is already stored.

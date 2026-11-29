@@ -1,5 +1,4 @@
 import math
-import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -26,8 +25,11 @@ from activity_analysis.api.routers.activities import (
     OUTSIDE_SHORT,
     OUTSIDE_UNKNOWN,
     OUTSIDE_UNTAGGED,
+    SPIKE_HISTORY_TOO_SHORT,
+    SPIKE_NOT_RECOMPUTED,
     decoupling_absent_reason,
     outside_population_reason,
+    spike_absent_reason,
 )
 from activity_analysis.config import Paths
 from activity_analysis.ingest.pipeline import ingest
@@ -105,7 +107,7 @@ def test_a_source_that_does_not_exist_is_refused_rather_than_answered_emptily(
     A misspelt source has to be distinguishable from a filter that genuinely
     matched nothing, and the valid set has to reach the generated client.
     """
-    assert api_client.get("/api/activities", params={"source": "fit"}).status_code == 422
+    assert api_client.get("/api/activities", params={"source": "tcx"}).status_code == 422
     assert api_client.get("/api/activities", params={"source": "gpx"}).status_code == 200
 
 
@@ -333,6 +335,28 @@ def test_laps_are_served_in_lap_index_order_even_when_stored_out_of_order(
     assert served_indices == sorted(served_indices)
 
 
+def test_the_laps_alone_are_the_detail_s_laps_in_lap_index_order(ingested_store: Paths) -> None:
+    """``/laps`` serves what the detail's ``laps`` holds, sorted the same way
+    even when the store holds them out of order, and nothing else."""
+    laps = read_laps(ingested_store)
+    counts = laps["activity_id"].value_counts()
+    activity_id = str(counts[counts >= 3].index[0])
+    upsert_laps(
+        ingested_store,
+        laps[laps["activity_id"] == activity_id].iloc[::-1].reset_index(drop=True),
+    )
+
+    with TestClient(create_app(ingested_store)) as client:
+        detail = client.get(f"/api/activities/{activity_id}").json()
+        body = client.get(f"/api/activities/{activity_id}/laps").json()
+
+    assert set(body) == {"activity_id", "laps"}
+    assert body["activity_id"] == activity_id
+    assert body["laps"] == detail["laps"]
+    indices = [lap["lap_index"] for lap in body["laps"]]
+    assert indices == sorted(indices)
+
+
 def test_best_efforts_carry_the_flags_that_qualify_them(api_client: TestClient):
     """A best effort spanning a pause, an outage or a jump in the recorded
     distance is still a best effort, but the consumer has to be able to see
@@ -414,7 +438,7 @@ def test_an_activity_that_is_not_a_run_is_told_the_derived_layer_covers_running(
 def test_an_activity_with_no_recorded_sport_is_still_selectable(
     tmp_path: Path, reference_gpx: Path
 ):
-    """GPX records no sport, so the canonical row holds null.
+    """A GPX track that names no ``type`` records no sport, so the canonical row holds null.
 
     ``/api/sports`` reports that as a null bucket and the frontend renders a
     chip from it, so there has to be a value the filter round-trips. Without
@@ -422,7 +446,8 @@ def test_an_activity_with_no_recorded_sport_is_still_selectable(
     """
     dump = tmp_path / "dump"
     dump.mkdir()
-    shutil.copy(reference_gpx, dump / reference_gpx.name)
+    untyped = reference_gpx.read_text(encoding="utf-8").replace("<type>running</type>", "")
+    (dump / reference_gpx.name).write_text(untyped, encoding="utf-8")
     paths = Paths(root=tmp_path / "store")
     ingest(paths, dump)
 
@@ -474,6 +499,12 @@ def test_derived_flags_missing_from_the_store_serve_unknown_rather_than_false(
 
 def test_detail_of_an_unknown_activity_is_a_404(api_client: TestClient):
     response = api_client.get("/api/activities/deadbeefdeadbeef")
+    assert response.status_code == 404
+    assert "deadbeefdeadbeef" in response.json()["detail"]
+
+
+def test_laps_of_an_unknown_activity_is_a_404(api_client: TestClient):
+    response = api_client.get("/api/activities/deadbeefdeadbeef/laps")
     assert response.status_code == 404
     assert "deadbeefdeadbeef" in response.json()["detail"]
 
@@ -1159,3 +1190,32 @@ def test_a_run_with_no_tags_lists_none_rather_than_null(ingested_store: Paths):
         items = client.get("/api/activities", params={"limit": 200}).json()["items"]
 
     assert {item["activity_id"]: item for item in items}[untagged]["effort_tags"] == []
+
+
+def test_the_fixtures_say_why_their_longest_prior_run_is_not_known(api_client: TestClient):
+    # All five fixtures fall within 30 days of the first, so none is known.
+    body = api_client.get(f"/api/activities/{_first_activity_id(api_client)}").json()
+    assert body["derived"]["metrics"]["longest_prior_30d_m"] is None
+    assert body["derived"]["metrics"]["longest_prior_30d_ratio"] is None
+    assert body["derived"]["spike_absent_reason"] == SPIKE_HISTORY_TOO_SHORT
+
+
+def test_a_known_spike_is_served_with_no_reason(ingested_store: Paths):
+    metrics = read_activity_metrics(ingested_store)
+    activity_id = str(metrics["activity_id"].iloc[0])
+    metrics.loc[metrics["activity_id"] == activity_id, "longest_prior_30d_m"] = 6000.0
+    metrics.loc[metrics["activity_id"] == activity_id, "longest_prior_30d_ratio"] = 1.2
+    write_activity_metrics(ingested_store, metrics)
+    with TestClient(create_app(ingested_store)) as client:
+        derived = client.get(f"/api/activities/{activity_id}").json()["derived"]
+    assert derived["metrics"]["longest_prior_30d_m"] == 6000.0
+    assert derived["metrics"]["longest_prior_30d_ratio"] == pytest.approx(1.2)
+    assert derived["spike_absent_reason"] is None
+
+
+def test_the_spike_reason_tells_a_stale_file_from_a_short_history():
+    unknown = {"longest_prior_30d_m": None}
+    assert spike_absent_reason({**unknown, "analysis_version": 16}) == SPIKE_NOT_RECOMPUTED
+    assert spike_absent_reason({**unknown, "analysis_version": None}) == SPIKE_NOT_RECOMPUTED
+    assert spike_absent_reason({**unknown, "analysis_version": 17}) == SPIKE_HISTORY_TOO_SHORT
+    assert spike_absent_reason({"longest_prior_30d_m": 0.0, "analysis_version": 17}) is None

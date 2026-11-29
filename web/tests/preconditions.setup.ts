@@ -163,5 +163,5 @@ setup('the dev server is serving the fixture store', async ({ request }) => {
       ].join('\n'),
     )
   }
-  expect(health.stale, `the fixture store at ${STORE_ROOT} is stale: restart the API server`).toBe(false)
+  expect(health.stale, `the fixture store at ${STORE_ROOT} is stale: stop the API server and let Playwright start its own, which re-ingests the store`).toBe(false)
 })

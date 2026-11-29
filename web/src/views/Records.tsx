@@ -4,7 +4,10 @@ import { queries } from '../api/queries'
 import type { components } from '../api/schema'
 import { Absent } from '../components/Absent'
 import { Row, RowList } from '../components/RowList'
+import { ageGradeBasis } from '../components/ageGradeCopy'
 import {
+  ageGradeBand,
+  ageGradePercent,
   distance,
   distanceKeyLabel,
   distanceKeyStatesTheDistance,
@@ -17,6 +20,20 @@ import {
 import styles from './Records.module.css'
 
 type RouteSummary = components['schemas']['RouteSummary']
+type AgeGrade = components['schemas']['AgeGrade']
+
+/**
+ * A record's age grade as its row's last meta fragment, `Age grade 55.0%`,
+ * with the band's name once it has one: `Age grade 61.2%, local class`.
+ * Null, an empty slot, where the record has none, so the columns stay
+ * aligned down the ladder.
+ */
+function ageGradeMeta(grade: AgeGrade | null): string | null {
+  if (grade === null) return null
+  const band = ageGradeBand(grade.grade)
+  const percent = ageGradePercent(grade.grade)
+  return band === null ? `Age grade ${percent}` : `Age grade ${percent}, ${band.toLowerCase()}`
+}
 
 /**
  * The athlete's best time at each extracted distance, shortest first.
@@ -76,7 +93,11 @@ type RouteSummary = components['schemas']['RouteSummary']
  *   the rows where they are not the label again, see
  *   `labelAlreadyStatesTheDistance`;
  * - the whole row **links** to the run that set it, which is what the
- *   chevron means.
+ *   chevron means;
+ * - the **age grade** closes the quiet line where the record has one: a
+ *   distance the 2025 road tables cover, from 1 mile up, for an athlete
+ *   whose sex and birth date are known. It is the analysis layer's stored
+ *   grade, read and formatted, never computed here.
  *
  * Five equal columns is what this screen used to be, and at 412 px the
  * heart rate ran off the right edge of the phone.
@@ -89,6 +110,7 @@ type RouteSummary = components['schemas']['RouteSummary']
 export function Records() {
   const { data, isPending, isError, error } = useQuery(queries.records())
   const routesQuery = useQuery(queries.routes())
+  const athleteQuery = useQuery(queries.athlete())
 
   if (isPending) {
     return <p>Loading the records…</p>
@@ -145,6 +167,7 @@ export function Records() {
                   shortLocalDate(record.start_time_utc, record.utc_offset_s),
                   heartRate(record.avg_hr_bpm),
                   `best of ${String(record.effort_count)}`,
+                  ageGradeMeta(record.age_grade),
                 ]}
                 link={{
                   to: '/activities/$activityId',
@@ -162,6 +185,7 @@ export function Records() {
             nor becomes the time a later one has to beat. <strong>Best of</strong> counts the eligible
             efforts at that distance - the number this one is the best of.
           </p>
+          {athleteQuery.isSuccess && <p className={styles.note}>{ageGradeBasis(athleteQuery.data)}</p>}
         </>
       )}
 

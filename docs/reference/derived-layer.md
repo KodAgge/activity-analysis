@@ -1,6 +1,6 @@
 # The derived layer
 
-Reference for `data/derived/`, produced by `activity-analysis recompute` from the canonical store.
+Reference for `data/derived/<generation>/`, produced by `activity-analysis recompute` from the canonical store.
 Read this before changing anything under `src/activity_analysis/analysis/`.
 
 This document is the derived layer's reference: what the columns mean and which conventions are load-bearing.
@@ -18,9 +18,32 @@ Incremental logic would be more code than the thing it accelerates, and a stale 
 Every derived row carries `analysis_version`, from `config.ANALYSIS_VERSION`.
 Bump it when a metric definition changes, so an old file is identifiable rather than silently mixed with a new one.
 
-The rebuild also deletes every derived grid it did not itself write, whether the activity left the canonical store, had no streams, or failed.
-A full rebuild that leaves orphans behind is not a full rebuild, and the invariant it upholds is that an activity present in `streams_1hz` is present in `activity_metrics` too.
 An activity that fails is reported in `RecomputeResult.errors` and contributes nothing to any derived table.
+
+### Generations
+
+Each rebuild writes a whole new generation, `data/derived/<generation>/`, beside the one being read, and never writes into a generation a reader can see.
+A generation's name is the UTC time it was started and a random suffix, such as `20261117T193512Z-3fa2c1d9`.
+Only once every table and grid of it is on disk does `recompute` publish it, by replacing `data/derived/CURRENT`, which names the generation readers are served.
+The replacement is one rename, so a reader sees the previous generation or the next one, whole, and never a rebuild half written.
+A rebuild that raises, or is interrupted, publishes nothing and removes what it wrote.
+
+Writing in place was what this replaced, and it tore.
+Polling seven endpoints of a running server through three recomputes, 2 of about 820 requests answered 503, reading a file mid-write, and any request could pair a new table with an old one.
+
+Publishing keeps the previous generation, because a server request that started on it a moment earlier may still be reading it, and prunes every older one.
+A delete that fails, as on Windows for a file another process holds open, is left for the next `recompute` to retry.
+A derived layer therefore takes twice its size on disk at rest, and up to three times its size during a recompute, which builds the next generation beside the two it keeps.
+Two `recompute` runs at once on one store are not supported: the one that finishes first prunes the other's half-built generation, which the other then recreates and publishes without the grids it had written before the prune.
+
+Because each generation starts empty, an activity present in `streams_1hz` is present in `activity_metrics` too, whether an earlier activity left the canonical store, had no streams, or failed.
+
+`config.Paths` resolves every derived path through the pointer: unpinned, on every access, and pinned with `Paths.pinned()` to one generation, which the server does per request.
+`store/generations.py` owns building, publishing and pruning.
+
+A store written before generations holds its derived files directly in `data/derived/`, with no pointer, and is read as the legacy generation.
+Its first `recompute` keeps it as the previous generation, and the one after prunes it.
+`derived_is_behind`, which `ingest` reads to finish a recompute an earlier run left undone, compares the pointer's modification time with the canonical inputs', and a legacy store's `territory_parts.parquet`, which the old rebuild wrote last.
 
 Only running activities are processed: 307 of the 1944 ingested.
 Best efforts and the efficiency fits that come later are running metrics, so other sports stay canonical-only until there is a reason.
@@ -187,6 +210,7 @@ It is not a settings record and must be skipped, which is why `fit_reader` check
 ## The two profile tables
 
 `profile_observations.parquet` is **canonical**: one row per activity that carried `user_profile` or `zones_target`, recording what the device was configured with at that moment.
+Its `sex` column is `user_profile.gender`, `male` or `female`, null for any other value; a file written before the column existed reads it as null, and `ingest --force` fills it.
 `athlete_profile.parquet` is **derived**: consecutive identical observations collapsed into intervals, with `effective_to` null for the interval still in force.
 
 Splitting them this way is what makes the rebuild possible.
@@ -209,12 +233,14 @@ Athlete-configurable zones and maximum heart rate are not built yet.
 
 ## Garmin's own VO2max, `device_vo2max.parquet`
 
-`device_vo2max.parquet` is **canonical**: one row per athlete and calendar day, Garmin's own running VO2max, written by `ingest` from a Garmin export's `DI_CONNECT/DI-Connect-Metrics/MetricsMaxMetData_*.json` files.
-The columns are `athlete_id`, `calendar_date`, `vo2max` (`maxMet` × 3.5, ml/kg/min, converted once at ingestion), `vo2max_reported` (the whole number the watch shows), `device_id`, `updated_at` and `source_file_sha256`.
-`updated_at` is Garmin's `updateTimestamp`, which states no zone, so it is stored without one and used only to order one day's updates.
-Writing upserts on athlete and day and keeps the later `updated_at`, so a newer export overlapping an older one replaces the days they share and an older file cannot roll a day back.
-Each MaxMet file is ledgered by content hash like a FIT file, with `source` `garmin_export` and `status` `vo2max`.
-No derived table reads it; `GET /api/fitness` projects it as `device`.
+`device_vo2max.parquet` is **canonical**: one row per athlete and calendar day, Garmin's own running VO2max, written by `ingest` from a Garmin export's `DI_CONNECT/DI-Connect-Metrics/MetricsMaxMetData_*.json` files, and by `pull` from the Personal API's daily VO2max, kept under `data/raw/garmin_api/vo2max/`.
+The columns are `athlete_id`, `calendar_date`, `vo2max` (`maxMet` × 3.5, ml/kg/min, converted once at ingestion; the API's `vo2MaxPreciseValue`, rounded to 0.1), `vo2max_reported` (the whole number the watch shows), `device_id`, `updated_at`, `source_file_sha256` and `source`, `garmin_export` or `garmin_api`.
+`updated_at` is Garmin's `updateTimestamp`, which states no zone, so it is stored without one and used only to order one day's updates; the API gives none, so an API row carries the time of the pull, read from the response file's modification time so that `ingest --force` keeps the later pull's value, and a null `device_id`.
+Writing upserts on athlete and day.
+An export row beats an API row for the same day whatever their update times, since the export's value is unrounded; between rows of one source the later `updated_at` wins, so a newer export overlapping an older one replaces the days they share and an older file cannot roll a day back.
+A file written before `source` existed reads as `garmin_export` through `read_device_vo2max`, which every such row is, while the DuckDB view shows it null until the next VO2max upsert rewrites the file; `INGEST_VERSION` was not bumped for the column, since no activity row changed.
+Each MaxMet file is ledgered by content hash like a FIT file, with `source` `garmin_export` and `status` `vo2max`, and each API response with `source` `garmin_api`.
+`GET /api/fitness` projects it as `device`, and `recompute` places each day in the bundled populations, under "The athlete, age grades and VO2max percentiles" below.
 
 ## Daily resting heart rate, `resting_hr.parquet`
 
@@ -228,6 +254,26 @@ Each UDS file is ledgered by content hash like a FIT file, with `source` `garmin
 The `resting_hr` view reads it, empty and typed when the file is absent.
 `recompute` reads it for the resting heart rate TRIMP is weighed on, under "Threshold heart rate and load" below.
 A Strava export carries no such files, so it writes nothing here.
+
+## The athlete, age grades and VO2max percentiles
+
+`athlete_details.parquet` is **canonical**: one row per athlete, the `sex` and `birth_date` of a Garmin export's `DI_CONNECT/DI-Connect-User/user_profile.json`, with `source_file_sha256` and `ingested_at`.
+`ingest` reads only `gender` and `birthDate` from that file, which also carries the account's name and e-mail address.
+Writing replaces the athlete's row with the file read last, keeping a value the newer file lacks.
+The file is ledgered by content hash with `source` `garmin_export` and `status` `user_profile`.
+**No view exposes it**, because it holds the birth date and the API must never serve one.
+
+`data/athlete.json` is the athlete's own setting, written by `activity-analysis athlete`: a JSON object keyed by athlete id holding `sex` and `birth_date` where set.
+It sits beside the canonical layer rather than in it, since nothing ingested writes it.
+
+`recompute` resolves each athlete's sex and birth date, the setting first, then the export's profile, then, for sex only, the latest FIT observation naming one, and writes three tables:
+
+- `athlete.parquet`: `athlete_id`, `sex`, `sex_source`, `has_birth_date` and `birth_date_source`, the sources being `setting`, `garmin_export` or `fit`. The birth date itself is not here.
+- `age_grades.parquet`: one row per eligible best effort at a distance the bundled 2025 road table covers, while sex and birth date are known: `activity_id`, `distance_key`, `sex`, `age_years` on the effort's local day, `age_factor`, `open_standard_s`, `age_standard_s` and `age_grade`, a fraction. Eligibility is the records rule under "Best efforts" above.
+- `device_vo2max_percentiles.parquet`: one row per `device_vo2max` day and bundled population whose bands cover the athlete's age that day: `athlete_id`, `calendar_date`, `population_id`, `sex`, `age_years`, `band_from_age`, `band_to_age` (null for an open band), `percentile` and `beyond`, `below` or `above` when the reading is past what the population's table resolves. The API serves the latest day's rows alone, since the day `age_years` steps is the birthday and the plan snapshot embeds `/api/fitness`.
+
+All three are written empty when the settings file cannot be read, with the error reported.
+`docs/reference/math/age-grading.md` and `docs/reference/math/vo2max-percentiles.md` derive them.
 
 ## Per-activity metrics, `activity_metrics.parquet`
 
@@ -245,6 +291,8 @@ One row per running activity.
 | `is_gpx_sourced` | GPX carries 10.2 times the sample-to-sample speed noise of FIT |
 | `locality`, `country_code`, `country`, `locality_distance_m` | Where the activity started, resolved offline; see "Where an activity happened" below |
 | `days_since_previous_run` | Local calendar days since the previous running activity's start, over the whole history rather than any filtered view. Null on the first run, and 0 rather than negative when travel west puts a later run on an earlier local date. See `docs/reference/math/rest-days.md` |
+| `longest_prior_30d_m` | The longest canonical `activities.distance_m` among the runs that started in the 30 x 24 hours before this one, over the whole history like `days_since_previous_run`, treadmill runs included at their session total. 0.0 when those days hold no run; null when they reach back before the first run in the store, which may not hold every run of them (`ANALYSIS_VERSION` 17). See `docs/reference/math/single-run-spike.md` |
+| `longest_prior_30d_ratio` | This run's canonical distance over `longest_prior_30d_m`: 1.14 is a run 14% longer than any in the previous 30 days. Null when `longest_prior_30d_m` is null or 0.0. No threshold is applied to it here |
 
 The flags matter as much as the numbers.
 Treadmill runs count towards distance, time and zone totals, because those kilometres were run, and are excluded from records and predictions.
@@ -345,8 +393,10 @@ It is also null for a treadmill or not-known-outdoors activity, because the spee
 The first averages over 42 days the daily mean VDOT of the three best runs in the 90 days up to each day, a run's VDOT being its best over eligible efforts of at least 1 km; the second does the same with each day's latest `hr_vo2max_smoothed` in 90 days, calibrated onto the VDOT scale.
 Both are computed per calendar day in memory, so a day without a run still counts in the 42-day mean, and no daily table is written.
 Either is null where no day of its 42 has a raw value, which for the first means no run with an eligible effort of 1 km or more in the 90 days before any of them.
+`best_efforts_low_vdot` and `best_efforts_high_vdot`, since `ANALYSIS_VERSION` 19, are `best_efforts_vdot` plus the 16th and the 84th percentile of its error against the best run of the following 28 days, measured over the whole history, so the two offsets are the same on every row.
+They are null on every row when fewer than 365 days could be scored, and wherever `best_efforts_vdot` is null.
 No time is stored: the API inverts them at the distance asked for.
-`docs/reference/math/predictions.md` derives both and measures their lag.
+`docs/reference/math/predictions.md` derives both series, measures their lag, and measures and chooses the band.
 
 ## Threshold heart rate and load
 
@@ -356,7 +406,8 @@ It reads nothing the fitness pass writes: its inputs are the whole history's bes
 A failure in the pass is reported under `"threshold"` in `RecomputeResult.errors` and leaves all six written with no rows.
 
 `threshold_readings.parquet` holds one row per run with an eligible effort: the effort with the highest VDOT among those of 1800 to 3600 s elapsed time with no pause, outage or jump, on a run tagged `all_out` in `activity_tags` and known to be outdoors, with at least 10% of the effort's own heart-rate seconds at or above 90% of the maximum in force for the run, whose final 1200 s give a reading.
-They give none when, after the leading seconds more than 20 bpm under the window's median heart rate are cut as a sensor locking on late, fewer than 900 s remain, or fewer than 90% of the remaining unpaused seconds carry a heart rate within 20 bpm of that median.
+They give none when, after the leading seconds more than 20 bpm under the window's median heart rate are cut as a sensor locking on late, fewer than 900 s remain, or fewer than 90% of the remaining unpaused seconds carry a heart rate within 20 bpm of that median, or, since `ANALYSIS_VERSION` 21, the least-squares line through those seconds falls faster than 0.5 bpm per minute, as a window ending in a cool-down does.
+A hard effort whose window falls this way does not fall through to the run's next effort: the run gives no reading, since a slower effort's window can lie wholly in the same cool-down.
 `final_hr_bpm` is the mean over the remaining seconds within 20 bpm of the median, and `hr_coverage` the share of the remaining seconds that are.
 A run with no effort tag, which is every run from before the device recorded a maximum heart rate, gives no reading.
 
@@ -384,7 +435,7 @@ A ceiling written under any threshold is answered from it by a sum, without read
 `training_load.parquet` holds one row per local calendar day, local as `queries.LOCAL_DATE_SQL` has it, from the first run's day to the last's.
 `trimp` is the day's summed run TRIMP, 0 on a day without a run or whose runs have none, and `ctl` and `atl` its exponentially weighted means with time constants of 42 and 7 days; `form` is `ctl - atl`.
 `distance_m` is the day's summed canonical run distance, a treadmill's session total included, and `distance_7d_m` its sum over the 7 days ending that day; a run without heart rate counts here though not in `trimp`.
-The series ends at the last run's day, not today, so a consumer reporting today's value has to decay it over the days since.
+The series ends at the last run's day, not today, so that two recomputes of one store write one table; the API and the plan context append the days since, decayed with no training and flagged, as `docs/reference/math/threshold-and-load.md` under "Decayed to today" has it.
 The ratio of `atl` to `ctl` is deliberately not stored.
 
 `training_load_weekly.parquet` holds one row per Monday-started week of the daily series.

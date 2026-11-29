@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from activity_analysis.analysis.tags import (
+    JOG_RECOVERY_PACE_RATIO,
     MIN_HR_COVERAGE,
     MIN_REPS,
     Flag,
@@ -44,6 +45,31 @@ def steady_laps() -> pd.DataFrame:
     """Seven kilometres within 2.7% of each other, the reference fixture's shape."""
     paces = [388.0, 385.0, 388.0, 396.0, 418.0, 388.0, 397.0]
     return pd.DataFrame([lap(1000.0, p, 160.0, "distance") for p in paces])
+
+
+def jog_recovery_laps() -> pd.DataFrame:
+    """Six 800 m reps with a jogged 400 m recovery between each, then a walk.
+
+    A track session's shape: the recoveries are run at an ordinary training
+    cadence, above even REP_CADENCE_SPM, and only their pace sets them apart
+    from the reps, at 1.5 to 1.75 times rep pace. Only the last rep is
+    followed by a walk. With the warm-up and cool-down the average moving
+    pace is 345 s/km, so a rep at 250 s/km is fast and a jog is not.
+    """
+    rows = [lap(1000.0, 420.0, 158.0, "distance"), lap(1000.0, 400.0, 162.0, "distance")]
+    for elapsed_s, cadence in [
+        (150.0, 160.0),
+        (155.0, 158.0),
+        (165.0, 152.0),
+        (170.0, 150.0),
+        (175.0, 148.0),
+    ]:
+        rows.append(lap(800.0, 200.0, 178.0))
+        rows.append(lap(400.0, elapsed_s, cadence))
+    rows.append(lap(800.0, 200.0, 178.0))
+    rows.append(lap(300.0, 210.0, 95.0))
+    rows.append(lap(1000.0, 440.0, 150.0, "distance"))
+    return pd.DataFrame(rows)
 
 
 def grid_at_hr(hr: float, seconds: int = 1800) -> pd.DataFrame:
@@ -115,6 +141,59 @@ class TestIntervalReps:
         count, pattern = interval_reps(pd.DataFrame(rows), avg_moving_pace_s_per_km=340.0)
         assert count == 5
         assert pattern == "-RWRWRWRWRW"
+
+    def test_jogged_recoveries_between_reps_are_recoveries(self) -> None:
+        """Reps whose recoveries are jogged at running cadence, not walked.
+
+        A cadence-only recovery rule labels every jog `-`, leaves only the
+        last rep (followed by a walk) beside a recovery, counts 1 rep and
+        hands the session to the heart rate rules, which tag it All out. A
+        running lap between two reps and markedly slower than both is a
+        recovery.
+        """
+        count, pattern = interval_reps(jog_recovery_laps(), avg_moving_pace_s_per_km=345.0)
+        assert count == 6
+        assert pattern == "--RWRWRWRWRWRW-"
+
+    def test_a_slow_lap_between_two_fast_ones_is_not_enough_for_intervals(self) -> None:
+        """A steady run with one slow kilometre, a hill or a stop at lights,
+        between two quicker ones. The slow lap reads as a recovery but finds
+        only two reps, under MIN_REPS."""
+        paces = [300.0, 300.0, 420.0, 300.0, 300.0, 400.0, 400.0]
+        rows = [lap(1000.0, p, 165.0, "distance") for p in paces]
+        count, _ = interval_reps(pd.DataFrame(rows), avg_moving_pace_s_per_km=345.0)
+        assert count < MIN_REPS
+
+    def test_a_jog_must_sit_between_two_reps(self) -> None:
+        """An easy kilometre after a tempo block, or a warm-up before it, has
+        a rep on one side only and is not a recovery."""
+        rows = [lap(1000.0, 460.0, 155.0, "distance")]
+        rows += [lap(1000.0, 260.0, 175.0, "distance") for _ in range(3)]
+        rows.append(lap(1000.0, 460.0, 155.0, "distance"))
+        count, pattern = interval_reps(pd.DataFrame(rows), avg_moving_pace_s_per_km=340.0)
+        assert count == 0
+        assert pattern == "-RRR-"
+
+    def test_alternating_kilometres_close_in_pace_are_not_intervals(self) -> None:
+        """Auto-lap kilometres alternating fast and ordinary, the ordinary ones
+        under JOG_RECOVERY_PACE_RATIO times the fast ones: a progression or
+        fartlek-ish run, not reps with recoveries."""
+        paces = [300.0, 350.0, 300.0, 350.0, 300.0, 350.0, 300.0]
+        rows = [lap(1000.0, p, 165.0, "distance") for p in paces]
+        count, pattern = interval_reps(pd.DataFrame(rows), avg_moving_pace_s_per_km=360.0)
+        assert JOG_RECOVERY_PACE_RATIO > 350.0 / 300.0
+        assert count == 0
+        assert pattern == "R-R-R-R"
+
+    def test_a_slow_lap_with_no_cadence_is_not_a_jog(self) -> None:
+        """Nothing says a lap with no cadence was run, so it is never a jog."""
+        rows = []
+        for _ in range(3):
+            rows.append(lap(800.0, 206.0, 176.0))
+            rows.append(lap(450.0, 200.0, np.nan))
+        count, pattern = interval_reps(pd.DataFrame(rows), avg_moving_pace_s_per_km=360.0)
+        assert count == 0
+        assert pattern == "R-R-R-"
 
     def test_a_lap_with_no_cadence_is_neither(self) -> None:
         rows = [lap(1000.0, 260.0, np.nan, "distance") for _ in range(4)]
@@ -191,6 +270,15 @@ class TestClassifyEffort:
         assert "87" in effort.reason
         assert effort.rep_count is None
         assert effort.rep_pattern is None
+
+    def test_a_jog_recovery_session_is_intervals_not_all_out(self) -> None:
+        """The regression: reps at 90%+ of max heart rate with jogged
+        recoveries were tagged All out by the heart rate fallback."""
+        hr = np.concatenate([np.full(1500, 150.0), np.full(300, 190.0)])
+        grid = pd.DataFrame({"hr_bpm": hr})
+        effort = classify_effort(jog_recovery_laps(), grid, 345.0, max_hr_bpm=205.0)
+        assert effort.tag == "intervals", effort.reason
+        assert effort.rep_count == 6
 
     def test_no_heart_rate_still_classifies_intervals(self) -> None:
         """84 of 307 real runs have no heart rate at all. Intervals needs none."""

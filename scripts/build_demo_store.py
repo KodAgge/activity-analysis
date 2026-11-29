@@ -31,7 +31,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -935,6 +935,9 @@ DEMO_DISTANCE_M = 10_000.0
 #: The plan starts this many whole weeks before the week holding ``--end``, so its
 #: calendar shows runs done as well as sessions to come.
 PLAN_WEEKS_BEFORE = 2
+#: The fewest weeks of history: the plan's own weeks up to ``--end`` and one
+#: before them, whose runs give the first version its easy pace.
+MIN_WEEKS = PLAN_WEEKS_BEFORE + 2
 PLAN_WEEKS = 10
 #: Weeks written session by session, counted from the first; the race week is too.
 PLAN_DETAILED_WEEKS = 4
@@ -953,6 +956,12 @@ INTERVAL_RECOVERY_S = 90.0
 WARMUP_M = 2000.0
 #: The days of the week, Monday 0, a future week's five runs fall on.
 TEMPLATE_DAYS = {1: "intervals", 2: "easy", 3: "easy", 5: "easy", 6: "long"}
+#: The runs a week the plan allows, which the template days fill exactly.
+PLAN_RUNS_PER_WEEK = len(TEMPLATE_DAYS)
+#: Which template sessions the week holding ``--end`` keeps when the runs done
+#: before it leave fewer than its remaining template days: the long run first,
+#: then the intervals, then the easy runs from the latest.
+TEMPLATE_KEEP_ORDER = (6, 1, 5, 3, 2)
 
 
 @dataclass
@@ -1000,10 +1009,21 @@ def _plan_facts(context: dict[str, Any], distance_m: float) -> _PlanFacts:
         easy_mps=float(np.median(easy_speeds)),
         race_mps=distance_m / estimate,
         estimate_s=round(estimate),
-        vdot_now=vdot(distance_m, estimate),
+        vdot_now=_vdot_now(context, vdot(distance_m, estimate)),
         garmin_now=garmin,
         citations=citations,
     )
+
+
+def _vdot_now(context: dict[str, Any], fallback: float) -> float:
+    """The best-efforts series' VDOT on the context's day, where the plan check
+    starts the expected curve, else ``fallback``.
+
+    Not the predictions' VDOT: those are the store's newest, which for a context
+    dated before ``--end`` lie in that context's future.
+    """
+    series = context["fitness_now"]["best_efforts_vdot"]
+    return fallback if series is None else float(series)
 
 
 def _km(distance_m: float) -> str:
@@ -1046,7 +1066,6 @@ def _plan_session(day: date, kind: str, distance_m: float, facts: _PlanFacts) ->
         description = (
             "Warm-up:\n- 2 km easy with four strides\n\nRace:\n- Even pace, then race the last 2 km"
         )
-        distance_m += WARMUP_M
     else:
         steps = [Step(role="work", distance_m=distance_m, heart_rate=easy_hr)]
         duration = distance_m / facts.easy_mps
@@ -1061,7 +1080,6 @@ def _plan_session(day: date, kind: str, distance_m: float, facts: _PlanFacts) ->
         kind=kind,  # type: ignore[arg-type]
         title=title,
         description=description,
-        planned_distance_m=round(distance_m, -1),
         planned_duration_s=round(duration),
         steps=steps,
     )
@@ -1076,7 +1094,8 @@ def _zone_minutes(sessions: list[PlanSession], facts: _PlanFacts) -> list[float]
             work = INTERVAL_REPS * INTERVAL_REP_M / (facts.race_mps * 1.04) / 60.0
             minutes += [0.5 * (total - work), 0.5 * (total - work), 0.0, 0.5 * work, 0.5 * work]
         elif s.kind == "race":
-            race = (s.planned_distance_m or 0.0) / facts.race_mps / 60.0
+            race_m = sum(st.distance_m or 0.0 for st in s.steps if st.role == "work")
+            race = race_m / facts.race_mps / 60.0
             race = min(race, total)
             minutes += [0.5 * (total - race), 0.5 * (total - race), 0.0, 0.6 * race, 0.4 * race]
         else:
@@ -1103,14 +1122,23 @@ LOAD_NOTES = {
 
 
 def demo_plan_draft(
-    facts: _PlanFacts, *, end: date, runs: list[dict[str, Any]], long_extra_m: float
+    facts: _PlanFacts,
+    *,
+    end: date,
+    runs: list[dict[str, Any]],
+    long_extra_m: float,
+    outlook_from_week: int = 0,
 ) -> PlanDraft:
     """The demo's 10 km plan, its paces and estimate from ``facts``.
 
     The weeks up to ``end`` hold one session per run in ``runs``, so every one of
-    them is done; the rest follow ``TEMPLATE_DAYS``. ``long_extra_m`` lengthens the
+    them is done; the rest follow ``TEMPLATE_DAYS``, and the week holding ``end``
+    keeps only as many of them as ``PLAN_RUNS_PER_WEEK`` leaves after the runs
+    done in it. ``long_extra_m`` lengthens the
     long runs after ``end``, the change the second version makes. Both versions
-    take the same ``facts``, since a revision may not change a past session.
+    take the same paces, since a revision may not change a past session.
+    The expected VDOT and Garmin VO2max are ``facts``' in week
+    ``outlook_from_week``, the version's first week not yet ended, and rise from there.
     """
     distance = DEMO_DISTANCE_M
     start = week_start(end) - timedelta(weeks=PLAN_WEEKS_BEFORE)
@@ -1134,9 +1162,14 @@ def demo_plan_draft(
                         else "easy"
                     )
                     sessions.append(_plan_session(day, kind, round(run["distance_m"], -2), facts))
+            # A week split by ``end`` holds the runs done so far and as many of
+            # its later template days as the weekly limit leaves room for.
+            room = PLAN_RUNS_PER_WEEK - len(sessions)
+            later = [o for o in TEMPLATE_KEEP_ORDER if monday + timedelta(days=o) > end]
+            kept = set(later[: max(room, 0)])
             for offset, kind in TEMPLATE_DAYS.items():
                 day = monday + timedelta(days=offset)
-                if day <= end:
+                if offset not in kept:
                     continue
                 if n == PLAN_WEEKS - 1:
                     if offset == 6:
@@ -1151,11 +1184,7 @@ def demo_plan_draft(
                     "long": long_m,
                 }[kind]
                 sessions.append(_plan_session(day, kind, length, facts))
-        planned = (
-            sum(s.planned_distance_m or 0.0 for s in sessions)
-            if detailed
-            else (40_000.0 if phase == "taper" else 52_000.0 + 1500.0 * (n - 4))
-        )
+        planned = 40_000.0 if phase == "taper" else 52_000.0 + 1500.0 * (n - 4)
         zone_minutes = (
             _zone_minutes(sessions, facts)
             if detailed
@@ -1168,13 +1197,15 @@ def demo_plan_draft(
                 start_date=monday,
                 phase=phase,
                 focus=focus,
-                planned_distance_m=round(planned, -2),
+                planned_distance_m=None if detailed else round(planned, -2),
                 detailed=detailed,
                 sessions=sessions,
                 planned_zone_minutes=zone_minutes,
-                expected_vdot=round(facts.vdot_now + 0.15 * n, 1),
+                expected_vdot=round(facts.vdot_now + 0.15 * (n - outlook_from_week), 1),
                 expected_garmin_vo2max=(
-                    None if facts.garmin_now is None else round(facts.garmin_now + 0.1 * n, 1)
+                    None
+                    if facts.garmin_now is None
+                    else round(facts.garmin_now + 0.1 * (n - outlook_from_week), 1)
                 ),
                 load_note=LOAD_NOTES[phase] if detailed else None,
             )
@@ -1188,7 +1219,7 @@ def demo_plan_draft(
             race_date=race_day,
             surface="road",
         ),
-        constraints=Constraints(runs_per_week=5),
+        constraints=Constraints(runs_per_week=PLAN_RUNS_PER_WEEK),
         assessment=Assessment(
             summary=(
                 f"Verdict:\n- The target is possible\n- {gap:.0f} s under the current estimate"
@@ -1227,7 +1258,19 @@ def write_demo_plan(paths: Paths, end: date) -> PlanVersion:
 
     with connect(paths) as con:
         now_context = build_context(con, today=end, store=store)
-    revised = demo_plan_draft(facts, end=end, runs=runs, long_extra_m=2000.0)
+    # The outlook restarts from the series at ``end``, as a revision's must.
+    outlook = replace(
+        facts,
+        vdot_now=_vdot_now(now_context, facts.vdot_now),
+        garmin_now=now_context["fitness_now"]["garmin_vo2max"],
+    )
+    revised = demo_plan_draft(
+        outlook,
+        end=end,
+        runs=runs,
+        long_extra_m=2000.0,
+        outlook_from_week=PLAN_WEEKS_BEFORE,
+    )
     revised.outcomes = [
         Outcome(session_id=s.id, verdict="done", activity_ids=[r["activity_id"]])
         for week in revised.weeks
@@ -1262,8 +1305,8 @@ def build(root: Path, *, end: date, weeks: int) -> Summary:
     """Build the demo store under ``root``. ``root/data`` must not exist yet."""
     if end < LAST_FIXTURE_DATE:
         raise ValueError(f"--end must be on or after {LAST_FIXTURE_DATE}, the last fixture run")
-    if weeks < 3:
-        raise ValueError("--weeks must be at least 3")
+    if weeks < MIN_WEEKS:
+        raise ValueError(f"--weeks must be at least {MIN_WEEKS}")
     paths = Paths(root=root)
     if paths.data.exists():
         raise FileExistsError(f"{paths.data} already exists; the demo store needs a fresh root")

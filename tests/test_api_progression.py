@@ -41,6 +41,16 @@ def store() -> duckdb.DuckDBPyConnection:
             speed_distance_m DOUBLE,
             distance_trusted BOOLEAN
         );
+        CREATE TABLE age_grades (
+            activity_id VARCHAR,
+            distance_key VARCHAR,
+            sex VARCHAR,
+            age_years SMALLINT,
+            age_factor DOUBLE,
+            open_standard_s DOUBLE,
+            age_standard_s DOUBLE,
+            age_grade DOUBLE
+        );
         """
     )
     return con
@@ -99,6 +109,19 @@ def test_efforts_are_served_oldest_first(store: duckdb.DuckDBPyConnection) -> No
         "jan",
         "feb",
     ]
+
+
+def test_each_effort_carries_its_own_stored_age_grade(store: duckdb.DuckDBPyConnection) -> None:
+    _activity(store, "graded", "2026-01-01 10:00:00+00")
+    _activity(store, "other", "2026-02-01 10:00:00+00")
+    _effort(store, "graded", 1500.0)
+    _effort(store, "other", 1450.0)
+    store.execute(
+        "INSERT INTO age_grades VALUES ('graded', '5k', 'female', 41, 0.9, 834.0, 926.7, 0.6178)"
+    )
+    rows = {row["activity_id"]: row for row in queries.progression(store.cursor(), "5k")}
+    assert rows["graded"]["age_grade"] == {"grade": 0.6178, "sex": "female", "standard_s": 926.7}
+    assert rows["other"]["age_grade"] is None
 
 
 def test_the_first_eligible_effort_is_a_record(store: duckdb.DuckDBPyConnection) -> None:

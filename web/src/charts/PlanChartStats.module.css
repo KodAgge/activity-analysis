@@ -6,19 +6,22 @@
  * title's, two weights and two sizes; here `--text-label` over
  * `--text-stat-lg`, the scale's own stat pair.
  *
- * Columns of at least 6rem share the row, so three or four figures sit on
- * one line across a desktop card and wrap two to a line on a phone rather
- * than squeezing a label onto three lines.
+ * Figures of at least 6rem share the row, so three or four sit on one line
+ * across a desktop card and wrap two to a line on a phone rather than
+ * squeezing a label onto three lines. A flex row rather than equal grid
+ * columns: a figure is never narrower than its value, which does not wrap,
+ * so a wide one such as `44:15 to 51:40` takes the room it needs or moves
+ * to the next line instead of printing over its neighbour.
  */
 .stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3) var(--space-4);
   margin: 0;
 }
 
 .stat {
-  min-width: 0;
+  flex: 1 0 6rem;
 }
 
 .label {
@@ -38,6 +41,14 @@
   white-space: nowrap;
 }
 
+/* What a figure is measured over, under it: the label's size and grey. */
+.detail {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-tight);
+}
+
 /* The unit beside the number, a step down and regular, as Runna's `km`. */
 .unit {
   font-size: var(--text-small);
@@ -48,7 +59,7 @@
 /* Four figures do not fit a phone's card at 6rem each: two and two, not
    three and one left over on a line of its own. */
 @media (max-width: 40rem) {
-  .stats[data-count='4'] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .stats[data-count='4'] .stat {
+    flex-basis: calc(50% - var(--space-4));
   }
 }

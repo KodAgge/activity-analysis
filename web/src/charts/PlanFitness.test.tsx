@@ -31,6 +31,21 @@ describe('PlanFitness', () => {
     expect(figures).toEqual(['Form on race morning+6.1', 'Fitness on race morning43.1', 'Fitness on 13 Feb44.0'])
   })
 
+  it('leads with the latest whole measured week, before the race-morning figures', () => {
+    const { container } = render(
+      <PlanFitness {...PROPS} latest={{ weekStart: '2027-02-08', ctl: 57.2, atl: 80.4, form: -23.2 }} />,
+    )
+    const figures = Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
+    expect(figures).toEqual([
+      'Fitness57.2week of 8 Feb',
+      "Fatigue80.4that week's mean",
+      'Form-23.2fitness less fatigue',
+      'Form on race morning+6.1',
+      'Fitness on race morning43.1',
+      'Fitness on 13 Feb44.0',
+    ])
+  })
+
   it('draws fitness and fatigue above form, measured and expected, and the race', () => {
     const { container } = render(<PlanFitness {...PROPS} />)
     const load = container.querySelector('[data-panel="load"]')

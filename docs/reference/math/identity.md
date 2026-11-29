@@ -186,11 +186,12 @@ The window is kept because the alternative failure, splitting one run into two a
 
 When two files reconcile to the same activity, source priority decides which one's data is stored:
 
-| Source | Priority |
-| --- | --- |
-| Garmin FIT | 3 |
-| Strava FIT | 2 |
-| GPX | 1 |
+| Source | `source` | Priority |
+| --- | --- | --- |
+| Garmin FIT, from a Garmin Connect export | `garmin_fit` | 4 |
+| A FIT ingested on its own, outside any export | `fit` | 3 |
+| Strava FIT, from a Strava export | `strava_fit` | 2 |
+| GPX | `gpx` | 1 |
 
 ```python
 def wins(candidate_source: str, incumbent_source: str) -> bool:
@@ -205,6 +206,28 @@ That is what makes re-ingesting an identical file inert rather than a rewrite, a
 An unknown source maps to 0, so it loses to everything known and never displaces good data.
 
 Garmin FIT outranks Strava FIT because Strava re-renders on import rather than passing the original through, and the original device file is closer to the sensor.
+Measured on the real store on 2026-11-17, over the runs held in both exports: about half the Strava copies are byte-identical to Garmin's file, and the rest have the same `file_id` and the same number of records but lack fields Garmin's carries, its undocumented record fields and, in some records, the position.
+
+### A FIT of unknown origin
+
+A FIT file handed to `ingest` on its own, the watch's own file or a single run's "Export Original" from Garmin Connect or from Strava, cannot say which of those it is.
+The `file_id` is the device's in every copy, and file names are not identifiers.
+So it gets its own source, `fit`, ranked between the two exports' FIT files: it is at worst Strava's copy and at best Garmin's.
+
+That rank keeps the richer copy in every order the copies can arrive in:
+
+| Stored | Arrives | Kept | Why |
+| --- | --- | --- | --- |
+| `fit` | Garmin export | `garmin_fit` | 4 > 3. Garmin's file is the original, so it is at least as rich. |
+| `fit` | Strava export | `fit` | 2 < 3. Strava's export holds the same copy Strava's single download gave, or the Garmin file is richer. |
+| `strava_fit` | single FIT | `fit` | 3 > 2. The single file is Strava's copy again, or Garmin's richer one. |
+| `garmin_fit` | single FIT | `garmin_fit` | 3 < 4. Nothing is richer than Garmin's original. |
+| `gpx` | single FIT | `fit` | 3 > 1, as for any FIT over a GPX. |
+| `fit` | another single FIT | `fit`, the first | A tie keeps the incumbent. Strava's and Garmin's downloads of one run cannot be told apart, so Strava's stays if it came first, until the Garmin export replaces it. |
+
+Labelling it `garmin_fit` instead would keep Strava's stripped copy for good when a Strava download came first and the Garmin export tied with it, and labelling it `strava_fit` would do the same when a Strava export came first and Garmin's single file tied with it.
+
+A copy that is byte for byte one already ingested never reaches this comparison: the ledger skips it by its content hash, and the stored copy is that same file, whatever its label says.
 GPX ranks last for the reasons measured in [geodesy.md](geodesy.md): ten times the speed noise, no laps, no zones, no athlete profile.
 
 ## What is deliberately not handled

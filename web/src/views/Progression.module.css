@@ -321,6 +321,13 @@
   border-radius: 1px;
 }
 
+/* The band's own tint, as the chart fills it. */
+.bandSwatch {
+  width: 14px;
+  height: 8px;
+  border-radius: 1px;
+}
+
 .legendItem {
   display: inline-flex;
   align-items: center;
@@ -406,4 +413,11 @@
 .status {
   margin: 0;
   color: var(--ink-dim);
+}
+
+/* The age-grade bands' key: the chart's dashed reference line, drawn as a border. */
+.bandSwatch {
+  width: 14px;
+  height: 0;
+  border-top: 1px dashed var(--ink-dim);
 }

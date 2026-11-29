@@ -55,6 +55,7 @@ def test_only_running_rows_survive(tmp_path: Path) -> None:
     )
     frame = read_max_met(path, athlete_id="a", source_file_sha256="h")
     assert frame["calendar_date"].tolist() == [dt.date(2025, 1, 1)]
+    assert (frame["source"] == "garmin_export").all()
 
 
 def test_vo2max_is_max_met_times_three_and_a_half(tmp_path: Path) -> None:

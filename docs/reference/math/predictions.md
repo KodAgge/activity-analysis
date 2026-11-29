@@ -1,12 +1,13 @@
 # Race prediction
 
-Module: `src/activity_analysis/analysis/fitness.py`, functions `_prediction_vdots`, `predict_from_ordinary_run`, `race_predictions` and `time_for_vdot`.
-Table: the `best_efforts_vdot` and `ordinary_runs_vdot` columns of `data/derived/fitness_series.parquet`.
+Module: `src/activity_analysis/analysis/fitness.py`, functions `_prediction_vdots`, `best_efforts_band`, `predict_from_ordinary_run`, `race_predictions` and `time_for_vdot`.
+Table: the `best_efforts_vdot`, `best_efforts_low_vdot`, `best_efforts_high_vdot` and `ordinary_runs_vdot` columns of `data/derived/<generation>/fitness_series.parquet`.
 Served by `GET /api/predictions`, `GET /api/predictions/history` and each plan version's `expected_prediction`.
 
-Two prediction series, both in VDOT, both shown together.
+Two prediction series, both in VDOT, both shown together, each with a band.
 The best-efforts series reads the athlete's best recent runs and is the prediction.
-The ordinary-runs series reads the smoothed heart-rate VO2max from `vo2max.md`, needs no maximal effort, carries its own band, and reads what typical training supports.
+Its band is its own measured error against the best run of the following four weeks, so a move inside it does not read as progress.
+The ordinary-runs series reads the smoothed heart-rate VO2max from `vo2max.md`, needs no maximal effort, carries the residual band of its calibration, and reads what typical training supports.
 The gap between the two is information, so neither is folded into the other and no picker hides one.
 
 Each is a daily value averaged over the 42 days up to the day, stored on every run's row as the value on that run's local day.
@@ -93,6 +94,54 @@ One VDOT unit is 2.1% of a 5 km time at VDOT 40, 1.9% at 45 and 1.7% at 50.
 The single best run reads the best day of the window and so runs fast, 1.49 units above what the next four weeks show.
 The mean of three takes most of that bias out and halves the largest daily move, but still moves more than a unit on 24 days, each a day a run entered or left the window.
 The 42-day mean removes every such day for 0.23 units of mean absolute error, and that cost is the lag.
+
+## The band on the best-efforts series
+
+`best_efforts_low_vdot` and `best_efforts_high_vdot` are the series' value plus the 16th and the 84th percentile of its error, `BAND_QUANTILES`.
+A day's error is the highest run VDOT in the `BAND_HORIZON_DAYS` (28) after it less the series' value that day, the horizon "What the measurement showed" scores the series against.
+`best_efforts_band` measures it once per `recompute` over the athlete's whole history, and the same two offsets are added to every row, so the band is equally wide in VDOT on every run.
+Each edge is inverted to a time with `time_for_vdot`, as the ordinary-run band is, and the higher VDOT gives `low_s`, the faster time.
+
+A day is scored when it has a series value and an eligible run of at least 1 km in the 28 days after it.
+The newest 28 days of the history are not scored, since their best run may still be to come.
+Below `MIN_BAND_SCORED_DAYS` (365) scored days no band is stored: both columns are null on every row, the API serves `low_s` and `high_s` null, and no view draws one.
+
+### Which statistic
+
+Measured on the real store on 2026-11-28 over 1125 scored days, in VDOT units, the best run ahead less the series:
+
+| quantile | 10th | 16th | 25th | 50th | 75th | 84th | 90th |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| error | -5.06 | -4.28 | -1.92 | +0.38 | +2.60 | +2.88 | +3.89 |
+
+The mean absolute error is 2.88, and the series sits 0.11 above the best run ahead on average.
+
+- **Quantiles, because the error is skewed.** The low tail is longer: a four-week stretch of easy running has a best run far below what the athlete can run, and the high side has no counterpart. A band of one standard deviation either side would be centred where the error is not.
+- **The 16th to the 84th percentile**, one standard deviation either side for a normal error. The band then covers the share the ordinary-run band's one residual SD covers, so the two bands drawn side by side are read the same way: about two days in three.
+  The 10th to the 90th was the other candidate. At VDOT 40 it spans 7.6% faster to 12.1% slower on a 5 km, against 5.7% faster to 10.0% slower for the 16th to the 84th.
+- **One pair per history.** Whether the error depends on how many runs fed the 90-day window was measured by binning the scored days by the eligible runs in the window:
+
+| runs in the 90 days | days | 16th | 84th | mean absolute error |
+| --- | --- | --- | --- | --- |
+| 1 to 3 | 57 | +1.99 | +2.89 | 2.38 |
+| 4 to 6 | 142 | -0.72 | +2.51 | 1.93 |
+| 7 to 10 | 140 | -3.62 | +4.92 | 2.44 |
+| 11 to 15 | 166 | -4.79 | +5.01 | 3.57 |
+| 16 to 20 | 163 | -4.48 | +2.55 | 2.77 |
+| 21 to 30 | 287 | -7.15 | +2.62 | 3.49 |
+| over 30 | 170 | +0.06 | +4.19 | 2.61 |
+
+The size of the error neither rises nor falls with the count: the rank correlation between the absolute error and the runs in the window is 0.07.
+The bins differ, but each holds a few stretches of autocorrelated days; the 57 days with three runs or fewer fall in two stretches.
+A band per count would fit those stretches.
+
+### How far to trust it
+
+- **It settles slowly.** Neighbouring days share most of their window and their horizon, so 1125 days hold far fewer independent readings. Over the first 180 scored days the 16th and 84th percentiles were -2.58 and +2.81, over the first 365 -1.65 and +2.87, and over the first 730 -3.81 and +3.70. A year of scored days is the minimum for that reason, and a year also holds a summer and a winter.
+- **It runs narrow out of sample.** A band measured only on the days whose four weeks had passed covered 58.5% of the 732 days after the first year, against the 68% it is drawn for.
+- **No four weeks of change reached its width.** The band is 7.16 units wide. The series moved by at most 1.21 units in any 7 days and 4.58 in any 28, with a median 28-day move of 0.80.
+
+On a 5 km the band spans 5.7% faster to 10.0% slower at VDOT 40, 5.2% to 8.9% at 45 and 4.7% to 7.9% at 50.
 
 ## The lag
 
@@ -294,7 +343,6 @@ Jumps are not corrected, for the reason [best-efforts.md](best-efforts.md) gives
 - Course, weather and terrain. A prediction is for a flat course on a fair day.
 - Taper and race-day effort. The inputs are training efforts; the athlete may race faster than any of them.
 - Whether the athlete has ever run the target distance. A marathon prediction for a runner whose longest run is 15 km is an equal-VDOT extrapolation, and nothing in it says so.
-- A band on the best-efforts series. Its error against the best run of the next four weeks, a mean of 2.88 VDOT units in the table above, is not drawn.
 - Fitness lost in a break. The series trails a fall by months, as "The lag" measures, and a chart breaks its line where runs are more than 42 days apart rather than drawing across the break.
 
 ## Reproducing the numbers
@@ -413,6 +461,79 @@ for label, x in (("on the run", df.x.to_numpy()), ("42-day daily mean", x_series
     slope, intercept = np.polyfit(x, y, 1)
     print(label, len(x), round(slope, 3), round(intercept, 2), round(np.corrcoef(x, y)[0, 1], 3),
           round((y - (slope * x + intercept)).std(ddof=2), 3))
+PY
+```
+
+The band, on the real store after a `recompute`: the stored offsets, the quantiles over the scored days, the error against the runs in the window, how the quantiles settle, the out-of-sample coverage and the moves of the series.
+
+```bash
+uv run activity-analysis recompute
+uv run python - <<'PY'
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from activity_analysis.analysis.fitness import (
+    BAND_HORIZON_DAYS, BAND_QUANTILES, MIN_PREDICTION_DISTANCE_M, PREDICTION_WINDOW_DAYS,
+    _prediction_vdots, time_for_vdot, vdot,
+)
+from activity_analysis.api import queries
+from activity_analysis.config import Paths
+from activity_analysis.store.db import connect
+cur = connect(Paths(Path("."))).cursor()
+runs = cur.execute(f"""
+    SELECT f.activity_id, d.local_date, f.best_efforts_vdot b, f.best_efforts_low_vdot lo, f.best_efforts_high_vdot hi
+    FROM fitness_series f
+    JOIN (SELECT activity_id, {queries.LOCAL_DATE_SQL} local_date FROM activities) d USING (activity_id)
+    ORDER BY f.start_time_utc, f.activity_id""").df()
+efforts = cur.execute(f"""
+    SELECT be.activity_id, be.distance_m, be.elapsed_time_s FROM best_efforts be
+    JOIN activity_metrics m USING (activity_id)
+    WHERE {queries._EFFORT_ELIGIBLE_SQL} AND be.distance_key IN {queries._VDOT_DISTANCE_KEYS_SQL}
+      AND be.distance_m >= {MIN_PREDICTION_DISTANCE_M}""").df()
+efforts["v"] = [vdot(d, s) for d, s in zip(efforts.distance_m, efforts.elapsed_time_s)]
+runs["v"] = runs.activity_id.map(efforts.groupby("activity_id").v.max())
+dates = pd.to_datetime(runs.local_date)
+days = pd.date_range(dates.min(), dates.max(), freq="D")
+
+# The series on every day, rebuilt and checked against the stored rows.
+day_best = runs.groupby(dates).v.max().reindex(days).to_numpy()
+rows = pd.DataFrame({"local_date": [d.date() for d in days], "hr_vo2max_smoothed": np.nan})
+series = _prediction_vdots(rows, pd.Series(day_best)).best_efforts_vdot.to_numpy()
+assert np.allclose(pd.Series(series, index=days).reindex(dates), runs.b.astype(float), equal_nan=True)
+print("stored offsets", round((runs.lo - runs.b).dropna().iloc[0], 2), round((runs.hi - runs.b).dropna().iloc[0], 2))
+
+# Each scored day's error: the best run in the 28 days after it less the series.
+n, h = len(days), BAND_HORIZON_DAYS
+ahead = [day_best[i + 1 : i + 1 + h] for i in range(n - h)]
+future = np.array([np.nanmax(a) if np.isfinite(a).any() else np.nan for a in ahead])
+error = future - series[: n - h]
+ok = np.isfinite(error)
+e = error[ok]
+print("scored days", e.size, {q: round(float(np.quantile(e, q)), 2) for q in (0.1, 0.16, 0.25, 0.5, 0.75, 0.84, 0.9)})
+print("MAE", round(np.abs(e).mean(), 2), "series minus best ahead", round(-e.mean(), 2))
+
+# Against the eligible runs in the 90-day window.
+count = np.array([np.isfinite(day_best[max(0, i - PREDICTION_WINDOW_DAYS + 1) : i + 1]).sum() for i in range(n - h)])[ok]
+print("rank correlation", round(np.corrcoef(pd.Series(np.abs(e)).rank(), pd.Series(count).rank())[0, 1], 3))
+for b, g in pd.Series(e).groupby(pd.cut(pd.Series(count), [0, 3, 6, 10, 15, 20, 30, 1000]), observed=True):
+    print(b, len(g), round(g.quantile(0.16), 2), round(g.quantile(0.84), 2), round(g.abs().mean(), 2))
+
+# How the quantiles settle, and the out-of-sample coverage from a year on.
+for k in (180, 365, 730, e.size):
+    print("first", k, [round(float(np.quantile(e[:k], q)), 2) for q in BAND_QUANTILES])
+hits = [bool(lo <= e[j] <= hi) for j in range(365, e.size)
+        for lo, hi in [np.quantile(e[: j - h], BAND_QUANTILES)] if j - h >= 365]
+print("coverage", round(np.mean(hits), 3), len(hits))
+
+# Week and four-week moves of the series, and the band at three VDOTs as a share of a 5 km.
+full = pd.Series(series, index=days)
+for k in (7, 28):
+    move = (full - full.shift(k)).dropna().abs()
+    print(k, "day move median", round(move.median(), 2), "max", round(move.max(), 2))
+low, high = np.quantile(e, BAND_QUANTILES)
+for x in (40, 45, 50):
+    t = time_for_vdot(5000, x)
+    print(x, [round(100 * (time_for_vdot(5000, x + o) / t - 1), 1) for o in (high, low)])
 PY
 ```
 

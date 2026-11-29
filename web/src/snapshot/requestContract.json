@@ -1,0 +1,698 @@
+{
+  "about": "The requests the Plan view makes for this goal, for every version. tests/test_plan_snapshot.py computes them in Python from plans, detail and runs, and planRequests.test.tsx records what the Plan view asks for, with every session's detail opened in turn: both must equal requests. runs answer /api/activities over each requested span by local date and sport: the plan's own span asks for every sport, the weeks before it for running only. The strength session on the intervals' day is not a run, so the intervals session still counts its one run and asks for its laps. Version 1 carries an expected load starting 70 days before its first week, and version 2 drops version 1's first week, so the two versions ask for different spans. The intervals run starts at 23:30 local on the intervals' day, so its laps are asked for only when runs are filed by local day; the easy session has no step to line laps up against, so its run's are not.",
+  "plans": {
+    "items": [
+      {
+        "goal_id": "5k-2027-03-13",
+        "status": "active",
+        "distance_m": 5000.0,
+        "target_time_s": 1450.0,
+        "race_date": "2027-03-13",
+        "accepted_version": 1,
+        "pending_version": 2
+      }
+    ]
+  },
+  "detail": {
+    "goal_id": "5k-2027-03-13",
+    "status": "active",
+    "versions": [
+      {
+        "number": 1,
+        "status": "accepted",
+        "plan": {
+          "goal": {
+            "goal_id": "5k-2027-03-13",
+            "distance_m": 5000.0,
+            "target_time_s": 1500.0,
+            "race_date": "2027-03-13",
+            "surface": "road",
+            "note": null
+          },
+          "constraints": {
+            "runs_per_week": 3,
+            "run_days": null,
+            "track_days": null,
+            "notes": null
+          },
+          "assessment": {
+            "summary": "Close to the goal.",
+            "estimate_s": 1540.0,
+            "estimate_reasoning": "Recent efforts.",
+            "verdict": "possible",
+            "citations": [
+              {
+                "label": "Prediction",
+                "pointer": "/predictions/items/0"
+              }
+            ]
+          },
+          "weeks": [
+            {
+              "start_date": "2027-02-08",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w1-easy",
+                  "date": "2027-02-09",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w1-intervals",
+                  "date": "2027-02-11",
+                  "kind": "intervals",
+                  "title": "Intervals",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": [
+                    {
+                      "role": "work",
+                      "repeat": 1,
+                      "distance_m": 5000.0,
+                      "duration_s": null,
+                      "speed": {
+                        "low_mps": 3.0,
+                        "high_mps": 3.4
+                      },
+                      "heart_rate": null,
+                      "note": null
+                    }
+                  ]
+                },
+                {
+                  "id": "w1-long",
+                  "date": "2027-02-13",
+                  "kind": "long",
+                  "title": "Long",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            },
+            {
+              "start_date": "2027-02-15",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w2-easy",
+                  "date": "2027-02-16",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w2-intervals",
+                  "date": "2027-02-18",
+                  "kind": "intervals",
+                  "title": "Intervals",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w2-long",
+                  "date": "2027-02-20",
+                  "kind": "long",
+                  "title": "Long",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            },
+            {
+              "start_date": "2027-02-22",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w3-easy",
+                  "date": "2027-02-23",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w3-intervals",
+                  "date": "2027-02-25",
+                  "kind": "intervals",
+                  "title": "Intervals",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w3-long",
+                  "date": "2027-02-27",
+                  "kind": "long",
+                  "title": "Long",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            },
+            {
+              "start_date": "2027-03-01",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": false,
+              "sessions": [],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": null
+            },
+            {
+              "start_date": "2027-03-08",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w5-easy",
+                  "date": "2027-03-09",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w5-strides",
+                  "date": "2027-03-11",
+                  "kind": "strides",
+                  "title": "Strides",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w5-race",
+                  "date": "2027-03-13",
+                  "kind": "race",
+                  "title": "Race",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            }
+          ],
+          "changes": [],
+          "outcomes": [],
+          "checkpoints": [],
+          "result": null,
+          "provenance": {
+            "number": 1,
+            "revises": null,
+            "created_at": "2027-02-06T12:00:00Z",
+            "data_through": "2027-02-05",
+            "snapshot": [],
+            "lthr_bpm": null,
+            "zone_boundaries_bpm": null,
+            "trimp_per_minute": null,
+            "target_vdot": 38.30936290766015,
+            "estimate_vdot": 37.13275263319758,
+            "expected_load": {
+              "start": {
+                "local_date": "2026-11-29",
+                "ctl": 40.0,
+                "atl": 45.0,
+                "form": -5.0
+              },
+              "race_morning": {
+                "local_date": "2027-03-12",
+                "ctl": 40.0,
+                "atl": 45.0,
+                "form": -5.0
+              },
+              "weeks": [
+                {
+                  "week_start": "2026-11-30",
+                  "days": 7,
+                  "trimp": 300.0,
+                  "ctl_mean": 40.0,
+                  "atl_mean": 45.0,
+                  "form_mean": -5.0
+                }
+              ]
+            }
+          }
+        },
+        "expected_prediction": [
+          {
+            "local_date": "2027-02-14",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-02-21",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-02-28",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-03-07",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-03-13",
+            "time_s": 1238.491615984683
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "status": "proposed",
+        "plan": {
+          "goal": {
+            "goal_id": "5k-2027-03-13",
+            "distance_m": 5000.0,
+            "target_time_s": 1450.0,
+            "race_date": "2027-03-13",
+            "surface": "road",
+            "note": null
+          },
+          "constraints": {
+            "runs_per_week": 3,
+            "run_days": null,
+            "track_days": null,
+            "notes": null
+          },
+          "assessment": {
+            "summary": "Close to the goal.",
+            "estimate_s": 1540.0,
+            "estimate_reasoning": "Recent efforts.",
+            "verdict": "possible",
+            "citations": [
+              {
+                "label": "Prediction",
+                "pointer": "/predictions/items/0"
+              }
+            ]
+          },
+          "weeks": [
+            {
+              "start_date": "2027-02-15",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w2-easy",
+                  "date": "2027-02-16",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w2-intervals",
+                  "date": "2027-02-18",
+                  "kind": "intervals",
+                  "title": "Intervals",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w2-long",
+                  "date": "2027-02-20",
+                  "kind": "long",
+                  "title": "Long",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            },
+            {
+              "start_date": "2027-02-22",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w3-easy",
+                  "date": "2027-02-23",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w3-intervals",
+                  "date": "2027-02-25",
+                  "kind": "intervals",
+                  "title": "Intervals",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w3-long",
+                  "date": "2027-02-27",
+                  "kind": "long",
+                  "title": "Long",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            },
+            {
+              "start_date": "2027-03-01",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": false,
+              "sessions": [],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": null
+            },
+            {
+              "start_date": "2027-03-08",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w5-easy",
+                  "date": "2027-03-09",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w5-strides",
+                  "date": "2027-03-11",
+                  "kind": "strides",
+                  "title": "Strides",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w5-race",
+                  "date": "2027-03-13",
+                  "kind": "race",
+                  "title": "Race",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            }
+          ],
+          "changes": [
+            {
+              "title": "Faster target",
+              "reason": "Fit",
+              "session_ids": [],
+              "goal_change": true
+            }
+          ],
+          "outcomes": [],
+          "checkpoints": [],
+          "result": null,
+          "provenance": {
+            "number": 2,
+            "revises": 1,
+            "created_at": "2027-02-06T12:00:00Z",
+            "data_through": "2027-02-05",
+            "snapshot": [],
+            "lthr_bpm": null,
+            "zone_boundaries_bpm": null,
+            "trimp_per_minute": null,
+            "target_vdot": 39.8768032346124,
+            "estimate_vdot": 37.13275263319758,
+            "expected_load": null
+          }
+        },
+        "expected_prediction": [
+          {
+            "local_date": "2027-02-21",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-02-28",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-03-07",
+            "time_s": 1238.491615984683
+          },
+          {
+            "local_date": "2027-03-13",
+            "time_s": 1238.491615984683
+          }
+        ]
+      }
+    ]
+  },
+  "runs": [
+    {
+      "activity_id": "contract-easy",
+      "start_time_utc": "2027-02-09T07:00:00Z",
+      "utc_offset_s": 3600,
+      "sport": "running",
+      "recorded_sport": "running",
+      "sub_sport": "generic",
+      "name": "Run",
+      "distance_m": 8000.0,
+      "elapsed_time_s": 2880.0,
+      "timer_time_s": 2880.0,
+      "moving_time_s": 2880.0,
+      "ascent_m": 10.0,
+      "descent_m": 10.0,
+      "avg_speed_mps": 2.7777777777777777,
+      "max_speed_mps": 4.0,
+      "avg_hr_bpm": 150.0,
+      "max_hr_bpm": 175.0,
+      "avg_cadence_spm": 170.0,
+      "calories": 500.0,
+      "source": "garmin_fit",
+      "pr_distance_keys": [],
+      "effort_tags": []
+    },
+    {
+      "activity_id": "contract-rest-day",
+      "start_time_utc": "2027-02-10T07:00:00Z",
+      "utc_offset_s": 3600,
+      "sport": "running",
+      "recorded_sport": "running",
+      "sub_sport": "generic",
+      "name": "Run",
+      "distance_m": 5000.0,
+      "elapsed_time_s": 1800.0,
+      "timer_time_s": 1800.0,
+      "moving_time_s": 1800.0,
+      "ascent_m": 10.0,
+      "descent_m": 10.0,
+      "avg_speed_mps": 2.7777777777777777,
+      "max_speed_mps": 4.0,
+      "avg_hr_bpm": 150.0,
+      "max_hr_bpm": 175.0,
+      "avg_cadence_spm": 170.0,
+      "calories": 500.0,
+      "source": "garmin_fit",
+      "pr_distance_keys": [],
+      "effort_tags": []
+    },
+    {
+      "activity_id": "contract-intervals",
+      "start_time_utc": "2027-02-11T22:30:00Z",
+      "utc_offset_s": 3600,
+      "sport": "running",
+      "recorded_sport": "running",
+      "sub_sport": "generic",
+      "name": "Run",
+      "distance_m": 9000.0,
+      "elapsed_time_s": 2700.0,
+      "timer_time_s": 2700.0,
+      "moving_time_s": 2700.0,
+      "ascent_m": 10.0,
+      "descent_m": 10.0,
+      "avg_speed_mps": 3.3333333333333335,
+      "max_speed_mps": 4.0,
+      "avg_hr_bpm": 150.0,
+      "max_hr_bpm": 175.0,
+      "avg_cadence_spm": 170.0,
+      "calories": 500.0,
+      "source": "garmin_fit",
+      "pr_distance_keys": [],
+      "effort_tags": []
+    },
+    {
+      "activity_id": "contract-strength",
+      "start_time_utc": "2027-02-11T16:00:00Z",
+      "utc_offset_s": 3600,
+      "sport": "training",
+      "recorded_sport": "training",
+      "sub_sport": "strength_training",
+      "name": "Strength",
+      "distance_m": null,
+      "elapsed_time_s": 2700.0,
+      "timer_time_s": 2700.0,
+      "moving_time_s": null,
+      "ascent_m": null,
+      "descent_m": null,
+      "avg_speed_mps": null,
+      "max_speed_mps": null,
+      "avg_hr_bpm": 150.0,
+      "max_hr_bpm": 175.0,
+      "avg_cadence_spm": null,
+      "calories": 300.0,
+      "source": "garmin_fit",
+      "pr_distance_keys": [],
+      "effort_tags": []
+    }
+  ],
+  "requests": [
+    "/api/plans",
+    "/api/plans/5k-2027-03-13",
+    "/api/threshold",
+    "/api/fitness",
+    "/api/activities?from=2027-02-08&limit=200&offset=0&sport=all&to=2027-03-15",
+    "/api/training-load?decay=false&from=2026-11-30&to=2027-03-14",
+    "/api/activities?from=2026-12-14&limit=200&offset=0&sport=running&to=2027-02-08",
+    "/api/predictions/history?distance_m=5000",
+    "/api/activities?from=2027-02-15&limit=200&offset=0&sport=all&to=2027-03-15",
+    "/api/training-load?decay=false&from=2027-01-04&to=2027-03-14",
+    "/api/activities?from=2026-12-21&limit=200&offset=0&sport=running&to=2027-02-15",
+    "/api/activities/contract-intervals/laps"
+  ]
+}

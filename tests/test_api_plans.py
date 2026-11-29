@@ -34,6 +34,8 @@ def _draft(goal_id: str = GOAL, target_time_s: float = 1500.0) -> PlanDraft:
     data["weeks"][0]["sessions"][1]["steps"] = [
         {"role": "work", "distance_m": 5000.0, "speed": {"low_mps": 3.0, "high_mps": 3.4}}
     ]
+    # A session with steps goes as far as they add up to.
+    data["weeks"][0]["sessions"][1]["planned_distance_m"] = None
     return PlanDraft.model_validate(data)
 
 

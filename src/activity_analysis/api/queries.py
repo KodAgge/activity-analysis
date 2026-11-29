@@ -25,6 +25,7 @@ from activity_analysis.analysis.best_efforts import (
     VDOT_DISTANCES_M,
 )
 from activity_analysis.analysis.pipeline import RUNNING_SPORT
+from activity_analysis.config import DEFAULT_ATHLETE_ID
 
 
 def _sql_text(value: str) -> str:
@@ -57,6 +58,13 @@ _EFFORT_INELIGIBLE_REASON_SQL = f"""CASE
     WHEN be.distance_trusted IS FALSE AND be.speed_distance_m IS NULL
         THEN {_sql_text(JUMP_UNCHECKABLE)}
     WHEN be.distance_trusted IS FALSE THEN {_sql_text(JUMP_UNCONFIRMED)}
+END"""
+
+#: An effort's row of the derived ``age_grades`` table, joined as ``g``, as the
+#: one nullable ``age_grade`` object ``api.models.AgeGrade`` serves. No client
+#: reads the age, so it is left out; ``standard_s`` implies it.
+_AGE_GRADE_SQL = """CASE WHEN g.age_grade IS NULL THEN NULL
+    ELSE struct_pack(grade := g.age_grade, sex := g.sex, standard_s := g.age_standard_s)
 END"""
 
 COUNTED_TABLES = (
@@ -479,6 +487,11 @@ def records(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     ``local_date`` rides along for the training plan's context, which files
     each record under its day; ``Record`` ignores it, so the endpoint does not
     serve it.
+
+    ``age_grade`` is the record's row of the derived ``age_grades`` table,
+    nested by ``_AGE_GRADE_SQL``, null when it has none: a distance the
+    age-grade tables do not cover, or an athlete whose sex or birth date is
+    unknown. Read, never computed here; see ``analysis.age_grade``.
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
@@ -512,9 +525,12 @@ def records(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
                    a.start_time_utc,
                    a.utc_offset_s,
                    a.name,
-                   {LOCAL_DATE_SQL} AS local_date
+                   {LOCAL_DATE_SQL} AS local_date,
+                   {_AGE_GRADE_SQL} AS age_grade
             FROM ranked r
             JOIN activities a ON a.activity_id = r.activity_id
+            LEFT JOIN age_grades g
+              ON g.activity_id = r.activity_id AND g.distance_key = r.distance_key
             WHERE r.rn = 1
             ORDER BY r.distance_m
             """
@@ -587,12 +603,15 @@ def derived_blocks(
 
     The metrics row is what says whether the activity has a derived layer at
     all: ``recompute`` writes one per run and nothing for any other sport.
+    It carries its ``analysis_version`` too, which the router reads to tell a
+    column the stored file predates from one the analysis left null.
     """
     metrics_rows: list[dict[str, Any]] = (
         cur.execute(
             "SELECT elapsed_time_s, moving_time_s, paused_time_s, distance_m, "
             "ascent_per_km_m, is_indoor, has_hr, has_gps, is_gpx_sourced, "
-            "locality, country_code, country, locality_distance_m "
+            "locality, country_code, country, locality_distance_m, "
+            "longest_prior_30d_m, longest_prior_30d_ratio, analysis_version "
             "FROM activity_metrics WHERE activity_id = ?",
             [activity_id],
         )
@@ -716,6 +735,39 @@ def run_local_dates(cur: duckdb.DuckDBPyConnection, *, through: date) -> list[da
         .to_pylist()
     )
     return dates
+
+
+def week_spike(
+    cur: duckdb.DuckDBPyConnection, *, since: date, through: date
+) -> dict[str, Any] | None:
+    """The run between two local dates that stepped furthest past its 30 days.
+
+    Read from the stored ``longest_prior_30d_m`` and ``longest_prior_30d_ratio``,
+    never recomputed here. A run that followed 30 days without a run ranks
+    above any ratio, since it stepped up from nothing; then the highest ratio;
+    then a run whose longest prior run is not known; the latest start breaks
+    a tie. None when no run falls between the dates. Distance is the
+    canonical session total, the ratio's own numerator.
+    """
+    row = (
+        cur.execute(
+            f"""
+            SELECT a.activity_id, a.start_time_utc, a.utc_offset_s, a.distance_m,
+                   m.longest_prior_30d_m, m.longest_prior_30d_ratio
+            FROM activities a
+            LEFT JOIN activity_metrics m ON m.activity_id = a.activity_id
+            WHERE a.{RUNNING} AND {LOCAL_DATE_SQL} BETWEEN ? AND ?
+            ORDER BY (m.longest_prior_30d_m = 0) DESC NULLS LAST,
+                     m.longest_prior_30d_ratio DESC NULLS LAST,
+                     a.start_time_utc DESC, a.activity_id
+            LIMIT 1
+            """,
+            [since, through],
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return row[0] if row else None
 
 
 def resting_hr_measured_through(cur: duckdb.DuckDBPyConnection, *, through: date) -> date | None:
@@ -903,6 +955,62 @@ def device_vo2max(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     return rows
 
 
+def athlete(cur: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
+    """The derived ``athlete`` row: sex, where it came from, and whether a birth date is known.
+
+    The default athlete's row when there is one, else the first; this
+    application serves one athlete. The birth date itself is in no view.
+    """
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            "SELECT sex, sex_source, has_birth_date, birth_date_source FROM athlete "
+            "ORDER BY athlete_id <> ?, athlete_id LIMIT 1",
+            [DEFAULT_ATHLETE_ID],
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return rows[0] if rows else None
+
+
+def latest_device_percentiles(cur: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
+    """Where Garmin's latest reading sits in each population, or null where it sits in none.
+
+    Read from the derived ``device_vo2max_percentiles`` table, which
+    ``analysis.vo2max_norms`` writes at recompute time, for the latest
+    ``device_vo2max`` day alone. The sex and the age the populations were
+    read at are the same for every row of one day, so they are served once:
+    an age on every dated reading would show the day it steps, the birthday,
+    and the plan snapshot embeds ``/api/fitness``.
+    """
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            "SELECT calendar_date, sex, age_years, population_id, band_from_age, "
+            "band_to_age, percentile, beyond "
+            "FROM device_vo2max_percentiles "
+            "WHERE calendar_date = (SELECT max(calendar_date) FROM device_vo2max) "
+            "ORDER BY population_id"
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    if not rows:
+        return None
+    first = rows[0]
+    return {
+        "calendar_date": first["calendar_date"],
+        "sex": first["sex"],
+        "age_years": first["age_years"],
+        "items": [
+            {
+                key: row[key]
+                for key in ("population_id", "band_from_age", "band_to_age", "percentile", "beyond")
+            }
+            for row in rows
+        ],
+    }
+
+
 def progression(cur: duckdb.DuckDBPyConnection, distance_key: str) -> list[dict[str, Any]]:
     """Every effort at one distance, oldest first, with eligibility and record status.
 
@@ -954,10 +1062,13 @@ def progression(cur: duckdb.DuckDBPyConnection, distance_key: str) -> list[dict[
                        m.locality,
                        {_EFFORT_ELIGIBLE_SQL} AS is_eligible,
                        {_EFFORT_INELIGIBLE_REASON_SQL} AS ineligible_reason,
-                       be.contains_jump
+                       be.contains_jump,
+                       {_AGE_GRADE_SQL} AS age_grade
                 FROM best_efforts be
                 JOIN activities a ON a.activity_id = be.activity_id
                 LEFT JOIN activity_metrics m ON m.activity_id = be.activity_id
+                LEFT JOIN age_grades g
+                  ON g.activity_id = be.activity_id AND g.distance_key = be.distance_key
                 WHERE be.distance_key = ?
                   AND be.elapsed_time_s IS NOT NULL
             ),
@@ -980,7 +1091,8 @@ def progression(cur: duckdb.DuckDBPyConnection, distance_key: str) -> list[dict[
                    is_eligible AND (best_before IS NULL OR elapsed_time_s < best_before)
                        AS is_record,
                    ineligible_reason,
-                   contains_jump
+                   contains_jump,
+                   age_grade
             FROM laddered
             ORDER BY start_time_utc, activity_id
             """,
@@ -1143,18 +1255,19 @@ def recent_eligible_efforts(
 
 def latest_prediction_vdots(
     cur: duckdb.DuckDBPyConnection,
-) -> tuple[float | None, float | None]:
-    """The two prediction VDOTs on the newest ``fitness_series`` row that has either.
+) -> tuple[float | None, float | None, float | None, float | None]:
+    """The prediction VDOTs on the newest ``fitness_series`` row that has either.
 
-    ``(best_efforts_vdot, ordinary_runs_vdot)``, each ``None`` where that
-    row has no value. Both are smoothed and the ordinary-run one is already
-    calibrated, so ``race_predictions`` only inverts them. ``(None, None)``
-    when no row has either, which is a stated absence rather than a fallback
-    to an older value.
+    ``(best_efforts_vdot, ordinary_runs_vdot, best_efforts_low_vdot,
+    best_efforts_high_vdot)``, each ``None`` where that row has no value, in
+    the order ``race_predictions`` takes them. Both series are smoothed and
+    the ordinary-run one is already calibrated, so ``race_predictions`` only
+    inverts them. All ``None`` when no row has either, which is a stated
+    absence rather than a fallback to an older value.
     """
     row = cur.execute(
         """
-        SELECT best_efforts_vdot, ordinary_runs_vdot
+        SELECT best_efforts_vdot, ordinary_runs_vdot, best_efforts_low_vdot, best_efforts_high_vdot
         FROM fitness_series
         WHERE best_efforts_vdot IS NOT NULL OR ordinary_runs_vdot IS NOT NULL
         ORDER BY start_time_utc DESC, activity_id DESC
@@ -1162,8 +1275,9 @@ def latest_prediction_vdots(
         """
     ).fetchone()
     if row is None:
-        return None, None
-    return (None if row[0] is None else float(row[0]), None if row[1] is None else float(row[1]))
+        return None, None, None, None
+    best, ordinary, low, high = (None if v is None else float(v) for v in row)
+    return best, ordinary, low, high
 
 
 def prediction_vdot_history(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
@@ -1178,7 +1292,8 @@ def prediction_vdot_history(cur: duckdb.DuckDBPyConnection) -> list[dict[str, An
         cur.execute(
             """
             SELECT f.activity_id, f.start_time_utc, a.utc_offset_s,
-                   f.best_efforts_vdot, f.ordinary_runs_vdot
+                   f.best_efforts_vdot, f.best_efforts_low_vdot, f.best_efforts_high_vdot,
+                   f.ordinary_runs_vdot
             FROM fitness_series f JOIN activities a ON a.activity_id = f.activity_id
             WHERE f.best_efforts_vdot IS NOT NULL OR f.ordinary_runs_vdot IS NOT NULL
             ORDER BY f.start_time_utc, f.activity_id
@@ -1324,6 +1439,12 @@ def load_days(
         .to_pylist()
     )
     return rows
+
+
+def load_measured_through(cur: duckdb.DuckDBPyConnection) -> date | None:
+    """The daily series' last day, the last loaded run's, or None on an empty store."""
+    row = cur.execute("SELECT max(local_date) FROM training_load").fetchone()
+    return None if row is None else row[0]
 
 
 def load_weeks(
@@ -1538,7 +1659,17 @@ def recent_runs(
     run with no heart rate or no threshold estimate yet. ``rest_from_setting``
     is true when the run's TRIMP was weighed against the device's resting
     heart rate setting because no measured rest was 90 days or less old,
-    null for a run not yet recomputed.
+    null for a run not yet recomputed. ``longest_prior_30d_m`` is the longest
+    run of the 30 days before the run, 0.0 when there was none and null when
+    not known, and ``longest_prior_30d_ratio`` the run's distance over it.
+
+    ``max_hr_bpm`` is the run's peak heart rate and ``laps`` its device laps
+    in order, each with its trigger, time, distance, speed and average and
+    peak heart rate, so a session's reps can be judged one by one. A rep's
+    peak is what its heart-rate check is read against: heart rate lags the
+    pace by a minute or more, so a rep's average is dragged down by its
+    first minute and reads a hard rep as easy. ``laps`` is empty for a run
+    without laps, as a GPX import is.
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
@@ -1562,6 +1693,15 @@ def recent_runs(
             ),
             loads AS (
                 SELECT activity_id, trimp, rest_from_setting FROM run_load
+            ),
+            run_laps AS (
+                SELECT activity_id,
+                       list(struct_pack(
+                           lap_index, trigger, elapsed_time_s, distance_m,
+                           avg_speed_mps, avg_hr_bpm, max_hr_bpm
+                       ) ORDER BY lap_index) AS laps
+                FROM laps
+                GROUP BY 1
             )
             SELECT a.activity_id,
                    {LOCAL_DATE_SQL} AS local_date,
@@ -1569,13 +1709,17 @@ def recent_runs(
                    m.moving_time_s,
                    coalesce(m.avg_speed_mps, a.avg_speed_mps) AS avg_speed_mps,
                    a.avg_hr_bpm,
+                   a.max_hr_bpm,
                    m.is_indoor AS indoor,
                    coalesce(t.tags, []) AS tags,
                    coalesce(z.zone_time_s, []) AS zone_time_s,
                    e.decoupling_pct,
+                   m.longest_prior_30d_m,
+                   m.longest_prior_30d_ratio,
                    l.trimp,
                    l.rest_from_setting,
-                   coalesce(est.estimated_zone_s, []) AS estimated_zone_s
+                   coalesce(est.estimated_zone_s, []) AS estimated_zone_s,
+                   coalesce(rl.laps, []) AS laps
             FROM activities a
             LEFT JOIN activity_metrics m ON m.activity_id = a.activity_id
             LEFT JOIN activity_efficiency e ON e.activity_id = a.activity_id
@@ -1583,6 +1727,7 @@ def recent_runs(
             LEFT JOIN zones z ON z.activity_id = a.activity_id
             LEFT JOIN loads l ON l.activity_id = a.activity_id
             LEFT JOIN estimated est ON est.activity_id = a.activity_id
+            LEFT JOIN run_laps rl ON rl.activity_id = a.activity_id
             WHERE a.{RUNNING} AND {LOCAL_DATE_SQL} BETWEEN ? AND ?
             ORDER BY a.start_time_utc, a.activity_id
             """,

@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
-import type uPlot from 'uplot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { components } from '../api/schema'
@@ -10,6 +9,16 @@ import type { StreamPanelProps } from '../charts/StreamPanel'
 import type { SplitsProps } from '../components/Splits'
 import { distance, duration, heartRate, NO_VALUE, pace as formatPace } from '../format'
 import { router } from '../router'
+import {
+  activitySummaryFixture,
+  errorResult,
+  healthFixture,
+  jsonResult,
+  lapFixture,
+  statValue,
+  uPlotInstances,
+  type ApiGetResult,
+} from '../testFixtures'
 
 vi.mock('../api/client', () => ({
   api: { GET: vi.fn() },
@@ -105,32 +114,10 @@ vi.mock('../charts/StreamPanel', async (importOriginal) => {
  * The moment's own cross-panel test renders the real `StreamPanel`, which
  * builds a real `UPlot` on top of the real `uplot` package - mocked here the
  * same way `StreamPanel.test.tsx` mocks it, since jsdom has no canvas for
- * the real one to draw into. `instances` is what that test fires a
- * `setCursor` hook through, standing in for a real pointer move.
+ * the real one to draw into. `uPlotInstances` holds each chart it builds,
+ * and those tests dispatch a pointer move on a chart's `over` element.
  */
-const { uPlotInstances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    static paths = { bars: () => undefined }
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    destroy = () => {}
-    cursor = { idx: null as number | null, left: -10 }
-    setCursor = () => {}
-    valToPos = (v: number) => v
-    posToIdx = (left: number) => Math.round(left)
-    over = document.createElement('div')
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      uPlotInstances.push(this)
-    }
-  }
-  const uPlotInstances: InstanceType<typeof MockUPlot>[] = []
-  return { uPlotInstances, MockUPlot }
-})
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 
 /** Same reasoning as `StreamPanel` above: `Splits`' own interval and per-km logic is `Splits.test.tsx`'s job. This file only checks what it is handed. */
@@ -153,14 +140,9 @@ type ActivityRoute = components['schemas']['ActivityRoute']
 
 /** The fixture `6116b2e90f551a6c` summary (2026-08-25, the interval session) - fetched from a running server, see the task report. */
 function summaryFixture(overrides: Partial<ActivitySummary> = {}): ActivitySummary {
-  return {
+  return activitySummaryFixture({
     activity_id: '6116b2e90f551a6c',
     start_time_utc: '2026-08-25T15:41:23Z',
-    utc_offset_s: 7200,
-    sport: 'running',
-    recorded_sport: 'running',
-    sub_sport: 'generic',
-    name: 'Run',
     distance_m: 9234.22,
     elapsed_time_s: 3711.567,
     timer_time_s: 3334.583,
@@ -173,22 +155,16 @@ function summaryFixture(overrides: Partial<ActivitySummary> = {}): ActivitySumma
     max_hr_bpm: 196.0,
     avg_cadence_spm: 151.203125,
     calories: 821.0,
-    source: 'strava_fit',
-    pr_distance_keys: [],
-    effort_tags: [],
     ...overrides,
-  }
+  })
 }
 
 /** A synthetic run with no heart rate at all, the shape a recording without a strap takes. */
 function noHeartRateSummaryFixture(overrides: Partial<ActivitySummary> = {}): ActivitySummary {
-  return {
+  return activitySummaryFixture({
     activity_id: 'feed000000000001',
     start_time_utc: '2026-01-10T12:00:00Z',
     utc_offset_s: 3600,
-    sport: 'running',
-    recorded_sport: 'running',
-    sub_sport: 'generic',
     name: null,
     distance_m: 5000.0,
     elapsed_time_s: 1500.0,
@@ -202,22 +178,18 @@ function noHeartRateSummaryFixture(overrides: Partial<ActivitySummary> = {}): Ac
     max_hr_bpm: null,
     avg_cadence_spm: 160.0,
     calories: 400.0,
-    source: 'strava_fit',
-    pr_distance_keys: [],
-    effort_tags: [],
     ...overrides,
-  }
+  })
 }
 
 /** A synthetic cycling activity - not running, so `derived` is null. */
 function cyclingSummaryFixture(overrides: Partial<ActivitySummary> = {}): ActivitySummary {
-  return {
+  return activitySummaryFixture({
     activity_id: 'feed000000000002',
     start_time_utc: '2026-01-12T12:00:00Z',
     utc_offset_s: 3600,
     sport: 'cycling',
     recorded_sport: 'cycling',
-    sub_sport: 'generic',
     name: 'Bike',
     distance_m: 3000.0,
     elapsed_time_s: 1000.0,
@@ -231,11 +203,8 @@ function cyclingSummaryFixture(overrides: Partial<ActivitySummary> = {}): Activi
     max_hr_bpm: 120.0,
     avg_cadence_spm: null,
     calories: 75.0,
-    source: 'strava_fit',
-    pr_distance_keys: [],
-    effort_tags: [],
     ...overrides,
-  }
+  })
 }
 
 /** The cycling activity's single lap, the whole session. */
@@ -272,6 +241,8 @@ function derivedFixture(overrides: Partial<DerivedBlocks> = {}): DerivedBlocks {
       country_code: 'SE',
       country: 'Sweden',
       locality_distance_m: 3504,
+      longest_prior_30d_m: 10000,
+      longest_prior_30d_ratio: 0.7456,
     },
     zones: [
       { zone_index: 0, low_bpm: null, high_bpm: 104, seconds_s: 49 },
@@ -300,23 +271,7 @@ function derivedFixture(overrides: Partial<DerivedBlocks> = {}): DerivedBlocks {
     // serves no decoupling and says why.
     decoupling: null,
     decoupling_absent_reason: 'An interval session, which the efficiency fit leaves out.',
-    ...overrides,
-  }
-}
-
-function lapFixture(overrides: Partial<Lap> & { lap_index: number }): Lap {
-  return {
-    start_time_utc: '2026-08-25T15:41:23Z',
-    trigger: 'distance',
-    elapsed_time_s: 300,
-    distance_m: 1000,
-    avg_speed_mps: 3.3,
-    avg_hr_bpm: 160,
-    max_hr_bpm: 170,
-    avg_cadence_spm: 170,
-    ascent_m: 2,
-    descent_m: 1,
-    calories: 70,
+    spike_absent_reason: null,
     ...overrides,
   }
 }
@@ -360,25 +315,6 @@ function paceSectionOf(panel: HTMLElement): HTMLElement {
   return section
 }
 
-/**
- * The expected and stored analysis versions only need to agree with each other.
- * The value is deliberately not tied to `config.py`'s `ANALYSIS_VERSION`, so a version bump does not stale this fixture.
- */
-function healthFixture(overrides: Partial<Health> = {}): Health {
-  return {
-    root: '/data',
-    canonical: '/data/canonical',
-    derived: '/data/derived',
-    counts: { activities: 1944 },
-    expected_ingest_version: 2,
-    expected_analysis_version: 4,
-    stored_ingest_versions: [2],
-    stored_analysis_versions: [4],
-    stale: false,
-    ...overrides,
-  }
-}
-
 /** No fetched areas - `activity-analysis tiles` never ran - which is what makes every hero draw the bare trace by default. */
 function basemapFixture(overrides: Partial<Basemap> = {}): Basemap {
   return {
@@ -386,20 +322,6 @@ function basemapFixture(overrides: Partial<Basemap> = {}): Basemap {
     attribution: 'attr',
     ...overrides,
   }
-}
-
-type ApiGetResult = Awaited<ReturnType<typeof api.GET>>
-
-function jsonResult<T>(data: T): ApiGetResult {
-  return { data, error: undefined, response: new Response() } as ApiGetResult
-}
-
-function errorResult(detail: string, status = 404): ApiGetResult {
-  return {
-    data: undefined,
-    error: { detail },
-    response: new Response(null, { status }),
-  } as ApiGetResult
 }
 
 interface MockOpts {
@@ -494,19 +416,6 @@ function precedes(first: Element, second: Element): boolean {
   return inOrder.indexOf(first) < inOrder.indexOf(second)
 }
 
-/** The value in the header's stat `<dl>` next to the given `<dt>` label. */
-function statValue(label: string): string {
-  // Scoped to `<dt>`: the route hero's pace legend can carry the same word
-  // in its own `<figcaption>` (see "the hero legend" below), and an
-  // unscoped match would then be ambiguous.
-  const dt = screen.getByText(label, { selector: 'dt' })
-  const wrapper = dt.closest('div')
-  if (wrapper === null) throw new Error(`no wrapper for "${label}"`)
-  const dd = wrapper.querySelector('dd')
-  if (dd === null) throw new Error(`no value rendered for "${label}"`)
-  return dd.textContent ?? ''
-}
-
 beforeEach(() => {
   vi.mocked(api.GET).mockReset()
   streamPanelCalls.length = 0
@@ -551,6 +460,8 @@ describe('ActivityDetail', () => {
             country_code: 'SE',
             country: 'Sweden',
             locality_distance_m: 2000,
+            longest_prior_30d_m: null,
+            longest_prior_30d_ratio: null,
           },
           zones: [],
           tags: [
@@ -600,6 +511,8 @@ describe('ActivityDetail', () => {
             country_code: null,
             country: null,
             locality_distance_m: null,
+            longest_prior_30d_m: null,
+            longest_prior_30d_ratio: null,
           },
         }),
       }),
@@ -797,6 +710,32 @@ describe('ActivityDetail', () => {
     // profile would read as a target rather than as arithmetic. Ascent is
     // the number that matters and it is in the stat rail already.
     expect(call['average']).toBeNull()
+  })
+
+  it('reads the run against the longest run of its 30 days, before Time in zone', async () => {
+    mockApi()
+    renderActivityDetailAt('6116b2e90f551a6c')
+    const section = await screen.findByRole('region', { name: 'Against the last 30 days' })
+    // 0.7456 of the 10 km longest: 25% shorter, on a scale that still draws
+    // the published 10% line.
+    expect(within(section).getByText('25% shorter than the longest run of the previous 30 days')).toBeInTheDocument()
+    expect(within(section).getByText('10% longer')).toBeInTheDocument()
+    expect(precedes(section, screen.getByRole('region', { name: 'Time in zone' }))).toBe(true)
+  })
+
+  it("states the API's reason when the longest prior run is not known", async () => {
+    const reason = "Not known until 'activity-analysis recompute' rewrites the store."
+    mockApi({
+      detail: detailFixture({
+        derived: derivedFixture({
+          metrics: { ...derivedFixture().metrics, longest_prior_30d_m: null, longest_prior_30d_ratio: null },
+          spike_absent_reason: reason,
+        }),
+      }),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    const section = await screen.findByRole('region', { name: 'Against the last 30 days' })
+    expect(within(section).getByText(reason)).toBeInTheDocument()
   })
 
   it('places the decoupling section after Time in zone and before the stream panels', async () => {
@@ -1246,6 +1185,8 @@ describe('ActivityDetail', () => {
               country_code: null,
               country: null,
               locality_distance_m: null,
+              longest_prior_30d_m: null,
+              longest_prior_30d_ratio: null,
             },
           }),
         }),
@@ -1391,12 +1332,13 @@ describe('ActivityDetail', () => {
       if (paceChart === undefined) throw new Error('no pace chart was constructed')
 
       const move = new PointerEvent('pointermove', { pointerType: 'mouse' })
-      Object.defineProperty(move, 'offsetX', { value: 1 })
+      Object.defineProperty(move, 'offsetX', { value: 10 })
       act(() => {
         paceChart.over.dispatchEvent(move)
       })
 
-      // Sample 1: `t_s[1]` is 1 and `distance_m[1]` is 3, paused `true`.
+      // Sample 1, at the mock's 10 px per sample: `t_s[1]` is 1 and
+      // `distance_m[1]` is 3, paused `true`.
       const label = await screen.findByTestId('moment-label')
       expect(label.textContent).toBe(`${duration(1)} · ${distance(3)} · stopped`)
     })

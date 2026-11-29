@@ -65,7 +65,17 @@ The `sort=avg_speed_mps` ordering evaluates the identical coalesce, so the brows
 
 **The API computes nothing that `analysis/` owns.**
 Every number is read from a Parquet column or produced by an aggregate DuckDB evaluates in the query.
-The single exception is the streak, which is new, and it lives in `analysis/consistency.py` with synthetic-fixture tests and a derivation under `docs/reference/math/`.
+There are two exceptions.
+The streak, which is new, lives in `analysis/consistency.py` with synthetic-fixture tests and a derivation under `docs/reference/math/`.
+The training load decayed to today, the next paragraph, comes from `analysis.load.decay_to`.
+
+**The training load decayed to today is arithmetic on a stored value, and that is its limit.**
+`training_load` ends on the last loaded run's day, so that two recomputes of one canonical store write one table.
+`GET /api/training-load` and the training plan's context append the days from then to today as the closed form of the last stored row, `ctl` times $e^{-n/42}$ and `atl` times $e^{-n/7}$ (`analysis.load.decay_to`, through `api/load_series.py`), and the weekly means over the weeks holding them.
+That is accepted because it reads no canonical data and recomputes no metric: it is the recursion `recompute` runs, fed zeros, and `tests/test_load.py` pins it to that recursion, so it cannot disagree with the stored layer.
+Under this exception the API may also take the 7-day distance over the stored tail and the decayed days, and replace the stored weekly row of the last loaded run's week with its means re-taken over its stored and decayed days.
+Nothing else may be appended or recomputed on read: a value that needs canonical data, or any other stored metric, belongs in `recompute`.
+Every decayed value is flagged and carries the warning that it assumes no training, so fatigue is understated if a run since the last loaded one has not been loaded.
 
 **The server never writes to `data/`.**
 Ingestion and `recompute` stay in the CLI.
@@ -78,16 +88,18 @@ Ingestion and `recompute` stay in the CLI.
 | `GET /api/sports` | sport values with counts, for the filter |
 | `GET /api/activities` | one page of the browser, with the total beyond it |
 | `GET /api/activities/{id}` | summary, laps, and the derived blocks |
+| `GET /api/activities/{id}/laps` | the laps alone, as the detail serves them |
 | `GET /api/activities/{id}/streams` | the 1 Hz grid, column-major |
-| `GET /api/overview` | weekly and monthly volume, zone totals, streak, consistency |
-| `GET /api/records` | the best eligible effort at each extracted distance |
+| `GET /api/overview` | weekly and monthly volume, zone totals, streak, consistency, and the current week's biggest single-run step |
+| `GET /api/records` | the best eligible effort at each extracted distance, with its age grade |
+| `GET /api/athlete` | the sex the derived layer graded by, whether a birth date is known, and where each came from |
 | `GET /api/trends` | heart rate and cadence at each of three reference paces raw and smoothed, the shrunk slope and its weight, decoupling raw and smoothed, per activity |
 | `GET /api/distributions` | every running activity, one row each, with every value the Distributions view buckets |
-| `GET /api/fitness` | the smoothed VO2max series, both methods, with the raw per-activity points, and Garmin's own VO2max by day |
+| `GET /api/fitness` | the smoothed VO2max series, both methods, with the raw per-activity points, Garmin's own VO2max by day, and where each day sits in the bundled populations |
 | `GET /api/threshold` | the estimated lactate threshold heart rate now, with its zone edges |
 | `GET /api/training-load` | the daily and weekly TRIMP with fitness (`ctl`), fatigue (`atl`) and form, and each run's TRIMP, the rest and maximum heart rate it used, estimated zone seconds and heart rate histogram, within local dates |
-| `GET /api/predictions` | today's predicted time at each distance from the best-efforts series and from the ordinary-runs series with its band, or an explicit insufficient-data state |
-| `GET /api/predictions/history` | both predicted times, and the ordinary-runs band, at one distance after every run, oldest first |
+| `GET /api/predictions` | today's predicted time at each distance from the best-efforts series and from the ordinary-runs series, each with its band, or an explicit insufficient-data state |
+| `GET /api/predictions/history` | both predicted times and both bands at one distance after every run, oldest first |
 | `GET /api/progression/{distance_key}` | every effort at one distance with its eligibility and record status; 404 for a key the extractor does not know and for a distance with no efforts |
 | `GET /api/routes` | every recurring route: name, run count, median distance, first and last run, and its current record |
 | `GET /api/routes/{route_id}` | one route's runs in time order, each with speed, direction, eligibility, rank and record flag; 404 for an unknown id |
@@ -102,9 +114,9 @@ Ingestion and `recompute` stay in the CLI.
 
 | parameter | default | notes |
 | --- | --- | --- |
-| `sport` | `running` | A value from `/api/sports`. `all` turns the filter off; `unknown` selects the activities whose sport is null, which is what GPX ingestion records and what `/api/sports` reports as a null bucket. The browser covers every sport; the default is running because that is the training this application is about. |
+| `sport` | `running` | A value from `/api/sports`. `all` turns the filter off; `unknown` selects the activities whose sport is null, which is what a GPX track naming no `type` records and what `/api/sports` reports as a null bucket. The browser covers every sport; the default is running because that is the training this application is about. |
 | `from`, `to` | none | Compared against the activity's **local calendar date**, `start_time_utc` shifted by `utc_offset_s`, so a run belongs to the day the athlete ran it and the filter agrees with the overview's weekly buckets. `from` is inclusive and `to` is exclusive; to cover through the 31st, send the 1st of the next month. Both bounds carry that in their OpenAPI `description`, since a client author cannot infer it from `string($date)`. |
-| `source` | none | `garmin_fit`, `strava_fit` or `gpx`, closed as an enum in the schema. Anything else is a 422 rather than an empty page, which would be indistinguishable from no matching data. |
+| `source` | none | `garmin_fit`, `fit`, `strava_fit` or `gpx`, closed as an enum in the schema; `fit` is a FIT file ingested on its own, outside any export. Anything else is a 422 rather than an empty page, which would be indistinguishable from no matching data. |
 | `has_hr` | none | True selects activities with an average heart rate. |
 | `has_pr` | none | True selects the activities that set a personal record at some distance, false those that set none. The two partition the list. The analysis layer decides what a record is - see `GET /api/records`. |
 | `min_distance_m`, `max_distance_m` | none | Inclusive bounds on the activity's own distance, **in metres**. SI at this boundary like every other quantity, so a client that renders kilometres converts on the way in and out. |
@@ -156,7 +168,11 @@ Read from the `pr` tags rather than re-derived, for the reasons under `GET /api/
 `pr` is left out, since `pr_distance_keys` carries it with its distances, and the list is empty, never null, for an activity with no tags, which every non-running one is.
 It is joined from `activity_tags` in the same query as `pr_distance_keys`, so a client that colours a list of runs by effort, as the training plan's lead-in does, reads it from the list rather than asking for each run's detail; `derived.tags` on the detail still carries each tag's reasoning.
 
-`derived.metrics` carries where the activity started: `locality`, `country_code`, `country` and `locality_distance_m`, all four null together for an activity with no position at all - every treadmill run among them, 86 of the 307 real ones.
+`derived.metrics` carries `longest_prior_30d_m` and `longest_prior_30d_ratio`, the run against the longest run of the 30 days before it, read from `activity_metrics` as `docs/reference/derived-layer.md` defines them: 0.0 and null when those days held no run.
+When `longest_prior_30d_m` is null, `derived.spike_absent_reason` says why, chosen in `api/routers/activities.py` from the row's `analysis_version`: a file written before `ANALYSIS_VERSION` 17 is not known until `recompute` rewrites it, and on a current file the store's history starts less than 30 days before the run.
+It is null whenever the value is known.
+
+`derived.metrics` also carries where the activity started: `locality`, `country_code`, `country` and `locality_distance_m`, all four null together for an activity with no position at all - every treadmill run among them, 86 of the 307 real ones.
 Resolved offline at recompute time, and `locality_distance_m` is served rather than hidden because a nearest-place match is not always close: the worst on the real history is a start abroad whose nearest place in the table is 27.9 km away.
 A client that wants to show only the country for a distant match needs that number to decide, and deciding it in the derived layer would throw away the evidence.
 See `docs/reference/derived-layer.md`, "Where an activity happened".
@@ -197,6 +213,11 @@ Exactly one of the two is null whenever `derived` is not.
 Both reasons are prose for display, chosen in `api/routers/activities.py` from stored columns.
 A stored value that is not finite serves no value rather than a NaN.
 A store written before the half columns existed, `ANALYSIS_VERSION` 11 or older, stores the percentage without its halves; such a run serves no value and the reason says the halves are not known until `recompute` rewrites the store, tested before every other fact so a run that has a value is not given a false cause.
+
+### `GET /api/activities/{id}/laps`
+
+`activity_id` and `laps`, the detail's `laps` exactly, in `lap_index` order by the same query; 404 for an unknown id, with the detail's message.
+It exists for the Plan view, which lines a done session's run up against its steps from its laps alone, and for the phone's snapshot, which embeds every response the view reads: the detail would carry the run's place name and its derived blocks into the snapshot for its laps.
 
 ### `GET /api/activities/{id}/streams`
 
@@ -274,6 +295,11 @@ Dropping those weeks from the streak but not from the buckets would put a distan
 The bound is one `through` date computed from `analysis.consistency.week_end` and passed into every overview query, so it cannot drift from what the streak uses.
 `zone_time` carries no date of its own, so the zone totals reach the bound by joining the activity their rows belong to; that join exists for the window and nothing else.
 
+`this_week_spike` is the run of the current week, local Monday through the window's Sunday, that stepped furthest past the longest run of the 30 days before it, read from `activity_metrics`'s two spike columns by `queries.week_spike`: `activity_id`, `start_time_utc`, `utc_offset_s`, the canonical `distance_m`, `longest_prior_30d_m` and `longest_prior_30d_ratio`.
+A run that followed 30 days without a run, `longest_prior_30d_m` 0.0, ranks above any ratio, since it stepped up from nothing; then the highest ratio; then a run whose longest prior run is not known; the latest start breaks a tie.
+Null when the week holds no run yet.
+The Overview draws it under the stat rail; see `docs/reference/math/single-run-spike.md` for the quantity.
+
 ### `GET /api/records`
 
 One row per extracted distance, ordered by distance ascending so the list reads as a ladder.
@@ -305,6 +331,20 @@ Until 2026-09-05 that was the documented exception: a `pr` tag meant "beat a pre
 The progression chart forced the question, because a first point must either be marked or not, and the decision is that the first eligible effort at a distance is a record.
 The tagger now fires on it, with a reason that says it was the first rather than that it beat anything, so a sole effort is served here, carries a `pr` tag, shows a badge in the list and matches `?has_pr=true`.
 The identity test covers that case with a distance that has one eligible effort beside a faster treadmill one, since a test that still exempted it would pass whether or not the rule had changed.
+
+`age_grade` is the record's row of the derived `age_grades` table, nested: `grade`, a fraction, `sex` and `standard_s`, the time that grades 100% at the athlete's age on the effort's local day.
+No age is served beside it, but the grade implies one: `standard_s`, or `grade` times `elapsed_time_s`, is the public table's standard for one age, so it steps at the first graded effort after a birthday.
+It is null at a distance the bundled 2025 road table does not cover, nine of the twenty-two, and for every record while the athlete's sex or birth date is unknown.
+`docs/reference/math/age-grading.md` derives it.
+
+### `GET /api/athlete`
+
+The derived `athlete` row: `sex`, `sex_source`, `has_birth_date` and `birth_date_source`, the sources being `setting`, `garmin_export` or `fit`.
+Records, Progression and Trends read it to say what a grade or a percentile was read against, or which value is missing.
+All null and `has_birth_date` false before the first recompute that knew either.
+**The birth date itself is never served**: no view exposes the canonical table that holds it.
+The dated age grades of `/api/records` and `/api/progression` imply the age on each effort's day, so on this local server the birthday can be narrowed to between two runs.
+The plan snapshot, the file `ingest` and `plan accept` write into a folder that may sync off the machine, embeds neither endpoint, and of `/api/fitness` it carries one age, the latest Garmin reading's.
 
 ### `GET /api/trends`
 
@@ -372,11 +412,17 @@ A null is a run that did not qualify for that method, never a zero.
 The heart rate series sits about 60% above VDOT on the real history and scales directly with a configured maximum heart rate that is a device setting.
 A client showing the number must say so; the derivation document has the measurements.
 
-`device` is Garmin's own running VO2max, one entry per calendar day, oldest first, projected from the canonical `device_vo2max` table that `ingest` writes from a Garmin export's MaxMet files.
-Each entry carries `calendar_date`, the day as the device recorded it, `vo2max`, which is `maxMet` × 3.5 unrounded, and `vo2max_reported`, the whole number the watch shows.
-It is an empty list, never absent, when no Garmin export has been ingested.
+`device` is Garmin's own running VO2max, one entry per calendar day, oldest first, projected from the canonical `device_vo2max` table that `ingest` writes from a Garmin export's MaxMet files and `pull` from the Personal API.
+Each entry carries `calendar_date`, the day as the device recorded it, `vo2max`, which is `maxMet` × 3.5 unrounded from an export and rounded to 0.1 on a day only `pull` has fetched, and `vo2max_reported`, the whole number the watch shows.
+It is an empty list, never absent, when neither a Garmin export nor `pull` has stored a VO2max day.
 It is a reference beside the two estimates, not a third estimate: Garmin's number is a model of the same family as the heart rate method, and `docs/reference/math/vo2max.md`, "Against Garmin's own", compares the three.
 The field is `calendar_date` rather than `date` because a pydantic field named after its own type does not resolve.
+
+`latest_device_percentiles` reads the derived `device_vo2max_percentiles` table for the latest `device` day alone, `queries.latest_device_percentiles`: that day's `calendar_date`, the `sex` and `age_years` the populations were read at, and `items`, one per population whose bands cover that age, each with its `percentile`, `beyond` (`below` or `above` past what the population's table resolves, else null), `band_from_age` and `band_to_age`.
+It is null with no Garmin reading, while the athlete's sex or birth date is unknown, and when no population covers the age on the latest day; an older day's placement does not stand in.
+Only the latest day is served because an age on every dated reading would show the day it steps, which is the birthday, and the plan snapshot embeds this response.
+`populations` names every population in the order to show them, each with `name`, `population`, `test`, `citation`, `licence` and `url`, from `analysis/vo2max_norms.py`.
+`docs/reference/math/vo2max-percentiles.md` derives both readings and why the populations disagree.
 
 ### `GET /api/threshold`
 
@@ -389,9 +435,17 @@ The estimate and its readings are derived in `docs/reference/math/threshold-and-
 ### `GET /api/training-load`
 
 `from` and `to` are both optional and inclusive local calendar dates, unlike `/api/activities`, whose `to` is exclusive.
-`days` is the stored `training_load` series, one row per local day from the first run's day to the last's, rest days as zero: `trimp`, `ctl`, `atl`, `form` (`ctl - atl`), `distance_m` and `distance_7d_m`.
-`weeks` is the stored `training_load_weekly` series, one row per Monday-started week whose `week_start` is within the same inclusive dates: `week_start`, `days`, `trimp`, `ctl_mean`, `atl_mean`, `form_mean` and `distance_m`.
+`days` is the stored `training_load` series, one row per local day from the first run's day to the last's, rest days as zero: `trimp`, `ctl`, `atl`, `form` (`ctl - atl`), `distance_m`, `distance_7d_m` and `decayed`, false on every stored day.
+`weeks` is the stored `training_load_weekly` series, one row per Monday-started week whose `week_start` is within the same inclusive dates: `week_start`, `days`, `trimp`, `ctl_mean`, `atl_mean`, `form_mean`, `distance_m` and `decayed_days`, 0 on every stored week.
 A range that starts after a week's Monday therefore drops that week though some of its days are in range.
+
+`measured_through` is the stored series' last day, the last loaded run's, null on an empty store.
+With `decay`, true by default, the days after it through the server's local today are appended with `decayed` true, under the exception "The training load decayed to today" above states: no TRIMP or distance, `ctl` and `atl` decayed from the last stored day, `distance_7d_m` falling as the stored runs leave its seven days.
+The week holding the first decayed day and every week after it are served in place of their stored rows, means over their stored and decayed days together, with `decayed_days` counting the decayed ones; a series ending on a Sunday leaves its week whole.
+The decay always runs through today and is then cut to `from` and `to`, so a week's means do not depend on the range.
+`decay_warning` is null unless a decayed day or week is served; then it is a sentence to pass on, naming `measured_through` and saying that the decayed days assume no training, so fatigue is understated if a run since then has not been loaded.
+`decay=false` serves the stored series alone, for the Plan view, which sets measured weeks against expected ones and must not count a decayed day as measured; the plan snapshot asks the same.
+A `to` before the Monday of the week holding the first decayed day serves no decayed day or week and no warning, and a stored day after today, from a wrong device clock, suppresses the decay.
 `runs` is every run in the range, oldest first: `activity_id`, `local_date`, `lthr_bpm` (the estimate in force at the run, null before the first), `trimp`, `rest_bpm`, `max_bpm`, `rest_from_setting`, `max_from_setting`, `zone_seconds`, `hr_bpm` and `hr_seconds`.
 `rest_bpm` and `max_bpm` are what the TRIMP used, and the flags say whether each is the device setting rather than a measurement; the flags are never null, and false when there is no value.
 `runs=false` leaves `runs` empty and the two series as they are, for a client that draws only the series: the Trends view asks for it, since the runs' histograms are most of the body.
@@ -405,10 +459,10 @@ Filtering reads the local date through `LOCAL_DATE_SQL`, so a run belongs to the
 Each prediction series' newest value as a time at each of the `VDOT_DISTANCES_M` from a kilometre up - the same nine `vdot` reads, not all twenty-two the extractor knows - or an explicit statement of why there are none.
 
 **The series are stored; the times are not.**
-`fitness_series` carries `best_efforts_vdot` and `ordinary_runs_vdot` on every run's row, written by `recompute` (`docs/reference/derived-layer.md`), and the endpoint reads the newest row with either, `queries.latest_prediction_vdots`.
+`fitness_series` carries `best_efforts_vdot`, its band edges `best_efforts_low_vdot` and `best_efforts_high_vdot`, and `ordinary_runs_vdot` on every run's row, written by `recompute` (`docs/reference/derived-layer.md`), and the endpoint reads the newest row with either series, `queries.latest_prediction_vdots`.
 `analysis.fitness.race_predictions` inverts each VDOT to a time with `time_for_vdot`; the router only validates what it returns.
 The inversion is a closed form with no input of its own, so it cannot disagree with the stored layer, and a time per distance stored at recompute could not serve a plan's goal at an arbitrary distance.
-`/api/threshold` is the only other route that computes on read, applying the fixed zone fractions to the stored threshold.
+`/api/threshold` and `/api/training-load` are the only other routes that compute on read: the first applies the fixed zone fractions to the stored threshold, the second decays the last stored load day to today.
 
 The series' 90-day windows end on each run's own day, so the newest row's end at **the most recent run in the store**, not today: the answer is a function of the store alone, and an athlete who stopped running still sees the prediction their last block of training supports.
 
@@ -416,10 +470,11 @@ Each `Prediction` carries a list of `RaceModel`, each named by `model`, with `so
 
 | model | how |
 | --- | --- |
-| `best_efforts` | `best_efforts_vdot`: the mean VDOT of the three best runs in the 90 days up to each day, averaged over 42 days |
+| `best_efforts` | `best_efforts_vdot`: the mean VDOT of the three best runs in the 90 days up to each day, averaged over 42 days, with `low_s` and `high_s` once the history is long enough |
 | `ordinary_runs` | `ordinary_runs_vdot`: the calibrated smoothed heart-rate VO2max, averaged over 42 days, with `low_s` and `high_s` |
 
-`best_efforts` carries no band, `low_s` and `high_s` null.
+`best_efforts` carries its measured band: the times at the stored band edges, where the best run of the following four weeks fell against the series on two days in three over the history.
+Both are null until the history scores a year of days, and the response model accepts a best-efforts prediction without them.
 **The ordinary-run prediction always carries `low_s` and `high_s`**; the response model refuses one without them, because a prediction from runs that were never races is about 5% wide on a 5 km and is misleading without its band.
 Where a recent eligible best effort exists, the best-efforts prediction is the better one; the ordinary-runs one reads what typical training supports, so after a breakthrough effort it sits slower by design.
 
@@ -438,8 +493,9 @@ The prediction at one distance after each run, from the same stored columns, so 
 It is any distance in that range, not only one of `VDOT_DISTANCES_M`, because a plan's goal can be any distance; Progression asks at the progression payload's `distance_m` and Trends at a prediction row's.
 
 The response is `distance_m` and `points`, oldest first, one per `fitness_series` row with either VDOT, `queries.prediction_vdot_history`.
-Each point has `activity_id`, `start_time_utc`, `utc_offset_s`, `best_efforts_vdot`, `best_efforts_s`, `ordinary_runs_s`, `ordinary_runs_low_s` and `ordinary_runs_high_s`.
-Either model may be null on its own, and the band is null exactly when `ordinary_runs_s` is.
+Each point has `activity_id`, `start_time_utc`, `utc_offset_s`, `best_efforts_vdot`, `best_efforts_s`, `best_efforts_low_s`, `best_efforts_high_s`, `ordinary_runs_s`, `ordinary_runs_low_s` and `ordinary_runs_high_s`.
+Either model may be null on its own.
+The ordinary-runs band is null exactly when `ordinary_runs_s` is; the best-efforts band is null where `best_efforts_s` is, and on every point of a history too short to measure it.
 `utc_offset_s` is the run's own, joined from `activities`, so a view dates each point on the athlete's local day, as "The contract" above requires.
 `best_efforts_vdot` is served beside its time for the Plan view's VDOT outlook, which draws the same series in VDOT.
 
@@ -466,6 +522,8 @@ Ineligible efforts are served, not hidden: they are real runs and a third of the
 An effort is a record when it is eligible and strictly faster than every earlier eligible effort, or when it is the first eligible effort at the distance.
 Ineligible efforts sit outside the minimum on both sides, so a faster treadmill effort neither sets a record nor becomes the baseline.
 The tags and this query are two independent paths to one fact, the same arrangement `/api/records` has, and `tests/test_api_progression.py` runs the real tagger over the same efforts to hold them together.
+
+Each item carries `age_grade` as `/api/records` does, null for an ineligible effort, which is never graded.
 
 `effort_count`, `eligible_count` and `record_count` are sums over `items`, evaluated in the router so they cannot disagree with the list they describe.
 Measured on the real store on 2026-09-05, the 5 km has 225 efforts, 155 eligible and 9 records.
@@ -569,15 +627,31 @@ The context file each version was written from, `v<NNN>.context.json`, which its
 
 ## Connection model
 
-One DuckDB connection is opened in the lifespan and every request takes a `cursor()` from it.
+One DuckDB connection is held for the current derived generation, and every request takes a `cursor()` from it.
 
 `connect()` costs 46 ms against the real store, because it describes every Parquet schema to build the views, while the queries behind these endpoints cost single-digit milliseconds.
 A connection per request would spend nine tenths of every request rebuilding views over files that did not change.
 Cursors from one connection share the catalog and run concurrently, which is what FastAPI's threadpool needs for synchronous endpoints.
 
-**The consequence is that the server holds the store as it was at startup.**
-A `recompute` while it runs is not picked up, and the symptom is a number that does not move, which reads exactly like a bug in the metric that was just changed.
-`serve` says so on the way up. Picking up a rebuild without a restart is not built yet; it is known, not an oversight.
+**Each request first reads `data/derived/CURRENT`, the generation pointer `recompute` replaces when it publishes, and a pointer naming a different generation than the connection's builds a new connection over it.**
+`api/live.py` holds it; `store/generations.py` and "Generations" in `derived-layer.md` have the publishing side.
+So an `ingest` or a `recompute` is served from the first request after it finishes, with no restart, and the views are rebuilt once per recompute rather than once per request.
+A request's cursor and its paths come from one snapshot, so the stream endpoint, which reads a grid by path rather than through a view, reads the same generation as the views.
+A connection replaced while a request still reads it is dropped rather than closed, and DuckDB closes it after its last cursor.
+
+Rebuilding is needed rather than merely convenient.
+The views are lazy, so a store that already had data shows new rows of a table without one, but each view's shape is fixed when it is built.
+A server started on an empty store built every view over no file and went on serving no activities after the first ingest, and a column missing from a stored file at startup went on reading as null after the `recompute` that wrote it.
+`tests/test_live_reload.py` reproduces both, and drives the real `serve`, `ingest` and `recompute` as processes.
+
+Measured on 2026-11-17 against the demo store, 572 activities, in process on a loaded machine: reading the pointer costs 25 µs, beside a median 10.5 ms for the cheapest endpoint, `/api/sports`, and 50 ms for `/api/activities?limit=50`, so the check is a quarter of a percent of the cheapest request.
+Rebuilding the views after a publish costs one `connect()`, 390 ms there, paid once by the first request after it.
+
+**The canonical layer is not generational.**
+`ingest` upserts `activities.parquet`, `laps.parquet` and the stream files in place, so a request that lands during an ingest's own write phase, before its recompute starts, can read a canonical file half written, and answers 503.
+The next request reads it whole.
+
+The web app caches every response until the page is reloaded (`staleTime: Infinity` in `web/src/main.tsx`), so a reload is what shows a recompute in an open tab.
 
 Measured against the real store, 1944 activities and 817089 grid rows:
 
@@ -599,11 +673,12 @@ That count is the point of the endpoint, so it stays: health is for diagnosing a
 | --- | --- |
 | 404 | no such activity, or an activity with no 1 Hz grid. Also an `activity_id` that is not a hex digest, which is refused before it can become a filename. |
 | 422 | a parameter the schema rejects: a limit over 200, an unsortable column. |
-| 503 | the store raised. The body is DuckDB's own message, which names the `ingest --force` or `recompute` that fixes it. |
+| 503 | the store raised. The body is DuckDB's own message, which names the `ingest --force` or `recompute` that fixes it, or, when `data/derived/CURRENT` names no generation, a message naming the `recompute` that replaces it. |
 
 **Every error body is `{"detail": ...}`, but `detail` is a different shape depending on the status.**
 A 404 or 503 is FastAPI's own `HTTPException` default: `detail` is a single string, the message quoted in the table above.
-A 422 is Pydantic's own validation error instead: `detail` is an array, one entry per rejected field, each shaped `{loc, msg, type, input, ctx}`.
+A 422 is Pydantic's own validation error instead: `detail` is an array, one entry per rejected field, each shaped `{loc, msg, type, input}`, plus `ctx` only on a constraint error that has parameters to report.
+A `less_than_equal` entry carries `ctx: {"le": 200}`, and an `int_parsing` entry, such as `limit=abc`, carries no `ctx` at all.
 `loc` names the field, for example `["query", "limit"]`; `msg` is the one line meant for display, for example `"Input should be less than or equal to 200"`.
 A client rendering an error message reads `detail` as a string in the 404/503 case and joins the `msg` of each entry in the 422 case; treating `detail` as always a string, or always an array, is wrong for the other status.
 `web/src/api/errors.ts`'s `describeApiError` is the frontend's one implementation of this, and it is tested against both shapes.
@@ -661,7 +736,7 @@ The states the five committed runs do not come in are built by mutating that sto
 | --- | --- | --- |
 | a run with no derived layer | dropping its row from `activity_metrics.parquet` and unlinking its grid | the `recompute` branch of `derived_absent_reason`, on the detail view and the stream 404 |
 | an activity that is not a run | rewriting one row's `sport` and re-running `recompute` | the running-only branch of the same |
-| an activity with no recorded sport | ingesting the committed reference GPX, which records none | that the null bucket `/api/sports` reports is selectable as `sport=unknown` |
+| an activity with no recorded sport | ingesting the committed reference GPX with its track `type` removed | that the null bucket `/api/sports` reports is selectable as `sport=unknown` |
 | a store written before a column existed | dropping a column from a stored derived Parquet file | that a missing flag is served as null rather than as false, on the grid and on the derived tables alike |
 
 Both branches of `derived_absent_reason` are asserted in both directions, because each message is wrong for the other's case and a one-sided assertion would not notice the swap.

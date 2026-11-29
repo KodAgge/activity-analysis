@@ -37,6 +37,7 @@ import { Absent } from '../components/Absent'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { Section } from '../components/Section'
 import { Stat, StatGroup } from '../components/Stat'
+import { Vo2maxPopulations } from '../components/Vo2maxPopulations'
 import { DURABILITY_REFERENCE_PCT } from '../components/decouplingMath'
 import {
   NO_VALUE,
@@ -47,6 +48,7 @@ import {
   calendarDayOfDate,
   dateOfCalendarDay,
   correlationLabel,
+  dayCount,
   distance,
   distanceKeyLabel,
   distanceKeyStatesTheDistance,
@@ -315,8 +317,11 @@ function timeAxisScale(lo: number, hi: number): AxisScale {
   return { min: ladder.min, max: ladder.max, splits: ladder.ticks }
 }
 
-/** The ordinary-runs band, keyed once and tinted in its line's colour. */
-const HISTORY_BAND = { label: `${raceModelLabel('ordinary_runs')} range`, colorVar: PREDICTION_COLOR_VAR.ordinary_runs }
+/** Each model's band, keyed once and tinted in its line's colour. */
+const HISTORY_BANDS = {
+  best_efforts: { label: `${raceModelLabel('best_efforts')} range`, colorVar: PREDICTION_COLOR_VAR.best_efforts },
+  ordinary_runs: { label: `${raceModelLabel('ordinary_runs')} range`, colorVar: PREDICTION_COLOR_VAR.ordinary_runs },
+} as const
 
 /** A fitness point's x, on the run's own wall clock through the offset joined in from `/api/trends`. */
 function fitnessTime(point: FitnessPoint, offsets: ReadonlyMap<string, number | null>): number {
@@ -337,7 +342,7 @@ function fitnessTime(point: FitnessPoint, offsets: ReadonlyMap<string, number | 
  * fallback, the same one `localWallClock` makes, rather than assuming home.
  *
  * `device` is Garmin's own VO2max by calendar day, drawn as a fourth series
- * when a Garmin export has been ingested. It is a reference beside the two
+ * when a Garmin export or `pull` has stored one. It is a reference beside the two
  * estimates rather than a third one, and a day carries no instant, so each
  * point sits at the start of its day on the same day-number axis.
  *
@@ -640,6 +645,7 @@ export function Trends() {
   const dayRange = useMemo(() => dayWindow(dateRange), [dateRange])
   const trendsQuery = useQuery(queries.trends())
   const fitnessQuery = useQuery(queries.fitness())
+  const athleteQuery = useQuery(queries.athlete())
   const predictionsQuery = useQuery(queries.predictions())
   const [historyKey, setHistoryKey] = useState(DEFAULT_HISTORY_DISTANCE_KEY)
   // The chosen distance, or the first one listed when the default is not among them.
@@ -786,8 +792,10 @@ export function Trends() {
     [allItems],
   )
   // One point per run, on the run's own wall clock through the offset the
-  // history carries. The ordinary-runs band edges are the stored low and
-  // high times, which the chart fills between.
+  // history carries. Each model's band edges are its served low and high
+  // times, which the chart fills between; a model's edges are left out when
+  // no point in the window carries both, as the best-efforts edges are on a
+  // history too short to measure its band, so no empty band is keyed.
   const historySeries = useMemo<TrendSeries[]>(() => {
     const t = (point: PredictionHistoryPoint) => localCalendarTime(point.start_time_utc, point.utc_offset_s)
     const points = (historyQuery.data?.points ?? []).filter((point) => inWindow(Math.floor(t(point)), dayRange))
@@ -796,11 +804,11 @@ export function Trends() {
       label: string,
       field: keyof PredictionHistoryPoint,
       colorVar: string,
-      edge = false,
+      band?: (typeof HISTORY_BANDS)[keyof typeof HISTORY_BANDS],
     ): TrendSeries => ({
       label,
       colorVar,
-      ...(edge ? { edge } : {}),
+      ...(band === undefined ? {} : { edge: true, band }),
       points: breakAtGaps(
         points.map((point) => {
           const value = point[field]
@@ -808,11 +816,21 @@ export function Trends() {
         }),
       ),
     })
+    const edges = (model: keyof typeof HISTORY_BANDS): TrendSeries[] => {
+      const low = `${model}_low_s` as const
+      const high = `${model}_high_s` as const
+      if (!points.some((point) => point[low] !== null && point[high] !== null)) return []
+      const band = HISTORY_BANDS[model]
+      return [
+        line(`${raceModelLabel(model)}, faster end`, low, band.colorVar, band),
+        line(`${raceModelLabel(model)}, slower end`, high, band.colorVar, band),
+      ]
+    }
     return [
       line(raceModelLabel('best_efforts'), 'best_efforts_s', PREDICTION_COLOR_VAR.best_efforts),
       line(raceModelLabel('ordinary_runs'), 'ordinary_runs_s', PREDICTION_COLOR_VAR.ordinary_runs),
-      line(`${raceModelLabel('ordinary_runs')}, faster end`, 'ordinary_runs_low_s', PREDICTION_COLOR_VAR.ordinary_runs, true),
-      line(`${raceModelLabel('ordinary_runs')}, slower end`, 'ordinary_runs_high_s', PREDICTION_COLOR_VAR.ordinary_runs, true),
+      ...edges('best_efforts'),
+      ...edges('ordinary_runs'),
     ]
   }, [historyQuery.data, dayRange])
 
@@ -1182,7 +1200,6 @@ export function Trends() {
         formatTick={duration}
         invertY
         yScale={timeAxisScale}
-        band={HISTORY_BAND}
         emptyReason={allTime ? 'No run has a predicted time at this distance yet.' : 'No run in this period has a predicted time at this distance.'}
         ariaLabel="Predicted time over time"
       />
@@ -1276,6 +1293,16 @@ export function Trends() {
                     <span className={styles.value}>
                       {fromEfforts === undefined ? NO_VALUE : duration(fromEfforts.predicted_time_s)}
                     </span>
+                    {/* The measured band, where the best run of the next
+                        four weeks fell on two days in three; absent on a
+                        history too short to measure it. */}
+                    {fromEfforts !== undefined && fromEfforts.low_s !== null && fromEfforts.high_s !== null && (
+                      <span className={styles.modelDetail}>
+                        <span className={styles.modelRow}>
+                          {formatPredictionBand(fromEfforts.low_s, fromEfforts.high_s)}
+                        </span>
+                      </span>
+                    )}
                   </td>
                   <td className={styles.numeric}>
                     {/* Secondary to the best-efforts time beside it, in the detail
@@ -1360,6 +1387,14 @@ export function Trends() {
           The level is a model output; only the trend is defensible. Read the slope, not the number.
         </p>
         {fitnessBody}
+        {/*
+         * Garmin's number against published populations, in the open: the
+         * spread across them is what keeps any one percentile honest, the
+         * same rule that keeps the caveat above out of the disclosure.
+         */}
+        {showsDevice && fitnessQuery.isSuccess && (
+          <Vo2maxPopulations fitness={fitnessQuery.data} athlete={athleteQuery.data} />
+        )}
         <About>
           <p>
             Two estimates from different evidence: the heart rate method reads sustained intensity from
@@ -1427,15 +1462,14 @@ export function Trends() {
           <p>
             What the best efforts and the ordinary runs say the athlete could race today. Each is a daily
             VDOT, smoothed over 42 days and converted to a time at the distance, so one run moves neither
-            line. The ordinary-runs prediction carries the residual band of its own calibration. Neither is a
-            promise.
+            line. Each carries a band once its history can measure one, and a move inside it is not yet
+            progress. Neither is a promise.
           </p>
           <p>
             The ordinary-runs prediction is a second reading rather than a second race prediction. It is
             calibrated against the best 5 km inside six weeks of training, which is rarely a race, so it
             says what typical training supports and sits slower than the best efforts after a breakthrough
-            run. The chart under the table draws both over time, fastest at the top, and the band of the
-            ordinary-runs line is its stored low and high time.
+            run. The chart under the table draws both over time, fastest at the top, each with its band where it has one.
             See <span className="mono">docs/reference/math/predictions.md</span>.
           </p>
         <dl className={styles.models}>
@@ -1445,7 +1479,9 @@ export function Trends() {
               The mean of the three highest per-run VDOTs from the last 90 days, over runs with a trusted
               best effort of at least a kilometre, smoothed over 42 days and converted to a time at the
               distance. Three runs rather than one, so a single 5 km and 10 km from the same run cannot fill
-              the mean.
+              the mean. Its band is where the best run of the following four weeks fell against it on two
+              days in three over the whole history, so it is drawn once the history holds a year of such
+              days. It is wider on the slow side, because some four-week stretches hold no hard run.
             </dd>
           </div>
           <div>
@@ -1505,14 +1541,33 @@ export function Trends() {
           />
           {/* Per day, the model's own unit, while the lines below are times
               seven: the details and the note both say so. */}
-          <Stat label="Fatigue (ATL)" value={loadLabel(loadWeekShown?.atl_mean)} detail="per day, that week's mean" />
+          <Stat
+            label="Fatigue (ATL)"
+            value={loadLabel(loadWeekShown?.atl_mean)}
+            detail={
+              loadWeekShown !== undefined && loadWeekShown.decayed_days > 0
+                ? `per day, that week's mean, ${dayCount(loadWeekShown.decayed_days)} of it assuming no training`
+                : "per day, that week's mean"
+            }
+          />
           <Stat label="Form" value={formLabel(loadWeekShown?.form_mean)} detail="per day, fitness less fatigue" />
         </StatGroup>
+        {/* The days after the last loaded run are the stored values decayed
+            with no training. Said in the open, not in the disclosure: a run
+            the athlete has done and not loaded makes them read fatigue low. */}
+        {loadQuery.data.decay_warning !== null && loadQuery.data.measured_through !== null && (
+          <p className={styles.finding} role="note" data-testid="load-decay-warning">
+            No run loaded since <strong>{calendarDate(loadQuery.data.measured_through)}</strong>. The shaded days
+            after it assume no training, so fitness, fatigue and form decay through them: fatigue is understated if a
+            run since then has not been loaded.
+          </p>
+        )}
         <TrainingLoadChart
           days={loadQuery.data.days}
           weeks={loadQuery.data.weeks}
           ariaLabel="Training load"
           today={today}
+          measuredThrough={loadQuery.data.measured_through}
         />
       </>
     )
@@ -1540,6 +1595,12 @@ export function Trends() {
           TRIMP measures the heart and distance the legs. The line on the right-hand axis is the running
           distance over the 7 days ending each day, treadmill runs included, because a week can be light on
           one and heavy on the other.
+        </p>
+        <p>
+          The series is stored up to the last loaded run. The days from then to today, over the shaded band and
+          dashed, are that day&apos;s fitness and fatigue decayed as if no training happened, which is what a break
+          does to them: fatigue falls by about an eighth a day and fitness by about a fortieth. They are only as
+          right as that assumption, so load every run first.
         </p>
       </About>
     </Section>

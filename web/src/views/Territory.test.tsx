@@ -12,6 +12,7 @@ import type { components } from '../api/schema'
 import type { TerritoryMapProps } from '../charts/TerritoryMap'
 import type { TerritoryGrowthProps } from '../charts/TerritoryGrowth'
 import { Territory } from './Territory'
+import { errorResult, jsonResult } from '../testFixtures'
 
 type TerritoryResponse = components['schemas']['Territory']
 type TerritoryRegion = components['schemas']['TerritoryRegion']
@@ -109,15 +110,15 @@ function mockApi(territory: TerritoryResponse | 'fail', basemap: Basemap | 'fail
   getMock.mockImplementation((path: string) => {
     if (path === '/api/territory') {
       return Promise.resolve(
-        territory === 'fail' ? { data: undefined, error: { detail: 'boom' } } : { data: territory, error: undefined },
+        territory === 'fail' ? errorResult('boom', 500) : jsonResult(territory),
       )
     }
     if (path === '/api/basemap') {
       return Promise.resolve(
-        basemap === 'fail' ? { data: undefined, error: { detail: 'no manifest' } } : { data: basemap, error: undefined },
+        basemap === 'fail' ? errorResult('no manifest') : jsonResult(basemap),
       )
     }
-    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` } })
+    return Promise.resolve(errorResult(`unmocked ${path}`))
   })
 }
 

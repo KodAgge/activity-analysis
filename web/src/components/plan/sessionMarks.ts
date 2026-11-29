@@ -1,4 +1,4 @@
-import type { Outcome, Session } from './planMath'
+import type { OtherSportKind, Outcome, Session } from './planMath'
 import styles from './sessionMarks.module.css'
 
 /**
@@ -29,6 +29,26 @@ const KIND_SLOT: Readonly<Record<Session['kind'], string | undefined>> = {
 export function kindSlotClass(kind: Session['kind']): string {
   return KIND_SLOT[kind] ?? styles.neutral ?? ''
 }
+
+/**
+ * The slot an activity of another sport is drawn in: cardio and the gym
+ * each a hue of their own that no session kind takes.
+ */
+const OTHER_SLOT: Readonly<Record<OtherSportKind, string | undefined>> = {
+  cardio: styles.otherCardio,
+  strength: styles.otherStrength,
+}
+
+/** The class that sets `--kind` for another sport's card. */
+export function otherSlotClass(kind: OtherSportKind): string {
+  return OTHER_SLOT[kind] ?? styles.neutral ?? ''
+}
+
+/** The legend's key for the other sports, drawn only when the calendar has one. */
+export const OTHER_SLOT_KEY: readonly { kind: OtherSportKind; label: string }[] = [
+  { kind: 'cardio', label: 'Other cardio' },
+  { kind: 'strength', label: 'Gym' },
+]
 
 /**
  * The three Runna treatments of a kind, as classes for an element that has

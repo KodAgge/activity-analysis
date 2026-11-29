@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import type { HistogramProps } from '../charts/Histogram'
 import { Distributions } from './Distributions'
+import { errorResult, jsonResult } from '../testFixtures'
 
 type DistributionRun = components['schemas']['DistributionRun']
 type DistributionsResponse = components['schemas']['Distributions']
@@ -95,8 +96,8 @@ const PAYLOAD: DistributionsResponse = { references: { median_mps: 2.6667 }, run
 
 function mockApi(payload: DistributionsResponse = PAYLOAD): void {
   getMock.mockImplementation((path: string) => {
-    if (path === '/api/distributions') return Promise.resolve({ data: payload, error: undefined })
-    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` } })
+    if (path === '/api/distributions') return Promise.resolve(jsonResult(payload))
+    return Promise.resolve(errorResult(`unmocked ${path}`))
   })
 }
 
@@ -168,7 +169,7 @@ describe('Distributions', () => {
   })
 
   it('surfaces a failed request as an alert', async () => {
-    getMock.mockImplementation(() => Promise.resolve({ data: undefined, error: { detail: 'store unreadable' } }))
+    getMock.mockImplementation(() => Promise.resolve(errorResult('store unreadable', 503)))
     renderDistributions()
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the runs: store unreadable')
   })

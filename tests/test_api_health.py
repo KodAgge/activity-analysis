@@ -199,10 +199,10 @@ def test_the_schema_types_the_sort_parameter_as_a_union(api_client: TestClient):
 
 
 def test_the_schema_closes_the_source_filter_to_the_sources_that_exist(api_client: TestClient):
-    """Three sources exist, so a generated client should not offer a free string."""
+    """Four sources exist, so a generated client should not offer a free string."""
     parameters = api_client.get("/openapi.json").json()["paths"]["/api/activities"]["get"][
         "parameters"
     ]
     source = next(p for p in parameters if p["name"] == "source")
     enum = next(option["enum"] for option in source["schema"]["anyOf"] if "enum" in option)
-    assert set(enum) == {"garmin_fit", "strava_fit", "gpx"}
+    assert set(enum) == {"garmin_fit", "fit", "strava_fit", "gpx"}

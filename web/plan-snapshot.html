@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- As `index.html`: `viewport-fit=cover` lets `env(safe-area-inset-*)`
+         resolve on a phone with a home indicator. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Training plan</title>
+  </head>
+  <body>
+    <noscript>This page draws the training plan with JavaScript. Open it in Chrome or another browser that runs it.</noscript>
+    <div id="root"></div>
+    <!-- `activity-analysis plan snapshot` replaces the placeholder below,
+         once, with the responses the Plan view reads. -->
+    <script type="application/json" id="plan-snapshot-data">__PLAN_SNAPSHOT_DATA__</script>
+    <script type="module" src="/src/snapshot/main.tsx"></script>
+  </body>
+</html>

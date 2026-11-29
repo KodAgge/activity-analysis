@@ -1,0 +1,194 @@
+{
+  "about": "Sessions and the distance their steps add up to. tests/test_plan_distance.py holds activity_analysis.plan.distance to these answers and planDistance.test.ts holds planDistance.ts to the same, so the CLI and the Plan view cannot disagree on a session's distance. Each 'how' works the answer out by hand from the rule in docs/reference/plans.md, 'Distances'.",
+  "cases": [
+    {
+      "name": "6 x 800 m on the track, recoveries written with the reps' repeats",
+      "how": "2500 warm-up + 4 strides of 20 s at 4.5 m/s x 0.75 (270) + 3 walks of 45 s at 2.295 m/s (309.825) + 6 x 800 + 5 x 400, the last recovery not run + 1500 cool-down",
+      "distance_m": 11379.825,
+      "session": {
+        "id": "w1-intervals",
+        "date": "2027-02-09",
+        "kind": "intervals",
+        "title": "6 x 800 m",
+        "description": "Track reps.",
+        "planned_duration_s": 4140,
+        "steps": [
+          { "role": "warmup", "repeat": 1, "distance_m": 2500, "heart_rate": { "high_bpm": 150 } },
+          { "role": "strides", "repeat": 4, "duration_s": 20 },
+          { "role": "work", "repeat": 6, "distance_m": 800, "speed": { "low_mps": 3.8462, "high_mps": 3.9216 } },
+          { "role": "recovery", "repeat": 6, "distance_m": 400, "speed": { "low_mps": 2.2222, "high_mps": 2.5641 } },
+          { "role": "cooldown", "repeat": 1, "distance_m": 1500, "heart_rate": { "high_bpm": 150 } }
+        ]
+      }
+    },
+    {
+      "name": "5 x 1 km with timed recoveries that give no speed",
+      "how": "2500 + 270 + 309.825 strides and walks + 5 x 1000 + 4 x 150 s at 2.7 x 0.85 = 2.295 m/s (1377) + 1500",
+      "distance_m": 10956.825,
+      "session": {
+        "id": "w2-intervals",
+        "date": "2027-02-16",
+        "kind": "intervals",
+        "title": "5 x 1 km",
+        "description": "Track reps.",
+        "steps": [
+          { "role": "warmup", "repeat": 1, "distance_m": 2500 },
+          { "role": "strides", "repeat": 4, "duration_s": 20 },
+          { "role": "work", "repeat": 5, "distance_m": 1000, "speed": { "low_mps": 3.7736, "high_mps": 3.8462 } },
+          { "role": "recovery", "repeat": 5, "duration_s": 150 },
+          { "role": "cooldown", "repeat": 1, "distance_m": 1500 }
+        ]
+      }
+    },
+    {
+      "name": "20 minutes of threshold at a speed range",
+      "how": "2500 + 2 strides (135) and one walk (103.275) + 1200 s at the range's middle, 3.4493 m/s (4139.16) + 2500",
+      "distance_m": 9377.435,
+      "session": {
+        "id": "w2-tempo",
+        "date": "2027-02-18",
+        "kind": "threshold",
+        "title": "Threshold 20 min",
+        "description": "Steady and hard.",
+        "steps": [
+          { "role": "warmup", "repeat": 1, "distance_m": 2500 },
+          { "role": "strides", "repeat": 2, "duration_s": 20 },
+          { "role": "work", "repeat": 1, "duration_s": 1200, "speed": { "low_mps": 3.3898, "high_mps": 3.5088 } },
+          { "role": "cooldown", "repeat": 1, "distance_m": 2500 }
+        ]
+      }
+    },
+    {
+      "name": "Timed work with no speed, recoveries written one fewer",
+      "how": "4 x 300 s at 2.7 x 1.2 = 3.24 m/s (3888) + 3 x 60 s at 2.295 m/s (413.1): one fewer recovery alternates, all three run",
+      "distance_m": 4301.1,
+      "session": {
+        "id": "tempo-blocks",
+        "date": "2027-03-01",
+        "kind": "tempo",
+        "title": "4 x 5 min",
+        "description": "By feel.",
+        "steps": [
+          { "role": "work", "repeat": 4, "duration_s": 300 },
+          { "role": "recovery", "repeat": 3, "duration_s": 60 }
+        ]
+      }
+    },
+    {
+      "name": "An easy run with strides",
+      "how": "10000 + 4 strides at 4.5 m/s x 0.75 (270) + 3 walks (309.825)",
+      "distance_m": 10579.825,
+      "session": {
+        "id": "w1-easy",
+        "date": "2027-02-11",
+        "kind": "easy",
+        "title": "Easy run with strides",
+        "description": "Easy.",
+        "steps": [
+          { "role": "work", "repeat": 1, "distance_m": 10000, "heart_rate": { "high_bpm": 150 } },
+          { "role": "strides", "repeat": 4, "duration_s": 20 }
+        ]
+      }
+    },
+    {
+      "name": "One rep and one recovery are two steps in order",
+      "how": "1000 + 400: a single rep does not alternate, so its recovery is run",
+      "distance_m": 1400,
+      "session": {
+        "id": "single-rep",
+        "date": "2027-03-02",
+        "kind": "intervals",
+        "title": "1 km",
+        "description": "One rep.",
+        "steps": [
+          { "role": "work", "repeat": 1, "distance_m": 1000 },
+          { "role": "recovery", "repeat": 1, "distance_m": 400 }
+        ]
+      }
+    },
+    {
+      "name": "Strides faster than 4.5 m/s after fast reps",
+      "how": "2 x 400 + 2 strides of 20 s at 4.3 x 1.15 = 4.945 m/s x 0.75 (148.35) + one walk (103.275)",
+      "distance_m": 1051.625,
+      "session": {
+        "id": "fast-reps",
+        "date": "2027-03-03",
+        "kind": "intervals",
+        "title": "2 x 400 m",
+        "description": "Fast.",
+        "steps": [
+          { "role": "work", "repeat": 2, "distance_m": 400, "speed": { "low_mps": 4.2, "high_mps": 4.4 } },
+          { "role": "strides", "repeat": 2, "duration_s": 20 }
+        ]
+      }
+    },
+    {
+      "name": "The recovery after the last rep is not run even with nothing after it",
+      "how": "3 x 400 + 2 x 200",
+      "distance_m": 1600,
+      "session": {
+        "id": "last-recovery",
+        "date": "2027-03-04",
+        "kind": "intervals",
+        "title": "3 x 400 m",
+        "description": "Short reps.",
+        "steps": [
+          { "role": "work", "repeat": 3, "distance_m": 400 },
+          { "role": "recovery", "repeat": 3, "distance_m": 200 }
+        ]
+      }
+    },
+    {
+      "name": "Strides written by distance",
+      "how": "4 x 100 + 3 walks (309.825): a stride with a distance goes that far",
+      "distance_m": 709.825,
+      "session": {
+        "id": "distance-strides",
+        "date": "2027-03-05",
+        "kind": "strides",
+        "title": "Strides",
+        "description": "Strides.",
+        "steps": [{ "role": "strides", "repeat": 4, "distance_m": 100 }]
+      }
+    },
+    {
+      "name": "A run without steps goes the distance it states",
+      "how": "planned_distance_m",
+      "distance_m": 8000,
+      "session": {
+        "id": "no-steps",
+        "date": "2027-03-06",
+        "kind": "easy",
+        "title": "Easy",
+        "description": "Easy.",
+        "planned_distance_m": 8000
+      }
+    },
+    {
+      "name": "Cross-training keeps the distance it states, whatever its steps",
+      "how": "planned_distance_m: only a run's steps are counted",
+      "distance_m": 20000,
+      "session": {
+        "id": "bike",
+        "date": "2027-03-07",
+        "kind": "cross_training",
+        "title": "Bike",
+        "description": "Ride.",
+        "planned_distance_m": 20000,
+        "steps": [{ "role": "work", "repeat": 1, "duration_s": 3600 }]
+      }
+    },
+    {
+      "name": "A rest day has no distance",
+      "how": "null",
+      "distance_m": null,
+      "session": {
+        "id": "rest",
+        "date": "2027-03-08",
+        "kind": "rest",
+        "title": "Rest",
+        "description": "Rest."
+      }
+    }
+  ]
+}

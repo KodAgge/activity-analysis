@@ -1,6 +1,7 @@
 /* Half the smallest step: a pill's and a chip's height, a label's gap to its value. */
 .summary,
 .session,
+.other,
 .grid {
   --half-step: calc(var(--space-1) / 2);
 }
@@ -177,6 +178,90 @@
   border-top: 1.5px dashed var(--ink);
   border-right: 1.5px dashed var(--ink);
   border-bottom: 1.5px dashed var(--ink);
+}
+
+/*
+ * Done: a run on the session's day, or Claude's verdict that it was run.
+ * The block is filled in the kind's dark ink, `--kind-ink`, rather than
+ * tinted, its text in `--raised`: `sessionMarks.module.css` holds
+ * `--kind-ink` at 5.70:1 or more against `--raised` for every kind, which
+ * is the contrast both ways. The mini profile is redrawn in light tones
+ * of the same ground, the work solid and the easy running and recoveries
+ * fainter, so it keeps its shape on the dark fill.
+ */
+.session.done {
+  --plan-surface: var(--kind-ink);
+
+  background: var(--kind-ink);
+  color: var(--raised);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.done .target,
+.done .note,
+.done .changedNote {
+  color: color-mix(in srgb, var(--raised) 86%, var(--kind-ink));
+}
+
+.done .profile {
+  --kind: var(--raised);
+  --ink: var(--raised);
+  --ink-dim: color-mix(in srgb, var(--raised) 60%, var(--kind-ink));
+  --chart-rule: color-mix(in srgb, var(--raised) 35%, var(--kind-ink));
+}
+
+.done .glyph {
+  background: var(--raised);
+  color: var(--kind-ink);
+}
+
+@media (hover: hover) {
+  .session.done:hover {
+    background: color-mix(in srgb, var(--kind-ink) 88%, var(--raised));
+  }
+}
+
+.session.done:focus-visible {
+  outline-color: var(--kind-ink);
+}
+
+/* The run the block counts, inside it: `Run 12.3 km · 1:13:44`. */
+.ranLine {
+  margin-top: var(--space-1);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: proportional-nums;
+}
+
+/*
+ * Missed: the day has passed with no run. No fill, the edge dashed in the
+ * kind and the bar faded, the title struck and dim, and the word. A struck
+ * title still reads in `--ink-dim`, 5.13:1 on `--raised`.
+ */
+.session.missed {
+  border-top: 1.5px dashed var(--kind);
+  border-right: 1.5px dashed var(--kind);
+  border-bottom: 1.5px dashed var(--kind);
+  border-left-color: color-mix(in srgb, var(--kind) 35%, var(--raised));
+  background: var(--raised);
+  color: var(--ink-dim);
+}
+
+.missed .title {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.missed .target {
+  color: var(--ink-dim);
+}
+
+.missedWord {
+  margin-top: var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
 }
 
 /* Room in the corner for the verdict's disc. */
@@ -383,6 +468,59 @@
   text-transform: uppercase;
 }
 
+/*
+ * Another sport done that day, the gym, a ride or tennis: a card smaller
+ * than a session's block, tinted in its kind (`sessionMarks`) with a thin
+ * bar of it, its name over one or two figures in the label size. Smaller
+ * and lighter than a session, since it counts toward nothing the plan
+ * measures; its figures in `--kind-tint-dim`, the dim text a tint needs.
+ */
+.other {
+  --kind-bar-width: 3px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  align-self: flex-start;
+  padding: var(--half-step) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  line-height: 1.3;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.otherName {
+  font-weight: var(--weight-bold);
+}
+
+.otherFigures {
+  color: var(--kind-tint-dim);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
+}
+
+@media (hover: hover) {
+  .other:hover .otherName {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
+
+.other:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.grid .other {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: var(--space-1);
+  padding: var(--half-step) var(--space-1) var(--half-step) var(--space-2);
+}
+
 .weekHead {
   padding: var(--space-3) var(--space-3) var(--space-4) 0;
   border-top: var(--hairline);
@@ -556,6 +694,22 @@
 
 .swatch {
   --kind-swatch-size: var(--space-3);
+}
+
+.swatchDone {
+  display: inline-block;
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: 2px;
+  background: var(--kind-ink);
+}
+
+.swatchMissed {
+  display: inline-block;
+  width: var(--space-3);
+  height: var(--space-3);
+  border: 1.5px dashed var(--kind);
+  border-radius: 2px;
 }
 
 .swatchChanged {

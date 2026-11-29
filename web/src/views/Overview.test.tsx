@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import type { components } from '../api/schema'
 import type { VolumeBarsProps } from '../charts/VolumeBars'
 import { Overview } from './Overview'
+import { statValue } from '../testFixtures'
 
 vi.mock('../api/client', () => ({
   api: { GET: vi.fn() },
@@ -105,6 +106,7 @@ function overviewFixture(overrides: Partial<Overview> = {}): Overview {
     // there is no reason for the fixture to contradict its own WEEKS array.
     last_run_local_date: '2026-08-14',
     last_activity_local_date: '2026-08-18',
+    this_week_spike: null,
     ...overrides,
   }
 }
@@ -136,16 +138,6 @@ function statGroup(container: HTMLElement, label: string): HTMLElement {
   return wrapper
 }
 
-/** The rendered value next to a stat rail label, e.g. "This week" -> "0.00 km". */
-function statValue(container: HTMLElement, label: string): string {
-  const labelEl = within(container).getByText(label)
-  const wrapper = labelEl.closest('div')
-  if (wrapper === null) throw new Error(`stat wrapper for "${label}" not found`)
-  const valueEl = wrapper.querySelector('dd')
-  if (valueEl === null) throw new Error(`no value rendered for "${label}"`)
-  return valueEl.textContent ?? ''
-}
-
 beforeEach(() => {
   vi.mocked(api.GET).mockReset()
   volumeBarsCalls.length = 0
@@ -159,12 +151,12 @@ describe('Overview', () => {
 
     // "This week" is the *last* entry of the dense series, not the first -
     // and it is genuinely 0 here, as it was live on 2026-08-31.
-    expect(statValue(container, 'This week')).toBe('0.00 km')
+    expect(statValue('This week', container)).toBe('0.00 km')
     // "Last 4 weeks" sums the last four entries (20100 + 16500 + 18700 + 0 =
     // 55300 m), not the first four and not the whole series.
-    expect(statValue(container, 'Last 4 weeks')).toBe('55.30 km')
-    expect(statValue(container, 'Current streak')).toBe('8 weeks')
-    expect(statValue(container, 'Longest streak')).toBe('26 weeks')
+    expect(statValue('Last 4 weeks', container)).toBe('55.30 km')
+    expect(statValue('Current streak', container)).toBe('8 weeks')
+    expect(statValue('Longest streak', container)).toBe('26 weeks')
     expect(within(container).getByText(/through 17 November 2025/)).toBeInTheDocument()
 
     // A count out of a count, never a percentage: 48 of 52 is a fact, 92%
@@ -178,7 +170,7 @@ describe('Overview', () => {
     // zone's share of the activity - a genuinely different metric that is
     // a percentage on purpose.
     const consistency = statGroup(container, 'Consistency')
-    expect(statValue(container, 'Consistency')).toBe('48 of 52')
+    expect(statValue('Consistency', container)).toBe('48 of 52')
     expect(consistency.textContent).not.toMatch(/\d+(\.\d+)?%/)
   })
 

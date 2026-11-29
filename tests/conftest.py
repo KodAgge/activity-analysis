@@ -19,6 +19,10 @@ def _no_default_store(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pyt
     so a test that left out ``--root`` would read and write the real store.
     """
     monkeypatch.setenv("ACTIVITY_ANALYSIS_HOME", str(tmp_path_factory.mktemp("default-root")))
+    # The same for the folder ``ingest`` and ``plan accept`` write the plan
+    # snapshot into: set on the maintainer's machine to a Drive folder, which
+    # a test's plan must not overwrite.
+    monkeypatch.delenv("ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR", raising=False)
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "data" / "examples"
@@ -83,7 +87,7 @@ def ingested_store(tmp_path: Path, all_fit_fixtures: list[Path]) -> Paths:
 @pytest.fixture
 def api_client(ingested_store: Paths) -> Iterator[TestClient]:
     # As a context manager deliberately: that is what runs the lifespan, and
-    # without it ``app.state.con`` never exists.
+    # without it ``app.state.store`` never exists.
     with TestClient(create_app(ingested_store)) as client:
         yield client
 

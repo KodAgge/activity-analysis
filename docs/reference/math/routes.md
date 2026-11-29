@@ -229,10 +229,14 @@ Measured on 2026-09-25 over the 221 outdoor running activities with GPS in the e
 ```bash
 uv run activity-analysis recompute
 uv run python - <<'PY'
-import pandas as pd
+from pathlib import Path
 
-routes = pd.read_parquet("data/derived/routes.parquet")
-runs = pd.read_parquet("data/derived/route_runs.parquet")
+import pandas as pd
+from activity_analysis.config import Paths
+
+derived = Paths(root=Path(".")).derived
+routes = pd.read_parquet(derived / "routes.parquet")
+runs = pd.read_parquet(derived / "route_runs.parquet")
 print(len(routes), "routes,", len(runs), "runs across them")
 print(routes[["name", "run_count"]].sort_values("run_count", ascending=False).to_string(index=False))
 print("reverse:", runs.loc[runs["direction"] == "reverse", "activity_id"].tolist())

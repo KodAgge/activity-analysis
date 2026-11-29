@@ -11,6 +11,7 @@ two files describe the same run the richer source wins.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,9 +21,16 @@ import pandas as pd
 
 from activity_analysis.config import DEFAULT_ATHLETE_ID, Paths
 from activity_analysis.identity import displaces, find_matching_activity
-from activity_analysis.ingest.discover import discover, find_unsupported, sha256_file
+from activity_analysis.ingest.archive import GARMIN, GARMIN_API, SINGLE_RUNS, STRAVA
+from activity_analysis.ingest.discover import SourceFile, discover, find_unsupported, sha256_file
 from activity_analysis.ingest.fit_reader import read_fit
-from activity_analysis.ingest.garmin_metrics import find_max_met_files, read_max_met
+from activity_analysis.ingest.garmin_metrics import (
+    find_api_max_met_files,
+    find_max_met_files,
+    read_api_max_met,
+    read_max_met,
+)
+from activity_analysis.ingest.garmin_profile import find_user_profile, read_user_profile
 from activity_analysis.ingest.garmin_wellness import find_uds_files, parse_uds_file
 from activity_analysis.ingest.gpx_reader import read_gpx
 from activity_analysis.ingest.ledger import append_ledger, processed_hashes
@@ -30,6 +38,7 @@ from activity_analysis.ingest.normalize import normalize
 from activity_analysis.models import (
     ACTIVITY_SCHEMA,
     PROFILE_OBSERVATION_SCHEMA,
+    SOURCE_FIT,
     SOURCE_GARMIN_FIT,
     SOURCE_GPX,
     SOURCE_STRAVA_FIT,
@@ -38,6 +47,7 @@ from activity_analysis.progress import SILENT, Progress
 from activity_analysis.store.writer import (
     read_activities,
     upsert_activities,
+    upsert_athlete_details,
     upsert_device_vo2max,
     upsert_laps,
     upsert_profile_observations,
@@ -58,18 +68,26 @@ class IngestResult:
     replaced: int = 0
     vo2max_files: int = 0
     resting_hr_files: int = 0
+    user_profile_files: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _source_for(fmt: str, archive_kind: str) -> str:
     if fmt == "gpx":
         return SOURCE_GPX
-    return SOURCE_GARMIN_FIT if archive_kind == "garmin" else SOURCE_STRAVA_FIT
+    if archive_kind in (GARMIN, GARMIN_API):
+        return SOURCE_GARMIN_FIT
+    if archive_kind == SINGLE_RUNS:
+        return SOURCE_FIT
+    return SOURCE_STRAVA_FIT
 
 
 #: The ledger's ``source`` for a file that is a Garmin export's metric
 #: history rather than an activity.
 SOURCE_GARMIN_EXPORT = "garmin_export"
+
+#: The ledger's ``source`` for a VO2max response ``pull`` kept.
+SOURCE_GARMIN_API = "garmin_api"
 
 
 def _ingest_device_vo2max(
@@ -81,21 +99,37 @@ def _ingest_device_vo2max(
     now: datetime,
     result: IngestResult,
     ledger_rows: list[dict[str, object]],
+    from_api: bool = False,
 ) -> None:
-    """Read every MaxMet file not yet in the ledger and upsert its days.
+    """Read every VO2max file not yet in the ledger and upsert its days.
 
-    Ledgered by content hash like a FIT file, so a second ingest of the same
-    export reads nothing, and a file that failed is retried next time.
+    A Garmin export's MaxMet files, or with ``from_api`` the responses
+    ``pull`` kept. Ledgered by content hash like a FIT file, so a second
+    ingest of the same files reads nothing, and a file that failed is retried
+    next time. A response's rows are stamped with its file's modification
+    time, which ``pull`` sets by writing it, so a forced re-ingest still lets
+    the later pull's value win.
     """
+    find = find_api_max_met_files if from_api else find_max_met_files
+    ledger_source = SOURCE_GARMIN_API if from_api else SOURCE_GARMIN_EXPORT
     frames: list[pd.DataFrame] = []
-    for path in find_max_met_files(source_root):
+    for path in find(source_root):
         sha256 = sha256_file(path)
         if sha256 in seen:
             result.skipped_already_processed += 1
             continue
         seen.add(sha256)
         try:
-            frames.append(read_max_met(path, athlete_id=athlete_id, source_file_sha256=sha256))
+            frames.append(
+                read_api_max_met(
+                    path,
+                    athlete_id=athlete_id,
+                    source_file_sha256=sha256,
+                    pulled_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
+                )
+                if from_api
+                else read_max_met(path, athlete_id=athlete_id, source_file_sha256=sha256)
+            )
             result.vo2max_files += 1
             status = "vo2max"
         except Exception as exc:  # noqa: BLE001 - one bad file must not abort the run
@@ -106,7 +140,7 @@ def _ingest_device_vo2max(
                 "source_file_sha256": sha256,
                 "source_file": path.name,
                 "activity_id": None,
-                "source": SOURCE_GARMIN_EXPORT,
+                "source": ledger_source,
                 "status": status,
                 "ingested_at": now,
             }
@@ -161,19 +195,77 @@ def _ingest_resting_hr(
         upsert_resting_hr(paths, pd.concat(non_empty, ignore_index=True))
 
 
+def _ingest_user_profile(
+    paths: Paths,
+    source_root: Path,
+    *,
+    athlete_id: str,
+    seen: set[str],
+    now: datetime,
+    result: IngestResult,
+    ledger_rows: list[dict[str, object]],
+) -> None:
+    """Read the export's user profile, if it is not yet in the ledger, for sex and birth date.
+
+    Ledgered by content hash like ``_ingest_device_vo2max``, so a second
+    ingest of the same export reads nothing, and a file that failed is
+    retried next time.
+    """
+    path = find_user_profile(source_root)
+    if path is None:
+        return
+    sha256 = sha256_file(path)
+    if sha256 in seen:
+        result.skipped_already_processed += 1
+        return
+    seen.add(sha256)
+    try:
+        frame = read_user_profile(
+            path, athlete_id=athlete_id, source_file_sha256=sha256, ingested_at=now
+        )
+        upsert_athlete_details(paths, frame)
+        result.user_profile_files += 1
+        status = "user_profile"
+    except Exception as exc:  # noqa: BLE001 - one bad file must not abort the run
+        result.errors.append((str(path), f"{type(exc).__name__}: {exc}"))
+        status = "error"
+    ledger_rows.append(
+        {
+            "source_file_sha256": sha256,
+            "source_file": path.name,
+            "activity_id": None,
+            "source": SOURCE_GARMIN_EXPORT,
+            "status": status,
+            "ingested_at": now,
+        }
+    )
+
+
 def ingest(
     paths: Paths,
     source_root: Path,
     *,
     athlete_id: str = DEFAULT_ATHLETE_ID,
-    archive_kind: str = "strava",
+    archive_kind: str = STRAVA,
+    files: Sequence[SourceFile] | None = None,
     force: bool = False,
     progress: Progress = SILENT,
 ) -> IngestResult:
-    """Ingest every supported file under ``source_root`` into the canonical store."""
+    """Ingest every supported file under ``source_root`` into the canonical store.
+
+    ``archive_kind`` labels the FIT files: ``garmin`` and ``strava`` exports'
+    as theirs, :data:`GARMIN_API` as a Garmin export's, since the Personal
+    API serves the same bytes, and :data:`SINGLE_RUNS` as ``fit``, a FIT of
+    unknown origin.
+    ``files``, when given, are read instead of every file found under
+    ``source_root`` by suffix: the single runs one ``ingest`` kept there.
+    Files in a format no reader handles are then counted by the caller, which
+    met them, rather than under ``source_root``.
+    """
     paths.ensure()
     result = IngestResult()
-    result.skipped_unsupported = len(find_unsupported(source_root))
+    if files is None:
+        result.skipped_unsupported = len(find_unsupported(source_root))
     seen = set() if force else processed_hashes(paths)
 
     # Kept in memory so reconciliation sees activities written earlier in this
@@ -188,7 +280,8 @@ def ingest(
     ledger_rows: list[dict[str, object]] = []
     now = datetime.now(UTC)
 
-    for source_file in progress.track(discover(source_root), "reading files"):
+    found = discover(source_root) if files is None else files
+    for source_file in progress.track(found, "reading files"):
         sha256 = sha256_file(source_file.path)
         if sha256 in seen:
             result.skipped_already_processed += 1
@@ -313,7 +406,7 @@ def ingest(
                 paths, pd.DataFrame(observations)[PROFILE_OBSERVATION_SCHEMA.names]
             )
 
-    if archive_kind == "garmin":
+    if archive_kind == GARMIN:
         _ingest_device_vo2max(
             paths,
             source_root,
@@ -332,6 +425,28 @@ def ingest(
             now=now,
             result=result,
             ledger_rows=ledger_rows,
+        )
+
+        _ingest_user_profile(
+            paths,
+            source_root,
+            athlete_id=athlete_id,
+            seen=seen,
+            now=now,
+            result=result,
+            ledger_rows=ledger_rows,
+        )
+
+    if archive_kind == GARMIN_API:
+        _ingest_device_vo2max(
+            paths,
+            source_root,
+            athlete_id=athlete_id,
+            seen=seen,
+            now=now,
+            result=result,
+            ledger_rows=ledger_rows,
+            from_api=True,
         )
 
     append_ledger(paths, ledger_rows)

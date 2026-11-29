@@ -18,14 +18,28 @@ Add `--root .` to each command only when the athlete keeps the store in the chec
 
 Run `uv run activity-analysis plan context` and read all of it before you ask or write anything.
 
-If `freshness.days_since_newest_run` is over 3, or null, stop and ask the athlete to ingest their newer runs first:
+If `freshness.days_since_newest_run` is over 3, or null, run `uv run activity-analysis pull` first, which downloads the newer runs from Garmin when the athlete has a Garmin Personal API key set up, and recomputes.
+When it succeeds, run `plan context` again.
+If `days_since_newest_run` is still over 3, ask the athlete whether they have runs not yet synced to Garmin, and go on if not.
 
-1. Download each new run's "Export Original" zip from Garmin Connect, or copy its `.fit` file off the watch into a folder.
-2. Run `uv run activity-analysis ingest <file.zip or folder> --archive-kind garmin`.
-   The flag is required: a single zip or a plain folder has no Garmin export layout, and without the flag `ingest` exits 1.
+If `pull` exits 1, it prints why:
+
+- With no key set up, or a key Garmin refused, ask the athlete to ingest their newer runs by hand, as below.
+- With no Garmin activity stored to start from, ask for the date of their last stored run and run `pull --since` that date.
+- When a download or the recompute failed, report the error lines it printed to the athlete.
+
+When `pull` is not set up, or Garmin refused the key, ask the athlete to ingest their newer runs:
+
+1. Download each new run's "Export Original" from its page in Garmin Connect (a zip) or Strava (a `.fit` file), or copy its `.fit` file off the watch.
+2. Run `uv run activity-analysis ingest <the file>` for one run, or `uv run activity-analysis ingest <a folder holding the files>` for several.
+   A GPX download is read without laps, zones or the device's speed, and a TCX download is not read, so ask for "Export Original".
 
 Then run `plan context` again.
 If the athlete says there are no newer runs, go on.
+
+If `freshness.load_decay_warning` is not null, the `load` days after `freshness.load_measured_through`, the last loaded run's day, are flagged `decayed`.
+They are that day's fitness and fatigue decayed as if the athlete did not train since, so a run since then that is not loaded leaves fatigue understated.
+Say so to the athlete in plain words whenever you quote a load figure from those days, with the date: `freshness.load_decay_warning` says it.
 
 If `freshness.days_since_resting_hr` is over 28, or any of `recent_runs` has `rest_from_setting` true, ask the athlete for a full Garmin export as well, since a single run's export carries no resting heart rate:
 
@@ -154,14 +168,27 @@ Then give the verdict, `likely`, `possible` or `unlikely`, with your reasoning i
 
 Start from `plan.accepted`.
 Judge every session dated on or before `freshness.newest_run_local_date` that has no outcome yet, against the runs in `recent_runs` on and around its day: `done`, `partial`, `missed`, `moved` or `replaced`, with the activity ids you matched and a note.
+Read each matched run against the longest run of the 30 days before it, as "The single-run step" in step 6 says.
 Keep the accepted version's outcomes unchanged, since the view reads outcomes from the version it shows: `propose` refuses a version that drops or edits one.
 Leave every session dated on or before that date exactly as it is, and every week that has ended (its Sunday on or before that date) with its phase, focus and planned distance: `propose` refuses a version that changes one.
+Keep them as they are even when they state a `planned_distance_m` the steps contradict, which versions stored before 2026-11-17 do; drop it from every other session with steps and every detailed week that has not ended, as "Distances" in step 6 says.
 Give an ended week no zone minutes or expected values it did not have: a plan written after the week cannot say what it planned.
 
 For a session with a heart-rate ceiling, the outcome's note says how much of the matched run stayed under it, from that run's `recent_runs[*].estimated_zone_s`, its seconds in zones 1 to 5: the seconds in the ceiling's zone and the zones below it, as a share of all five, such as "82% of the run in zones 1 and 2".
 A run mostly above the ceiling was harder than the session asked, and the note says so.
 The run's zones are the ones in force on its own date, so the share reads the ceiling as the top of its zone even if the estimate has moved by a bpm since; the Plan view's session dialog gives the exact share at the ceiling as written.
 A run without heart rate has an empty `estimated_zone_s`, and its note says the share is unknown.
+When a step with a ceiling has laps of its own, such as a quality session's warm-up and cool-down, the note also names each of those laps whose `max_hr_bpm` passed the ceiling.
+
+For a session whose work steps carry a heart-rate range, judge the reps one by one from the matched run's `recent_runs[*].laps`.
+The athlete presses lap at each rep's start and end, so a rep is a lap whose distance and speed match the work step, and the laps between are the recoveries.
+Judge each rep by its peak heart rate, the lap's `max_hr_bpm`, against the step's range, never by its `avg_hr_bpm`.
+Heart rate lags the pace by a minute or more, so it climbs through the whole rep and peaks at its end, and the average carries that first minute's climb and reads a hard rep as easy.
+The note quotes every rep's peak, says which reps reached the range and whether any passed it before the final reps, and gives the averages after the peaks, only as supporting detail.
+Cite the peaks as `/recent_runs/<i>/laps/<j>/max_hr_bpm`.
+A recovery lap's peak is the rep before it still falling, so it says nothing about the recovery.
+A run with empty `laps`, or with only laps the watch split by distance (`trigger` `distance`), has no reps to read: the note says so and judges the session from its zone time and the run's `max_hr_bpm`.
+Weigh what the athlete says about the session with the peaks, such as soreness from a gym session the day before: a session that reached its range on sore legs was hard, whatever its averages say.
 
 Change future sessions only where the evidence supports it, and give each change an entry in `changes` with its reason and the session ids it touches.
 When the LTHR is due to the athlete because the estimate moved, move every future session's heart-rate targets with it, as one change listing those sessions.
@@ -186,6 +213,7 @@ Read the schema with `uv run activity-analysis plan schema`, and write the draft
 - Every week that has not ended carries `planned_zone_minutes`, `expected_vdot` and, when `fitness_now.garmin_vo2max` is not null, `expected_garmin_vo2max`, from "Load" and "The VO2max outlook" below.
   A closing version, with `result` set, needs none of them.
 - Every running session dated after `freshness.newest_run_local_date` in a detailed week has a `planned_duration_s`, warm-up and cool-down included: a quality session's from its steps' paces, an easy or long run's as "Heart-rate targets" below says, and the race's and a time trial's from the target time.
+- Distances are worked out, not written, as "Distances" below says.
 - A session keeps its `id` from one version to the next.
 - No week holds more running sessions than `constraints.runs_per_week`.
   Every kind but `rest` and `cross_training` counts.
@@ -210,6 +238,7 @@ Write each description, `assessment.summary`, `assessment.estimate_reasoning` an
 - Under a label, each line starting `- ` is one item, and holds one instruction.
 - A blank line separates one block from the next.
 - Any other line is a paragraph.
+- A session with steps describes them under `Warm-up:`, `Main set:` and `Cool-down:`, with the distances "Distances" below requires.
 
 For example:
 
@@ -254,6 +283,19 @@ A checkpoint, such as a time trial, replaces a quality session of its week rathe
 
 On a track, efforts are timed by laps and a stopwatch, because GPS misreads a track's distance: say so in every track trial and race, with the lap count and the target per 400 m.
 
+### Distances
+
+A session's steps are the whole session, warm-up, strides and cool-down included, and `plan check` works its distance out from them; a detailed week's distance is its running sessions' summed.
+
+- Give `planned_distance_m` only to a session without steps and to an outline week; `propose` refuses it on a session with steps and on a detailed week, naming the distance it worked out.
+- `repeat` is how many times a step is run, with one exception: a recovery right after a work step of two or more repeats runs between the reps, so write it with the work's repeats and one fewer is run, as 6 x 800 m with a 400 m recovery is five 400 m recoveries.
+- A step written by time counts its duration at the middle of its speed range, else at a speed its role implies, and strides count with the walk back between them, so a session with timed steps has an approximate distance.
+- Read each session's and each week's distance off `plan check`'s output, and measure the weekly distance and "The single-run step" below against those figures, not against a sum of your own.
+- Give every session with steps a description with labelled `Warm-up:`, `Main set:` and `Cool-down:` blocks for the steps it has, since `propose` reads distances only from those blocks.
+- A description's `Warm-up:` and `Cool-down:` blocks quote the same distance as their steps, such as `- 2.5 km easy jog` over a 2500 m warm-up step; `propose` refuses a block whose first distance differs from its step's.
+  Put that distance in the block's first item that names one, before drills or strides, whose own metres would be read in its place.
+- A `Main set:` block writes its reps as `N x D`, such as `- 6 x 800 m at 4:15-4:20/km`, with N and D a work or strides step's `repeat` and `distance_m`, and a recovery written by distance as an item with `between`, such as `- 400 m easy jog between`, with the recovery step's `distance_m`; `propose` refuses either when it differs from the steps.
+
 ### Heart-rate targets
 
 Heart rate steers the easy running, where overtraining happens, and checks the quality work; it does not steer work it cannot follow, since heart rate takes one to two minutes to answer a change of pace.
@@ -268,6 +310,7 @@ The quality sessions' ranges are yours to keep.
 - **Tempo, threshold and repetitions of 3 minutes or more** keep their `speed` range and add a `heart_rate` range on the work step: the range of the zone the final repetitions should reach.
   That is zone 3, `zones.boundaries_bpm[1]` to `[2]`, for tempo, zone 4, `[2]` to `[3]`, for threshold, and zone 5, from the LTHR to 106% of it, for repetitions at 5 km pace or faster.
   The range is a check that the session is not harder than intended, not a target to chase: the description says that if heart rate passes the range before the final repetitions, the pace is too fast, and to run the rest at the slow end of the pace range.
+  A rep is read against the range by its peak heart rate, as step 5 judges it, since heart rate is still climbing when the rep ends.
 - **Strides and repetitions shorter than 3 minutes** carry no heart rate, since it never settles within them.
 - Warm-up and cool-down steps of a quality session carry the easy ceiling and no speed.
 
@@ -302,18 +345,38 @@ A week's planned TRIMP is `sum(planned_zone_minutes[i] * trimp_per_minute[i])` o
   `load[*].ctl`, fitness, is the 42-day exponential mean of the daily TRIMP, and settles near a seventh of a steady weekly TRIMP, so seven times the last entry's `ctl` is the weekly TRIMP the athlete's fitness is built on.
   Cite it as `/load/<last index>/ctl`, and set it beside `weekly[*].trimp` for the recent weeks.
   `atl`, fatigue, is the 7-day mean, and `form` is `ctl - atl`; at a few runs a week both zigzag from day to day, so read them over the last week rather than on one day.
-  The series ends at the newest run's day, which may be before `generated_for`.
+  The series runs through `generated_for`: the days after `freshness.load_measured_through` are `decayed`, assuming no training, so when the last entry is decayed say that its fatigue is understated if a run since then has not been loaded.
 - Raise planned weekly TRIMP gradually, by about 10% a week at most, with a recovery week about a quarter lower every third or fourth week and the taper falling into the race.
   Give any week that rises faster, or falls without being a recovery week or the taper, a reason in its `focus`.
   TRIMP counts intensity as well as time, so a week that keeps its distance and adds a threshold session rises too.
 - A zone with planned minutes and a null `trimp_per_minute`, which no run reached in the 84 days, leaves the week without a planned TRIMP; judge that week's rise by its minutes, and say so at the hand-over.
 - Watch distance separately: TRIMP measures the heart, distance the legs, and a heart that has grown fitter can absorb a jump in distance that tendons cannot.
+  The single-run step below comes first; the weekly distance is the secondary check.
   `load[*].distance_7d_m` is the running distance over the 7 days ending each day.
-  When a week raises its planned distance above the recent level, cite the last entry's `distance_7d_m` and keep the rise to about 10% a week, whatever the TRIMP says.
+  When a week raises its planned distance above the recent level, cite the last entry's `distance_7d_m` and keep the rise to about 10% a week, whatever the TRIMP says, unless the week's `focus` gives a reason.
+  The weekly 10% rule has weak evidence behind it: a randomised trial of novices found the same injury rate under it as without it (Buist et al., 2008).
+
+### The single-run step
+
+Compare every running session you plan, and every run you judge in a revision, with the longest run of the 30 days before it.
+A prospective cohort of 5205 runners (Frandsen et al., 2025) found overuse injury rates higher after a single run more than 10% longer than the longest run of the previous 30 days, and no relationship for week-to-week change in volume.
+It is an observational association from mostly recreational runners, not a proven cause, so it steers the plan rather than forbidding anything; `docs/reference/math/single-run-spike.md` has the figures and their limits.
+
+- For a stored run, `recent_runs[*].longest_prior_30d_m` is the longest run of the 30 days before it and `recent_runs[*].longest_prior_30d_ratio` its own distance over that, both from the canonical distance, so a treadmill run counts at its session total.
+  `longest_prior_30d_m` is 0 when the 30 days held no run, with a null ratio, and null when the store's history does not reach back that far.
+- For a planned session, the longest run of the 30 days before its date is the longest of the `recent_runs[*].distance_m` dated in those 30 days and the distances `plan check` prints for the sessions before it in the same window.
+  `recent_runs` covers 84 days, so it holds every run that window can reach until the plan is 54 days past `generated_for`, and the plan's own sessions cover the rest.
+- Keep each planned session's distance at most about 10% above that longest run.
+  This bounds the long run most of all: the long run of each week is measured against the longest run of the 30 days before it, recovery weeks included, so a cutback week's shorter long run does not reset the base.
+- When a session steps further, give the reason in its description or in its week's `focus`, such as a race, or a return to a distance the athlete ran comfortably before a short break, and cite the longest recent run it is measured against as `/recent_runs/<index>/distance_m`.
+  The race itself is exempt: its distance is set by the goal.
+- After 30 days without a run, `longest_prior_30d_m` is 0 and every run is a step up from nothing: rebuild from short runs and say so in the weeks' `focus`.
+- In a revision, read each judged run's `longest_prior_30d_ratio`.
+  When it is above 1.10, the outcome's note says so as a fact, such as "14% longer than any run in the previous 30 days", and the sessions still to come are measured against the new longest run.
 
 ### Fitness, fatigue and form
 
-`plan check` and `plan propose` run the planned TRIMP through the same recursion as the measured `ctl` and `atl`, from the last `load` day to the race, and print the result; `docs/reference/math/plan-projection.md` has how.
+`plan check` and `plan propose` run the planned TRIMP through the same recursion as the measured `ctl` and `atl`, from the last measured `load` day, `freshness.load_measured_through`, to the race, and print the result; `docs/reference/math/plan-projection.md` has how.
 They print `Expected from <day> to race morning: fitness 40.0 -> 41.2, fatigue 52.5 -> 35.0, form -12.5 -> +6.2`, and after each week's TRIMP its expected means, `week means fitness 41, fatigue 44, form -3`.
 Read both before proposing, and change the draft until they hold:
 
@@ -337,7 +400,7 @@ Do not restate the numbers, which the PDF prints beside it; `propose` refuses a 
 
 Long runs progress on a schedule, and decoupling is a brake on it, not a gate.
 
-- Lengthen the long run by about 1-2 km, or about 10%, every one to two weeks, with the recovery weeks' cutbacks, toward the longest run the race needs.
+- Lengthen the long run by about 1-2 km every one to two weeks, with the recovery weeks' cutbacks, toward the longest run the race needs, keeping each long run within about 10% of the longest run of the 30 days before it, as "The single-run step" says.
   For a marathon that is 30-32 km, 3 to 5 weeks before the race.
 - A long run that is part marathon pace or a progression has a pace target, which check 17 refuses on a session of kind `long`.
   Write it as kind `tempo`, titled as the week's long run, such as "Long run with 8 km at marathon pace", with the easy part under the ceiling and the marathon-pace block carrying its `speed` and a `heart_rate` range.
@@ -401,7 +464,7 @@ An ingest or a change of date between `plan context` and `propose` can move what
 
 ## 8. Hand over
 
-Tell the athlete to open the Plan view at `/plan` in the app, and summarise the plan or the changes, with the form and fitness it expects on race morning.
+Tell the athlete to open the Plan view at `/plan` in the app, or at `/plan/<goal_id>` for a new goal's proposal while another goal is active, since `/plan` opens the active goal, and summarise the plan or the changes, with the form and fitness it expects on race morning.
 When step 1 says the LTHR is due, give the athlete its value and the watch instructions here, before the verdict.
 `serve` serves the frontend from `web/dist`, which a checkout builds by hand, so tell them to run `cd web && npm run build` first and then `uv run activity-analysis serve`.
 A `web/dist` built before the Plan view existed has no `/plan`.

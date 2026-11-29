@@ -8,11 +8,15 @@ import threading
 import time
 import webbrowser
 from collections.abc import Iterator, Sequence
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated
 
+import pandas as pd
 import typer
 
+from activity_analysis import settings as athlete_settings
+from activity_analysis.analysis.athlete import resolve_athletes
 from activity_analysis.analysis.pipeline import RecomputeResult, derived_is_behind
 from activity_analysis.analysis.pipeline import recompute as run_recompute
 from activity_analysis.analysis.places import place_count
@@ -23,19 +27,34 @@ from activity_analysis.basemap.fetch import (
     urllib_fetch,
 )
 from activity_analysis.cli_options import RootOption, paths_from
-from activity_analysis.config import DEFAULT_ATHLETE_ID
+from activity_analysis.config import DEFAULT_ATHLETE_ID, Paths
 from activity_analysis.ingest.archive import (
     GARMIN,
+    GARMIN_API,
+    SINGLE_RUNS,
     STRAVA,
     UNPACK_ERRORS,
-    detect_archive_kind,
     extract_export,
+    locate_export,
     unpack_garmin_uploads,
+    zipped_export_kind,
 )
+from activity_analysis.ingest.discover import sniff_format
+from activity_analysis.ingest.garmin_api import GarminApiError, GarminClient, NoFitFile, read_key
+from activity_analysis.ingest.garmin_metrics import API_VO2MAX_DIR
+from activity_analysis.ingest.pipeline import IngestResult
 from activity_analysis.ingest.pipeline import ingest as run_ingest
+from activity_analysis.ingest.single_runs import stage as stage_single_runs
+from activity_analysis.models import SOURCE_GARMIN_FIT
 from activity_analysis.plan.cli import plan_app
+from activity_analysis.plan.snapshot import deliver as deliver_plan_snapshot
 from activity_analysis.progress import Progress
 from activity_analysis.store.db import connect
+from activity_analysis.store.writer import (
+    read_activities,
+    read_athlete_details,
+    read_profile_observations,
+)
 
 app = typer.Typer(help="Advanced training analysis for runners.", no_args_is_help=True)
 app.add_typer(plan_app, name="plan")
@@ -73,10 +92,37 @@ class _TerminalProgress(Progress):
 PROGRESS = _TerminalProgress()
 
 
+def _export_kind(source: Path, archive_kind: str, paths: Paths) -> str | None:
+    """The kind of export ``source`` is read as, or None to read it as single runs.
+
+    A directory or zip is the export ``--archive-kind`` names, or else the one
+    its layout shows, at its top or in the one folder it holds. The store's
+    own ``raw/garmin_api/`` is what ``pull`` downloaded, told by its place
+    since it has no layout of its own. A bare file, and a folder or zip with
+    none of these, is single runs.
+    """
+    if source.is_file() and sniff_format(source) != "zip":
+        return None
+    if archive_kind != "auto":
+        return archive_kind
+    if source.is_dir() and source.resolve() == paths.garmin_api.resolve():
+        return GARMIN_API
+    if source.is_dir():
+        found = locate_export(source)
+        return found[0] if found else None
+    return zipped_export_kind(source)
+
+
 @app.command()
 def ingest(
     source: Annotated[
-        Path, typer.Argument(help="The export's .zip, or the directory it was unpacked into.")
+        Path,
+        typer.Argument(
+            help=(
+                "An export's .zip or unpacked directory, or single runs: a .fit or .gpx file, "
+                "Garmin Connect's Export Original .zip, or a folder of them."
+            )
+        ),
     ],
     root: RootOption = None,
     athlete: Annotated[str, typer.Option(help="Athlete identifier.")] = DEFAULT_ATHLETE_ID,
@@ -84,7 +130,12 @@ def ingest(
         str,
         typer.Option(
             "--archive-kind",
-            help="'strava', 'garmin', or 'auto' to tell from the export's layout.",
+            help=(
+                "'strava' or 'garmin' to read a directory or zip as that export whatever its "
+                "layout, or 'garmin_api' as files pull downloaded; 'auto' tells an export by "
+                "its layout, and the store's raw/garmin_api by its place, and reads anything "
+                "else as single runs."
+            ),
         ),
     ] = "auto",
     force: Annotated[bool, typer.Option(help="Reprocess files already in the ledger.")] = False,
@@ -93,50 +144,201 @@ def ingest(
         typer.Option(help="Rebuild the derived layer afterwards, if anything was ingested."),
     ] = True,
 ) -> None:
-    """Ingest an export's FIT and GPX files into the canonical store."""
-    if archive_kind not in ("auto", STRAVA, GARMIN):
-        typer.echo(f"--archive-kind must be 'auto', 'strava' or 'garmin', not {archive_kind!r}")
-        raise typer.Exit(code=1)
+    """Ingest an export or single runs: their FIT and GPX files go into the canonical store."""
     paths = paths_from(root)
-
-    if source.is_file() and source.suffix.lower() == ".zip":
-        # Unpacked into the store's raw/ rather than beside the zip, which is
-        # usually a Downloads folder: raw/ is where the store keeps its exports.
-        into = paths.raw / source.stem
-        typer.echo(f"unpacking {source} into {into}")
-        try:
-            source = extract_export(source, into, PROGRESS)
-        except UNPACK_ERRORS as exc:
-            typer.echo(f"Cannot unpack {source}: {exc}")
-            raise typer.Exit(code=1) from exc
-    elif not source.exists():
+    if archive_kind not in ("auto", STRAVA, GARMIN, GARMIN_API):
+        typer.echo(
+            "--archive-kind must be 'auto', 'strava', 'garmin' or 'garmin_api', "
+            f"not {archive_kind!r}"
+        )
+        raise typer.Exit(code=1)
+    if not source.exists():
         typer.echo(f"Source does not exist: {source}")
         raise typer.Exit(code=1)
-    elif not source.is_dir():
-        typer.echo(f"Expected an export as a .zip or an unpacked directory, not {source}")
-        raise typer.Exit(code=1)
 
-    if archive_kind == "auto":
-        detected = detect_archive_kind(source)
-        if detected is None:
+    try:
+        kind = _export_kind(source, archive_kind, paths)
+    except UNPACK_ERRORS as exc:
+        typer.echo(f"Cannot unpack {source}: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    unread: list[tuple[Path, str]] = []
+    if kind is not None:
+        found = locate_export(source) if source.is_dir() else None
+        export = source / found[1] if found else source
+        if source.is_file():
+            # Unpacked into the store's raw/ rather than beside the zip, which
+            # is usually a Downloads folder: raw/ is where the store keeps its
+            # exports.
+            into = paths.raw / source.stem
+            typer.echo(f"unpacking {source} into {into}")
+            try:
+                export = extract_export(source, into, PROGRESS)
+            except UNPACK_ERRORS as exc:
+                typer.echo(f"Cannot unpack {source}: {exc}")
+                raise typer.Exit(code=1) from exc
+        typer.echo(f"reading {export} as a {kind} export")
+        if kind == GARMIN:
+            unpacked, unpack_errors = unpack_garmin_uploads(export, PROGRESS)
+            unread = [
+                (zipped, f"cannot unpack, so its activities were not read: {message}")
+                for zipped, message in unpack_errors
+            ]
+            if unpacked:
+                typer.echo(f"unpacked {len(unpacked)} Garmin upload zip(s)")
+        result = run_ingest(
+            paths, export, athlete_id=athlete, archive_kind=kind, force=force, progress=PROGRESS
+        )
+    else:
+        staged = stage_single_runs(source, paths.single_runs)
+        files, unread = staged.files, staged.unread
+        if not files and not unread:
             typer.echo(
-                f"Cannot tell what kind of export {source} is: it has neither Strava's "
-                "activities.csv nor Garmin's DI_CONNECT directory at the top. "
-                "Pass --archive-kind strava or --archive-kind garmin."
+                f"No run to ingest in {source}: ingest takes an export as a .zip or a directory, "
+                "or single runs as .fit or .gpx files, Export Original .zip files, "
+                "or a folder of them"
             )
             raise typer.Exit(code=1)
-        archive_kind = detected
-        typer.echo(f"reading {source} as a {archive_kind} export")
+        typer.echo(
+            f"reading {source} as single runs: {len(files)} file(s), kept under {paths.single_runs}"
+        )
+        if any(file.fmt == "gpx" for file in files):
+            typer.echo(
+                "  GPX is read without laps, zones, the device's speed or its time zone, and "
+                "flagged: the run's Export Original gives its FIT, which replaces the GPX"
+            )
+        result = run_ingest(
+            paths,
+            paths.single_runs,
+            athlete_id=athlete,
+            archive_kind=SINGLE_RUNS,
+            files=files,
+            force=force,
+            progress=PROGRESS,
+        )
+        result.skipped_unsupported = len(staged.unsupported)
 
-    unpack_errors: list[tuple[Path, str]] = []
-    if archive_kind == GARMIN:
-        unpacked, unpack_errors = unpack_garmin_uploads(source, PROGRESS)
-        if unpacked:
-            typer.echo(f"unpacked {len(unpacked)} Garmin upload zip(s)")
+    _report_ingest(result, unread)
+    _finish(paths, result, recompute=recompute, failed=bool(result.errors or unread))
+
+
+#: How far before the newest stored Garmin activity a pull starts, so an
+#: activity that synced to Garmin late is still listed.
+PULL_OVERLAP_DAYS = 3
+
+#: Builds the Personal API client; tests replace it with a fake.
+_connect = GarminClient.connect
+
+
+@app.command()
+def pull(
+    root: RootOption = None,
+    athlete: Annotated[str, typer.Option(help="Athlete identifier.")] = DEFAULT_ATHLETE_ID,
+    since: Annotated[
+        str | None,
+        typer.Option(
+            help=(
+                "YYYY-MM-DD. Pull from this day on, rather than from three days before the "
+                "newest Garmin activity stored."
+            )
+        ),
+    ] = None,
+    recompute: Annotated[
+        bool,
+        typer.Option(help="Rebuild the derived layer afterwards, if anything was ingested."),
+    ] = True,
+) -> None:
+    """Download new activities and running VO2max from the Garmin Personal API, and ingest them.
+
+    The key is read from GARMIN_PERSONAL_API_KEY, else ~/garmin/key.txt. What is
+    downloaded is kept under the store's raw/garmin_api/, which ingest --force
+    re-reads after an upgrade.
+    """
+    paths = paths_from(root)
+    start = _pull_start(paths, athlete, since)
+    try:
+        client = _connect(read_key())
+    except GarminApiError as exc:
+        hint = (
+            ": the key may have expired or been revoked, so renew it in Garmin Connect"
+            if exc.status in (401, 403)
+            else ""
+        )
+        typer.echo(f"Cannot connect to Garmin: {exc}{hint}")
+        raise typer.Exit(code=1) from None
+
+    typer.echo(f"pulling from Garmin from {start}")
+    unread: list[tuple[Path, str]] = []
+    try:
+        rows = client.list_activities(start)
+    except GarminApiError as exc:
+        typer.echo(f"Cannot list Garmin activities: {exc}")
+        raise typer.Exit(code=1) from None
+    downloaded = skipped = 0
+    for row in rows:
+        if row.get("manualActivity") or row.get("isParent"):
+            skipped += 1
+            continue
+        activity_id = int(row["activityId"])
+        target = paths.garmin_api / f"{activity_id}.fit"
+        if target.exists():
+            continue
+        try:
+            _write_atomically(target, client.download_fit(activity_id))
+        except NoFitFile:
+            skipped += 1
+            continue
+        except GarminApiError as exc:
+            unread.append((target, f"not downloaded: {exc}"))
+            continue
+        downloaded += 1
+    typer.echo(f"listed {len(rows)}, downloaded {downloaded}, skipped {skipped} with no FIT file")
+
+    today = date.today()
+    vo2max = paths.garmin_api / API_VO2MAX_DIR / f"{start.isoformat()}_{today.isoformat()}.json"
+    try:
+        _write_atomically(vo2max, client.max_met(start, today))
+    except GarminApiError as exc:
+        unread.append((vo2max, f"VO2max not downloaded: {exc}"))
 
     result = run_ingest(
-        paths, source, athlete_id=athlete, archive_kind=archive_kind, force=force, progress=PROGRESS
+        paths, paths.garmin_api, athlete_id=athlete, archive_kind=GARMIN_API, progress=PROGRESS
     )
+    _report_ingest(result, unread)
+    _finish(paths, result, recompute=recompute, failed=bool(result.errors or unread))
+
+
+def _pull_start(paths: Paths, athlete: str, since: str | None) -> date:
+    """The first day a pull lists, from ``--since`` or the newest stored Garmin activity."""
+    if since is not None:
+        try:
+            return date.fromisoformat(since)
+        except ValueError:
+            typer.echo(f"--since must be YYYY-MM-DD, not {since!r}")
+            raise typer.Exit(code=1) from None
+    stored = read_activities(paths)
+    garmin = stored[(stored["source"] == SOURCE_GARMIN_FIT) & (stored["athlete_id"] == athlete)]
+    if garmin.empty:
+        typer.echo(
+            "No Garmin activity is stored to pull on from: pass --since YYYY-MM-DD, "
+            "the first day to download"
+        )
+        raise typer.Exit(code=1)
+    newest = pd.to_datetime(garmin["start_time_utc"], utc=True).max()
+    start: date = newest.date() - timedelta(days=PULL_OVERLAP_DAYS)
+    return start
+
+
+def _write_atomically(target: Path, data: bytes) -> None:
+    """Write ``data`` to ``target`` through a temporary file, so no half file is left."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    partial.write_bytes(data)
+    partial.replace(target)
+
+
+def _report_ingest(result: IngestResult, unread: list[tuple[Path, str]]) -> None:
+    """Print what an ingest did, and every file it could not read."""
     typer.echo(
         f"ingested {result.ingested}, replaced {result.replaced}, "
         f"already processed {result.skipped_already_processed}, "
@@ -156,23 +358,42 @@ def ingest(
         typer.echo(f"  {result.vo2max_files} Garmin VO2max file(s) read")
     if result.resting_hr_files:
         typer.echo(f"  {result.resting_hr_files} Garmin resting heart rate file(s) read")
-    for zipped, message in unpack_errors:
-        typer.echo(f"  error: {zipped}: cannot unpack, so its activities were not read: {message}")
+    if result.user_profile_files:
+        typer.echo("  the Garmin profile read for sex and birth date")
+    for unread_path, message in unread:
+        typer.echo(f"  error: {unread_path}: {message}")
     for path, message in result.errors:
         typer.echo(f"  error: {path}: {message}")
 
+
+def _finish(paths: Paths, result: IngestResult, *, recompute: bool, failed: bool) -> None:
+    """Recompute when the ingest changed the store, deliver the plan snapshot, set the exit.
+
+    Exits 1 when ``failed`` or the recompute failed, after doing the rest.
+    """
     # Every view reads the derived layer, so an ingest that changed the store
     # leaves the application showing the old one until this has run. A store
     # whose last recompute never finished counts too: re-running the same
     # ingest after an interrupted one ingests nothing, and must still finish it.
     # A new resting heart rate counts too, since every run's TRIMP is weighed
-    # against it.
+    # against it, and so do Garmin's VO2max and the export's profile, which
+    # the VO2max percentiles and the age grades are read from.
     rebuilt = True
-    changed = result.ingested or result.replaced or result.resting_hr_files
+    changed = (
+        result.ingested
+        or result.replaced
+        or result.resting_hr_files
+        or result.vo2max_files
+        or result.user_profile_files
+    )
     if recompute and (changed or derived_is_behind(paths)):
         typer.echo("recomputing the derived layer")
         rebuilt = _report_recompute(run_recompute(paths, PROGRESS))
-    if result.errors or unpack_errors or not rebuilt:
+    # The phone's copy of the plan follows the store, when a folder is set
+    # for it; a store left behind by --no-recompute would date it wrongly.
+    if not derived_is_behind(paths):
+        deliver_plan_snapshot(paths, typer.echo)
+    if failed or not rebuilt:
         raise typer.Exit(code=1)
 
 
@@ -188,6 +409,7 @@ def _report_recompute(result: RecomputeResult) -> bool:
         f", {result.routes} routes"
         f", {result.territory_claims} territory claims"
         f" ({result.territory_area_m2 / 1e6:.2f} km2)"
+        f", {result.age_grades} age grades"
     )
     if result.skipped_no_streams:
         typer.echo(f"  {result.skipped_no_streams} activity/activities had no stream data")
@@ -204,6 +426,93 @@ def recompute_command(root: RootOption = None) -> None:
     # that is missing activities.
     if not _report_recompute(run_recompute(paths_from(root), PROGRESS)):
         raise typer.Exit(code=1)
+
+
+#: Where ``analysis.athlete`` found a value, as ``athlete`` prints it.
+_SOURCE_WORDS = {
+    "setting": "set with this command",
+    "garmin_export": "from the Garmin export's profile",
+    "fit": "from the FIT files' user profile",
+}
+
+
+@app.command()
+def athlete(
+    root: RootOption = None,
+    athlete_id: Annotated[
+        str, typer.Option("--athlete", help="Athlete identifier.")
+    ] = DEFAULT_ATHLETE_ID,
+    sex: Annotated[
+        str | None,
+        typer.Option(help="'male' or 'female': which age-grade table and VO2max norms apply."),
+    ] = None,
+    birth_date: Annotated[
+        str | None,
+        typer.Option(help="YYYY-MM-DD. Kept in the store; the app serves an age, never the date."),
+    ] = None,
+    clear_sex: Annotated[
+        bool, typer.Option(help="Forget the sex set here, so the files decide again.")
+    ] = False,
+    clear_birth_date: Annotated[
+        bool, typer.Option(help="Forget the birth date set here, so the files decide again.")
+    ] = False,
+    recompute: Annotated[
+        bool, typer.Option(help="Rebuild the derived layer afterwards, if anything changed.")
+    ] = True,
+) -> None:
+    """Show or set the athlete's sex and birth date, which age grades and VO2max norms need.
+
+    Read from the files when they say: sex from FIT and a Garmin export,
+    the birth date from a Garmin export. A value set here wins over both.
+    With no option, prints what is set and what the files say.
+    """
+    paths = paths_from(root)
+    today = date.today()
+    if sex is not None and clear_sex:
+        typer.echo("--sex and --clear-sex contradict each other")
+        raise typer.Exit(code=1)
+    if birth_date is not None and clear_birth_date:
+        typer.echo("--birth-date and --clear-birth-date contradict each other")
+        raise typer.Exit(code=1)
+    try:
+        current = athlete_settings.read(paths, athlete_id, today=today)
+        new_sex = None if clear_sex else current.sex
+        new_birth = None if clear_birth_date else current.birth_date
+        if sex is not None:
+            new_sex = athlete_settings.validate_sex(sex)
+        if birth_date is not None:
+            new_birth = athlete_settings.validate_birth_date(birth_date, today=today)
+    except athlete_settings.SettingsError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(code=1) from exc
+
+    updated = athlete_settings.AthleteSettings(sex=new_sex, birth_date=new_birth)
+    changed = updated != current
+    if changed:
+        athlete_settings.write(paths, athlete_id, updated)
+
+    resolved = resolve_athletes(
+        [athlete_id],
+        settings={athlete_id: updated},
+        details=read_athlete_details(paths),
+        observations=read_profile_observations(paths),
+    )[athlete_id]
+    if resolved.sex is None:
+        typer.echo("sex: not known; set it with --sex")
+    else:
+        typer.echo(f"sex: {resolved.sex}, {_SOURCE_WORDS.get(resolved.sex_source or '', '')}")
+    if resolved.birth_date is None:
+        typer.echo("birth date: not known; set it with --birth-date")
+    else:
+        typer.echo(
+            f"birth date: {resolved.birth_date.isoformat()}, "
+            f"{_SOURCE_WORDS.get(resolved.birth_date_source or '', '')}"
+        )
+
+    if changed and recompute and paths.activities_parquet.is_file():
+        typer.echo("recomputing the derived layer")
+        if not _report_recompute(run_recompute(paths, PROGRESS)):
+            raise typer.Exit(code=1)
 
 
 @app.command()
@@ -417,11 +726,6 @@ def serve(
             "'cd web && npm ci && npm run build', or run 'npm run dev' in web/ beside this server."
         )
     typer.echo(f"docs: http://{host}:{port}/docs")
-    # Not decoration. The connection is opened once, at startup, so a
-    # recompute while the server runs is not picked up, and the symptom is a
-    # number that does not move, which reads exactly like a bug in the metric
-    # that was just changed.
-    typer.echo("the store is read once, at startup: restart after an ingest or a recompute")
     if _reaches_beyond_this_machine(host):
         typer.echo(
             f"WARNING: {host} is not a loopback address, so the store is being served "

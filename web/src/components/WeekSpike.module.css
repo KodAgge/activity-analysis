@@ -1,0 +1,26 @@
+.weekSpike {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* The stat rail's label, so the line reads as one more fact about the
+   week rather than a section of its own. */
+.label {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+.run {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: var(--weight-bold);
+}
+
+/* The deep views' text link: ink and an underline. */
+.link {
+  composes: link from '../views/ActivityDetail.module.css';
+}

@@ -321,22 +321,6 @@ def test_serving_on_any_loopback_address_is_quiet(
     assert "WARNING" not in _serve_without_binding(monkeypatch, tmp_path, host)
 
 
-def test_serve_says_the_store_is_read_once_at_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """The mitigation for the connection-at-startup model, so it has to be said.
-
-    The store is read when the server comes up, so a recompute while it runs
-    is not picked up. The symptom is a number that does not move, which reads
-    exactly like a bug in the metric that was just changed - which is why the
-    API reference and the README both state it rather than treating the
-    restart as folklore.
-    """
-    output = _serve_without_binding(monkeypatch, tmp_path, "127.0.0.1")
-    assert "read once, at startup" in output
-    assert "restart after an ingest or a recompute" in output
-
-
 def _serve_capturing_app(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build: Path | None
 ) -> tuple[str, object]:
@@ -493,20 +477,23 @@ def test_ingest_recognises_a_garmin_export_without_being_told(
     assert read_activities(Paths(root=store)).iloc[0]["source"] == "garmin_fit"
 
 
-def test_ingest_will_not_guess_what_kind_of_export_it_was_given(
+def test_a_folder_with_no_exports_layout_is_read_as_single_runs(
     tmp_path: Path, reference_fit: Path
 ):
-    # Guessing Strava for a Garmin export labels every file strava_fit, and at
-    # equal priority not one of them displaces the Strava copy already stored.
+    """Not guessed to be a Strava export, which would label its files ``strava_fit``.
+
+    That label would let a Strava copy of the run tie with these files and keep
+    whichever came first. ``fit`` ranks between the two exports' FIT files.
+    """
     dump = tmp_path / "dump"
     dump.mkdir()
     shutil.copy(reference_fit, dump / reference_fit.name)
 
     result = runner.invoke(app, ["ingest", str(dump), "--root", str(tmp_path / "store")])
 
-    assert result.exit_code == 1
-    assert "--archive-kind" in result.stdout
-    assert read_activities(Paths(root=tmp_path / "store")).empty
+    assert result.exit_code == 0, result.output
+    assert "as single runs: 1 file(s)" in result.stdout
+    assert list(read_activities(Paths(root=tmp_path / "store"))["source"]) == ["fit"]
 
 
 def test_ingest_unpacks_a_garmin_exports_zipped_activities(
@@ -838,3 +825,51 @@ def test_a_zip_of_one_fit_file_ingests_as_garmin(tmp_path: Path, reference_fit: 
     assert result.exit_code == 0, result.stdout
     assert "ingested 1" in result.stdout
     assert list(read_activities(Paths(store))["source"]) == ["garmin_fit"]
+
+
+def _pulled_store(store: Path, reference_fit: Path) -> Paths:
+    paths = Paths(root=store)
+    paths.garmin_api.mkdir(parents=True)
+    shutil.copy(reference_fit, paths.garmin_api / "123.fit")
+    return paths
+
+
+def test_ingest_reads_store_garmin_api_dir_as_garmin_api(tmp_path: Path, reference_fit: Path):
+    paths = _pulled_store(tmp_path, reference_fit)
+    result = runner.invoke(
+        app, ["ingest", str(paths.garmin_api), "--root", str(tmp_path), "--no-recompute"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "as a garmin_api export" in result.output
+    assert read_activities(paths)["source"].tolist() == ["garmin_fit"]
+
+
+def test_ingest_force_rereads_garmin_api_dir(tmp_path: Path, reference_fit: Path):
+    paths = _pulled_store(tmp_path, reference_fit)
+    args = ["ingest", str(paths.garmin_api), "--root", str(tmp_path), "--no-recompute"]
+    runner.invoke(app, args)
+    result = runner.invoke(app, [*args, "--force"])
+    assert result.exit_code == 0, result.output
+    assert "ingested 0, replaced 1" in result.output
+
+
+def test_archive_kind_garmin_api_accepted(tmp_path: Path, reference_fit: Path):
+    elsewhere = tmp_path / "copy"
+    elsewhere.mkdir()
+    shutil.copy(reference_fit, elsewhere / "123.fit")
+    store = tmp_path / "store"
+    result = runner.invoke(
+        app,
+        ["ingest", str(elsewhere), "--archive-kind", "garmin_api", "--root", str(store)]
+        + ["--no-recompute"],
+    )
+    assert result.exit_code == 0, result.output
+    assert read_activities(Paths(root=store))["source"].tolist() == ["garmin_fit"]
+
+
+def test_an_unknown_archive_kind_is_refused_naming_garmin_api(tmp_path: Path, reference_fit: Path):
+    result = runner.invoke(
+        app, ["ingest", str(reference_fit), "--archive-kind", "nope", "--root", str(tmp_path)]
+    )
+    assert result.exit_code == 1
+    assert "garmin_api" in result.output

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+import numpy as np
 import pandas as pd
 
 from activity_analysis.analysis.fitness import vdot
@@ -35,6 +36,13 @@ ZONE_FRACTIONS = (0.85, 0.90, 0.95, 1.00)
 LOCK_ON_DROP_BPM = 20.0
 #: The shortest tail a reading is taken from once a late lock-on is cut.
 MIN_TAIL_S = 900.0
+#: The steepest fall, in bpm per minute along the least-squares line through
+#: the seconds a reading averages, of an effort that was sustained. A sustained
+#: effort's heart rate holds or drifts up; one that falls faster eased off, as
+#: a hard block followed by a cool-down does. -0.5 is a fall of 10 bpm over the
+#: 20 minutes. Measured on the real store; see "The fall guard" in
+#: docs/reference/math/threshold-and-load.md.
+MIN_HR_SLOPE_BPM_PER_MIN = -0.5
 
 #: Measured on the real store against windows of 180 and 540 days, the whole
 #: history, a minimum of 5 and the old VDOT margin on top of the all-out tag;
@@ -53,26 +61,44 @@ def reading(grid: pd.DataFrame, effort: pd.Series) -> dict[str, float] | None:
     late and are cut, leaving the window's tail; a tail shorter than
     ``MIN_TAIL_S`` gives no reading. In the tail, a second under the floor is
     counted as a second without heart rate, and coverage is the share of the
-    tail's seconds with a heart rate at or above the floor.
+    tail's seconds with a heart rate at or above the floor. Last, the seconds
+    kept must not fall faster than ``MIN_HR_SLOPE_BPM_PER_MIN``: a window that
+    ends in a cool-down passes the floor, since its cool-down sets the median.
     """
+    return _reading(grid, effort)[0]
+
+
+def _reading(grid: pd.DataFrame, effort: pd.Series) -> tuple[dict[str, float] | None, bool]:
+    """``reading``, with whether the fall guard was what rejected it."""
     end = float(effort["end_t_s"])
     t = grid["t_s"]
     window = grid[(t > end - FINAL_WINDOW_S) & (t <= end) & ~grid["paused"].astype(bool)]
     hr = window["hr_bpm"].reset_index(drop=True)
+    seconds = window["t_s"].to_numpy(dtype=float)
     if hr.notna().sum() == 0:
-        return None
+        return None, False
     floor = float(hr.median()) - LOCK_ON_DROP_BPM
     # A missing second is not a lock-on: it stays in the tail and counts
     # against coverage, so only a known, low second is cut.
     locked = (hr.isna() | (hr >= floor)).to_numpy()
-    tail = hr.iloc[int(locked.argmax()) :]
+    start = int(locked.argmax())
+    tail = hr.iloc[start:]
     if len(tail) < MIN_TAIL_S:
-        return None
-    kept = tail[tail >= floor]
+        return None, False
+    keep = (tail >= floor).to_numpy()
+    kept = tail[keep]
     coverage = len(kept) / len(tail)
     if coverage < MIN_HR_COVERAGE:
-        return None
-    return {"final_hr_bpm": float(kept.mean()), "hr_coverage": coverage}
+        return None, False
+    if hr_slope(seconds[start:][keep], kept.to_numpy(dtype=float)) < MIN_HR_SLOPE_BPM_PER_MIN:
+        return None, True
+    return {"final_hr_bpm": float(kept.mean()), "hr_coverage": coverage}, False
+
+
+def hr_slope(t_s: np.ndarray, hr_bpm: np.ndarray) -> float:
+    """Slope of the least-squares line through heart rate against time, in bpm per minute."""
+    dt = t_s - t_s.mean()
+    return float((dt * (hr_bpm - hr_bpm.mean())).sum() / (dt * dt).sum() * 60.0)
 
 
 def is_hard(grid: pd.DataFrame, effort: pd.Series, max_hr_bpm: float) -> bool:
@@ -112,7 +138,10 @@ def run_readings(
     store. The effort must also have been hard itself (``is_hard``) under
     ``max_hr``, each run's maximum heart rate in force; a run without one
     gives no reading. An effort that is not hard, or whose final window gives
-    no reading, falls through to the run's next-highest VDOT.
+    no reading, falls through to the run's next-highest VDOT, except that a
+    hard effort whose heart rate falls through its final window ends the walk
+    and the run gives no reading: the run eased off, and a slower effort's
+    window can lie wholly in the same cool-down.
     """
     columns = [
         "activity_id",
@@ -139,28 +168,32 @@ def run_readings(
             & ~group["contains_outage"].astype(bool)
             & ~group["contains_jump"].astype(bool)
         ]
-        best: dict[str, object] | None = None
-        best_vdot = float("-inf")
-        for _, eff in eligible.iterrows():
-            value = vdot(float(eff["distance_m"]), float(eff["elapsed_time_s"]))
-            if not value > best_vdot:
-                continue
+        by_vdot = sorted(
+            (
+                (vdot(float(eff["distance_m"]), float(eff["elapsed_time_s"])), eff)
+                for _, eff in eligible.iterrows()
+            ),
+            key=lambda pair: -pair[0],
+        )
+        for value, eff in by_vdot:
             if not is_hard(grids[aid], eff, max_hr_bpm):
                 continue
-            got = reading(grids[aid], eff)
+            got, fell = _reading(grids[aid], eff)
+            if fell:
+                break
             if got is None:
                 continue
-            best_vdot = value
-            best = {
-                "activity_id": aid,
-                "start_time_utc": starts.loc[aid],
-                "distance_key": str(eff["distance_key"]),
-                "elapsed_time_s": float(eff["elapsed_time_s"]),
-                "vdot": value,
-                **got,
-            }
-        if best is not None:
-            rows.append(best)
+            rows.append(
+                {
+                    "activity_id": aid,
+                    "start_time_utc": starts.loc[aid],
+                    "distance_key": str(eff["distance_key"]),
+                    "elapsed_time_s": float(eff["elapsed_time_s"]),
+                    "vdot": value,
+                    **got,
+                }
+            )
+            break
     return pd.DataFrame(rows, columns=columns)
 
 

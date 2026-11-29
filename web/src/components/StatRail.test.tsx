@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { NO_VALUE } from '../format'
 import { StatRail } from './StatRail'
 import type { StatRailWeek } from './StatRail'
+import { statValue } from '../testFixtures'
 
 /**
  * `StatRail` was, per the branch's final review, the one of the five view
@@ -18,12 +19,6 @@ import type { StatRailWeek } from './StatRail'
  * rather than as one text node, and the `– km` regression these tests
  * exist for would appear as exactly that string.
  */
-
-function statValue(label: string): string | null {
-  const dt = screen.getByText(label)
-  const dd = dt.closest('div')?.querySelector('dd')
-  return dd?.textContent ?? null
-}
 
 describe('StatRail', () => {
   it('renders a real week and a real four-week sum in kilometres', () => {

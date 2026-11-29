@@ -1,7 +1,7 @@
 # VO2max, estimated two ways
 
 Module: `src/activity_analysis/analysis/fitness.py`, functions `vdot`, `hr_vo2max`, `smooth_series` and `fitness_rows`.
-Table: `data/derived/fitness_series.parquet`, one row per activity that produced at least one estimate.
+Table: `data/derived/<generation>/fitness_series.parquet`, one row per activity that produced at least one estimate.
 The table also carries the two race prediction series, `best_efforts_vdot` and `ordinary_runs_vdot`, which [predictions.md](predictions.md) derives.
 Served by `GET /api/fitness`.
 
@@ -272,9 +272,14 @@ Each row of `fitness_series` is paired with the last Garmin value dated on or be
 249 of its 250 rows have one; the other is a run from before Garmin's first day, and 242 of the 249 find a value from the same day.
 `ingest` stores these rows in `data/canonical/device_vo2max.parquet`, one per day, which collapses the 10 repeat updates and leaves 231 days, and the Trends page draws them as the VO2max chart's third line.
 
+`pull` fetches the same series from the Garmin Personal API, which carries `vo2MaxPreciseValue`, rounded to 0.1, in place of `maxMet`.
+A spike on 2026-11-28 compared it with an export over the days both covered: 244 of 246 days agreed within 0.05 ml/kg/min, the largest gap was 0.21, and the API held 4 days the export did not.
+On a day both sources hold, the stored value is the export's, since it is unrounded; the API fills the days after the last export, so the third line reaches the latest run without waiting for one.
+
 Garmin's number is a model too.
 Firstbeat estimates from heart rate and running speed, the family the heart-rate estimate here belongs to, so agreement between the two says two models of one family agree, not that either level is right.
 What the comparison can do is say which of the two estimates sits nearer the number the athlete's watch reports, and whether the gap to it is a constant a calibration could remove.
+Where Garmin's value sits among published populations of the athlete's sex and age, and why those populations disagree, is [vo2max-percentiles.md](vo2max-percentiles.md).
 
 ### Which estimate is closer
 

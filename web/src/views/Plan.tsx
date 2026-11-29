@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
 import { useRef } from 'react'
+import { ALL_SPORTS } from '../api/activitySearch'
 import { describeApiError, isNotFoundError } from '../api/errors'
 import type { components } from '../api/schema'
 import type { PlanSearch } from '../api/planSearch'
@@ -46,10 +47,13 @@ import {
   displayedGoal,
   expectedLine,
   isoDateOfDay,
+  latestBestEffortsBand,
   latestBestEffortsS,
   measuredFrom,
   nextSession,
+  sessionStates,
   nextWeek,
+  splitRuns,
   outcomeBySession,
   planSpan,
   runsByLocalDay,
@@ -60,8 +64,10 @@ import {
 } from '../components/plan/planMath'
 import type { ActivitySummary, PlanSummary, PlanVersion, PredictionHistoryPoint } from '../components/plan/planMath'
 import {
+  currentWeekStart,
   fitnessFirstDay,
   fitnessSeries,
+  latestLoad,
   outlookSeries,
   plannedLoadNote,
   weeklyLoad,
@@ -96,8 +102,8 @@ export interface PlanProps {
 /**
  * The training plan Claude wrote toward a race, as the athlete reads it.
  *
- * `/plan` opens on `displayedGoal` - a goal with a proposal awaiting a
- * decision first, then the active one, then the newest - and
+ * `/plan` opens on `displayedGoal` - the active goal first, then a goal
+ * with a proposal awaiting a decision, then the newest - and
  * `/plan/$goalId` on one goal. Of that goal it shows `shownVersion`: the
  * version `?version=N` names, else the pending one, else the accepted one.
  *
@@ -216,21 +222,26 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
   const sessionUrl = useSessionUrl()
   const entry = detailQuery.data === undefined ? null : shownVersion(detailQuery.data, requested)
   const span = entry === null ? null : planSpan(entry.plan)
-  // Every run in the plan's span, paged through, since a long plan can hold
-  // more runs than the endpoint's one page. Asked for here rather than in
-  // the calendar because the weekly distance chart reads the same runs.
+  // Every activity in the plan's span, of every sport, paged through, since
+  // a long plan can hold more than the endpoint's one page. Asked for here
+  // rather than in the calendar because the weekly distance chart reads the
+  // same runs. Only the runs count toward the plan; the calendar draws the
+  // other sports small beside them (`splitRuns`).
   const runsQuery = useQuery({
-    ...queries.everyActivity({ sport: 'running', from: span?.from, to: span?.to }),
+    ...queries.everyActivity({ sport: ALL_SPORTS, from: span?.from, to: span?.to }),
     enabled: span !== null,
   })
   // The runs' load, zone time and heart rate over the same span, whose
   // `to` is inclusive where `/api/activities`' is not, reaching back to the
   // fitness chart's first day for its weeks before the plan. The charts
-  // that file runs by plan week leave the earlier runs out.
+  // that file runs by plan week leave the earlier runs out. Without decay:
+  // the fitness chart sets measured weeks against the expected ones, and a
+  // day after the last loaded run is not measured.
   const loadQuery = useQuery({
     ...queries.trainingLoad({
       from: entry === null || span === null ? undefined : isoDateOfDay(fitnessFirstDay(entry.plan)),
       to: span === null ? undefined : isoDateOfDay(calendarDayOfDate(span.to) - 1),
+      decay: false,
     }),
     enabled: span !== null,
   })
@@ -258,14 +269,18 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
   // Only a shown proposal marks its changes: on an older version the marks
   // would describe a plan the page is not drawing.
   const changed = entry.status === 'proposed' ? changedSessionIds(accepted, plan) : new Set<string>()
-  const runsByDay = runsByLocalDay(runsQuery.data ?? NO_RUNS)
+  const { runs, others: otherSports } = splitRuns(runsQuery.data ?? NO_RUNS)
+  const runsByDay = runsByLocalDay(runs)
   // A plan with no weeks asks for no runs, and its disabled query stays
   // pending for good, so pending alone is not loading.
   const runsLoading = span !== null && runsQuery.isPending
   const runsNote = runsLoading ? RUNS_LOADING : runsQuery.isError ? RUNS_FAILED : null
   const pendingNumber = detail.versions.find((v) => v.status === 'proposed')?.number
   const outcomes = outcomeBySession(plan)
-  const next = nextSession(plan, today)
+  // Run or missed only once the runs are known; until then every session
+  // without Claude's verdict is still to come.
+  const states = sessionStates(plan, runsQuery.isSuccess ? runsByDay : null, today)
+  const next = nextSession(plan, today, states)
   const nextEntry = next === null ? null : sessionEntry(plan, next.id)
   // An id the shown version has no session for opens nothing.
   const opened = sessionEntry(plan, openSession)
@@ -286,6 +301,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
   const measuredStart = measuredFrom(plan)
   const outlook = outlookSeries(plan, history, measuredStart)
   const fitness = fitnessSeries(plan, loadQuery.data?.weeks ?? NO_LOAD_WEEKS)
+  const loadNow = latestLoad(loadQuery.data?.weeks ?? NO_LOAD_WEEKS, loadQuery.data?.measured_through ?? null)
   const deviceNote = fitnessQuery.isPending
     ? "Loading Garmin's own VO2max."
     : fitnessQuery.isError
@@ -309,6 +325,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
         week={week}
         today={today}
         predictedTodayS={latestBestEffortsS(history)}
+        predictedTodayBand={latestBestEffortsBand(history)}
         zoneBoundaries={zoneBoundaries}
       />
       {entry.status === 'proposed' && (
@@ -317,6 +334,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
       <PlanCalendar
         version={plan}
         runsByDay={runsByDay}
+        othersByDay={runsByLocalDay(otherSports)}
         changed={changed}
         today={today}
         runsError={runsQuery.isError ? describeApiError(runsQuery.error) : null}
@@ -375,6 +393,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
             weeks={weeklyLoad(plan, runLoads, today)}
             plannedNote={plannedLoadNote(plan)}
             runsNote={runLoadsNote}
+            thisWeekStart={currentWeekStart(plan, today)}
           />
         </PlanCard>
         <PlanCard
@@ -390,7 +409,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
       <PlanCard
         className={chartCard.card}
         title="Fitness and fatigue"
-        note="Weekly means of fitness (CTL), fatigue (ATL) and form, their difference, measured and as the plan's TRIMP is expected to move them."
+        note="Weekly means of fitness (CTL), fatigue (ATL) and form, their difference, measured and as the plan's TRIMP is expected to move them. The first three figures are the latest whole week measured, per day."
       >
         <PlanFitness
           expected={fitness.expected}
@@ -402,6 +421,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
           firstDay={fitness.firstDay}
           raceDay={fitness.raceDay}
           measuredNote={fitnessNote(loadQuery, span !== null)}
+          latest={loadNow}
         />
       </PlanCard>
       <PlanGrid min={CHART_PAIR_MIN}>
@@ -451,7 +471,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
         <PlanCard
           className={chartCard.card}
           title="Trajectory"
-          note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target.`}
+          note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target. The shaded band is where the best run of the next four weeks fell on two days in three, so a move inside it is not yet progress.`}
         >
           <PlanTrajectory
             expected={expectedLine(entry, historyKnown ? history : null)}
@@ -472,6 +492,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
         <SessionDialog
           entry={opened}
           outcome={outcomes.get(opened.session.id) ?? null}
+          state={states.get(opened.session.id) ?? null}
           runsByDay={runsByDay}
           today={today}
           {...hr}

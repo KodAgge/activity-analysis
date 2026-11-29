@@ -19,6 +19,8 @@ function history(
     utc_offset_s: offset,
     best_efforts_vdot: bestS === null ? null : 40,
     best_efforts_s: bestS,
+    best_efforts_low_s: null,
+    best_efforts_high_s: null,
     ordinary_runs_s: ordinaryS,
     ordinary_runs_low_s: ordinaryS === null ? null : ordinaryS - 60,
     ordinary_runs_high_s: ordinaryS === null ? null : ordinaryS + 60,
@@ -123,6 +125,37 @@ describe('PlanTrajectory', () => {
     ahead.unmount()
     const none = draw({ history: [] })
     expect(Array.from(none.container.querySelectorAll('dl > div')).map((d) => d.textContent)).toEqual(['Target25:00'])
+  })
+
+  it('draws the best-efforts band under its line, keys it, and states the newest band beside the prediction', () => {
+    const banded = HISTORY.map((p) =>
+      p.best_efforts_s === null ? p : { ...p, best_efforts_low_s: p.best_efforts_s - 90, best_efforts_high_s: p.best_efforts_s + 150 },
+    )
+    const { container } = draw({ history: banded })
+    const band = container.querySelector('[data-series="best_efforts_band"]')
+    if (band === null) throw new Error('no band')
+    // Three runs inside the span: along the fast edge, then back along the slow one.
+    const corners = vertices(band)
+    expect(corners).toHaveLength(6)
+    const line = vertices(container.querySelector('[data-series="best_efforts"]'))
+    line.forEach((v, i) => {
+      expect(corners[i]?.y).toBeLessThan(v.y)
+      expect(corners[5 - i]?.y).toBeGreaterThan(v.y)
+    })
+    // Drawn before the lines, so they sit on top of it.
+    const marks = Array.from(container.querySelectorAll('[data-series]')).map((m) => m.getAttribute('data-series'))
+    expect(marks.indexOf('best_efforts_band')).toBeLessThan(marks.indexOf('best_efforts'))
+    expect(screen.getByText('Best efforts range')).toBeInTheDocument()
+    expect(Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)).toContain(
+      'Two in three within24:15 to\u00a028:15',
+    )
+  })
+
+  it('draws no band and states none on a history too short to measure one', () => {
+    const { container } = draw()
+    expect(container.querySelector('[data-series="best_efforts_band"]')).toBeNull()
+    expect(screen.queryByText('Best efforts range')).toBeNull()
+    expect(container.textContent).not.toMatch(/Two in three/)
   })
 
   it('states no latest prediction when the newest run has no best-efforts value, as the header and the table', () => {

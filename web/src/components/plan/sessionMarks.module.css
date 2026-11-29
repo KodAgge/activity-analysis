@@ -10,6 +10,8 @@
 .slot4 { --kind: var(--series-4); }
 .slot5 { --kind: var(--series-5); }
 .neutral { --kind: var(--border-strong); }
+.otherCardio { --kind: var(--other-cardio); }
+.otherStrength { --kind: var(--other-strength); }
 
 /*
  * What a slot derives from `--kind`, declared on the slot classes
@@ -35,7 +37,9 @@
 .slot3,
 .slot4,
 .slot5,
-.neutral {
+.neutral,
+.otherCardio,
+.otherStrength {
   --kind-tint: color-mix(in srgb, var(--kind) 12%, var(--raised));
   --kind-tint-dim: color-mix(in srgb, var(--ink-dim) 80%, var(--ink));
   --kind-ink: color-mix(in srgb, var(--kind) 65%, var(--ink));

@@ -1,0 +1,61 @@
+.populations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* A sub-heading inside the VO2max section: the caption band's own shape. */
+.title {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.lede {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.note {
+  margin: 0;
+  max-width: 44rem;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Name and percentile on one line, the population and test under them. */
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+}
+
+.name {
+  font-weight: var(--weight-medium);
+}
+
+/* Alone at the end of its line, so proportional figures; see "Stat and StatGroup" in docs/reference/frontend.md. */
+.value {
+  font-variant-numeric: proportional-nums;
+  text-align: right;
+}
+
+.meta {
+  grid-column: 1 / -1;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+}

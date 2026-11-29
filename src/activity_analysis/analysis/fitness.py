@@ -302,9 +302,65 @@ def predict_from_ordinary_run(
 #: measurement showed", has the table.
 PREDICTION_TOP_RUNS = 3
 
+#: How far ahead the best-efforts series is scored: its error on a day is the
+#: highest run VDOT in the 28 days after it, less the series' value that day.
+#: Four weeks is the horizon "What the measurement showed" in
+#: docs/reference/math/predictions.md chose the series by, so the band and the
+#: table measure one error.
+BAND_HORIZON_DAYS = 28
+
+#: The quantiles of that error the band spans: the 16th to the 84th, which is
+#: one standard deviation either side for a normal error, so the band covers
+#: the share the ordinary-run band's one residual SD does and the two bands
+#: drawn side by side say the same thing, about two days in three. Quantiles
+#: rather than a standard deviation, because the error is not symmetric: on
+#: the real store the best run of the next four weeks fell 4.28 VDOT units
+#: below the series at the 16th percentile and 2.88 above it at the 84th, the
+#: horizons that held only easy running pulling the low tail out.
+#: predictions.md, "The band on the best-efforts series", has the measurement.
+BAND_QUANTILES = (0.16, 0.84)
+
+#: The fewest scored days a band is drawn from. The quantiles settle slowly,
+#: since neighbouring days share most of their window and their horizon: on
+#: the real store the 16th percentile measured over the first 180 scored days
+#: was 1.70 units narrower than over the whole history. A year of days also
+#: holds a summer and a winter. Below it no band is stored and none is drawn.
+MIN_BAND_SCORED_DAYS = 365
+
+
+def best_efforts_band(series: np.ndarray, day_best: np.ndarray) -> tuple[float, float] | None:
+    """The band's offsets from the best-efforts series, in VDOT units, or None.
+
+    ``series`` is ``best_efforts_vdot`` on every calendar day of the history
+    and ``day_best`` the highest eligible run VDOT of at least
+    ``MIN_PREDICTION_DISTANCE_M`` on each of the same days, NaN on a day
+    without one. A day is scored when it has a series value and a run in the
+    ``BAND_HORIZON_DAYS`` after it, and only when that whole horizon lies
+    inside the history: the newest four weeks cannot have seen their best run
+    yet. Returns the ``BAND_QUANTILES`` of the scored errors, each the best
+    run ahead less the series, so a negative low offset is a horizon whose best
+    run fell below the prediction. None below ``MIN_BAND_SCORED_DAYS``.
+
+    One pair per history rather than one per number of runs in the window:
+    measured on the real store, the error's size does not depend on how many
+    runs fed the window (a rank correlation of 0.07).
+    """
+    count = day_best.size - BAND_HORIZON_DAYS
+    if count <= 0:
+        return None
+    ahead = np.lib.stride_tricks.sliding_window_view(day_best[1:], BAND_HORIZON_DAYS)
+    seen = np.isfinite(ahead).any(axis=1)
+    future = np.where(seen, np.where(np.isfinite(ahead), ahead, -np.inf).max(axis=1), np.nan)
+    error = future - series[:count]
+    scored = error[np.isfinite(error)]
+    if scored.size < MIN_BAND_SCORED_DAYS:
+        return None
+    low, high = np.quantile(scored, BAND_QUANTILES)
+    return float(low), float(high)
+
 
 def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFrame:
-    """The two smoothed prediction VDOTs on each row's local day.
+    """The two smoothed prediction VDOTs on each row's local day, and the band.
 
     ``rows`` carries ``local_date`` and ``hr_vo2max_smoothed``; ``run_vdot_1k``
     is each row's highest VDOT over its eligible efforts of at least
@@ -312,7 +368,10 @@ def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFram
     computed per calendar day over ``PREDICTION_WINDOW_DAYS``, then averaged
     over ``SMOOTHING_WINDOW_DAYS`` days, so a day with no run still weighs in
     and a run's value is not counted again for each run that shares its week.
-    The result is aligned to ``rows``' index.
+    ``best_efforts_low_vdot`` and ``best_efforts_high_vdot`` are the
+    best-efforts value plus each offset of ``best_efforts_band``, measured
+    over the same days, NaN on every row when the history is too short for
+    one. The result is aligned to ``rows``' index.
     """
     dates = pd.to_datetime(rows["local_date"])
     days = pd.date_range(dates.min(), dates.max(), freq="D")
@@ -320,6 +379,7 @@ def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFram
     hr = rows["hr_vo2max_smoothed"].to_numpy(dtype=float)
     best_raw = np.full(len(days), np.nan)
     ordinary_raw = np.full(len(days), np.nan)
+    day_best = np.full(len(days), np.nan)
     for index, day in enumerate(days):
         inside = (
             (dates > day - pd.Timedelta(days=PREDICTION_WINDOW_DAYS)) & (dates <= day)
@@ -327,17 +387,23 @@ def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFram
         values = np.sort(top[inside & np.isfinite(top)])[::-1][:PREDICTION_TOP_RUNS]
         if values.size:
             best_raw[index] = values.mean()
+        today = top[(dates == day).to_numpy() & np.isfinite(top)]
+        if today.size:
+            day_best[index] = today.max()
         usable = np.flatnonzero(inside & np.isfinite(hr))
         if usable.size:
             ordinary_raw[index] = (
                 ORDINARY_RUN_CALIBRATION_SLOPE * hr[usable[-1]] + ORDINARY_RUN_CALIBRATION_INTERCEPT
             )
     when = pd.Series(days)
+    best = trailing_mean(when, pd.Series(best_raw), window_days=SMOOTHING_WINDOW_DAYS).to_numpy()
+    band = best_efforts_band(best, day_best)
+    low, high = (np.nan, np.nan) if band is None else band
     per_day = pd.DataFrame(
         {
-            "best_efforts_vdot": trailing_mean(
-                when, pd.Series(best_raw), window_days=SMOOTHING_WINDOW_DAYS
-            ).to_numpy(),
+            "best_efforts_vdot": best,
+            "best_efforts_low_vdot": best + low,
+            "best_efforts_high_vdot": best + high,
             "ordinary_runs_vdot": trailing_mean(
                 when, pd.Series(ordinary_raw), window_days=SMOOTHING_WINDOW_DAYS
             ).to_numpy(),
@@ -345,6 +411,15 @@ def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFram
         index=days,
     )
     return per_day.reindex(dates).set_axis(rows.index)
+
+
+#: The columns ``_prediction_vdots`` adds to each ``fitness_series`` row.
+PREDICTION_COLUMNS = (
+    "best_efforts_vdot",
+    "best_efforts_low_vdot",
+    "best_efforts_high_vdot",
+    "ordinary_runs_vdot",
+)
 
 
 def local_date(start: pd.Timestamp, utc_offset_s: Any) -> date:
@@ -457,9 +532,9 @@ def fitness_rows(
     frame = frame.sort_values("start_time_utc", kind="stable").reset_index(drop=True)
     frame["hr_vo2max_smoothed"] = smooth_series(frame["start_time_utc"], frame["hr_vo2max"])
     frame["vdot_smoothed"] = smooth_series(frame["start_time_utc"], frame["vdot"])
-    frame[["best_efforts_vdot", "ordinary_runs_vdot"]] = _prediction_vdots(
-        frame, frame["run_vdot_1k"]
-    )
+    frame[list(PREDICTION_COLUMNS)] = _prediction_vdots(frame, frame["run_vdot_1k"])[
+        list(PREDICTION_COLUMNS)
+    ]
     return frame.drop(columns=["run_vdot_1k", "local_date"])
 
 
@@ -494,18 +569,24 @@ def _race_model(
 
 
 def race_predictions(
-    best_efforts_vdot: float | None, ordinary_runs_vdot: float | None
+    best_efforts_vdot: float | None,
+    ordinary_runs_vdot: float | None,
+    best_efforts_low_vdot: float | None = None,
+    best_efforts_high_vdot: float | None = None,
 ) -> dict[str, object]:
     """Every model's prediction at each distance of at least 1 km, or why there are none.
 
-    The two arguments are the newest ``fitness_series`` values of
-    ``best_efforts_vdot`` and ``ordinary_runs_vdot``, or ``None``. Each is
+    The arguments are the newest ``fitness_series`` row's ``best_efforts_vdot``,
+    ``ordinary_runs_vdot``, ``best_efforts_low_vdot`` and
+    ``best_efforts_high_vdot``, each ``None`` where it has no value. Each is
     inverted to a time with ``time_for_vdot`` at every distance of
     ``VDOT_DISTANCES_M`` from ``MIN_PREDICTION_DISTANCE_M`` up, for the reason
     ``VDOT_DISTANCES_M`` records: the candidate set is a modelling choice here
     and a display one in the records ladder, so adding a rung to the ladder
     must not move a predicted time. The ordinary-run model carries a band of
-    one residual SD either side; the best-efforts model has none.
+    one residual SD either side; the best-efforts model carries its measured
+    band, ``best_efforts_band``, when the history was long enough for one.
+    A higher VDOT is a lower time, so ``low_s`` comes from the high VDOT.
     Returns the shape of ``api.models.Predictions`` as plain containers, so
     the router only validates.
 
@@ -534,7 +615,14 @@ def race_predictions(
             continue
         models: list[dict[str, object]] = []
         if best is not None:
-            models.append(_race_model("best_efforts", time_for_vdot(distance_m, best)))
+            low_s, high_s = best_efforts_band_s(
+                distance_m, best_efforts_low_vdot, best_efforts_high_vdot
+            )
+            models.append(
+                _race_model(
+                    "best_efforts", time_for_vdot(distance_m, best), low_s=low_s, high_s=high_s
+                )
+            )
         prediction = None if ordinary is None else predict_from_ordinary_run(ordinary, distance_m)
         if prediction is not None:
             models.append(
@@ -553,6 +641,22 @@ def race_predictions(
         "insufficient_data": bool(missing),
         "reason": "; ".join(missing) if missing else None,
     }
+
+
+def best_efforts_band_s(
+    distance_m: float, low_vdot: float | None, high_vdot: float | None
+) -> tuple[float | None, float | None]:
+    """The best-efforts band at ``distance_m``, as ``(low_s, high_s)``.
+
+    ``(None, None)`` unless both edges are finite, so a band is never drawn
+    with one edge. The edges are inverted rather than added in seconds, as
+    ``predict_from_ordinary_run``'s are, and a higher VDOT is a lower time,
+    so ``low_s`` is the time at ``high_vdot``.
+    """
+    low, high = _finite(low_vdot), _finite(high_vdot)
+    if low is None or high is None:
+        return None, None
+    return time_for_vdot(distance_m, high), time_for_vdot(distance_m, low)
 
 
 def _finite(value: float | None) -> float | None:

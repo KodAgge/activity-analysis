@@ -8,7 +8,8 @@ import detailStyles from './SessionDetail.module.css'
 import { KIND_MARK, kindSlotClass } from './sessionMarks'
 import type { RunLoad } from './planLoadMath'
 import { runsByLocalDay } from './planMath'
-import type { ActivitySummary, Outcome, Session } from './planMath'
+import type { ActivitySummary, Outcome, Session, SessionState } from './planMath'
+import { activitySummaryFixture } from '../../testFixtures'
 
 type S = components['schemas']
 
@@ -24,7 +25,6 @@ const INTERVALS: Session = {
   kind: 'intervals',
   title: '6 × 800 m',
   description: 'Before the reps:\n- 2 km easy\n- 4 strides\n\nFeel: 7-8 out of 10, hard but controlled.',
-  planned_distance_m: 10000,
   planned_duration_s: 3000,
   steps: [
     { role: 'warmup', repeat: 1, distance_m: 2500, speed: { low_mps: 2.5, high_mps: 2.7778 }, note: 'Easy, drills' },
@@ -35,7 +35,7 @@ const INTERVALS: Session = {
 }
 
 function run(id: string, start: string, distance: number): ActivitySummary {
-  return { activity_id: id, start_time_utc: start, utc_offset_s: 3600, distance_m: distance } as unknown as ActivitySummary
+  return activitySummaryFixture({ activity_id: id, start_time_utc: start, utc_offset_s: 3600, distance_m: distance })
 }
 
 /** Renders inside a router, since a run is a `Link`. */
@@ -52,6 +52,7 @@ function renderDetail(
     session?: Session
     zoneBoundaries?: number[]
     runLoads?: RunLoad[]
+    state?: SessionState
   } = {},
 ) {
   return renderInRouter(
@@ -62,6 +63,7 @@ function renderDetail(
       today={new Date(2026, 10, 14)}
       zoneBoundaries={over.zoneBoundaries ?? null}
       runLoads={over.runLoads ?? []}
+      state={over.state ?? null}
     />,
   )
 }
@@ -110,7 +112,8 @@ describe('SessionDetail', () => {
     renderDetail()
 
     await screen.findByRole('heading', { name: '6 × 800 m' })
-    expect(stat('Distance')).toBe('10 km')
+    // 2.5 km, 6 × 800 m, five 90 s recoveries at 2.3 m/s and 1.5 km: the steps' distance.
+    expect(stat('Distance')).toBe('9.8 km')
     expect(stat('Time')).toBe('50 min')
     // "Planned" said once for the row, under it.
     expect(screen.getAllByText(/Planned/)).toHaveLength(1)
@@ -258,6 +261,18 @@ describe('SessionDetail', () => {
     expect(screen.queryByRole('heading', { name: "Claude's verdict" })).toBeNull()
     const runs = screen.getByRole('heading', { name: 'Runs on this day' }).parentElement
     expect(within(runs as HTMLElement).getByRole('link')).toHaveAttribute('href', '/activities/run-1')
+  })
+
+  it('links the run that did the session a day late under its own day', async () => {
+    // Tuesday's intervals, run on the Wednesday at 07:30 local.
+    const late = run('run-wed', '2026-11-18T06:30:00Z', 8400)
+    renderDetail({ runs: [late], state: { state: 'ran', runs: [late] } })
+
+    const heading = await screen.findByRole('heading', { name: 'Run on Wednesday 18 November' })
+    const link = within(heading.parentElement as HTMLElement).getByRole('link')
+    expect(link).toHaveAttribute('href', '/activities/run-wed')
+    expect(link).toHaveTextContent('07:30 · 8.4 km')
+    expect(screen.queryByRole('heading', { name: 'Runs on this day' })).toBeNull()
   })
 
   it('a session with no steps and no plan figures shows its description alone', async () => {

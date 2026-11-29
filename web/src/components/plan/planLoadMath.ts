@@ -8,6 +8,7 @@ import {
   zoneOf,
 } from '../../format'
 import { breakAtGaps, splitAtNulls } from '../../charts/progressionMath'
+import { latestCompleteWeek } from '../../charts/trainingLoadMath'
 import type { PlanVersion, PredictionHistoryPoint } from './planMath'
 
 /**
@@ -210,6 +211,56 @@ export function outlookSeries(
 
 type LoadWeek = components['schemas']['LoadWeek']
 type LoadPoint = components['schemas']['LoadPoint']
+
+/**
+ * The runs' TRIMP, summed over those that have one, or null when none has:
+ * their load is not loaded yet, or no run had heart rate. A run without
+ * heart rate is left out rather than counted as no load.
+ */
+export function sessionTrimp(runs: readonly { activity_id: string }[], runLoads: RunLoad[]): number | null {
+  const loads = runs.flatMap((run) => {
+    const trimp = runLoads.find((r) => r.activity_id === run.activity_id)?.trimp ?? null
+    return trimp === null ? [] : [trimp]
+  })
+  return loads.length === 0 ? null : loads.reduce((sum, t) => sum + t, 0)
+}
+
+/** The newest whole measured week's means, as the fitness chart's stat row states them. */
+export interface LatestLoad {
+  weekStart: string
+  ctl: number
+  atl: number
+  form: number
+}
+
+/**
+ * Where the athlete's load stands: the newest whole week of `weeks` whose
+ * last day is on or before `measuredThrough`, the last loaded run's day,
+ * as Trends' figures pick it (`trainingLoadMath.latestCompleteWeek`).
+ * A week in progress has the means of its days so far, so it is never the
+ * one stated. Null when no whole week was measured.
+ */
+export function latestLoad(weeks: readonly LoadWeek[], measuredThrough: string | null): LatestLoad | null {
+  if (measuredThrough === null) return null
+  const week = latestCompleteWeek(weeks, measuredThrough)
+  return week === undefined
+    ? null
+    : { weekStart: week.week_start, ctl: week.ctl_mean, atl: week.atl_mean, form: week.form_mean }
+}
+
+/**
+ * The plan week holding `today`, by its `start_date`, or null when today
+ * falls outside the plan's weeks. The weekly load states this week's TRIMP
+ * against its plan.
+ */
+export function currentWeekStart(plan: PlanVersion, today: Date): string | null {
+  const todayDay = calendarDayOfLocalDate(today)
+  const week = plan.weeks.find((w) => {
+    const start = calendarDayOfDate(w.start_date)
+    return start <= todayDay && todayDay < start + 7
+  })
+  return week?.start_date ?? null
+}
 
 /** How far before the plan's first week the fitness chart reaches: one fitness time constant. */
 export const FITNESS_LEAD_DAYS = 42

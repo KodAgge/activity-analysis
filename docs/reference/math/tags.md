@@ -23,13 +23,20 @@ A classifier whose reasoning is hidden stops being trusted the first time it is 
 
 ## The Intervals rule
 
-`interval_reps(laps, avg_moving_pace_s_per_km)` walks the recorded laps once and labels each one:
+`interval_reps(laps, avg_moving_pace_s_per_km)` labels each recorded lap in a first pass:
 
 - **R** (a rep): the lap's average cadence is at or above `REP_CADENCE_SPM` and its pace is at or below `avg_moving_pace_s_per_km * REP_PACE_FRACTION`.
 - **W** (a recovery): the lap's average cadence is below `RECOVERY_CADENCE_SPM`.
 - **-** (neither): everything else, including a lap with no recorded cadence.
 
-**A recovery is decided on cadence alone, and deliberately does not require a pace.**
+It then makes a second pass over those labels for jogged recoveries:
+
+- **W** (a jogged recovery): a `-` lap with a recorded cadence, with an **R** on both sides, whose pace is at least `JOG_RECOVERY_PACE_RATIO` times the slower of the two.
+
+The second pass reads the first pass's labels, so a lap it relabels never makes a neighbour a recovery in turn.
+A jogged recovery is written `W` like a walked one: `rep_pattern` says which laps were recoveries, not how they were covered.
+
+**A walked recovery is decided on cadence alone, and deliberately does not require a pace.**
 A rep does require one, because "fast for this run" is a statement about pace, so a lap with no usable distance cannot be a rep.
 A recovery needs no such thing: a lap at walking cadence is a recovery whatever distance the watch credited it with.
 The distinction matters because an athlete who stops the watch through every recovery records those laps with a `distance_m` of 0.0.
@@ -48,7 +55,7 @@ A frontend that wants to show a recovery lap differently from a rep needs this: 
 That was later traced to `fit_reader` dropping a FIT field the message repeats, fixed in `INGEST_VERSION` 3, not to the athlete stopping the watch as first assumed; one session still records no lap speed in either export, and the rule a client would have to reproduce is not lap speed alone in any case: `rep_count` counts only an `R` lap that sits beside a `W`.
 `rep_pattern` is null on every tag that is not Intervals, and on a row written before this column existed.
 
-### Where the three constants came from
+### Where the constants came from
 
 **`REP_CADENCE_SPM = 140.0`** and **`RECOVERY_CADENCE_SPM = 120.0`** come from cadence being the cleanest signal in a lap.
 A runner's cadence while covering a fast lap and a runner's cadence while walking or jogging a recovery do not overlap, even though their paces can.
@@ -58,6 +65,7 @@ The distance between the two clusters is about 1.2 times the 20 spm band between
 The quantity that actually bounds the error is the margin from each threshold to the nearest observed value in the class it is meant to exclude.
 `REP_CADENCE_SPM` at 140.0 sits about a ninth of that band below the lowest observed rep cadence, so an unusually shuffling rep would fall under the threshold, read as a recovery instead, and be lost from the rep count.
 `RECOVERY_CADENCE_SPM` at 120.0 sits about a twelfth of that band above the highest observed recovery cadence, so an unusually brisk recovery lap would rise above the threshold, fail to register as the `W` a rep needs beside it, and the adjacent rep would be lost from the count for the same reason.
+That happened: see `JOG_RECOVERY_PACE_RATIO` below.
 Both margins are under an eighth of the band, so both constants are bracketed tightly by real data rather than sitting in the middle of a wide, safe gap.
 The two thresholds are deliberately not one boundary.
 The 20 spm band between 120 and 140 is "neither", which is where a warm-up or cool-down kilometre - run at an ordinary training cadence, not a walk - lands without being mistaken for either a rep or a recovery.
@@ -66,11 +74,36 @@ The 20 spm band between 120 and 140 is "neither", which is where a warm-up or co
 A rep for a 6:30/km easy-day athlete and a rep for a 3:30/km speed session are different absolute paces.
 Anchoring to the run's own average is what makes one rule work for both.
 
+**`JOG_RECOVERY_PACE_RATIO = 1.3`** (added `ANALYSIS_VERSION` 18) covers the recovery cadence cannot see.
+The first session in the real store with jogged recoveries, six reps with a jog between each and a walk only after the last, ran every jog above even `REP_CADENCE_SPM`.
+The cadence rule labelled each jog `-`, so only the last rep had a `W` beside it, the count was 1 against `MIN_REPS`, and the heart rate rules tagged the session All out from the time the reps spent above 90% of max.
+All six reps were labelled `R` correctly; no cadence threshold separates those jogs from the reps, and only pace does.
+
+The ratio is measured, on 2026-11-17 over the 352 runs then in the real store, as each `-` lap's pace over the slower of the two `R` laps beside it, for every `-` lap that has an `R` on both sides:
+
+| Ratio | Where |
+| --- | --- |
+| 1.10, 1.17, 1.19, 1.20 | 1 km auto-lap runs, not interval sessions |
+| 1.36 | one treadmill run with kilometre splits, two reps at any ratio and so never Intervals |
+| 1.48 to 1.73 | the five jogged recoveries of the session above |
+| 1.95 to 2.20 | brisk walked recoveries, above 120 spm, in sessions already tagged Intervals |
+
+Every ratio from 1.2 to 1.4 gives the same tags: the jogged session becomes Intervals with its six reps, one existing Intervals session gains a fifth rep from a brisk walk the cadence rule missed, and no other run changes its tag or rep count.
+Two more Intervals sessions keep both and gain a `W` in `rep_pattern` on a brisk walk between reps, so their recovery laps are badged where they were not.
+1.5 would lose the session's two briskest jogs, at 1.48 and 1.49, and count 5 reps.
+1.3 is the middle of the band that changes nothing else.
+
+**A jog needs a rep on both sides.**
+A rule that asked only for a slower lap beside one rep would also make the warm-up kilometre before a first rep into a recovery, and the easy kilometre after a tempo block; over the same 352 runs that adds a rep to three Intervals sessions and, at 1.2, tags two auto-lap runs Intervals that are not.
+On a steady run, one slow kilometre between two fast ones, a hill or a stop at lights, reads as a recovery but finds at most two reps, under `MIN_REPS`.
+`test_a_jog_must_sit_between_two_reps` and `test_a_slow_lap_between_two_fast_ones_is_not_enough_for_intervals` are those shapes, and `test_alternating_kilometres_close_in_pace_are_not_intervals` is the auto-lap shape under the ratio.
+
 **`MIN_REPS = 3`** keeps the count of three the original per-kilometre rule used.
 Two fast stretches with a walk between them is a fartlek or a hill repeat picked up by chance, not a structured interval session.
 
 **The adjacency requirement** (a rep needs a recovery immediately beside it) is what tells an interval session apart from a tempo block.
 Three fast kilometres run back to back, with no recovery between any of them, are three **R** labels with no **W** neighbour, so none of them counts as a rep.
+An easy kilometre after them has an **R** on one side only, so it is not a jogged recovery either.
 `test_a_rep_needs_a_recovery_beside_it` is this case.
 
 **The lap `trigger` field is deliberately not read.**
@@ -280,6 +313,7 @@ Inferring the missing maximum, say from the top zone boundary, is not done, beca
   See "The error that survives".
 - **Warm-up and cool-down as part of the session shape.** They are labelled `-` and play no role beyond not being mistaken for a rep or a recovery.
   Nothing here reports session structure such as "5 x 1 km with a 2 km warm-up".
+- **Walked and jogged recoveries told apart in the pattern.** Both are `W`; the frontend badges a recovery lap and has no use for how it was covered.
 - **Effort tags on non-running sports.** Every rule here reads laps and a grid produced by the running-specific derived layer, so a cycling or swimming activity is not tagged.
 - **Combining Long run and PR into the effort tag.** They stay additive flags, per "What is being computed", rather than a fifth and sixth exclusive category.
 - **Excluding treadmill runs from Long run.** Those kilometres were run, and `docs/reference/derived-layer.md` counts treadmill distance towards distance, time and zone totals while excluding it only from records, trends and predictions.

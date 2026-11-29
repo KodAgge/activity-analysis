@@ -1,8 +1,9 @@
 import type { ElementHandle, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
-import { paceAxisSplits, paceTick, paceYRange } from '../src/charts/streamPanelMath'
-import { calendarDate, distance, distanceKeyLabel } from '../src/format'
+import { containsNearZeroSpeed, paceAxisSplits, paceTick, paceYRange } from '../src/charts/streamPanelMath'
+import { calendarDate, distance, distanceKeyLabel, weeks as weeksLabel } from '../src/format'
 import { arcCalls, fillTextCalls, installCanvasSpy } from './canvasSpy'
+import { API_ORIGIN } from './e2eServers'
 
 /**
  * `/trends` over the whole history. The view's default is the last 12
@@ -110,10 +111,6 @@ async function asTreadmillRun(page: Page, activityId: string): Promise<{ localit
     })
   })
   return real
-}
-
-function weeksLabel(count: number): string {
-  return `${String(count)} week${count === 1 ? '' : 's'}`
 }
 
 /**
@@ -419,6 +416,24 @@ test('a filtered URL pasted fresh restores the same view', async ({ page, reques
   await expect(page.getByText(`of ${String(other.count)}`)).toBeVisible()
 })
 
+test("a bare /activities asks the API for the endpoint's own default sport", async ({ page, request }) => {
+  // The API's declared default is the oracle: the browser fills the sport
+  // filter in itself before any request, so a frontend default that drifted
+  // from the endpoint's would show a different list than the API means by
+  // "no filter".
+  const openapi = (await (await request.get(`${API_ORIGIN}/openapi.json`)).json()) as {
+    paths: Record<string, { get: { parameters: { name: string; schema: { default?: unknown } }[] } }>
+  }
+  const sportParameter = openapi.paths['/api/activities']?.get.parameters.find((p) => p.name === 'sport')
+  const declaredDefault = sportParameter?.schema.default
+  if (typeof declaredDefault !== 'string') throw new Error('/api/activities declares no string default for sport')
+
+  const listRequest = page.waitForRequest((sent) => new URL(sent.url()).pathname === '/api/activities')
+  await page.goto('/activities')
+
+  expect(new URL((await listRequest).url()).searchParams.get('sport')).toBe(declaredDefault)
+})
+
 test('the detail view of a treadmill run states why it has no route', async ({ page }) => {
   await asTreadmillRun(page, TREADMILL_ACTIVITY_ID)
   await openActivityDetailByClicking(page, TREADMILL_ACTIVITY_ID, TREADMILL_ACTIVITY_LOCAL_DATE)
@@ -470,7 +485,7 @@ test('the pace panel does not spend its height on a standstill', async ({ page, 
   // The same pure math the panel itself uses (see streamPanelMath.ts),
   // fed the same live data, so this expectation cannot drift from the
   // production code path - only from the response actually changing.
-  const [scaleMin, scaleMax] = paceYRange(masked, streams.paused, streams.outage, dataMin, dataMax)
+  const [scaleMin, scaleMax] = paceYRange(containsNearZeroSpeed(masked, streams.paused, streams.outage), dataMin, dataMax)
   const splits = paceAxisSplits(scaleMin, scaleMax)
   const topTickSpeed = splits.at(-1)
   if (topTickSpeed === undefined) {

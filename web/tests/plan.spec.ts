@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import type { components } from '../src/api/schema'
+
+type ActivitySummary = components['schemas']['ActivitySummary']
 
 /**
  * Clicks one of the header's PDF buttons with the print dialog stubbed
@@ -21,9 +24,28 @@ async function printFromButton(
 }
 
 /**
+ * `/plan` opens the plan being trained to. The e2e store holds the five
+ * kilometre goal, accepted, and a ten kilometre goal proposed after it and
+ * awaiting a decision, both seeded by `scripts/e2e-api-server.mjs`; the
+ * proposal is one link away, among the other goals.
+ */
+test("/plan opens the active goal while another goal's proposal waits", async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.goto('/plan')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('5 km under 25:00')
+
+  const proposal = page.getByRole('link', { name: /10 km under 55:00/ })
+  await expect(proposal).toBeVisible()
+  await proposal.click()
+  await expect(page).toHaveURL(/\/plan\/e2e-ten-k$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('10 km under 55:00')
+})
+
+/**
  * The plan view as it prints. The e2e store holds one accepted plan, seeded
- * by `scripts/e2e-api-server.mjs` from `tests/fixtures/plan-draft.json`; the
- * browser's clock is fixed so the page does not drift with the calendar.
+ * by `scripts/e2e-api-server.mjs` from `tests/fixtures/plan-draft.json`, which
+ * `/plan` opens; the browser's clock is fixed so the page does not drift with
+ * the calendar.
  */
 test('the plan prints without navigation and with the whole calendar', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
@@ -431,6 +453,59 @@ test('a version stamped with a TRIMP per minute draws its planned load', async (
   await expect(loadSection.getByRole('status')).toHaveCount(0)
 })
 
+test("no stat row's figures print over each other, however wide its values", async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  // The widest figures the rows carry: this week's TRIMP against its plan,
+  // which needs a TRIMP per minute stamp, and the best-efforts range, which
+  // the five fixture runs are too few for. Both are answered here.
+  await page.route(/\/api\/plans\/[^/?]+$/, async (route) => {
+    const response = await route.fetch()
+    const detail = (await response.json()) as { versions: { plan: { provenance: Record<string, unknown> } }[] }
+    for (const version of detail.versions) version.plan.provenance.trimp_per_minute = [1, 1.5, 2, 2.5, 3]
+    await route.fulfill({ response, json: detail })
+  })
+  await page.route(/\/api\/predictions\/history\?/, async (route) => {
+    const response = await route.fetch()
+    const history = (await response.json()) as {
+      points: { best_efforts_s: number | null; best_efforts_low_s: number | null; best_efforts_high_s: number | null }[]
+    }
+    for (const p of history.points) {
+      if (p.best_efforts_s === null) continue
+      p.best_efforts_low_s = p.best_efforts_s * 0.93
+      p.best_efforts_high_s = p.best_efforts_s * 1.09
+    }
+    await route.fulfill({ response, json: history })
+  })
+
+  for (const width of [1280, 1600, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/plan')
+    await expect(page.getByText('Two in three within')).toBeVisible()
+    await expect(page.locator('[data-part="stats"]').getByText(/ of [\d,]+ TRIMP$/)).toBeVisible()
+    // Each figure's printed extent, its text rather than its box, since a
+    // value too wide for its column spills out of the box it is laid out in.
+    const rows = await page.locator('dl[data-part="stats"]').evaluateAll((lists) =>
+      lists.map((list) =>
+        [...list.children].map((stat) => {
+          const range = document.createRange()
+          range.selectNodeContents(stat)
+          const r = range.getBoundingClientRect()
+          return { text: stat.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+        }),
+      ),
+    )
+    expect(rows.length).toBeGreaterThan(0)
+    for (const stats of rows) {
+      for (const [i, a] of stats.entries()) {
+        for (const b of stats.slice(i + 1)) {
+          const overlap = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+          expect(overlap, `at ${String(width)} px, "${a.text}" overlaps "${b.text}"`).toBe(false)
+        }
+      }
+    }
+  }
+})
+
 test('fitness and fatigue draw the measured weeks, and say why nothing is expected', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -465,4 +540,126 @@ test("the week PDF opens with the week's load note", async ({ page }) => {
   const noteBox = await note.boundingBox()
   const firstSession = await section.getByRole('heading', { level: 3 }).first().boundingBox()
   expect(noteBox?.y ?? Infinity).toBeLessThan(firstSession?.y ?? 0)
+})
+
+test('a session with a run on its day reads done, in the calendar and its detail, at both widths', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/plan')
+    // The fixture run of 25 August, 9.2 km, on the intervals' day, which
+    // Claude has not judged: the block is filled and holds the run.
+    const session = page.getByRole('button', { name: /^Tuesday 25 August, Intervals: Intervals/ })
+    await expect(session).toContainText('Run 9.2 km')
+    await expect(session).toHaveAccessibleName(/Done$/)
+    const fill = await session.evaluate((el) => getComputedStyle(el).backgroundColor)
+    const upcoming = page.getByRole('button', { name: /^Tuesday 1 September, Easy/ })
+    await expect(upcoming).not.toContainText('Run')
+    expect(fill).not.toBe(await upcoming.evaluate((el) => getComputedStyle(el).backgroundColor))
+    // The run is in the block, not a chip beside it.
+    await expect(page.getByRole('link', { name: /9\.2 km/ })).toHaveCount(0)
+
+    await session.click()
+    const dialog = page.getByRole('dialog', { name: 'Intervals' })
+    await expect(dialog.getByText(/^✓ Done · Run at \d\d:\d\d, 9\.2 km$/)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toBeHidden()
+  }
+  // Every session of the first plan week before 29 August has its run.
+  await expect(page.getByRole('img', { name: /^Week 2: 2 of 3 sessions run/ })).toBeVisible()
+})
+
+test('a past session with no run on its day reads missed', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-09-02T12:00:00'))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  // The fixture runs end on 28 August, and a day is missed only once a
+  // later day has a run, so the plan's runs gain one on Monday 31 August,
+  // a day with no session: a copy of the 28 August run moved there and cut
+  // to a 2 km shakeout, far from any session's length, so it does not do
+  // Sunday's long run a day late.
+  await page.route(/\/api\/activities\?.*from=2026-08-17/, async (route) => {
+    const response = await route.fetch()
+    const runs = (await response.json()) as { items: ActivitySummary[]; total: number }
+    const last = runs.items.find((r) => r.start_time_utc.startsWith('2026-08-28'))
+    if (last === undefined) throw new Error('no fixture run on 28 August')
+    runs.items.push({
+      ...last,
+      activity_id: 'later-run',
+      start_time_utc: '2026-08-31T06:00:00Z',
+      distance_m: 2000,
+      moving_time_s: 720,
+      elapsed_time_s: 720,
+      timer_time_s: 720,
+    })
+    runs.total += 1
+    await route.fulfill({ response, json: runs })
+  })
+  await page.goto('/plan')
+  const missed = page.getByRole('button', { name: /^Sunday 30 August, Long run/ })
+  await expect(missed).toContainText('Missed')
+  await expect(page.getByRole('button', { name: /^Thursday 3 September/ })).not.toContainText('Missed')
+  const calendar = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Calendar', exact: true }) })
+  await expect(calendar.getByRole('list', { name: 'Key' })).toContainText('Missed')
+  await missed.click()
+  await expect(page.getByRole('dialog').getByText('✗ Missed · No run on this day')).toBeVisible()
+})
+
+test("the next session moves on once today's session has a run", async ({ page }) => {
+  // Evening of 28 August: the tempo run was run at 18:19 UTC.
+  await page.clock.setFixedTime(new Date('2026-08-28T22:00:00'))
+  await page.goto('/plan')
+  const next = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Next session', exact: true }) })
+  await expect(next.getByRole('heading', { level: 3 })).toHaveText('Long run')
+})
+
+test("a done session's detail compares the run with the plan, and says when its laps do not line up", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 390, height: 900 })
+  // The 25 August fixture run laps five 1 km reps and four 90 s recoveries
+  // by hand, then runs the sixth rep and its recovery into one 1 km
+  // auto-lap: six planned reps do not line up with it.
+  await page.goto('/plan?session=2026-08-25-intervals')
+  const dialog = page.getByRole('dialog', { name: 'Intervals' })
+  const actual = dialog.getByTestId('plan-vs-actual')
+  await expect(actual.getByRole('heading', { name: 'How it went' })).toBeVisible()
+  await expect(actual).toContainText('9.2 km')
+  await expect(actual.getByText(/^This run's 14 laps do not line up with the planned steps/)).toBeVisible()
+  await expect(actual.getByRole('table')).toHaveCount(0)
+  // On a phone the card fits the sheet's width.
+  const box = await actual.boundingBox()
+  expect(box?.width ?? 0).toBeLessThanOrEqual(390)
+})
+
+test('a run whose laps line up is compared step by step, each with a verdict', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  // Planned as five reps, the run lines up: two auto-lapped warm-up laps,
+  // five reps with four recoveries between, and the cool-down after.
+  await page.route(/\/api\/plans\/[^/?]+$/, async (route) => {
+    const response = await route.fetch()
+    const detail = (await response.json()) as {
+      versions: { plan: { weeks: { sessions: { id: string; steps: { role: string; repeat: number }[] }[] }[] } }[]
+    }
+    for (const version of detail.versions) {
+      for (const session of version.plan.weeks.flatMap((w) => w.sessions)) {
+        if (session.id !== '2026-08-25-intervals') continue
+        for (const step of session.steps) if (step.role === 'work' || step.role === 'recovery') step.repeat = 5
+      }
+    }
+    await route.fulfill({ response, json: detail })
+  })
+  await page.goto('/plan?session=2026-08-25-intervals')
+  const actual = page.getByRole('dialog', { name: 'Intervals' }).getByTestId('plan-vs-actual')
+  // Reps at 4:12, 4:27, 4:26, 4:28 and 4:33/km against 4:23-4:38.
+  await expect(actual.getByText(/^Reps: 4 of 5 on pace, 1 fast by 11 s\/km$/)).toBeVisible()
+  const table = actual.getByRole('table')
+  const reps = table.locator('tr[data-role="work"]')
+  await expect(reps).toHaveCount(5)
+  await expect(reps.nth(0)).toContainText('Fast by 11 s/km')
+  await expect(reps.nth(1)).toContainText('In range')
+  await expect(table.locator('tr[data-role="recovery"]')).toHaveCount(4)
+  await expect(table.locator('tr[data-role="warmup"]')).toContainText('2 laps')
+  await expect(table.locator('tr[data-role="cooldown"]')).toHaveCount(1)
 })

@@ -1,5 +1,12 @@
 import type { components } from '../api/schema'
-import { calendarDayOfDate, checkpointLabel, dayMonthLabel, duration, localCalendarDay } from '../format'
+import {
+  calendarDayOfDate,
+  checkpointLabel,
+  dayMonthLabel,
+  duration,
+  formatPredictionBand,
+  localCalendarDay,
+} from '../format'
 import {
   LABEL_CHAR_PX,
   PLAN_CHART_FALLBACK_WIDTH_PX,
@@ -10,8 +17,16 @@ import {
   trajectoryLayout,
   trajectoryDays,
 } from './planChartMath'
-import { PREDICTION_COLOR_VAR, breakAtGaps, diamondPath, splitAtNulls } from './progressionMath'
-import { latestBestEffortsS } from '../components/plan/planMath'
+import {
+  PREDICTION_BAND_ALPHA,
+  PREDICTION_COLOR_VAR,
+  bandPolygon,
+  bandRuns,
+  breakAtGaps,
+  diamondPath,
+  splitAtNulls,
+} from './progressionMath'
+import { latestBestEffortsBand, latestBestEffortsS } from '../components/plan/planMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
@@ -70,6 +85,12 @@ const MEASURED_LINES = [
     opacity: 0.55,
   },
 ] as const
+/**
+ * The best-efforts band, in its line's colour at `PREDICTION_BAND_ALPHA`:
+ * where the best run of the following four weeks fell on two days in three.
+ * The ordinary-runs line, fainter, carries none here, as before.
+ */
+const BAND_COLOR = `var(${PREDICTION_COLOR_VAR.best_efforts})`
 /** The expected line forecasts the best-efforts series, so it takes that line's colour, dashed. */
 const EXPECTED_COLOR = `var(${PREDICTION_COLOR_VAR.best_efforts})`
 const EXPECTED_DASH = '4 3'
@@ -114,10 +135,12 @@ function span(points: { t: number; v: number }[]): string {
  * broken where a model had no value and where runs are more than six
  * weeks apart (`splitAtNulls`, `breakAtGaps`): best efforts and ordinary
  * runs fainter, in `PREDICTION_COLOR_VAR`. They reach
- * further right as runs come in. The target is an ink line labelled with
+ * further right as runs come in. The best-efforts line sits in its
+ * measured band, tinted, where the history carries one (`bandRuns`), and
+ * the ladder holds the band. The target is an ink line labelled with
  * its time. A stat row over the chart gives the latest best-efforts
- * prediction (`planMath.latestBestEffortsS`, the header's number), the
- * target and the time between them.
+ * prediction (`planMath.latestBestEffortsS`, the header's number), its
+ * band, the target and the time between them.
  *
  * **Checkpoints sit in a strip of their own under the plot**, not on the
  * time axis: a checkpoint's target is usually at another distance - a
@@ -155,6 +178,9 @@ export function PlanTrajectory({
     runs: splitAtNulls(breakAtGaps(runs.map(({ p, t }) => ({ t, v: p[line.field] })))),
   }))
   const measuredPoints = lines.flatMap((line) => line.runs.flat())
+  // The best-efforts band around its line, where the history carries one.
+  const band = bandRuns(runs.map(({ p, t }) => ({ t, low: p.best_efforts_low_s, high: p.best_efforts_high_s })))
+  const bandValues = band.flat().flatMap((q) => [q.low, q.high])
 
   const { plot, dateY, strip, height } = trajectoryLayout(
     width,
@@ -171,9 +197,16 @@ export function PlanTrajectory({
   const x = linearScale(firstDay, lastDay, plot.left, plot.right)
   const [firstLabel, lastLabel] = spanEndLabels(firstDay, lastDay)
 
-  const ladder = timeLadder([targetS, ...expectedPoints.map((p) => p.v), ...measuredPoints.map((p) => p.v)])
+  const ladder = timeLadder([
+    targetS,
+    ...expectedPoints.map((p) => p.v),
+    ...measuredPoints.map((p) => p.v),
+    ...bandValues,
+  ])
   const y = linearScale(ladder.min, ladder.max, plot.top, plot.bottom)
   const xy = (points: { t: number; v: number }[]) => points.map((p) => `${String(x(p.t))},${String(y(p.v))}`).join(' ')
+
+  const latestBand = latestBestEffortsBand(history)
 
   const flags = checkpoints.map((c) => {
     const text = checkpointLabel(c.kind, c.targetDistanceM, c.targetS)
@@ -191,6 +224,7 @@ export function PlanTrajectory({
   const described = [
     expectedPoints.length === 0 ? 'no expected line' : `expected ${span(expectedPoints)}`,
     ...lines.map((line) => `${line.name} ${span(line.runs.flat())}`),
+    ...(latestBand === null ? [] : [`best-efforts range now ${formatPredictionBand(latestBand.low, latestBand.high)}`]),
     `target ${duration(targetS)} on ${dayMonthLabel(raceDay)}`,
     ...checkpoints.map((c) => {
       const base = `checkpoint ${dayMonthLabel(calendarDayOfDate(c.date))}, ${c.description}`
@@ -204,6 +238,9 @@ export function PlanTrajectory({
   const latest = latestBestEffortsS(history)
   const stats: PlanChartStat[] = [
     ...(latest === null ? [] : [{ label: 'Latest prediction', value: duration(latest) }]),
+    ...(latest === null || latestBand === null
+      ? []
+      : [{ label: 'Two in three within', value: formatPredictionBand(latestBand.low, latestBand.high) }]),
     { label: 'Target', value: duration(targetS) },
     ...(latest === null
       ? []
@@ -250,6 +287,18 @@ export function PlanTrajectory({
             Target {duration(targetS)}
           </text>
 
+          {band.map((run) =>
+            run.length > 1 ? (
+              <polygon
+                key={`band${String(run[0]?.t)}`}
+                className={styles.band}
+                data-series="best_efforts_band"
+                fill={BAND_COLOR}
+                fillOpacity={PREDICTION_BAND_ALPHA}
+                points={bandPolygon(run, x, y)}
+              />
+            ) : null,
+          )}
           {lines.map((line) =>
             line.runs.map((run) =>
               run.length > 1 ? (
@@ -354,6 +403,14 @@ export function PlanTrajectory({
                 {line.key}
               </li>
             ),
+        )}
+        {band.some((run) => run.length > 1) && (
+          <li>
+            <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
+              <rect x="0" y="2" width="16" height="8" fill={BAND_COLOR} fillOpacity={PREDICTION_BAND_ALPHA} />
+            </svg>
+            Best efforts range
+          </li>
         )}
         <li>
           <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">

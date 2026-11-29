@@ -11,6 +11,7 @@ The **pilot** figures were measured on 2026-09-05 during design, on subsets of t
 The **store** figures were re-measured the same day after this module landed, on exactly the activities the module fits, again on 2026-09-12 after the walk exclusion below narrowed that population by one, and again on 2026-10-16 on the store rebuilt from the full Strava and Garmin exports: 227 of the 335 runs, every one of them carrying heart rate.
 Where the two differ the difference is the population, and both are quoted so the drift is visible rather than hidden.
 A figure dated 2026-09-12 below is kept as the record of an argument made then, and says so.
+"Heart rate lag, measured" is the one section measured differently: its figures come from the committed fixtures and from the synthetic demo store, and its run on the store is quoted only as conclusions.
 
 ## What the metric answers, and why raw values do not
 
@@ -370,6 +371,305 @@ Since `ANALYSIS_VERSION` 13 both are counted as walks before the fit sees them, 
 It stays for the band between 8:00 and 9:00/km, which the reclassification leaves to running and this fit does not.
 The rule is here for the history to come rather than for that one row: the cost of leaving it out is that the day the athlete logs a walk, it sets a reference pace and contributes a slope to the shared fit, and both are population quantities that every other run's reported value is read against.
 
+## Heart rate lag, measured
+
+Heart rate takes tens of seconds to answer a change of pace, and the per-run fit pairs each second's heart rate with that second's speed.
+If that lag were fitted as noise it would widen each run's bootstrap error and shrink the run harder towards the shared slope than its data warrant.
+On 2026-11-17 the per-run fit was rerun with its speed replaced by a lagged one: a first-order response, a trailing mean or a fixed delay, each started from rest, with the odometer's advance standing in for speed across a gap so that a stop reads as rest.
+On the committed fixtures no lagged speed narrows the median per-run error.
+On the store a fixed lag narrows it modestly, yet every lag model but the three shortest (a 5 s first-order response, a 5 s fixed lag and a 10 s trailing mean) takes away all of the between-run variation in slope that shrinkage rests on, and the trend barely moves, so the fit keeps the same second.
+
+Over the four committed fixtures the fit takes, each run's figure against its own same-second fit, as the median of the four ratios:
+
+| Speed the fit takes | Residual SD | Bootstrap se | se, lowest to highest run | Own slope per run, bpm per m/s |
+| --- | --- | --- | --- | --- |
+| Same second (shipped) | 1 | 1 | 1 | 0.5, 4.3, 1.0, -3.8 |
+| First-order response, 10 s | 0.98x | 1.25x | 1.10x to 1.40x | 9.0, 13.7, 8.9, 8.8 |
+| First-order response, 30 s | 0.90x | 1.99x | 1.40x to 2.23x | 16.9, 20.7, 15.8, 19.9 |
+| First-order response, 60 s | 0.80x | 2.43x | 1.23x to 2.85x | 21.7, 23.2, 20.3, 25.0 |
+| Trailing mean, 10 s | 0.99x | 1.05x | 0.87x to 1.15x | 5.3, 9.1, 5.4, 3.3 |
+| Trailing mean, 30 s | 0.96x | 1.27x | 1.10x to 1.52x | 11.3, 14.1, 9.4, 12.2 |
+| Trailing mean, 60 s | 0.91x | 1.76x | 1.26x to 1.92x | 14.9, 17.4, 13.9, 17.9 |
+| Fixed lag, 10 s | 0.98x | 1.06x | 0.71x to 1.21x | 8.5, 9.9, 5.9, 8.4 |
+| Fixed lag, 20 s | 0.95x | 1.14x | 0.85x to 1.39x | 11.4, 11.6, 7.1, 13.1 |
+| Fixed lag, 30 s | 0.93x | 1.19x | 0.94x to 1.51x | 12.2, 12.6, 8.0, 14.8 |
+| Fixed lag, 60 s | 0.89x | 1.38x | 0.75x to 1.66x | 12.2, 12.8, 7.5, 15.8 |
+| First-order response, 30 s, first 300 s dropped | 1.00x | 1.40x | 1.24x to 1.58x | -4.0, -13.8, 5.3, -5.0 |
+| Trailing mean, 60 s, first 300 s dropped | 1.00x | 1.26x | 1.15x to 1.52x | -3.7, -12.2, 5.2, -3.7 |
+| Fixed lag, 30 s, first 300 s dropped | 1.00x | 1.07x | 0.65x to 1.24x | -2.8, -6.2, 2.8, -2.7 |
+
+The last three rows are against the same-second fit with the first 300 s dropped too, whose slopes are -2.0, -18.7, 2.6 and -5.1.
+
+**What the lag explains is the warm-up.**
+On these runs heart rate starts near 90 bpm and takes 5 to 10 minutes to reach its running level, while speed reaches its own within the first minute.
+A lagged speed started from rest is low over that first minute, which gives the fit leverage there: the residual falls and the slope turns positive.
+Past the warm-up nothing is left for it: with the first 300 s dropped the residual is unchanged under each kind of lag and the slope is still negative on three of the four runs, as it is at the same second, because the drift that "Why the warm-up cannot be excluded" describes is untouched by a lag.
+The 2026-10-16 probe's 14% cut in the residual, with a trailing 60-second mean over real runs, is most likely the same effect: on the fixtures that mean cuts it by 9%, and by nothing past the warm-up.
+
+**Why the error widens on the fixtures.**
+The lagged slope rests on the one or two bootstrap blocks that hold the warm-up, so a resample's slope depends on whether it draws them.
+A smoothed speed also varies less than the raw one, which widens the error of any slope fitted on it.
+The surges the lag was meant to absorb are in the 08-25 interval session, which the fit excludes, and that is the one fixture on which every model narrows the error: from 3.59 bpm per m/s at the same second to 2.59 under a 30 s first-order response and 1.90 under a 30 s fixed lag.
+
+**Cadence keeps the same second.**
+Under the same lagged speeds the median over the four runs of the cadence fit's residual moves by 0.98x to 1.02x across the models, and on the store it grows under every one.
+
+**On a synthetic history.**
+The whole fit, shrinkage and smoothing included, was also run under the 31 variants of these models listed in the second snippet below on the demo store `scripts/build_demo_store.py` writes, whose 443 fitted runs with heart rate are synthetic.
+The yearly slope of its heart rate at the median reference moves by 0.3% to 4.5% under every one.
+Its `tau` is 0 with and without the lag, because its runs replay the four fixture loops and are not independent draws, so every weight is 0 either way and shrinkage could not be compared there.
+What the lag does move is the level: started from rest, mean lagged speed is lower over a short run's larger share of warm-up, so the series rises by 0.2 to 3.4 bpm and its scatter around the 42-day smooth falls by 2% to 23%.
+That is a warm-up correction to the level, measured on synthetic runs only, and `docs/reference/demo-store.md` says not to read that store's figures as evidence about a metric.
+
+**On the store.**
+The probe was repeated on 2026-11-17 over the 237 runs the store fits, with the whole fit, shrinkage and smoothing included, under the same 31 variants of lagged speed, each in the per-run fit only: a first-order response from rest at 5, 10, 15, 20, 25, 30, 40, 50, 60, 90 and 120 s, and from the first speed at 20, 30, 40 and 60 s; a trailing mean from rest at 10, 20, 30, 45, 60, 90 and 120 s, and with a partial window at the start at 30 and 60 s; and a fixed lag from rest at 5, 10, 15, 20, 30, 45 and 60 s.
+Its figures stay out of this document, and these are its conclusions.
+- A fixed lag narrows the median per-run error modestly, unlike on the fixtures, and most of that is the warm-up's: with the first 300 s dropped less than half of the narrowing is left and the residual cut is gone.
+  A first-order response or a trailing mean widens the error, as on the fixtures.
+- The weight depends on the error and on `tau` together, and the lag moves `tau` further.
+  Once the lag is allowed for, the own slopes agree so closely that their spread is no larger than their errors explain: every one of the 31 lowers `tau`, and it stays above 0 under exactly three of them, the 5 s first-order response, the 5 s fixed lag and the 10 s trailing mean.
+  Under the other 28, every fixed lag of 10 s and longer among them, `tau` is 0, so every weight is 0, every run takes the shared slope, and the three reference series become the translations "Three reference paces under a shared slope are translations" describes.
+- The trend's yearly slope moves by under 2%.
+  The lag lowers the scatter around the 42-day smooth slightly, and forcing `tau` to 0 at the same second removes about half of that or more on its own.
+
+So a lag buys a modestly narrower per-run error that then reaches no reported value, at the cost of the per-run slopes the shrinkage estimator exists to keep, and the same-second fit stays.
+
+From the checkout, this prints the fixture table, the cadence ratio and the interval session's errors:
+
+```python
+import shutil
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from activity_analysis.analysis.efficiency import MIN_FIT_SPEED_MPS, block_bootstrap_se, fit_slope
+from activity_analysis.analysis.pipeline import recompute
+from activity_analysis.config import Paths
+from activity_analysis.ingest.pipeline import ingest
+from activity_analysis.store.writer import (
+    read_activities,
+    read_activity_efficiency,
+    read_derived_stream,
+)
+
+root = Path(tempfile.mkdtemp())
+(root / "dump").mkdir()
+for fit in Path("data/examples").glob("*.fit"):
+    shutil.copy(fit, root / "dump" / fit.name)
+paths = Paths(root=root)
+ingest(paths, root / "dump")
+recompute(paths)
+
+
+def first_order(v, tau):  # an exponential response with time constant tau, from rest
+    a = 1.0 - np.exp(-1.0 / tau)
+    return pd.Series(np.r_[0.0, v]).ewm(alpha=a, adjust=False).mean().to_numpy()[1:]
+
+
+def trailing(v, w):  # the mean of the last w seconds, rest before the start
+    c = np.cumsum(np.r_[0.0, v])
+    i = np.arange(1, v.size + 1)
+    return (c[i] - c[np.maximum(i - w, 0)]) / w
+
+
+def delayed(v, lag):  # the speed lag seconds earlier, rest before the start
+    return np.r_[np.zeros(lag), v[:-lag]][: v.size]
+
+
+models = {"same second": lambda v: v}
+models |= {f"first-order {t} s": lambda v, t=t: first_order(v, t) for t in (10, 30, 60)}
+models |= {f"trailing mean {w} s": lambda v, w=w: trailing(v, w) for w in (10, 30, 60)}
+models |= {f"fixed lag {s} s": lambda v, s=s: delayed(v, s) for s in (10, 20, 30, 60)}
+
+fitted = set(read_activity_efficiency(paths)["activity_id"])
+runs = {}
+for aid in read_activities(paths).sort_values("start_time_utc")["activity_id"]:
+    g = read_derived_stream(paths, aid)
+    v = g["speed_mps"].to_numpy(float)
+    # Across a gap the grid nulls speed and the odometer's advance stands in, so a stop reads as rest.
+    step = np.diff(g["distance_m"].to_numpy(float), prepend=g["distance_m"].iloc[0])
+    drive = np.clip(np.where(np.isfinite(v), v, np.nan_to_num(step)), 0.0, None)
+    keep = (~g["paused"] & ~g["outage"]).to_numpy()
+    hr, cad, t = (g[c].to_numpy(float)[keep] for c in ("hr_bpm", "cadence_spm", "t_s"))
+    ok = np.isfinite(v[keep]) & (v[keep] > MIN_FIT_SPEED_MPS) & np.isfinite(hr)
+    runs[aid] = (drive, keep, hr, cad, ok, t)
+
+
+def measure(model, ids, skip_s=0):
+    """Per run: slope, residual SD, bootstrap se, and the cadence residual SD."""
+    out = []
+    for aid in ids:
+        drive, keep, hr, cad, ok, t = runs[aid]
+        m = ok & (t >= t[0] + skip_s)
+        x, y = model(drive)[keep][m], hr[m]
+        b, a = fit_slope(x, y)
+        c = np.isfinite(cad[m])
+        bc, ac = fit_slope(x[c], cad[m][c])
+        out.append((b, np.std(y - a - b * x, ddof=2), block_bootstrap_se(x, y, seed=0),
+                    np.std(cad[m][c] - ac - bc * x[c], ddof=2)))
+    return np.array(out)
+
+
+ids = [aid for aid in runs if aid in fitted]  # the four runs the fit takes, in date order
+warm_up_dropped = ["same second", "first-order 30 s", "trailing mean 60 s", "fixed lag 30 s"]
+for skip_s, names in ((0, list(models)), (300, warm_up_dropped)):
+    base = measure(models["same second"], ids, skip_s)
+    for name in names:
+        r = measure(models[name], ids, skip_s)
+        ratio = r / base
+        print(f"skip {skip_s:>3} s  {name:<18} residual {np.median(ratio[:, 1]):.2f}x"
+              f"  se {np.median(ratio[:, 2]):.2f}x ({ratio[:, 2].min():.2f} to {ratio[:, 2].max():.2f})"
+              f"  slopes {np.round(r[:, 0], 1)}  cadence residual {np.median(ratio[:, 3]):.2f}x")
+
+# The interval session the fit excludes: its se at the same second and under each lag.
+(excluded,) = [aid for aid in runs if aid not in fitted]
+print({name: round(float(measure(model, [excluded])[0, 2]), 2) for name, model in models.items()})
+```
+
+With `ACTIVITY_ANALYSIS_HOME` set to a store's root, this reruns the heart rate fit, shrinkage and the 42-day smoothing under each of the 31 lagged speeds, with eligibility, the reference paces and the shared slope kept on the raw speed as `efficiency_rows` computes them, and prints each against the same-second fit: the median per-run residual, error and cadence residual, `tau`, the median weight, the yearly slope, the scatter around the smooth and the level.
+It then prints the store's two controls, the fixed lags' residual and error with the first 300 s dropped, and the same-second fit with `tau` forced to 0.
+On the demo store it prints the synthetic figures above; on the store it prints the figures behind the conclusions in "On the store", which stay out of this document.
+It writes nothing.
+
+```python
+import os
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from activity_analysis.analysis import efficiency as E
+from activity_analysis.analysis.smoothing import trailing_mean
+from activity_analysis.config import Paths
+from activity_analysis.store.db import connect
+from activity_analysis.store.writer import read_derived_stream
+
+# The store to read: the demo store's root, or the store's own. Nothing is written.
+paths = Paths(root=Path(os.environ.get("ACTIVITY_ANALYSIS_HOME", ".")))
+con = connect(paths)
+rows = con.execute("""
+    select e.activity_id, e.effort_tag, a.start_time_utc, m.avg_speed_mps
+    from activity_efficiency e join activities a using (activity_id)
+    left join activity_metrics m using (activity_id)
+    order by a.start_time_utc""").df()
+first = pd.to_datetime(
+    con.execute("select min(start_time_utc) from activities where sport = 'running'").df().iloc[0, 0], utc=True
+)
+
+
+def first_order(v, tau, from_rest=True):  # an exponential response with time constant tau
+    a = 1.0 - np.exp(-1.0 / tau)
+    start = [0.0] if from_rest else []
+    return pd.Series(np.r_[start, v]).ewm(alpha=a, adjust=False).mean().to_numpy()[len(start):]
+
+
+def trailing(v, w, from_rest=True):  # the mean of the last w seconds
+    c = np.cumsum(np.r_[0.0, v])
+    i = np.arange(1, v.size + 1)
+    lo = np.maximum(i - w, 0)
+    return (c[i] - c[lo]) / (w if from_rest else i - lo)
+
+
+def delayed(v, lag):  # the speed lag seconds earlier, rest before the start
+    return np.r_[np.zeros(lag), v[:-lag]][: v.size]
+
+
+models = {"same second": lambda v: v}
+models |= {f"first-order {t} s": lambda v, t=t: first_order(v, t) for t in (5, 10, 15, 20, 25, 30, 40, 50, 60, 90, 120)}
+models |= {f"first-order {t} s from first speed": lambda v, t=t: first_order(v, t, False) for t in (20, 30, 40, 60)}
+models |= {f"trailing mean {w} s": lambda v, w=w: trailing(v, w) for w in (10, 20, 30, 45, 60, 90, 120)}
+models |= {f"trailing mean {w} s, partial start": lambda v, w=w: trailing(v, w, False) for w in (30, 60)}
+models |= {f"fixed lag {s} s": lambda v, s=s: delayed(v, s) for s in (5, 10, 15, 20, 30, 45, 60)}
+
+runs = []
+for r, start in zip(rows.itertuples(), pd.to_datetime(rows["start_time_utc"], utc=True)):
+    g = read_derived_stream(paths, r.activity_id)
+    v = g["speed_mps"].to_numpy(float)
+    # Across a gap the grid nulls speed and the odometer's advance stands in, so a stop reads as rest.
+    step = np.diff(g["distance_m"].to_numpy(float), prepend=g["distance_m"].iloc[0])
+    drive = np.clip(np.where(np.isfinite(v), v, np.nan_to_num(step)), 0.0, None)
+    keep = (~g["paused"] & ~g["outage"]).to_numpy()
+    sample = E.ActivitySample(
+        activity_id=r.activity_id, effort_tag=None if pd.isna(r.effort_tag) else r.effort_tag, speed=v[keep],
+        hr=g["hr_bpm"].to_numpy(float)[keep], cadence=g["cadence_spm"].to_numpy(float)[keep],
+        years=(start - first).days / 365.25,
+        moving_speed_mps=None if pd.isna(r.avg_speed_mps) else float(r.avg_speed_mps),
+    )
+    runs.append((sample, drive, keep, start))
+
+# Eligibility, the per-second speed filter, the reference paces and the shared slope keep the
+# raw speed, as efficiency_rows computes them; only each run's own fit takes the lagged speed.
+samples = [s for s, *_ in runs]
+shared = E.shared_slope(samples, "hr")
+refs = E.reference_paces(np.array([np.median(s.speed[s.speed > E.MIN_FIT_SPEED_MPS]) for s in samples]))
+
+
+def residual_sd(x, y):
+    b, a = E.fit_slope(x, y)
+    return np.std(y - a - b * x, ddof=2)
+
+
+def fit(model, skip_s=0, force_tau_zero=False):
+    own, se, mx, my, rsd, cad_rsd = [], [], [], [], [], []
+    for s, drive, keep, _ in runs:
+        x = model(drive)[keep]
+        second = np.flatnonzero(keep)  # each kept second's place on the grid
+        use = np.isfinite(s.speed) & (s.speed > E.MIN_FIT_SPEED_MPS) & np.isfinite(s.hr)
+        use &= second >= second[0] + skip_s
+        enough = use.sum() >= E.MIN_FIT_SECONDS
+        own.append(E.fit_slope(x[use], s.hr[use])[0] if enough else np.nan)
+        se.append(E.block_bootstrap_se(x[use], s.hr[use], seed=0) if enough else np.inf)
+        mx.append(x[use].mean() if enough else np.nan)
+        my.append(s.hr[use].mean() if enough else np.nan)
+        rsd.append(residual_sd(x[use], s.hr[use]) if enough else np.nan)
+        cad = np.isfinite(s.speed) & (s.speed > E.MIN_FIT_SPEED_MPS) & np.isfinite(s.cadence)
+        cad &= second >= second[0] + skip_s
+        cad_rsd.append(residual_sd(x[cad], s.cadence[cad]) if cad.sum() >= E.MIN_FIT_SECONDS else np.nan)
+    own, se = np.array(own), np.array(se)
+    tau = 0.0 if force_tau_zero else E.between_activity_tau(own, se)
+    shrunk = [E.shrink(o, e, shared, tau) for o, e in zip(own, se)]
+    at = np.array([m_y + b * (refs.median - m_x) for (b, _), m_x, m_y in zip(shrunk, mx, my)])  # level + slope x reference
+    return se, tau, np.median([w for _, w in shrunk]), at, np.array(rsd), np.array(cad_rsd)
+
+
+def trend(at):
+    when = pd.Series([t for *_, t in runs])
+    ok = np.isfinite(at)
+    when, at = when[ok].reset_index(drop=True), pd.Series(at[ok])
+    smooth = trailing_mean(when, at, window_days=E.REFERENCE_SMOOTHING_WINDOW_DAYS).to_numpy()
+    years = (when - when.iloc[0]).dt.total_seconds().to_numpy() / (365.25 * 86400)
+    return np.polyfit(years, at, 1)[0], np.std(at - smooth, ddof=1), pd.Series(smooth, index=np.flatnonzero(ok))
+
+
+base_se, base_tau, base_w, base_at, base_rsd, base_cad = fit(models["same second"])
+
+
+def ratio(a, b):  # the median over runs of each run's ratio
+    ok = np.isfinite(a) & np.isfinite(b)
+    return np.median(a[ok] / b[ok])
+
+
+base_slope, base_scatter, base_smooth = trend(base_at)
+print(f"same second: tau {base_tau:.3f}, median weight {base_w:.2f}")
+for name, model in models.items():
+    se, tau, w, at, rsd, cad = fit(model)
+    slope, scatter, smooth = trend(at)
+    print(f"{name:<36} residual {ratio(rsd, base_rsd):.2f}x  se {ratio(se, base_se):.2f}x"
+          f"  cadence residual {ratio(cad, base_cad):.2f}x  tau {tau / base_tau if base_tau else tau:.2f}"
+          f"{'x' if base_tau else ''}  weight {w:.2f}  slope {slope / base_slope:.3f}x  scatter {scatter / base_scatter:.3f}x"
+          f"  level {(smooth - base_smooth).median():+.2f} bpm")
+
+# The store's two controls: the warm-up dropped, and the same-second fit with tau forced to 0.
+base300 = fit(models["same second"], skip_s=300)
+for name in ("fixed lag 20 s", "fixed lag 30 s", "fixed lag 60 s"):
+    lagged300 = fit(models[name], skip_s=300)
+    print(f"{name}, first 300 s dropped: residual {ratio(lagged300[4], base300[4]):.2f}x"
+          f"  se {ratio(lagged300[0], base300[0]):.2f}x")
+print(f"same second with tau forced to 0: scatter {trend(fit(models['same second'], force_tau_zero=True)[3])[1] / base_scatter:.3f}x")
+```
+
 ## Rejected alternatives
 
 - **A fixed reference pace of 5:00/km.** Rejected because it is an extrapolation for 300 of 335 runs.
@@ -380,6 +680,7 @@ The rule is here for the history to come rather than for that one row: the cost 
 - **OLS standard errors in the shrinkage weight.** Rejected because they are about eight times too small and would send every weight to 1.
 - **Keeping the activity's own intercept under a shrunk slope.** Rejected because the line then passes through none of the activity's data.
 - **Removing cardiac drift before fitting.** Rejected because the same drift is what decoupling reports.
+- **Fitting heart rate against a lagged speed.** Rejected on "Heart rate lag, measured" above: on the fixtures every model tried widens the median per-run bootstrap error, by 1.05x to 2.43x; on the store a fixed lag narrows it modestly, yet every lag model but the three shortest (a 5 s first-order response, a 5 s fixed lag and a 10 s trailing mean) takes every run to the shared slope while the trend moves by under 2%; and on both the residual it removes is the warm-up's.
 - **Reference paces over every run.** Rejected in favour of the eligible population, so that footpod speeds and interval sessions do not set the evaluation points of a fit they are excluded from.
 - **Leaving the smoothing to the frontend.** Rejected because a smoothed series is a metric, and `docs/reference/frontend.md` forbids the frontend from recomputing one the analysis layer owns. It would also have to be recomputed on every render, and every consumer would have to agree on the window.
 - **A centred smoothing window.** Rejected because a run's value would then depend on runs that had not happened yet.
@@ -401,7 +702,7 @@ The rule is here for the history to come rather than for that one row: the cost 
 ## Deliberately not modelled
 
 - **Grade adjustment**, above.
-- **Heart rate lag.** Heart rate responds to a speed change with a delay of tens of seconds. Shifting it back was one of the pilot's rescues and did not help the per-activity fit, and the between-run fit at steady-state medians is indifferent to it. A 2026-10-16 probe with a simplified per-run fit against a trailing 60-second mean of speed did cut the within-run residual by 14%, but its effect on this module's fit and its trend has not been measured, so the fit still pairs each second's heart rate with that second's speed.
+- **Heart rate lag.** Heart rate responds to a speed change with a delay of tens of seconds, and the fit still pairs each second's heart rate with that second's speed. Shifting it back was one of the pilot's rescues and did not help the per-activity fit, the between-run fit at steady-state medians is indifferent to it, and on 2026-11-17 allowing for the lag with every lag model but the three shortest (a 5 s first-order response, a 5 s fixed lag and a 10 s trailing mean) took every run on the store to the shared slope for a trend change under 2%; "Heart rate lag, measured" above has the measurement.
 - **Temperature, wind, altitude, sleep.** All move heart rate at fixed pace and none are recorded.
 - **A trend line.** The tables hold per-activity values, the smoothed series described above and the whole-history fit. Fitting a line through them and reporting a slope is the frontend's. Smoothing was the frontend's too until 2026-09-12, when it moved here: a smoothed series is a metric, and `docs/reference/frontend.md` forbids the frontend from recomputing one the analysis layer owns.
 - **Cadence normalised by height or leg length.** The slope is reported as measured, and its interpretation as style rather than fitness is stated where it appears.

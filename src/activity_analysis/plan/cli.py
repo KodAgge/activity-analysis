@@ -1,8 +1,9 @@
 """The ``plan`` commands a Claude Code skill drives.
 
 ``context`` and ``schema`` feed Claude, ``propose`` stores its draft, and
-``accept`` and ``reject`` record the athlete's decision. Every expected
-failure leaves as one message on stderr and exit code 1, never a traceback.
+``accept`` and ``reject`` record the athlete's decision. ``snapshot`` writes
+the Plan view as one HTML file for the phone. Every expected failure leaves
+as one message on stderr and exit code 1, never a traceback.
 """
 
 from __future__ import annotations
@@ -21,6 +22,14 @@ from activity_analysis.cli_options import RootOption, paths_from
 from activity_analysis.plan.context import build_context
 from activity_analysis.plan.models import GoalIndex, PlanDraft, PlanVersion, VersionStatus
 from activity_analysis.plan.render import render_version
+from activity_analysis.plan.snapshot import (
+    FILE_NAME,
+    SnapshotError,
+    configured_output,
+    deliver,
+    snapshot_dir,
+    write_snapshot,
+)
 from activity_analysis.plan.store import PlanStore, PlanStoreError, Prepared
 from activity_analysis.store.db import connect
 
@@ -165,11 +174,13 @@ def accept(
     goal_id: Annotated[str | None, typer.Argument()] = None, root: RootOption = None
 ) -> None:
     """Accept the pending version of a goal."""
-    store = PlanStore(paths_from(root))
+    paths = paths_from(root)
+    store = PlanStore(paths)
     with _errors():
         chosen = goal_id or _pending_goal(store)
         version = store.accept(chosen)
     typer.echo(f"Accepted v{version.provenance.number} of {chosen}.")
+    deliver(paths, typer.echo)
 
 
 @plan_app.command()
@@ -220,3 +231,31 @@ def show(
             )
         shown = store.version(chosen, entry.number)
     typer.echo(render_version(shown, entry.status))
+
+
+@plan_app.command()
+def snapshot(
+    root: RootOption = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                f"The file to write. Defaults to {FILE_NAME} in "
+                "$ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR, else in the current directory."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+) -> None:
+    """Write the Plan view as one HTML file that opens with no server, for the phone."""
+    paths = paths_from(root)
+    try:
+        if output is None:
+            folder = snapshot_dir()
+            output = Path(FILE_NAME) if folder is None else configured_output(folder)
+        written = write_snapshot(paths, output)
+    except SnapshotError as error:
+        _fail(str(error))
+    typer.echo(f"plan snapshot written to {written}")

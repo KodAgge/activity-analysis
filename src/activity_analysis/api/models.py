@@ -133,6 +133,26 @@ class ActivitySummary(BaseModel):
     effort_tags: list[str]
 
 
+class AgeGrade(BaseModel):
+    """An eligible effort against the age-grade standard for the athlete's sex and age that day.
+
+    From the bundled 2025 road tables, read from the derived ``age_grades``
+    table; see docs/reference/math/age-grading.md. Present only at a
+    distance the tables cover, for an athlete whose sex and birth date are
+    known. No age is served beside it, but ``standard_s`` is the standard
+    for one age, so the dated grades imply the age on each effort's day.
+    """
+
+    #: The standard over the time, a fraction: 0.6 is a 60% age grade.
+    grade: float
+    #: ``male`` or ``female``, the table the grade was read from.
+    sex: str
+    #: The standard for the athlete's age that day, sex and distance, in
+    #: seconds: the time that grades 100%. A grade of ``g`` is the time
+    #: ``standard_s / g``.
+    standard_s: float
+
+
 class Record(BaseModel):
     """The best eligible effort at one distance, and what it beat."""
 
@@ -165,6 +185,7 @@ class Record(BaseModel):
     #: GPX-sourced activity, which records none.
     utc_offset_s: int | None
     name: str | None
+    age_grade: AgeGrade | None
 
 
 class Records(BaseModel):
@@ -198,6 +219,18 @@ class Lap(BaseModel):
     ascent_m: float | None
     descent_m: float | None
     calories: float | None
+
+
+class ActivityLaps(BaseModel):
+    """One activity's laps alone, in ``lap_index`` order.
+
+    The Plan view lines a run's laps up against a session's steps, and the
+    phone's snapshot embeds what it reads: the full detail would carry the
+    run's place name and its derived blocks into the snapshot for laps alone.
+    """
+
+    activity_id: str
+    laps: list[Lap]
 
 
 class ZoneBucket(BaseModel):
@@ -279,6 +312,15 @@ class ActivityMetrics(BaseModel):
     #: making that decision in the derived layer would throw away the
     #: evidence for it.
     locality_distance_m: float | None
+    #: The longest run of the 30 days before this one, canonical distance in
+    #: metres; 0.0 when those days hold no run, null when not known, which
+    #: ``DerivedBlocks.spike_absent_reason`` then explains. See
+    #: docs/reference/math/single-run-spike.md.
+    longest_prior_30d_m: float | None
+    #: This run's canonical distance over ``longest_prior_30d_m``: 1.14 is a
+    #: run 14% longer than any in the previous 30 days. Null when that is
+    #: null or 0.0.
+    longest_prior_30d_ratio: float | None
 
 
 class ActivityTag(BaseModel):
@@ -349,6 +391,9 @@ class DerivedBlocks(BaseModel):
     #: ``decoupling_absent_reason``; exactly one of the two is null.
     decoupling: DecouplingOut | None
     decoupling_absent_reason: str | None
+    #: Display prose saying why ``metrics.longest_prior_30d_m`` is not
+    #: known, set exactly when it is null.
+    spike_absent_reason: str | None
 
 
 class Reclassification(BaseModel):
@@ -464,6 +509,23 @@ class Consistency(BaseModel):
     weeks_with_a_run: int
 
 
+class WeekSpike(BaseModel):
+    """The run of the current week that stepped furthest past its 30 days.
+
+    See ``queries.week_spike`` for the order and
+    docs/reference/math/single-run-spike.md for the quantity.
+    """
+
+    activity_id: str
+    start_time_utc: UtcInstant
+    utc_offset_s: int | None
+    #: The canonical session total, the ratio's numerator.
+    distance_m: float | None
+    #: 0.0 when the 30 days before the run hold no run, null when not known.
+    longest_prior_30d_m: float | None
+    longest_prior_30d_ratio: float | None
+
+
 class Overview(BaseModel):
     weeks: list[PeriodBucket]
     months: list[PeriodBucket]
@@ -479,6 +541,9 @@ class Overview(BaseModel):
     #: A week after it is unknown rather than a week off: the export the store
     #: was built from ends there. Null on an empty store.
     last_activity_local_date: date | None
+    #: The current week's run that stepped furthest past the longest run of
+    #: the 30 days before it. Null when the week holds no run yet.
+    this_week_spike: WeekSpike | None
 
 
 class ReferencePacesOut(BaseModel):
@@ -675,12 +740,82 @@ class DeviceVo2maxPoint(BaseModel):
     vo2max_reported: int
 
 
+class Vo2maxPopulation(BaseModel):
+    """A published population Garmin's VO2max is placed in, named as the page names it.
+
+    Only openly licensed populations are bundled; see
+    ``analysis.vo2max_norms`` and docs/reference/math/vo2max-percentiles.md.
+    """
+
+    population_id: str
+    name: str
+    #: Who was tested, where and when.
+    population: str
+    #: How their VO2max was obtained: measured, or estimated from a test.
+    test: str
+    citation: str
+    licence: str
+    url: str
+
+
+class DeviceVo2maxPercentile(BaseModel):
+    """Where Garmin's latest reading sits in one population."""
+
+    population_id: str
+    #: The age band the reading was compared within.
+    band_from_age: int
+    #: Null for an open band, such as HUNT 3's 70 and over.
+    band_to_age: int | None
+    #: 0 to 100. When ``beyond`` is set, the last percentile the population's
+    #: table resolves, which the reading is past.
+    percentile: float
+    #: ``below`` or ``above`` when the reading is outside what the table
+    #: resolves, else null.
+    beyond: str | None
+
+
+class DeviceVo2maxPercentiles(BaseModel):
+    """Garmin's latest reading placed in each population whose bands cover the athlete then.
+
+    The latest reading alone: an age on every dated reading would show the
+    day it steps, the birthday, and the plan snapshot embeds this response.
+    """
+
+    #: The latest ``device`` day.
+    calendar_date: date
+    #: The sex and whole years that day the populations were read at.
+    sex: str
+    age_years: int
+    #: Ordered by ``population_id``; ``Fitness.populations`` has the order
+    #: to show them in.
+    items: list[DeviceVo2maxPercentile]
+
+
 class Fitness(BaseModel):
     """The VO2max series, both methods, oldest first, and Garmin's own by day."""
 
     items: list[FitnessPoint]
-    #: Empty when no Garmin export has been ingested.
+    #: Empty when neither a Garmin export nor ``pull`` has stored a VO2max day.
     device: list[DeviceVo2maxPoint]
+    #: Null without a Garmin reading, without a known sex and birth date, or
+    #: when no population's bands cover the athlete's age on the latest day.
+    latest_device_percentiles: DeviceVo2maxPercentiles | None
+    #: Every bundled population, in the order to show them.
+    populations: list[Vo2maxPopulation]
+
+
+class Athlete(BaseModel):
+    """The sex the derived layer graded by, and where it and the birth date came from.
+
+    Sources are ``setting`` (``activity-analysis athlete``), ``garmin_export``
+    or ``fit``, null when nothing said. The birth date itself is never
+    served; see docs/reference/math/age-grading.md.
+    """
+
+    sex: str | None
+    sex_source: str | None
+    has_birth_date: bool
+    birth_date_source: str | None
 
 
 class ThresholdNow(BaseModel):
@@ -701,7 +836,12 @@ class Threshold(BaseModel):
 
 
 class LoadDay(BaseModel):
-    """One local day of training load, zero on a rest day."""
+    """One local day of training load, zero on a rest day.
+
+    A day after the last loaded run's day is ``decayed``: it assumes no
+    training, so fatigue is understated on it if a run since then has not
+    been loaded.
+    """
 
     local_date: date
     trimp: float
@@ -713,6 +853,9 @@ class LoadDay(BaseModel):
     #: The day's run distance and the sum over the 7 days ending that day.
     distance_m: float
     distance_7d_m: float
+    #: True for a day after ``measured_through``: not stored, but the last
+    #: stored day's values decayed with no training, through today.
+    decayed: bool
 
 
 class LoadWeek(BaseModel):
@@ -726,6 +869,9 @@ class LoadWeek(BaseModel):
     atl_mean: float
     form_mean: float
     distance_m: float
+    #: How many of ``days`` are decayed days, which assume no training; 0 for
+    #: a week the stored series holds whole.
+    decayed_days: int
 
 
 class RunLoad(BaseModel):
@@ -756,6 +902,13 @@ class RunLoad(BaseModel):
 class TrainingLoad(BaseModel):
     """Daily and weekly load and the runs behind it, within the requested local dates."""
 
+    #: The last loaded run's day, where the stored series ends; null on an
+    #: empty store. The days after it through today are served ``decayed``.
+    measured_through: date | None
+    #: Null when no decayed day or week is served. Otherwise a plain warning
+    #: to pass on: the decayed days assume no training, so fatigue is
+    #: understated if a run since ``measured_through`` has not been loaded.
+    decay_warning: str | None
     days: list[LoadDay]
     #: Weeks whose ``week_start`` is within the same inclusive dates.
     weeks: list[LoadWeek]
@@ -773,7 +926,10 @@ class RaceModel(BaseModel):
     low_s: float | None
     high_s: float | None
     #: ``best_efforts`` or ``ordinary_runs``, the same as ``model``. The
-    #: ordinary-run prediction carries its own band; the best-efforts one has none.
+    #: ordinary-run prediction always carries its band, one residual SD
+    #: either side. The best-efforts one carries the band its error against
+    #: the best run of the next four weeks spans, the 16th to 84th
+    #: percentile, once the history scores a year of days, and none before.
     source: str
 
     @model_validator(mode="after")
@@ -799,8 +955,10 @@ class Prediction(BaseModel):
 class PredictionHistoryPoint(BaseModel):
     """Both models' predicted time at one run, at the requested distance.
 
-    Either model may be null on its own, as on ``FitnessPoint``. The band
-    belongs to the ordinary-run model alone.
+    Either model may be null on its own, as on ``FitnessPoint``. The
+    ordinary-run band is present whenever its prediction is; the
+    best-efforts band is null on every point of a history too short to
+    measure one, as ``RaceModel.source`` says.
     """
 
     activity_id: str
@@ -808,6 +966,9 @@ class PredictionHistoryPoint(BaseModel):
     utc_offset_s: int | None
     best_efforts_vdot: float | None
     best_efforts_s: float | None
+    #: The best-efforts band's fast and slow edges, in seconds.
+    best_efforts_low_s: float | None
+    best_efforts_high_s: float | None
     ordinary_runs_s: float | None
     ordinary_runs_low_s: float | None
     ordinary_runs_high_s: float | None
@@ -856,6 +1017,8 @@ class ProgressionPoint(BaseModel):
     #: The raw flag, so an eligible effort that holds a jump the measured
     #: speed confirmed can say so rather than look like any clean one.
     contains_jump: bool | None
+    #: Null for an ineligible effort, which is never graded.
+    age_grade: AgeGrade | None
 
 
 class Progression(BaseModel):

@@ -97,6 +97,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activities/{activity_id}/laps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity Laps
+         * @description One activity's laps, in ``lap_index`` order, as the detail serves them.
+         *
+         *     For a client that needs the laps and nothing else: the Plan view's
+         *     comparison of a run with its session, and the phone's snapshot, which
+         *     embeds every response the view reads and so would otherwise carry every
+         *     compared run's place name and derived blocks.
+         */
+        get: operations["activity_laps_api_activities__activity_id__laps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/activities/{activity_id}/streams": {
         parameters: {
             query?: never;
@@ -169,6 +194,26 @@ export interface paths {
          *     covered them, and each appears the day one does.
          */
         get: operations["records_api_records_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/athlete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Athlete
+         * @description What the last recompute graded by. All null before the first recompute that knew.
+         */
+        get: operations["athlete_api_athlete_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -470,6 +515,20 @@ export interface components {
             reclassification: components["schemas"]["Reclassification"] | null;
             route: components["schemas"]["ActivityRoute"] | null;
         };
+        /**
+         * ActivityLaps
+         * @description One activity's laps alone, in ``lap_index`` order.
+         *
+         *     The Plan view lines a run's laps up against a session's steps, and the
+         *     phone's snapshot embeds what it reads: the full detail would carry the
+         *     run's place name and its derived blocks into the snapshot for laps alone.
+         */
+        ActivityLaps: {
+            /** Activity Id */
+            activity_id: string;
+            /** Laps */
+            laps: components["schemas"]["Lap"][];
+        };
         /** ActivityMetrics */
         ActivityMetrics: {
             /** Elapsed Time S */
@@ -498,6 +557,10 @@ export interface components {
             country: string | null;
             /** Locality Distance M */
             locality_distance_m: number | null;
+            /** Longest Prior 30D M */
+            longest_prior_30d_m: number | null;
+            /** Longest Prior 30D Ratio */
+            longest_prior_30d_ratio: number | null;
         };
         /** ActivityPage */
         ActivityPage: {
@@ -627,6 +690,24 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * AgeGrade
+         * @description An eligible effort against the age-grade standard for the athlete's sex and age that day.
+         *
+         *     From the bundled 2025 road tables, read from the derived ``age_grades``
+         *     table; see docs/reference/math/age-grading.md. Present only at a
+         *     distance the tables cover, for an athlete whose sex and birth date are
+         *     known. No age is served beside it, but ``standard_s`` is the standard
+         *     for one age, so the dated grades imply the age on each effort's day.
+         */
+        AgeGrade: {
+            /** Grade */
+            grade: number;
+            /** Sex */
+            sex: string;
+            /** Standard S */
+            standard_s: number;
+        };
         /** Assessment */
         Assessment: {
             /** Summary */
@@ -645,6 +726,24 @@ export interface components {
              * @default []
              */
             citations: components["schemas"]["Citation"][];
+        };
+        /**
+         * Athlete
+         * @description The sex the derived layer graded by, and where it and the birth date came from.
+         *
+         *     Sources are ``setting`` (``activity-analysis athlete``), ``garmin_export``
+         *     or ``fit``, null when nothing said. The birth date itself is never
+         *     served; see docs/reference/math/age-grading.md.
+         */
+        Athlete: {
+            /** Sex */
+            sex: string | null;
+            /** Sex Source */
+            sex_source: string | null;
+            /** Has Birth Date */
+            has_birth_date: boolean;
+            /** Birth Date Source */
+            birth_date_source: string | null;
         };
         /**
          * Basemap
@@ -801,6 +900,44 @@ export interface components {
             decoupling: components["schemas"]["DecouplingOut"] | null;
             /** Decoupling Absent Reason */
             decoupling_absent_reason: string | null;
+            /** Spike Absent Reason */
+            spike_absent_reason: string | null;
+        };
+        /**
+         * DeviceVo2maxPercentile
+         * @description Where Garmin's latest reading sits in one population.
+         */
+        DeviceVo2maxPercentile: {
+            /** Population Id */
+            population_id: string;
+            /** Band From Age */
+            band_from_age: number;
+            /** Band To Age */
+            band_to_age: number | null;
+            /** Percentile */
+            percentile: number;
+            /** Beyond */
+            beyond: string | null;
+        };
+        /**
+         * DeviceVo2maxPercentiles
+         * @description Garmin's latest reading placed in each population whose bands cover the athlete then.
+         *
+         *     The latest reading alone: an age on every dated reading would show the
+         *     day it steps, the birthday, and the plan snapshot embeds this response.
+         */
+        DeviceVo2maxPercentiles: {
+            /**
+             * Calendar Date
+             * Format: date
+             */
+            calendar_date: string;
+            /** Sex */
+            sex: string;
+            /** Age Years */
+            age_years: number;
+            /** Items */
+            items: components["schemas"]["DeviceVo2maxPercentile"][];
         };
         /**
          * DeviceVo2maxPoint
@@ -963,6 +1100,9 @@ export interface components {
             items: components["schemas"]["FitnessPoint"][];
             /** Device */
             device: components["schemas"]["DeviceVo2maxPoint"][];
+            latest_device_percentiles: components["schemas"]["DeviceVo2maxPercentiles"] | null;
+            /** Populations */
+            populations: components["schemas"]["Vo2maxPopulation"][];
         };
         /**
          * FitnessPoint
@@ -1085,6 +1225,10 @@ export interface components {
         /**
          * LoadDay
          * @description One local day of training load, zero on a rest day.
+         *
+         *     A day after the last loaded run's day is ``decayed``: it assumes no
+         *     training, so fatigue is understated on it if a run since then has not
+         *     been loaded.
          */
         LoadDay: {
             /**
@@ -1104,6 +1248,8 @@ export interface components {
             distance_m: number;
             /** Distance 7D M */
             distance_7d_m: number;
+            /** Decayed */
+            decayed: boolean;
         };
         /**
          * LoadPoint
@@ -1144,6 +1290,8 @@ export interface components {
             form_mean: number;
             /** Distance M */
             distance_m: number;
+            /** Decayed Days */
+            decayed_days: number;
         };
         /** Outcome */
         Outcome: {
@@ -1183,6 +1331,7 @@ export interface components {
             last_run_local_date: string | null;
             /** Last Activity Local Date */
             last_activity_local_date: string | null;
+            this_week_spike: components["schemas"]["WeekSpike"] | null;
         };
         /**
          * PeriodBucket
@@ -1321,8 +1470,10 @@ export interface components {
          * PredictionHistoryPoint
          * @description Both models' predicted time at one run, at the requested distance.
          *
-         *     Either model may be null on its own, as on ``FitnessPoint``. The band
-         *     belongs to the ordinary-run model alone.
+         *     Either model may be null on its own, as on ``FitnessPoint``. The
+         *     ordinary-run band is present whenever its prediction is; the
+         *     best-efforts band is null on every point of a history too short to
+         *     measure one, as ``RaceModel.source`` says.
          */
         PredictionHistoryPoint: {
             /** Activity Id */
@@ -1338,6 +1489,10 @@ export interface components {
             best_efforts_vdot: number | null;
             /** Best Efforts S */
             best_efforts_s: number | null;
+            /** Best Efforts Low S */
+            best_efforts_low_s: number | null;
+            /** Best Efforts High S */
+            best_efforts_high_s: number | null;
             /** Ordinary Runs S */
             ordinary_runs_s: number | null;
             /** Ordinary Runs Low S */
@@ -1409,6 +1564,7 @@ export interface components {
             ineligible_reason: string | null;
             /** Contains Jump */
             contains_jump: boolean | null;
+            age_grade: components["schemas"]["AgeGrade"] | null;
         };
         /** Provenance */
         Provenance: {
@@ -1508,6 +1664,7 @@ export interface components {
             utc_offset_s: number | null;
             /** Name */
             name: string | null;
+            age_grade: components["schemas"]["AgeGrade"] | null;
         };
         /**
          * Records
@@ -1982,6 +2139,10 @@ export interface components {
          * @description Daily and weekly load and the runs behind it, within the requested local dates.
          */
         TrainingLoad: {
+            /** Measured Through */
+            measured_through: string | null;
+            /** Decay Warning */
+            decay_warning: string | null;
             /** Days */
             days: components["schemas"]["LoadDay"][];
             /** Weeks */
@@ -2074,6 +2235,29 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * Vo2maxPopulation
+         * @description A published population Garmin's VO2max is placed in, named as the page names it.
+         *
+         *     Only openly licensed populations are bundled; see
+         *     ``analysis.vo2max_norms`` and docs/reference/math/vo2max-percentiles.md.
+         */
+        Vo2maxPopulation: {
+            /** Population Id */
+            population_id: string;
+            /** Name */
+            name: string;
+            /** Population */
+            population: string;
+            /** Test */
+            test: string;
+            /** Citation */
+            citation: string;
+            /** Licence */
+            licence: string;
+            /** Url */
+            url: string;
+        };
         /** Week */
         Week: {
             /**
@@ -2086,7 +2270,7 @@ export interface components {
             /** Focus */
             focus: string;
             /** Planned Distance M */
-            planned_distance_m: number;
+            planned_distance_m?: number | null;
             /** Detailed */
             detailed: boolean;
             /**
@@ -2102,6 +2286,30 @@ export interface components {
             expected_garmin_vo2max?: number | null;
             /** Load Note */
             load_note?: string | null;
+        };
+        /**
+         * WeekSpike
+         * @description The run of the current week that stepped furthest past its 30 days.
+         *
+         *     See ``queries.week_spike`` for the order and
+         *     docs/reference/math/single-run-spike.md for the quantity.
+         */
+        WeekSpike: {
+            /** Activity Id */
+            activity_id: string;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /** Utc Offset S */
+            utc_offset_s: number | null;
+            /** Distance M */
+            distance_m: number | null;
+            /** Longest Prior 30D M */
+            longest_prior_30d_m: number | null;
+            /** Longest Prior 30D Ratio */
+            longest_prior_30d_ratio: number | null;
         };
         /**
          * ZoneBucket
@@ -2195,7 +2403,7 @@ export interface operations {
                 from?: string | null;
                 /** @description Exclusive upper bound, compared against the activity's local calendar date rather than its UTC instant. To cover through the 31st, send the 1st of the next month. */
                 to?: string | null;
-                source?: ("garmin_fit" | "strava_fit" | "gpx") | null;
+                source?: ("garmin_fit" | "fit" | "strava_fit" | "gpx") | null;
                 has_hr?: boolean | null;
                 /** @description Substring of the activity name. A convenience only: names are Strava's Swedish defaults and collide freely, so this narrows a list and never identifies an activity. */
                 q?: string | null;
@@ -2258,6 +2466,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_laps_api_activities__activity_id__laps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityLaps"];
                 };
             };
             /** @description Validation Error */
@@ -2338,6 +2577,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Records"];
+                };
+            };
+        };
+    };
+    athlete_api_athlete_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Athlete"];
                 };
             };
         };
@@ -2431,6 +2690,8 @@ export interface operations {
                 to?: string | null;
                 /** @description False leaves `runs` empty, for a client that reads only the daily and weekly series: the runs' heart rate histograms are most of the body. */
                 runs?: boolean;
+                /** @description False ends the series at the last loaded run's day, as stored. True, the default, appends the days after it through today, each flagged `decayed`: they assume no training, so fatigue is understated if a run since then has not been loaded. */
+                decay?: boolean;
             };
             header?: never;
             path?: never;

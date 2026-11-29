@@ -34,8 +34,10 @@ from activity_analysis.models import (
     ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_SCHEMA,
     ACTIVITY_TAG_SCHEMA,
+    AGE_GRADE_SCHEMA,
     ATHLETE_FIT_SCHEMA,
     ATHLETE_PROFILE_SCHEMA,
+    ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
     DEVICE_VO2MAX_SCHEMA,
     FITNESS_SERIES_SCHEMA,
@@ -54,6 +56,7 @@ from activity_analysis.models import (
     THRESHOLD_READING_SCHEMA,
     TRAINING_LOAD_WEEKLY_SCHEMA,
     TRAINING_SERIES_SCHEMA,
+    VO2MAX_PERCENTILE_SCHEMA,
     ZONE_TIME_ESTIMATED_SCHEMA,
     ZONE_TIME_SCHEMA,
 )
@@ -78,9 +81,9 @@ def read_grid(paths: Paths, activity_id: str) -> pa.Table | None:
     Projected through ``GRID_SCHEMA`` so that reading one file keeps the
     tolerance the ``streams_1hz`` view gets from ``union_by_name``: a grid
     written before a channel existed reads as nulls in that channel rather
-    than raising. A partly rebuilt grid directory is the normal intermediate
-    state of an ANALYSIS_VERSION bump, and it must not turn the fast path into
-    a different answer from the slow one.
+    than raising. A store written before generations can still hold grids of
+    more than one ANALYSIS_VERSION, and it must not turn the fast path into a
+    different answer from the slow one.
     """
     if not _ACTIVITY_ID.match(activity_id):
         raise ValueError(f"not an activity id: {activity_id!r}")
@@ -216,7 +219,19 @@ def _parquet_view(
 
 
 def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
-    """An in-memory DuckDB connection with a view over every stored table."""
+    """An in-memory DuckDB connection with a view over every stored table.
+
+    Every table but one: the canonical ``athlete_details`` holds the
+    athlete's birth date, which the API must never serve, so no view exposes
+    it and no query can reach it by accident. The derived ``athlete`` view
+    says whether a birth date is known and where it came from, without it.
+
+    Every derived view reads one generation: unpinned ``paths`` are pinned to
+    the current one first, so a recompute publishing while the views are
+    built cannot split them across two.
+    """
+    if paths.generation is None:
+        paths = paths.pinned()
     con = duckdb.connect()
 
     for name, path, schema in (
@@ -251,6 +266,13 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
         ),
         ("hr_histogram", paths.hr_histogram_parquet, HR_HISTOGRAM_SCHEMA),
         ("training_load", paths.training_load_parquet, TRAINING_SERIES_SCHEMA),
+        ("athlete", paths.athlete_parquet, ATHLETE_SCHEMA),
+        ("age_grades", paths.age_grades_parquet, AGE_GRADE_SCHEMA),
+        (
+            "device_vo2max_percentiles",
+            paths.device_vo2max_percentiles_parquet,
+            VO2MAX_PERCENTILE_SCHEMA,
+        ),
         (
             "training_load_weekly",
             paths.training_load_weekly_parquet,
@@ -298,15 +320,16 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
     #   derived streams_1hz, 307 files:   1.5 ms plain,   9.0 ms unioned
     #
     # The cost is linear in file count, so it grows with the athlete's history.
-    # Only the derived grid pays it. That is where a schema addition actually
-    # bites: recompute rewrites the grid one activity at a time, so a partly
-    # rebuilt directory is the normal intermediate state, and every
-    # ANALYSIS_VERSION bump puts it there. The canonical stream schema changes
+    # Only the derived grid pays it. Each generation's grid is written whole
+    # by one code version before any reader sees it, but a store written
+    # before generations rewrote its grid in place, one activity at a time,
+    # and can still hold grids of more than one ANALYSIS_VERSION until its
+    # first recompute under generations. The canonical stream schema changes
     # far more rarely, so paying 137 ms on every connection to anticipate it is
-    # the wrong trade. The API opens one connection at startup and takes a
-    # cursor per request, so this cost is paid once per server rather than once
-    # per request, but it is still the cost of anticipating a change that the
-    # canonical layer rarely makes.
+    # the wrong trade. The API opens one connection per derived generation and
+    # takes a cursor per request, so this cost is paid once per recompute
+    # rather than once per request, but it is still the cost of anticipating a
+    # change that the canonical layer rarely makes.
     #
     # The canonical glob therefore cannot tell an absent column from a
     # discarded one, and says so rather than guessing. It says so at the point

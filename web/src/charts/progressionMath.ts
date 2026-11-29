@@ -3,7 +3,7 @@
  * for the reason every other `*Math.ts` here is: a file mixing a component
  * export with plain function exports cannot be Fast-Refreshed.
  */
-import { duration } from '../format'
+import { AGE_GRADE_BANDS, duration } from '../format'
 
 /**
  * One effort, reduced to what the layout needs. `t` is a fractional local
@@ -482,4 +482,109 @@ export function splitAtNulls(points: readonly { t: number; v: number | null }[])
   }
   if (current.length > 0) runs.push(current)
   return runs
+}
+
+/**
+ * The tint a prediction band is filled at, `TrendChart`'s `BAND_TINT_ALPHA`,
+ * so the best-efforts band reads the same on Trends, Progression and the
+ * Plan trajectory.
+ */
+export const PREDICTION_BAND_ALPHA = 0.16
+
+/** One point of a prediction band: its fast edge `low` and slow edge `high`, in seconds. */
+export interface BandPoint {
+  t: number
+  low: number
+  high: number
+}
+
+/**
+ * A prediction band as runs of consecutive points with both edges, broken
+ * where either edge is null and where runs are more than
+ * `SMOOTHING_WINDOW_DAYS` apart, exactly where `breakAtGaps` and
+ * `splitAtNulls` break the line it surrounds.
+ */
+export function bandRuns(points: readonly { t: number; low: number | null; high: number | null }[]): BandPoint[][] {
+  const both: BandPoint[] = []
+  const marked = points.map((p) => {
+    if (p.low === null || p.high === null) return { t: p.t, v: null }
+    both.push({ t: p.t, low: p.low, high: p.high })
+    return { t: p.t, v: both.length - 1 }
+  })
+  return splitAtNulls(breakAtGaps(marked)).map((run) => run.flatMap(({ v }) => both.slice(v, v + 1)))
+}
+
+/** A band run as an SVG polygon's points: along the fast edge, then back along the slow one. */
+export function bandPolygon(run: readonly BandPoint[], x: (t: number) => number, y: (v: number) => number): string {
+  const at = (t: number, v: number) => `${String(x(t))},${String(y(v))}`
+  return [...run.map((p) => at(p.t, p.low)), ...[...run].reverse().map((p) => at(p.t, p.high))].join(' ')
+}
+
+/**
+ * One eligible effort's age-grade standard: the time that would grade 100%
+ * for the athlete's sex and age on its day, and the grade it got. From the
+ * API's `age_grade`, verbatim; nothing here grades an effort.
+ */
+export interface AgeGradeStandard {
+  t: number
+  standardS: number
+  grade: number
+}
+
+/** One age-grade band drawn across the chart: the time that grades `grade`, over time. */
+export interface AgeGradeBandLine {
+  grade: number
+  name: string
+  steps: { t: number; v: number }[]
+}
+
+/**
+ * The age-grade bands to draw as reference lines, each the time that grades
+ * the band's percentage, held across the efforts' span.
+ *
+ * A band's time is `standard / grade`. The standard moves only when the
+ * athlete's age does, so the line is a step that changes at the first
+ * graded effort after a birthday, held flat before the first graded effort
+ * and after the last; between two efforts either side of a birthday the
+ * step lands on the later one, a day error of at most the gap between them.
+ * Under 30 or so the standard does not move at all.
+ *
+ * **Which bands.** Every band whose line crosses the efforts' own time
+ * range, which never widens the ladder, plus the lowest band above the
+ * athlete's best grade, which may: it is the next step up, and the one
+ * line that says how far away it is. A band further than that would only
+ * squash the efforts into a strip at the top of the panel.
+ */
+export function ageGradeBandLines(
+  standards: readonly AgeGradeStandard[],
+  effortTimesS: readonly number[],
+  span: readonly [number, number],
+): AgeGradeBandLine[] {
+  if (standards.length === 0 || effortTimesS.length === 0) return []
+  const ordered = [...standards].sort((a, b) => a.t - b.t)
+  const best = Math.max(...ordered.map((s) => s.grade))
+  const fastest = Math.min(...effortTimesS)
+  const slowest = Math.max(...effortTimesS)
+  const ascending = [...AGE_GRADE_BANDS].sort((a, b) => a.grade - b.grade)
+  const next = ascending.find((band) => band.grade > best)
+  return ascending.flatMap((band) => {
+    const values = ordered.map((s) => s.standardS / band.grade)
+    const crosses = values.some((v) => v >= fastest && v <= slowest)
+    if (!crosses && band !== next) return []
+    const steps: { t: number; v: number }[] = []
+    ordered.forEach((s, i) => {
+      const v = values[i] ?? 0
+      if (i === 0) {
+        steps.push({ t: Math.min(span[0], s.t), v })
+        return
+      }
+      const previous = steps[steps.length - 1]
+      if (previous !== undefined && previous.v !== v) {
+        steps.push({ t: s.t, v: previous.v }, { t: s.t, v })
+      }
+    })
+    const last = steps[steps.length - 1]
+    if (last !== undefined) steps.push({ t: Math.max(span[1], last.t), v: last.v })
+    return [{ grade: band.grade, name: band.name, steps }]
+  })
 }

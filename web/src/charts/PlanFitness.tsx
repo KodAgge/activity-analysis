@@ -1,5 +1,5 @@
 import { Absent } from '../components/Absent'
-import type { FitnessWeek } from '../components/plan/planLoadMath'
+import type { FitnessWeek, LatestLoad } from '../components/plan/planLoadMath'
 import type { components } from '../api/schema'
 import { calendarDayOfDate, dayMonthLabel, formatLoadFigure as figure } from '../format'
 import { PLAN_CHART_FALLBACK_WIDTH_PX, linearScale, plotBox, signedLadder, wholeLadder } from './planChartMath'
@@ -36,6 +36,12 @@ export interface PlanFitnessProps {
   week?: PlanFitnessWeek | null
   /** Shorter panels and no stat row, for the week PDF, whose table gives the figures. */
   compact?: boolean
+  /**
+   * `planLoadMath.latestLoad`: the newest whole measured week's means, which
+   * lead the stat row so the page says where the load stands now, as
+   * Trends' training load figures do. Null when no whole week was measured.
+   */
+  latest?: LatestLoad | null
 }
 
 export interface PlanFitnessWeek {
@@ -100,6 +106,7 @@ export function PlanFitness({
   measuredNote = null,
   week = null,
   compact = false,
+  latest = null,
 }: PlanFitnessProps) {
   const [panelRef, measuredWidth] = usePanelWidth<HTMLDivElement>()
   const notes = [
@@ -139,6 +146,17 @@ export function PlanFitness({
   const yForm = linearScale(formLadder.min, formLadder.max, formPlot.bottom, formPlot.top)
 
   const stats: PlanChartStat[] = compact ? [] : [
+    ...(latest === null
+      ? []
+      : [
+          {
+            label: 'Fitness',
+            value: figure(latest.ctl),
+            detail: `week of ${dayMonthLabel(calendarDayOfDate(latest.weekStart))}`,
+          },
+          { label: 'Fatigue', value: figure(latest.atl), detail: "that week's mean" },
+          { label: 'Form', value: figure(latest.form, true), detail: 'fitness less fatigue' },
+        ]),
     ...(raceMorning === null
       ? []
       : [

@@ -18,8 +18,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from activity_analysis.api.frontend import SinglePageApp
+from activity_analysis.api.live import LiveStore
 from activity_analysis.api.routers import (
     activities,
+    athlete,
     basemap,
     distributions,
     fitness,
@@ -34,16 +36,16 @@ from activity_analysis.api.routers import (
     training,
     trends,
 )
-from activity_analysis.config import Paths, default_paths
-from activity_analysis.store.db import connect
+from activity_analysis.config import CorruptGenerationPointer, Paths, default_paths
 
 
 def create_app(paths: Paths | None = None, frontend: Path | None = None) -> FastAPI:
     """An application serving the store at ``paths``, and the built frontend at ``frontend``.
 
-    The connection is opened once, in the lifespan, and every request takes a
-    cursor from it. The consequence is that the server holds the store as it
-    was at startup, so a ``recompute`` while it runs is not picked up.
+    The store is opened in the lifespan, and every request takes a cursor
+    over the derived generation the pointer names when it arrives, so a
+    ``recompute`` is served from the first request after it publishes. See
+    ``api/live.py``.
 
     The frontend is mounted last, at ``/``, so every API route and the docs
     match before it does.
@@ -52,12 +54,11 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.paths = resolved
-        app.state.con = connect(resolved)
+        app.state.store = LiveStore(resolved)
         try:
             yield
         finally:
-            app.state.con.close()
+            app.state.store.close()
 
     app = FastAPI(
         title="activity-analysis",
@@ -76,6 +77,7 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
     app.include_router(activities.router)
     app.include_router(overview.router)
     app.include_router(records.router)
+    app.include_router(athlete.router)
     app.include_router(trends.router)
     app.include_router(distributions.router)
     app.include_router(fitness.router)
@@ -98,6 +100,11 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
         fixes it. All this adds is a status code saying the server is fine and
         its data is not.
         """
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(CorruptGenerationPointer)
+    async def corrupt_pointer(request: Request, exc: Exception) -> JSONResponse:
+        """A pointer naming no generation is the store's fault, as above."""
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     if frontend is not None:

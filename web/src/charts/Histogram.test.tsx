@@ -7,31 +7,14 @@ import type uPlot from 'uplot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Histogram, type HistogramProps, type HistogramSeries } from './Histogram'
 import type { Bucket } from './histogramMath'
+import { lastInstance, uPlotInstances } from '../testFixtures'
 
 /**
  * The harness `VolumeBars.test.tsx` uses: uPlot needs a layout engine jsdom
  * does not have, so the constructor is replaced and the hooks the component
  * wires are driven by hand against a fake instance.
  */
-const { instances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    redraw = vi.fn()
-    destroy = () => {}
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      instances.push(this)
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 
 /*
@@ -44,7 +27,7 @@ const INK = '#10243a'
 const ACCENT = '#bd1f44'
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
   document.documentElement.style.setProperty('--ink', INK)
   document.documentElement.style.setProperty('--accent', ACCENT)
 })
@@ -53,12 +36,6 @@ afterEach(() => {
   document.documentElement.style.removeProperty('--ink')
   document.documentElement.style.removeProperty('--accent')
 })
-
-function lastInstance(): InstanceType<typeof MockUPlot> {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
 
 const BUCKETS: Bucket[] = [
   { key: '4000', lo: 4000, hi: 5000, label: '4 to 5' },
@@ -276,7 +253,7 @@ describe('Histogram selection redraw', () => {
       />,
     )
 
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
     expect(lastInstance()).toBe(instance)
     expect(instance.redraw).toHaveBeenCalled()
     const alphas = drawn().bars.map((bar) => bar.alpha)

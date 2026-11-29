@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { KIND_MARK, kindSlotClass } from './sessionMarks'
+import { KIND_MARK, kindSlotClass, otherSlotClass } from './sessionMarks'
 
 /*
  * The kind treatments are colours the stylesheet derives from the
@@ -68,7 +68,7 @@ function derived(property: string, kind: Rgb): Rgb {
   return mix(colour(a), colour(b), percent)
 }
 
-const SLOTS = ['slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'neutral'] as const
+const SLOTS = ['slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'neutral', 'otherCardio', 'otherStrength'] as const
 
 describe('the kind treatments', () => {
   for (const slot of SLOTS) {
@@ -93,5 +93,6 @@ describe('the kind treatments', () => {
     expect(KIND_MARK.swatch).not.toBe('')
     expect(KIND_MARK.tint).not.toBe('')
     expect(kindSlotClass('intervals')).not.toBe(kindSlotClass('long'))
+    expect(otherSlotClass('cardio')).not.toBe(otherSlotClass('strength'))
   })
 })

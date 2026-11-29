@@ -28,6 +28,7 @@ from activity_analysis.api import queries
 from activity_analysis.api.deps import CursorDep, PathsDep
 from activity_analysis.api.models import (
     ActivityDetail,
+    ActivityLaps,
     ActivityMetrics,
     ActivityPage,
     ActivityRoute,
@@ -92,7 +93,7 @@ def activities(
             ),
         ),
     ] = None,
-    source: Literal["garmin_fit", "strava_fit", "gpx"] | None = None,
+    source: Literal["garmin_fit", "fit", "strava_fit", "gpx"] | None = None,
     has_hr: bool | None = None,
     q: Annotated[
         str | None,
@@ -379,6 +380,29 @@ def decoupling_block(facts: dict[str, Any]) -> tuple[DecouplingOut | None, str |
     )
 
 
+#: Why a run's longest prior run is not known, when the stored file was
+#: written before ``ANALYSIS_VERSION`` 17 added the column.
+SPIKE_NOT_RECOMPUTED = "Not known until 'activity-analysis recompute' rewrites the store."
+#: Why it is not known on a current store: the 30 days reach back before the
+#: first run the store holds, so runs the store never saw may lie in them.
+SPIKE_HISTORY_TOO_SHORT = (
+    "Not known: the running history in this store starts less than 30 days before this run, "
+    "so it may not hold every run of those days."
+)
+#: The version that added the two spike columns to ``activity_metrics``.
+SPIKE_ANALYSIS_VERSION = 17
+
+
+def spike_absent_reason(metrics: dict[str, Any]) -> str | None:
+    """Why the longest prior run is not known, or None when it is."""
+    if _finite(metrics["longest_prior_30d_m"]):
+        return None
+    version = metrics.get("analysis_version")
+    if version is None or version < SPIKE_ANALYSIS_VERSION:
+        return SPIKE_NOT_RECOMPUTED
+    return SPIKE_HISTORY_TOO_SHORT
+
+
 @router.get("/api/activities/{activity_id}")
 def activity(cur: CursorDep, activity_id: str) -> ActivityDetail:
     """Everything known about one activity.
@@ -401,6 +425,7 @@ def activity(cur: CursorDep, activity_id: str) -> ActivityDetail:
             tags=[ActivityTag(**row) for row in queries.activity_tags(cur, activity_id)],
             decoupling=decoupling,
             decoupling_absent_reason=decoupling_absent,
+            spike_absent_reason=spike_absent_reason(metrics),
         )
         if metrics is not None
         else None
@@ -418,6 +443,23 @@ def activity(cur: CursorDep, activity_id: str) -> ActivityDetail:
         ),
         reclassification=Reclassification(**reclassified) if reclassified is not None else None,
         route=ActivityRoute(**route_row) if route_row is not None else None,
+    )
+
+
+@router.get("/api/activities/{activity_id}/laps")
+def activity_laps(cur: CursorDep, activity_id: str) -> ActivityLaps:
+    """One activity's laps, in ``lap_index`` order, as the detail serves them.
+
+    For a client that needs the laps and nothing else: the Plan view's
+    comparison of a run with its session, and the phone's snapshot, which
+    embeds every response the view reads and so would otherwise carry every
+    compared run's place name and derived blocks.
+    """
+    stored, _, _ = queries.stored_sport(cur, activity_id)
+    if not stored:
+        raise HTTPException(status_code=404, detail=f"no such activity: {activity_id}")
+    return ActivityLaps(
+        activity_id=activity_id, laps=[Lap(**lap) for lap in queries.laps(cur, activity_id)]
     )
 
 

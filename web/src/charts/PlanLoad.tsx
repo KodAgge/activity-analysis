@@ -38,6 +38,11 @@ export interface PlanLoadProps {
    * week with no load.
    */
   runsNote: string | null
+  /**
+   * `planLoadMath.currentWeekStart`: the week holding today, whose TRIMP
+   * the stat row states against its plan, or null outside the plan.
+   */
+  thisWeekStart?: string | null
 }
 
 const WEEK_LABEL_DY = 16
@@ -49,13 +54,24 @@ function trimp(value: number): string {
 }
 
 /**
- * The stat row over the bars, as `PlanVolume`'s: the plan's whole TRIMP,
- * its biggest week and what has been run so far, each only when known.
+ * The stat row over the bars, as `PlanVolume`'s: this week's TRIMP against
+ * its plan, the plan's whole TRIMP, its biggest week and what has been run
+ * so far, each only when known.
  */
-function loadStats(weeks: PlanLoadWeek[], showRuns: boolean): PlanChartStat[] {
+function loadStats(weeks: PlanLoadWeek[], showRuns: boolean, thisWeekStart: string | null): PlanChartStat[] {
   const planned = weeks.flatMap((w) => (w.planned === null ? [] : [w.planned]))
   const run = weeks.reduce((sum, w) => sum + (w.run ?? 0), 0)
+  const thisWeek = showRuns ? weeks.find((w) => w.start === thisWeekStart) : undefined
   return [
+    ...(thisWeek === undefined || thisWeek.run === null
+      ? []
+      : [
+          {
+            label: 'This week',
+            value: trimp(thisWeek.run),
+            unit: thisWeek.planned === null ? 'TRIMP' : `of ${trimp(thisWeek.planned)} TRIMP`,
+          },
+        ]),
     ...(planned.length === 0
       ? []
       : [
@@ -77,7 +93,7 @@ function loadStats(weeks: PlanLoadWeek[], showRuns: boolean): PlanChartStat[] {
  * what was run is drawn regardless. A week whose runs all lack heart rate
  * has no run bar, since a zero would read as an effortless week.
  */
-export function PlanLoad({ weeks, plannedNote, runsNote }: PlanLoadProps) {
+export function PlanLoad({ weeks, plannedNote, runsNote, thisWeekStart = null }: PlanLoadProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
   const anyPlanned = weeks.some((w) => w.planned !== null)
@@ -107,7 +123,7 @@ export function PlanLoad({ weeks, plannedNote, runsNote }: PlanLoadProps) {
 
   return (
     <div className={styles.chart} data-chart="">
-      <PlanChartStats stats={loadStats(weeks, showRuns)} />
+      <PlanChartStats stats={loadStats(weeks, showRuns, thisWeekStart)} />
       {/* The status line rides with the plot, in the card's plot row. */}
       <div className={styles.body} data-part="panel">
       {notes.length > 0 && (

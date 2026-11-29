@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import type { ProgressionScatterProps } from '../charts/ProgressionScatter'
 import { Progression } from './Progression'
+import { errorResult, jsonResult } from '../testFixtures'
 
 type Record_ = components['schemas']['Record']
 type ProgressionResponse = components['schemas']['Progression']
@@ -48,6 +49,7 @@ function record(distance_key: string, distance_m: number, elapsed_time_s = 1500)
     start_time_utc: '2025-10-12T16:00:00Z',
     utc_offset_s: 7200,
     name: 'Run',
+    age_grade: null,
   }
 }
 
@@ -76,6 +78,7 @@ function point(overrides: Partial<ProgressionPoint> = {}): ProgressionPoint {
     is_record: true,
     ineligible_reason: null,
     contains_jump: false,
+    age_grade: null,
     ...overrides,
   }
 }
@@ -105,9 +108,13 @@ const HISTORY = [
   },
 ]
 
-function mockApi(progressions: Record<string, ProgressionResponse>, history: 'ok' | 'pending' | 'error' = 'ok'): void {
+function mockApi(
+  progressions: Record<string, ProgressionResponse>,
+  history: 'ok' | 'pending' | 'error' = 'ok',
+  records: Record_[] = RECORDS,
+): void {
   getMock.mockImplementation((path: string, init?: { params?: { path?: { distance_key?: string } } }) => {
-    if (path === '/api/records') return Promise.resolve({ data: { items: RECORDS }, error: undefined })
+    if (path === '/api/records') return Promise.resolve(jsonResult({ items: records }))
     if (path === '/api/progression/{distance_key}') {
       const key = init?.params?.path?.distance_key ?? ''
       const found = progressions[key]
@@ -133,7 +140,7 @@ function mockApi(progressions: Record<string, ProgressionResponse>, history: 'ok
         response: new Response(),
       })
     }
-    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` } })
+    return Promise.resolve(errorResult(`unmocked ${path}`))
   })
 }
 
@@ -176,6 +183,29 @@ beforeEach(() => {
 })
 
 describe('Progression', () => {
+  it("adds the record's age grade and band to its line, and keys the bands when an effort is graded", async () => {
+    const grade = { grade: 0.6125, sex: 'male', standard_s: 918.75 }
+    mockApi(
+      { '5k': progression('5k', [point({ age_grade: grade })]) },
+      'ok',
+      RECORDS.map((r) => (r.distance_key === '5k' ? { ...r, age_grade: grade } : r)),
+    )
+    renderProgression()
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(await screen.findByText('61.3%')).toBeInTheDocument()
+    expect(screen.getByText(/, local class/)).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Age grade' })).toHaveTextContent('Age-grade bands')
+    expect(lastScatter().ageGradeBands).toBe(true)
+  })
+
+  it('keys no age-grade band when no effort at the distance is graded', async () => {
+    mockApi({ '5k': progression('5k', [point()]) })
+    renderProgression()
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(screen.queryByRole('list', { name: 'Age grade' })).toBeNull()
+    expect(screen.queryByText(/Age grade/)).toBeNull()
+  })
+
   it('requests the history at the distance in metres and keys both lines', async () => {
     mockApi({ '5k': progression('5k', [point()]) })
     renderProgression()

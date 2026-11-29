@@ -28,7 +28,8 @@ uv run ruff check .                      # lint
 uv run ruff format .                     # format
 uv run mypy                              # types, strict
 
-uv run activity-analysis ingest <export.zip or dir>  # Strava or Garmin, told apart by layout; recomputes after
+uv run activity-analysis ingest <export or single runs>  # Strava or Garmin export by layout, else single runs; recomputes after
+uv run activity-analysis pull             # new Garmin activities and VO2max via the Personal API (key in $GARMIN_PERSONAL_API_KEY or ~/garmin/key.txt); recomputes after
 uv run activity-analysis recompute        # rebuild data/derived from data/canonical
 # Both exit 1 if any file or activity failed, while still doing the rest of the work.
 uv run activity-analysis activities
@@ -36,7 +37,9 @@ uv run activity-analysis info
 uv run activity-analysis serve          # read-only HTTP API on 127.0.0.1:8000, plus web/dist at / when built
 uv run activity-analysis openapi        # dump the OpenAPI document; web/scripts/generate-api.sh's source
 uv run activity-analysis tiles           # fetch the basemap areas the stored runs need (sends each area's box to Protomaps)
-uv run activity-analysis plan context|schema|propose|accept|reject|list|show  # the training plan; /training-plan drives it
+uv run activity-analysis athlete [--sex male|female] [--birth-date YYYY-MM-DD]  # show or set what age grades and VO2max norms read; recomputes after a change
+uv run activity-analysis plan context|schema|check|propose|accept|reject|list|show  # the training plan; /training-plan drives it
+uv run activity-analysis plan snapshot   # the Plan view as one offline HTML file; ingest and accept rewrite it into $ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR
 
 cd web && npm run dev                   # frontend dev server on :5173, proxying /api to :8000 above
 cd web && npm run check                 # lint + tsc -b + schema-drift check + vitest
@@ -63,8 +66,8 @@ MapLibre GL, `pmtiles` and `@protomaps/basemaps` render the route hero's basemap
 The `pmtiles` CLI, 1.31.2, is an external binary `activity-analysis tiles` needs on `PATH`, installed outside `uv` and `npm`.
 `ruff` for lint and format, `mypy` for types, `pytest` for tests.
 
-One binary data file is committed: `src/activity_analysis/data/places.parquet`, a 3.5 MB GeoNames extract that resolves an activity's start position to a place name entirely offline.
-`scripts/build_places.py` records its provenance, its CC BY 4.0 licence and the measurements behind it.
+Two binary data files are committed: `src/activity_analysis/data/places.parquet`, a 3.5 MB GeoNames extract that resolves an activity's start position to a place name entirely offline, and `src/activity_analysis/data/age_grade_road_2025.parquet`, the 2025 road age-grade standards.
+`scripts/build_places.py` and `scripts/build_age_grades.py` record their provenance, their licences, CC BY 4.0 and CC0 1.0, and the measurements behind them.
 
 The maintainer is strongest in Python.
 **Any tech stack addition or change must be raised with the maintainer before adopting it.**
@@ -75,25 +78,30 @@ This is a standing instruction from them, not a formality.
 Layered pipeline, each layer independently testable and rebuildable:
 
 ```
-data/raw/          unpacked export archives (gitignored)
+data/raw/          unpacked export archives, single_runs/, garmin_api/ (what pull downloaded) (gitignored)
    -> ingest/      discover -> fit_reader | gpx_reader -> normalize -> dedupe
 data/canonical/    activities.parquet, laps.parquet, streams/<activity_id>.parquet,
-                   profile_observations.parquet, device_vo2max.parquet, resting_hr.parquet
+                   profile_observations.parquet, device_vo2max.parquet, resting_hr.parquet,
+                   athlete_details.parquet
    -> analysis/    resample(1 Hz) -> best_efforts -> efficiency fits -> predictions
-data/derived/      streams_1hz/, activity_metrics.parquet, best_efforts.parquet,
+data/derived/      CURRENT, naming the published <generation>/, which holds
+                   streams_1hz/, activity_metrics.parquet, best_efforts.parquet,
                    activity_tags.parquet, zone_time.parquet, athlete_profile.parquet,
                    activity_efficiency.parquet, athlete_fit.parquet, fitness_series.parquet,
                    routes.parquet, route_runs.parquet, territory_claims.parquet,
                    territory_regions.parquet, territory_parts.parquet,
                    sport_reclassifications.parquet, threshold_readings.parquet,
                    run_load.parquet, zone_time_estimated.parquet, hr_histogram.parquet,
-                   training_load.parquet, training_load_weekly.parquet
+                   training_load.parquet, training_load_weekly.parquet, athlete.parquet,
+                   age_grades.parquet, device_vo2max_percentiles.parquet
    -> store/db.py  DuckDB views over both layers
    -> api/         FastAPI, JSON
    -> web/         React + TypeScript
 
 data/basemap/      manifest.json, areas/<id>.pmtiles, assets/ (fetched by tiles, gitignored)
    -> api/         read as files, not through DuckDB
+
+data/athlete.json  the athlete's sex and birth date setting (written by athlete, read by recompute)
 
 data/plans/        <goal_id>/index.json, v<NNN>.json, v<NNN>.context.json (written by plan, gitignored)
    -> api/         read as files, not through DuckDB
@@ -102,6 +110,7 @@ data/plans/        <goal_id>/index.json, v<NNN>.json, v<NNN>.context.json (writt
 The point of the split is that a metric bugfix means rerunning `recompute`, not reparsing several thousand FIT files.
 Do not collapse these layers or add compute-on-read shortcuts in the API.
 That was considered and rejected: a metric computed on read is computed again on every request and can disagree with the same metric in the stored layer.
+One exception is the training load decayed from the last loaded run to today: the closed form of the last stored row, the rolling 7-day distance over the stored tail and the decayed days, and the last loaded run's week's means re-taken over its stored and decayed days, which read no canonical data and recompute no metric; `docs/reference/api.md` states its limit.
 
 ## Domain constraints that are easy to get wrong
 
@@ -109,7 +118,8 @@ These cost real debugging time if violated, and several are not discoverable fro
 
 **There is no Strava API.**
 The endpoints needed for stream data require a paid subscription the maintainer does not have.
-Data arrives only as bulk export archives.
+Strava data arrives only as bulk export archives.
+Garmin's Personal API is read by `pull` with a key Garmin issues to the athlete: its FIT files are byte-identical to the export's and stored as `garmin_fit`, and its daily resting heart rate disagreed with the export on most days measured, so resting heart rate still comes from exports only.
 
 **FIT is the primary format, GPX is a degraded fallback.**
 This was decided from measurement, not preference.
@@ -164,7 +174,7 @@ Read it before touching `web/`.
 **Activity identity is content-derived, in two stages**, never a source ID.
 Provisional identity is `hash(athlete_id, start time floored to the minute)`.
 Before writing, a candidate is reconciled against stored activities for the same athlete: start within 90 s and, when both are known, distance within 2%; a match adopts the stored id.
-Source priority Garmin FIT > Strava FIT > GPX then decides which copy survives.
+Source priority Garmin FIT > a FIT ingested on its own > Strava FIT > GPX then decides which copy survives.
 
 Do not go back to hashing measured quantities into the identity.
 That was tried and it failed on these very fixtures: the FIT reports 7456.06 m and the same run's GPX yields 7454.85 m, which straddles a 10 m bucket edge and splits one run into two activities.
@@ -233,7 +243,6 @@ Anything that only matters for one kind of task belongs in `docs/reference/` beh
 **Bigger changes go through a pull request**, not straight to `master`: implementing a plan phase, a new subsystem, a refactor, a dependency change.
 Small doc touch-ups can land directly. Never merge a PR without being asked.
 
-**There is no CI in this repository.**
-Run the Python and frontend suites under "Commands" before opening a pull request.
+**CI runs the Python and frontend suites under "Commands", and the Playwright suite, on every pull request**, from `.github/workflows/ci.yml`.
 
 Machine-local setup, such as accounts, the remote and the review gate, lives in a gitignored `CLAUDE.local.md` beside this file when the machine has one.

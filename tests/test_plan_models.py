@@ -67,7 +67,8 @@ def five_week_draft(**overrides: Any) -> PlanDraft:
                 "start_date": FIRST_MONDAY + timedelta(days=7 * (n - 1)),
                 "phase": "base",
                 "focus": "Build easy volume",
-                "planned_distance_m": 15000.0,
+                # A detailed week goes as far as its sessions; an outline states it.
+                "planned_distance_m": None if n != 4 else 15000.0,
                 "detailed": n != 4,
                 "sessions": sessions,
                 "planned_zone_minutes": [60.0, 20.0, 8.0, 2.0, 0.0],
@@ -517,10 +518,10 @@ def test_check_refuses_changing_a_past_week() -> None:
     assert _check(_week_edit(five_week_draft(), 2, phase="build"), previous, through) == []
 
 
-def test_a_revision_may_change_the_current_weeks_planned_distance() -> None:
+def test_a_revision_may_change_an_outline_weeks_planned_distance() -> None:
     previous = _version(five_week_draft())
     through = date(2027, 2, 17)  # mid-week 2, which has not ended
-    draft = _week_edit(five_week_draft(), 1, planned_distance_m=9000.0)
+    draft = _week_edit(five_week_draft(), 3, planned_distance_m=9000.0)
     assert _check(draft, previous, through) == []
 
 
@@ -559,6 +560,8 @@ def _with_strides(draft: PlanDraft) -> PlanDraft:
         {"role": "warmup", "distance_m": 3000.0, "heart_rate": {"high_bpm": 150.0}},
         {"role": "strides", "repeat": 4, "duration_s": 20.0},
     ]
+    # Its distance is its steps'.
+    data["weeks"][0]["sessions"][0]["planned_distance_m"] = None
     return PlanDraft.model_validate(data)
 
 
@@ -688,6 +691,7 @@ def test_check_skips_the_start_rule_without_a_series_value() -> None:
 
 def test_an_easy_run_step_needs_a_heart_rate_and_no_speed() -> None:
     data = five_week_draft().model_dump()
+    data["weeks"][0]["sessions"][0]["planned_distance_m"] = None
     data["weeks"][0]["sessions"][0]["steps"] = [
         {"role": "work", "distance_m": 5000.0, "speed": {"low_mps": 3.0, "high_mps": 3.4}},
     ]
@@ -905,3 +909,185 @@ def test_render_prints_the_weeks_start_end_and_note() -> None:
     lines = render_version(version, "proposed").splitlines()
     assert "  Fitness 40.0 -> 41.2, fatigue 52.5 -> 35.0, form -12.5 -> +6.2 over the week" in lines
     assert "  Load: Keep the easy runs easy so the quality lands." in lines
+
+
+# Distances come from the steps: checks 22 to 24.
+
+V009_DESCRIPTION = """Warm-up:
+- 2 km easy jog, heart rate under 150
+- Drills, about 20 m each
+
+Main set:
+- 6 x 800 m at 4:15-4:20/km
+- 400 m easy jog between
+
+Cool-down:
+- 1.5 km very easy"""
+
+
+def _with_track_reps(draft: PlanDraft, **session: Any) -> PlanDraft:
+    """Week 1's intervals: a 2 km warm-up, strides, 6 x 800 m with 400 m between, 1.5 km easy."""
+    data = draft.model_dump()
+    data["weeks"][0]["sessions"][1].update(
+        {
+            "description": V009_DESCRIPTION,
+            "planned_distance_m": None,
+            "steps": [
+                {"role": "warmup", "distance_m": 2000.0, "heart_rate": {"high_bpm": 150.0}},
+                {"role": "strides", "repeat": 4, "duration_s": 20.0},
+                {
+                    "role": "work",
+                    "repeat": 6,
+                    "distance_m": 800.0,
+                    "speed": {"low_mps": 3.8462, "high_mps": 3.9216},
+                },
+                {"role": "recovery", "repeat": 6, "distance_m": 400.0},
+                {"role": "cooldown", "distance_m": 1500.0, "heart_rate": {"high_bpm": 150.0}},
+            ],
+        }
+        | session
+    )
+    return PlanDraft.model_validate(data)
+
+
+def test_a_session_with_steps_takes_its_distance_from_them() -> None:
+    assert _check(_with_track_reps(five_week_draft())) == []
+
+
+def test_check_refuses_a_session_stating_a_distance_beside_its_steps() -> None:
+    # 10 km stated over steps that add up to 11.38 km, as a stored plan was found to.
+    draft = _with_track_reps(five_week_draft(), planned_distance_m=10000.0)
+    steps = draft.weeks[0].sessions[1].steps
+    steps[0].distance_m = 2500.0
+    draft.weeks[0].sessions[1].description = V009_DESCRIPTION.replace("2 km", "2.5 km")
+    assert _check(draft) == [
+        "session w1-intervals has steps, which add up to 11.38 km, so its distance is "
+        "theirs; leave out planned_distance_m (10 km)"
+    ]
+
+
+def test_check_refuses_a_warm_up_block_that_contradicts_its_step() -> None:
+    draft = _with_track_reps(five_week_draft())
+    draft.weeks[0].sessions[1].steps[0].distance_m = 2500.0
+    assert _check(draft) == [
+        "session w1-intervals's warm-up block says 2 km, but its warmup step is 2.5 km; "
+        "make the description and the step agree"
+    ]
+
+
+def test_the_description_check_reads_labels_loosely_and_skips_timed_steps() -> None:
+    draft = _with_track_reps(five_week_draft())
+    session = draft.weeks[0].sessions[1]
+    session.description = session.description.replace("Cool-down:", "COOLDOWN:")
+    session.steps[-1].distance_m = 1000.0
+    assert _check(draft) == [
+        "session w1-intervals's cool-down block says 1.5 km, but its cooldown step is 1 km; "
+        "make the description and the step agree"
+    ]
+    session.steps[-1].distance_m = None
+    session.steps[-1].duration_s = 600.0
+    assert _check(draft) == []
+
+
+def test_a_main_set_that_matches_its_steps_passes_in_any_unit() -> None:
+    draft = _with_track_reps(five_week_draft())
+    session = draft.weeks[0].sessions[1]
+    session.description = session.description.replace("Main set:", "MAIN SET:")
+    session.description = session.description.replace("6 x 800 m", "6 × 0.8 km")
+    session.description = session.description.replace("400 m easy", "0.4 km easy")
+    assert _check(draft) == []
+
+
+def test_check_refuses_a_main_set_with_another_rep_count() -> None:
+    draft = _with_track_reps(five_week_draft())
+    draft.weeks[0].sessions[1].steps[2].repeat = 5
+    assert _check(draft) == [
+        "session w1-intervals's main set block says 6 x 800 m, but its work steps are "
+        "5 x 0.8 km; make the description and the steps agree"
+    ]
+
+
+def test_check_refuses_a_main_set_with_another_rep_distance() -> None:
+    draft = _with_track_reps(five_week_draft())
+    draft.weeks[0].sessions[1].steps[2].distance_m = 1000.0
+    assert _check(draft) == [
+        "session w1-intervals's main set block says 6 x 800 m, but its work steps are "
+        "6 x 1 km; make the description and the steps agree"
+    ]
+
+
+def test_check_refuses_a_main_set_with_another_recovery_distance() -> None:
+    draft = _with_track_reps(five_week_draft())
+    draft.weeks[0].sessions[1].steps[3].distance_m = 200.0
+    assert _check(draft) == [
+        "session w1-intervals's main set block says 400 m between the reps, but its "
+        "recovery steps are 0.2 km; make the description and the steps agree"
+    ]
+
+
+def test_the_main_set_check_reads_the_distance_before_between_and_not_a_pace() -> None:
+    draft = _with_track_reps(five_week_draft())
+    session = draft.weeks[0].sessions[1]
+    session.description = session.description.replace(
+        "- 6 x 800 m at 4:15-4:20/km\n- 400 m easy jog between",
+        "- 6 x 800 m at 5 km race pace, 400 m jog between",
+    )
+    assert _check(draft) == []
+    session.steps[3].distance_m = 200.0
+    assert _check(draft) == [
+        "session w1-intervals's main set block says 400 m between the reps, but its "
+        "recovery steps are 0.2 km; make the description and the steps agree"
+    ]
+
+
+def test_the_main_set_check_reads_strides_written_by_distance() -> None:
+    draft = five_week_draft()
+    session = draft.weeks[0].sessions[0]
+    session.planned_distance_m = None
+    session.description = "Main set:\n- 6 km easy\n- 6 x 100 m strides, walk back between"
+    session.steps = [
+        Step(role="work", distance_m=6000.0, heart_rate=HeartRateRange(high_bpm=150.0)),
+        Step(role="strides", repeat=6, distance_m=100.0),
+    ]
+    assert _check(draft) == []
+    session.steps[1].repeat = 4
+    assert _check(draft) == [
+        f"session {session.id}'s main set block says 6 x 100 m, but its work and strides "
+        "steps are 1 x 6 km, 4 x 0.1 km; make the description and the steps agree"
+    ]
+
+
+def test_the_main_set_check_skips_timed_work_and_recovery() -> None:
+    draft = _with_track_reps(five_week_draft())
+    work, recovery = draft.weeks[0].sessions[1].steps[2:4]
+    work.distance_m, work.duration_s = None, 180.0
+    recovery.distance_m, recovery.duration_s = None, 120.0
+    assert _check(draft) == []
+
+
+def test_check_refuses_a_detailed_week_stating_a_distance() -> None:
+    draft = _week_edit(five_week_draft(), 0, planned_distance_m=14000.0)
+    assert _check(draft) == [
+        "week of 2027-02-08 is detailed, so its distance is its sessions', 15 km; "
+        "leave out planned_distance_m (14 km)"
+    ]
+
+
+def test_check_refuses_an_outline_week_or_a_run_without_steps_with_no_distance() -> None:
+    data = _week_edit(five_week_draft(), 3, planned_distance_m=None).model_dump()
+    data["weeks"][0]["sessions"][0]["planned_distance_m"] = None
+    assert _check(PlanDraft.model_validate(data)) == [
+        "session w1-easy is a run with no steps, so it needs planned_distance_m",
+        "week of 2027-03-01 is an outline and needs planned_distance_m",
+    ]
+
+
+def test_a_revision_keeps_a_frozen_session_and_week_that_state_their_distance() -> None:
+    # The accepted version was stored before the rule, stating 10 km for 11.38 km of steps.
+    stored = _week_edit(
+        _with_track_reps(five_week_draft(), planned_distance_m=10000.0),
+        0,
+        planned_distance_m=30000.0,
+    )
+    through = date(2027, 2, 14)  # week 1 has ended
+    assert _check(stored, _version(stored), through) == []

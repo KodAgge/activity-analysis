@@ -15,12 +15,14 @@ export type ActivitySearch = NonNullable<
 // Matches the endpoint's own default (see `src/activity_analysis/api/routers/
 // activities.py` and `RUNNING_SPORT` in `analysis/pipeline.py`): the browser
 // covers every sport, but running is the training this application is about.
-const DEFAULT_SPORT = 'running'
+// `tests/smoke.spec.ts` checks the request a bare `/activities` sends against
+// the OpenAPI document's declared default.
+export const DEFAULT_SPORT = 'running'
 
 /**
  * The two sentinel `sport` values `docs/reference/api.md` documents:
  * `all` turns the sport filter off entirely, and `unknown` selects the
- * activities whose sport is null - what GPX ingestion records, and what
+ * activities whose sport is null - what a GPX track naming no type records, and what
  * `/api/sports` reports as its null bucket. Mirrors `ALL_SPORTS` and
  * `UNKNOWN_SPORT` in `src/activity_analysis/api/queries.py`; the generated
  * schema types `sport` as a plain `string` (it isn't a closed enum on the
@@ -41,7 +43,7 @@ export const UNKNOWN_SPORT = 'unknown'
  * and the five filters added later were not added to it, so an empty result
  * under a distance bound was reported as an empty store.
  */
-const NON_FILTER_KEYS: ReadonlySet<string> = new Set<keyof ActivitySearch>([
+export const NON_FILTER_KEYS: ReadonlySet<string> = new Set<keyof ActivitySearch>([
   'sort',
   'order',
   'offset',
@@ -66,7 +68,7 @@ export function isUnfilteredSearch(search: ActivitySearch): boolean {
   })
 }
 
-const SOURCES = ['garmin_fit', 'strava_fit', 'gpx'] as const
+const SOURCES = ['garmin_fit', 'fit', 'strava_fit', 'gpx'] as const
 const SORTS = [
   'start_time_utc',
   'distance_m',

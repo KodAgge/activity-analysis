@@ -384,9 +384,14 @@ The speed-agreement figures, measured on 2026-09-27 after a `recompute` at `ANAL
 
 ```bash
 uv run python - <<'PY'
+from pathlib import Path
+
 import pandas as pd
-be = pd.read_parquet("data/derived/best_efforts.parquet")
-m = pd.read_parquet("data/derived/activity_metrics.parquet")[["activity_id", "is_indoor"]]
+from activity_analysis.config import Paths
+
+derived = Paths(root=Path(".")).derived
+be = pd.read_parquet(derived / "best_efforts.parquet")
+m = pd.read_parquet(derived / "activity_metrics.parquet")[["activity_id", "is_indoor"]]
 out = be.merge(m)
 out = out[~out.is_indoor].assign(gap=out.distance_m / out.speed_distance_m - 1)
 clean, flagged = out[~out.contains_jump], out[out.contains_jump]
@@ -404,11 +409,14 @@ The figures that rejected the check on unflagged efforts, measured on 2026-10-03
 
 ```bash
 uv run python - <<'PY'
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from activity_analysis.analysis.best_efforts import speed_channel_distance_m
+from activity_analysis.config import Paths
 
-derived = "data/derived"
+derived = Paths(root=Path(".")).derived
 m = pd.read_parquet(f"{derived}/activity_metrics.parquet")[["activity_id", "is_indoor"]]
 efforts = pd.read_parquet(f"{derived}/best_efforts.parquet").merge(m)
 efforts = efforts[efforts.is_indoor.eq(False) & efforts.speed_distance_m.notna()].copy()

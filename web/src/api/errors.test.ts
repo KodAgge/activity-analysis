@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { ApiError, describeApiError, isNotFoundError } from './errors'
 
 describe('describeApiError', () => {
+  it('says an unknown error rather than nothing for an Error with no message or an empty body', () => {
+    expect(describeApiError(new Error(''))).toBe('an unknown error')
+    expect(describeApiError('')).toBe('an unknown error')
+    expect(describeApiError({ detail: '' })).toBe('an unknown error')
+  })
+
   it('reads a plain string detail, the shape of a 404 or 503 body', () => {
     // docs/reference/api.md: a 503 body names the ingest --force or
     // recompute that fixes it, so this is the case that matters most.

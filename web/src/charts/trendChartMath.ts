@@ -49,8 +49,19 @@ export interface TrendSeries {
    * instants for heart rate and 227 of 227 for cadence - so they do not
    * cross and a band between the outer two contains the middle one. A set of series that
    * did cross would be misrepresented by an envelope and must not use this.
+   *
+   * The edges pair up in series order, the first two bounding one envelope
+   * and the next two another, so a chart can draw a band for each of two
+   * series; an odd count of edges draws none.
    */
   edge?: boolean
+  /**
+   * Name the envelope this edge bounds and tint it, for a band that is one
+   * series' spread rather than the reference paces': one legend entry in
+   * place of the pair's two edges, and the fill a light tint of `colorVar`
+   * instead of `--pace-band`. Read off the pair's first edge.
+   */
+  band?: { label: string; colorVar: string }
   /**
    * Mark this series' most recent observation, the way the reference marks
    * its current week: a solid dot inside a translucent halo.

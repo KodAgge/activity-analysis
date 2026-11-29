@@ -1,0 +1,175 @@
+{
+  "about": "Sessions, runs and the runs each session counts. planMath.test.ts holds planMath.sessionStates and countedRuns to these answers and tests/test_plan_snapshot.py holds activity_analysis.plan.snapshot.counted_runs to the same, so the app and the phone's snapshot compare a session with the same run. Each 'how' works the answer out by hand from the rule in docs/reference/frontend.md, 'The calendar'. Every run starts at +01:00, so its local day is its UTC day.",
+  "cases": [
+    {
+      "name": "A session run the day after, on a day with no session, counts that run",
+      "how": "Thursday's 3080 s threshold has no run on its day; Friday has no running session and a run of 3400 s moving, 10% over, within 25%. Saturday's long run has no run on its day or beside it that is free.",
+      "sessions": [
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] },
+        { "id": "sat-long", "date": "2027-02-13", "kind": "long", "title": "Long run", "description": "", "planned_duration_s": 6320, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9400, "moving_time_s": 3400 }
+      ],
+      "counted": { "thu-tempo": ["fri"], "sat-long": [] }
+    },
+    {
+      "name": "A session run late keeps its run though the next session's length is nearer",
+      "how": "Thursday's 3080 s threshold has no run on its day; Friday has no session and a run of 3100 s, 1% over Thursday's length and exactly Saturday's 3100 s. The run is a day after Thursday and a day before Saturday, and a late match goes before an early one, so Thursday takes it and Saturday has none.",
+      "sessions": [
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] },
+        { "id": "sat-easy", "date": "2027-02-13", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3100, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 }
+      ],
+      "counted": { "thu-tempo": ["fri"], "sat-easy": [] }
+    },
+    {
+      "name": "A session run the day before, on a rest day, counts that run",
+      "how": "Thursday's 3600 s easy run has no run on its day; Wednesday holds only a rest day and a run of 3300 s, 8% under.",
+      "sessions": [
+        { "id": "wed-rest", "date": "2027-02-10", "kind": "rest", "title": "Rest", "description": "", "steps": [] },
+        { "id": "thu-easy", "date": "2027-02-11", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3600, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3300 }
+      ],
+      "counted": { "wed-rest": [], "thu-easy": ["wed"] }
+    },
+    {
+      "name": "A run far from the session's length is not that session",
+      "how": "Thursday's long run plans 6320 s; Friday's run of 2400 s is 62% under, outside 25%.",
+      "sessions": [
+        { "id": "thu-long", "date": "2027-02-11", "kind": "long", "title": "Long run", "description": "", "planned_duration_s": 6320, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 6500, "moving_time_s": 2400 }
+      ],
+      "counted": { "thu-long": [] }
+    },
+    {
+      "name": "A run on a day with its own running session stays with that session",
+      "how": "Friday's run is on Friday's session's day, so Friday counts it, and Thursday may not take it though it is Thursday's length.",
+      "sessions": [
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] },
+        { "id": "fri-easy", "date": "2027-02-12", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 2400, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 }
+      ],
+      "counted": { "thu-tempo": [], "fri-easy": ["fri"] }
+    },
+    {
+      "name": "Two days away is not a moved session",
+      "how": "Saturday is two days after Thursday.",
+      "sessions": [
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "sat", "start_time_utc": "2027-02-13T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3080 }
+      ],
+      "counted": { "thu-tempo": [] }
+    },
+    {
+      "name": "A session with no planned time is held to its distance",
+      "how": "Thursday plans 8000 m and no time; Friday's 8500 m is 6% over. Its 9000 s moving is not looked at.",
+      "sessions": [
+        { "id": "thu-easy", "date": "2027-02-11", "kind": "easy", "title": "Easy", "description": "", "planned_distance_m": 8000, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 9000 }
+      ],
+      "counted": { "thu-easy": ["fri"] }
+    },
+    {
+      "name": "A session with neither a planned time nor a distance takes no moved run",
+      "how": "Nothing to hold Friday's run to.",
+      "sessions": [
+        { "id": "thu-easy", "date": "2027-02-11", "kind": "easy", "title": "Easy", "description": "", "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 3000 }
+      ],
+      "counted": { "thu-easy": [] }
+    },
+    {
+      "name": "A run between two sessions goes to the one whose length it fits, though it would be early for it",
+      "how": "Wednesday's run of 4000 s is a day after Tuesday's 3000 s but 33% over it, outside 25%, so only Thursday's 4200 s, 5% under, can take it.",
+      "sessions": [
+        { "id": "tue-easy", "date": "2027-02-09", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3000, "steps": [] },
+        { "id": "thu-long", "date": "2027-02-11", "kind": "long", "title": "Long", "description": "", "planned_duration_s": 4200, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 11000, "moving_time_s": 4000 }
+      ],
+      "counted": { "tue-easy": [], "thu-long": ["wed"] }
+    },
+    {
+      "name": "Two sessions the run fits as well: the one it is late for takes it, and one run does one session",
+      "how": "Wednesday's 3000 s run is exactly both sessions' length; it is a day after Tuesday and a day before Thursday, and a late match goes before an early one.",
+      "sessions": [
+        { "id": "tue-easy", "date": "2027-02-09", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3000, "steps": [] },
+        { "id": "thu-easy", "date": "2027-02-11", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3000, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 3000 }
+      ],
+      "counted": { "tue-easy": ["wed"], "thu-easy": [] }
+    },
+    {
+      "name": "Two runs beside the session: the one after it wins, though the one before is nearer",
+      "how": "Wednesday's 3100 s is 1% over 3080 s and Friday's 3400 s 10% over, both within 25%; Friday's is the late match, which goes before an early one.",
+      "sessions": [
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 },
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9400, "moving_time_s": 3400 }
+      ],
+      "counted": { "thu-tempo": ["fri"] }
+    },
+    {
+      "name": "Two runs the day after the session: the nearer length wins",
+      "how": "Friday's morning 3600 s is 17% over 3080 s and its evening 3200 s 4% over; both are late matches, so the nearer length decides.",
+      "sessions": [
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri-am", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 10000, "moving_time_s": 3600 },
+        { "activity_id": "fri-pm", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3200 }
+      ],
+      "counted": { "thu-tempo": ["fri-pm"] }
+    },
+    {
+      "name": "Claude's outcomes stand: a judged session takes no moved run, and a run a verdict names is not moved",
+      "how": "Tuesday is judged missed and keeps nothing though Monday's run fits it. Thursday's replaced verdict names Friday's run, so Saturday, a day after Friday, cannot take it.",
+      "sessions": [
+        { "id": "tue-easy", "date": "2027-02-09", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3000, "steps": [] },
+        { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] },
+        { "id": "sat-easy", "date": "2027-02-13", "kind": "easy", "title": "Easy", "description": "", "planned_duration_s": 3100, "steps": [] }
+      ],
+      "outcomes": [
+        { "session_id": "tue-easy", "verdict": "missed", "activity_ids": [], "note": "" },
+        { "session_id": "thu-tempo", "verdict": "replaced", "activity_ids": ["fri"], "note": "" }
+      ],
+      "runs": [
+        { "activity_id": "mon", "start_time_utc": "2027-02-08T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 3000 },
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 }
+      ],
+      "counted": { "tue-easy": [], "thu-tempo": ["fri"], "sat-easy": [] }
+    }
+  ]
+}

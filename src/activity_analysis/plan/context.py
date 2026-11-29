@@ -29,6 +29,7 @@ from activity_analysis.analysis.fitness import (
 )
 from activity_analysis.analysis.threshold import zone_boundaries
 from activity_analysis.api import queries
+from activity_analysis.api.load_series import LoadSeries, load_series
 from activity_analysis.api.models import (
     Predictions,
     Record,
@@ -64,15 +65,17 @@ def _json_ready(value: Any) -> Any:
     return value
 
 
-def _freshness(cur: duckdb.DuckDBPyConnection, today: date) -> dict[str, Any]:
+def _freshness(cur: duckdb.DuckDBPyConnection, today: date, load: LoadSeries) -> dict[str, Any]:
     """The newest run and the newest measured resting heart rate on or before
-    today, and how many days old each is.
+    today, and how many days old each is, and where the measured load ends.
 
     A run stamped after today is a wrong device clock, not news, so it does
     not make a stale store look fresh. The resting series comes only with a
     full Garmin export, so it ages while single-run exports keep the runs
     fresh, and TRIMP is then weighed against an older rest or the device
-    setting.
+    setting. The ``load`` days after ``load_measured_through`` assume no
+    training, which ``load_decay_warning`` says in words for the skill to
+    pass on.
     """
     dates = queries.run_local_dates(cur, through=today)
     newest = dates[-1] if dates else None
@@ -82,6 +85,8 @@ def _freshness(cur: duckdb.DuckDBPyConnection, today: date) -> dict[str, Any]:
         "days_since_newest_run": None if newest is None else (today - newest).days,
         "resting_hr_measured_through": resting,
         "days_since_resting_hr": None if resting is None else (today - resting).days,
+        "load_measured_through": load.measured_through,
+        "load_decay_warning": load.warning,
     }
 
 
@@ -246,9 +251,10 @@ def build_context(
     """
     since = today - timedelta(days=RECENT_DAYS)
     first_week = week_start(today) - timedelta(weeks=WEEKLY_WEEKS - 1)
+    load = load_series(cur, since=since, through=today, today=today)
     context = {
         "generated_for": today,
-        "freshness": _freshness(cur, today),
+        "freshness": _freshness(cur, today, load),
         "profile": {
             "max_hr_bpm": queries.current_max_hr_bpm(cur),
             "zone_boundaries_bpm": queries.current_zone_boundaries(cur),
@@ -256,10 +262,7 @@ def build_context(
         "recent_runs": queries.recent_runs(cur, since=since, through=today),
         "weekly": _weekly(cur, today=today, first_week=first_week),
         "zones": _zones(cur, today),
-        "load": [
-            {k: v for k, v in row.items() if k != "distance_m"}
-            for row in queries.load_days(cur, since=since, through=today)
-        ],
+        "load": [{k: v for k, v in row.items() if k != "distance_m"} for row in load.days],
         "predictions": _predictions(cur),
         "records": _records(cur),
         "fitness_now": queries.fitness_on(cur, on=today),

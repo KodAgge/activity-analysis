@@ -6,16 +6,19 @@ whose threshold reading is 180, an easy run, and a run with no heart rate.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from activity_analysis.analysis.load import ATL_TAU_DAYS, CTL_TAU_DAYS
 from activity_analysis.analysis.pipeline import recompute
 from activity_analysis.api import queries
+from activity_analysis.api.deps import local_today
 from activity_analysis.api.main import create_app
 from activity_analysis.config import Paths
 from activity_analysis.models import ACTIVITY_SCHEMA, PROFILE_OBSERVATION_SCHEMA, empty_frame
@@ -48,9 +51,19 @@ def paths(tmp_path: Path) -> Paths:
     return paths
 
 
+#: The last run's local day, c1's: standing on it, nothing is decayed.
+LAST_DAY = date(2026, 6, 7)
+
+
+def _client_on(paths: Paths, today: date) -> TestClient:
+    app = create_app(paths)
+    app.dependency_overrides[local_today] = lambda: today
+    return TestClient(app)
+
+
 @pytest.fixture
 def client(paths: Paths) -> Iterator[TestClient]:
-    with TestClient(create_app(paths)) as client:
+    with _client_on(paths, LAST_DAY) as client:
         yield client
 
 
@@ -72,7 +85,13 @@ def test_threshold_is_null_on_an_empty_store(tmp_path: Path) -> None:
         assert response.status_code == 200
         assert response.json() == {"current": None}
         body = client.get("/api/training-load").json()
-        assert body == {"days": [], "weeks": [], "runs": []}
+        assert body == {
+            "measured_through": None,
+            "decay_warning": None,
+            "days": [],
+            "weeks": [],
+            "runs": [],
+        }
 
 
 def test_training_load_filters_by_local_date(client: TestClient) -> None:
@@ -226,7 +245,7 @@ def test_openapi_lists_the_two_endpoints(client: TestClient) -> None:
     assert "/api/threshold" in paths
     assert "/api/training-load" in paths
     params = {p["name"] for p in paths["/api/training-load"]["get"]["parameters"]}
-    assert params == {"from", "to", "runs"}
+    assert params == {"from", "to", "runs", "decay"}
 
 
 def test_training_load_without_runs_keeps_the_series(client: TestClient) -> None:
@@ -246,6 +265,7 @@ def test_training_load_serves_trimp_ctl_atl_and_form(client: TestClient) -> None
         "form",
         "distance_m",
         "distance_7d_m",
+        "decayed",
     }
     for day in days:
         assert day["form"] == pytest.approx(day["ctl"] - day["atl"])
@@ -265,6 +285,7 @@ def test_training_load_serves_weeks(client: TestClient) -> None:
         "atl_mean",
         "form_mean",
         "distance_m",
+        "decayed_days",
     }
     assert week["days"] == 6
     assert week["trimp"] == pytest.approx(sum(d["trimp"] for d in body["days"]))
@@ -362,3 +383,59 @@ def test_trimp_per_minute_is_null_when_a_zone_has_seconds_but_no_trimp(tmp_path:
     cur = connect(paths).cursor()
     got = queries.trimp_per_minute_by_zone(cur, since=date(2026, 6, 1), through=date(2026, 6, 30))
     assert got == [None] * 5
+
+
+def test_training_load_decays_the_last_day_through_today(paths: Paths) -> None:
+    """Ten days after the last run the series runs on to today, flagged and warned."""
+    with _client_on(paths, LAST_DAY + timedelta(days=10)) as client:
+        body = client.get("/api/training-load", params={"runs": "false"}).json()
+    assert body["measured_through"] == "2026-06-07"
+    assert "fatigue is understated if a run since then has not been loaded" in body["decay_warning"]
+    assert "2026-06-07" in body["decay_warning"]
+    days = body["days"]
+    assert days[-1]["local_date"] == "2026-06-17"
+    measured = [d for d in days if not d["decayed"]]
+    decayed = [d for d in days if d["decayed"]]
+    assert measured[-1]["local_date"] == "2026-06-07"
+    assert len(decayed) == 10
+    last = measured[-1]
+    tenth = decayed[-1]
+    assert tenth["ctl"] == pytest.approx(last["ctl"] * math.exp(-10 / CTL_TAU_DAYS))
+    assert tenth["atl"] == pytest.approx(last["atl"] * math.exp(-10 / ATL_TAU_DAYS))
+    assert all(d["trimp"] == 0 for d in decayed)
+    # The week of 1 June ends on the last run's Sunday and stays whole; the
+    # next two weeks are decayed: seven days and three.
+    weeks = {w["week_start"]: w for w in body["weeks"]}
+    assert weeks["2026-06-01"]["decayed_days"] == 0
+    assert (weeks["2026-06-08"]["days"], weeks["2026-06-08"]["decayed_days"]) == (7, 7)
+    assert (weeks["2026-06-15"]["days"], weeks["2026-06-15"]["decayed_days"]) == (3, 3)
+    assert weeks["2026-06-08"]["atl_mean"] == pytest.approx(sum(d["atl"] for d in decayed[:7]) / 7)
+
+
+def test_training_load_without_decay_ends_at_the_last_run(paths: Paths) -> None:
+    with _client_on(paths, LAST_DAY + timedelta(days=10)) as client:
+        body = client.get("/api/training-load", params={"decay": "false"}).json()
+        with _client_on(paths, LAST_DAY) as same_day:
+            stored = same_day.get("/api/training-load").json()
+    assert body == stored
+    assert body["measured_through"] == "2026-06-07"
+    assert body["decay_warning"] is None
+    assert not any(d["decayed"] for d in body["days"])
+
+
+def test_training_load_windows_the_decay_by_the_requested_dates(paths: Paths) -> None:
+    with _client_on(paths, LAST_DAY + timedelta(days=10)) as client:
+        everything = client.get("/api/training-load", params={"runs": "false"}).json()
+        window = client.get(
+            "/api/training-load", params={"from": "2026-06-09", "to": "2026-06-10"}
+        ).json()
+        before = client.get("/api/training-load", params={"to": "2026-06-06"}).json()
+    assert [d["local_date"] for d in window["days"]] == ["2026-06-09", "2026-06-10"]
+    # A week's means do not depend on where the request cuts it.
+    assert window["weeks"] == []
+    by_day = {d["local_date"]: d for d in everything["days"]}
+    assert window["days"][0] == by_day["2026-06-09"]
+    assert window["decay_warning"] is not None
+    # A window ending before the last run serves no decayed day and no warning.
+    assert before["decay_warning"] is None
+    assert before["measured_through"] == "2026-06-07"

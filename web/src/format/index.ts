@@ -1020,7 +1020,7 @@ export function effortTagLabel(tag: string): string {
  * twelve of them, `fitness_equipment` and `hiit` included. A table would
  * have to be edited every time the athlete tries a new one.
  *
- * `null` is the sport GPX ingestion records, which `/api/sports` reports as
+ * `null` is the sport a GPX track naming no type records, which `/api/sports` reports as
  * its own bucket and `UNKNOWN_SPORT` selects: it is stated as `Unknown`
  * rather than left blank, for the reason every absence in this application
  * is stated.
@@ -1302,4 +1302,73 @@ export function heartRateRange(
   const high = String(roundHalfEven(highBpm))
   if (lowBpm == null) return `up to ${high} bpm${zone}`
   return `${String(roundHalfEven(lowBpm))}-${high} bpm${zone}`
+}
+
+/**
+ * An age grade as a percentage to one decimal: `55.0%`, from the API's
+ * fraction. One decimal because a grade moves 0.1 of a point for about 1.4 s
+ * at 5 km near 55%, which is the resolution the record times carry; a
+ * whole number would hide most of a season's improvement.
+ */
+export function ageGradePercent(grade: number | null | undefined): string {
+  if (grade === null || grade === undefined || !Number.isFinite(grade)) return NO_VALUE
+  return `${(grade * 100).toFixed(1)}%`
+}
+
+/**
+ * The conventional names of the age-grade bands, highest first. A
+ * convention of masters athletics, not an official ranking: 60% and up is
+ * called local class, 70% regional, 80% national and 90% world class, and
+ * nothing below 60% has a name. See `docs/reference/math/age-grading.md`.
+ */
+export const AGE_GRADE_BANDS: readonly { grade: number; name: string }[] = [
+  { grade: 0.9, name: 'World class' },
+  { grade: 0.8, name: 'National class' },
+  { grade: 0.7, name: 'Regional class' },
+  { grade: 0.6, name: 'Local class' },
+]
+
+/** The band an age grade falls in, `Local class`, or null below 60%. */
+export function ageGradeBand(grade: number | null | undefined): string | null {
+  if (grade === null || grade === undefined || !Number.isFinite(grade)) return null
+  return AGE_GRADE_BANDS.find((band) => grade >= band.grade)?.name ?? null
+}
+
+/**
+ * Where a reading sits in a population, `about the 37th percentile`, or
+ * `above the 90th percentile` when it is past what the population's table
+ * resolves. "About", because every one of these is read off a published
+ * table by interpolation or a normal approximation, and the watch's own
+ * estimate carries a larger error than the rounding.
+ */
+export function percentileLabel(percentile: number, beyond: string | null | undefined): string {
+  if (!Number.isFinite(percentile)) return NO_VALUE
+  const nth = ordinal(Math.round(percentile))
+  if (beyond === 'above') return `above the ${nth} percentile`
+  if (beyond === 'below') return `below the ${nth} percentile`
+  return `about the ${nth} percentile`
+}
+
+/** A sex as the age-grade tables and the VO2max norms name their groups: `men`, `women`. */
+export function sexGroupLabel(sex: string): string {
+  if (sex === 'male') return 'men'
+  if (sex === 'female') return 'women'
+  return sex
+}
+
+/** A population's age band, `25-29` or `70 and over` for an open one. */
+export function ageBandLabel(fromAge: number, toAge: number | null): string {
+  return toAge === null ? `${String(fromAge)} and over` : `${String(fromAge)}-${String(toAge)}`
+}
+
+/** Where the athlete's sex or birth date came from, as a page says it. */
+const ATHLETE_SOURCE_LABEL: Record<string, string> = {
+  setting: 'set with activity-analysis athlete',
+  garmin_export: "from the Garmin export's profile",
+  fit: "from the watch's user profile",
+}
+
+export function athleteSourceLabel(source: string | null | undefined): string {
+  if (source === null || source === undefined) return NO_VALUE
+  return ATHLETE_SOURCE_LABEL[source] ?? source
 }

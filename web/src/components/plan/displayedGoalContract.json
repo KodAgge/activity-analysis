@@ -1,0 +1,42 @@
+{
+  "about": "The goal a plan page opens on, from GET /api/plans' list, newest goal first: the active goal, else the first goal with a pending version, else the newest. planMath.displayedGoal picks it for the app's /plan and snapshot.py's displayed_goal for the phone page; planMath.test.ts and tests/test_plan_snapshot.py hold both to these cases, so the two pages cannot drift apart.",
+  "cases": [
+    {
+      "name": "an active goal comes before another goal's proposal",
+      "plans": [
+        { "goal_id": "marathon", "status": "proposed", "pending_version": 1 },
+        { "goal_id": "5k", "status": "active", "pending_version": null }
+      ],
+      "goal": "5k"
+    },
+    {
+      "name": "an active goal with a revision pending is still the active goal",
+      "plans": [
+        { "goal_id": "marathon", "status": "proposed", "pending_version": 1 },
+        { "goal_id": "5k", "status": "active", "pending_version": 2 }
+      ],
+      "goal": "5k"
+    },
+    {
+      "name": "without an active goal, a proposal comes before the newest",
+      "plans": [
+        { "goal_id": "10k", "status": "archived", "pending_version": null },
+        { "goal_id": "marathon", "status": "proposed", "pending_version": 1 }
+      ],
+      "goal": "marathon"
+    },
+    {
+      "name": "with neither, the newest",
+      "plans": [
+        { "goal_id": "10k", "status": "archived", "pending_version": null },
+        { "goal_id": "5k", "status": "closed", "pending_version": null }
+      ],
+      "goal": "10k"
+    },
+    {
+      "name": "no goal at all",
+      "plans": [],
+      "goal": null
+    }
+  ]
+}

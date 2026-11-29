@@ -1,7 +1,8 @@
 """The predictions endpoint.
 
 Two models are served together: one from the best efforts of the last
-runs, one calibrated from ordinary running with its own residual band,
+runs, with the band its error against the next four weeks was measured to
+span, and one calibrated from ordinary running with its own residual band,
 because a prediction from a run that was never a race is about 5% wide on a
 5 km and is misleading without it.
 
@@ -22,6 +23,7 @@ from fastapi import APIRouter, Query
 
 from activity_analysis.analysis.fitness import (
     MIN_PREDICTION_DISTANCE_M,
+    best_efforts_band_s,
     predict_from_ordinary_run,
     race_predictions,
     time_for_vdot,
@@ -60,6 +62,13 @@ def prediction_history(
     points = []
     for row in queries.prediction_vdot_history(cur):
         best = row["best_efforts_vdot"]
+        low_s, high_s = (
+            (None, None)
+            if best is None
+            else best_efforts_band_s(
+                distance_m, row["best_efforts_low_vdot"], row["best_efforts_high_vdot"]
+            )
+        )
         ordinary = (
             None
             if row["ordinary_runs_vdot"] is None
@@ -72,6 +81,8 @@ def prediction_history(
                 "utc_offset_s": row["utc_offset_s"],
                 "best_efforts_vdot": best,
                 "best_efforts_s": None if best is None else time_for_vdot(distance_m, float(best)),
+                "best_efforts_low_s": low_s,
+                "best_efforts_high_s": high_s,
                 "ordinary_runs_s": None if ordinary is None else ordinary.predicted_s,
                 "ordinary_runs_low_s": None if ordinary is None else ordinary.low_s,
                 "ordinary_runs_high_s": None if ordinary is None else ordinary.high_s,

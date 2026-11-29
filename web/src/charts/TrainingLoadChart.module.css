@@ -46,6 +46,15 @@
   opacity: 0.5;
 }
 
+/* The decayed days' swatch: the band's shade under a dashed rule, as the chart draws them. */
+.swatchDecayed {
+  display: inline-block;
+  width: 1.25rem;
+  height: 0.625rem;
+  background: var(--grid);
+  border-top: 2px dashed var(--ink-dim);
+}
+
 /*
  * A definite height imposed from outside, which the canvas is built at;
  * see `UPlot.tsx` for the resize loop a content-sized box causes.
@@ -100,4 +109,12 @@
   color: var(--ink);
   font-weight: var(--weight-medium);
   font-variant-numeric: proportional-nums;
+}
+
+/* The line a decayed week or day adds to the readout, in the readout's quiet ink. */
+.readoutDecayed {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
 }

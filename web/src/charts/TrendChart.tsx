@@ -75,12 +75,31 @@ export interface TrendChartProps {
    * minutes rather than on 200 s steps. Hoist it, for `formatTick`'s reason.
    */
   yScale?: (dataMin: number, dataMax: number) => AxisScale
-  /**
-   * Name the envelope and tint it, for a band that is one series' spread
-   * rather than the reference paces': one legend entry in place of the two
-   * edges, and the fill a light tint of `colorVar` instead of `--pace-band`.
-   */
-  band?: { label: string; colorVar: string }
+}
+
+/** One envelope: its two edges as uPlot's one-based series indices, and its name and tint if it has one. */
+interface Envelope {
+  hi: number
+  lo: number
+  band: TrendSeries['band']
+}
+
+/**
+ * The envelopes `series` marks, pairing its edges in order: the first two
+ * bound one, the next two another. The first of a pair is its low edge,
+ * which carries its `band`. Empty for an odd count of edges, where a pair
+ * would be guessed.
+ */
+function envelopePairs(series: TrendSeries[]): Envelope[] {
+  const edges = series.flatMap((s, i) => (s.edge === true ? [i] : []))
+  if (edges.length % 2 !== 0) return []
+  const pairs: Envelope[] = []
+  for (let k = 0; k + 1 < edges.length; k += 2) {
+    const low = edges[k] ?? 0
+    const high = edges[k + 1] ?? 0
+    pairs.push({ hi: high + 1, lo: low + 1, band: series[low]?.band })
+  }
+  return pairs
 }
 
 /** A named band's fill: a light tint of its colour, so the lines over it stay the marks read. */
@@ -476,7 +495,6 @@ export function TrendChart({
   height = 'standard',
   referenceLine,
   yScale,
-  band,
 }: TrendChartProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
   const readoutRef = useRef<HTMLDivElement | null>(null)
@@ -567,21 +585,16 @@ export function TrendChart({
   // moves", which is exactly what it is for.
   const contextScale = bands.context
 
-  /**
-   * The two series that bound the envelope, as uPlot's one-based indices and
-   * in its own high-then-low order, or null when the caller marked none.
-   * Memoised on `series` so it cannot rebuild the chart on a hover.
-   */
   /** The strip's caption: the name of the series in it, so the two cannot drift. */
   const stripCaption = bands.split ? series[bands.contextRows[0] ?? -1]?.label : undefined
 
-  const envelope = useMemo<[number, number] | null>(() => {
-    const edges = series.flatMap((s, i) => (s.edge === true ? [i + 1] : []))
-    if (edges.length !== 2) return null
-    const [low, high] = edges
-    if (low === undefined || high === undefined) return null
-    return [high, low]
-  }, [series])
+  /**
+   * Each pair of series that bound an envelope, as uPlot's one-based indices
+   * in its own high-then-low order, with the pair's name and tint when its
+   * first edge carries one; empty when the caller marked none or an odd
+   * count. Memoised on `series` so it cannot rebuild the chart on a hover.
+   */
+  const envelopes = useMemo<Envelope[]>(() => envelopePairs(series), [series])
 
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
@@ -783,55 +796,53 @@ export function TrendChart({
            * value, so a null in either breaks the band exactly where it
            * breaks the lines.
            */
-          ...(envelope === null
-            ? []
-            : [
-                (u: uPlot) => {
-                  const [hi, lo] = envelope
-                  const xs = u.data[0]
-                  const his = u.data[hi]
-                  const los = u.data[lo]
-                  if (xs === undefined || his === undefined || los === undefined) return
-                  const ctx = u.ctx
-                  ctx.save()
-                  ctx.beginPath()
-                  ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height)
-                  ctx.clip()
-                  ctx.fillStyle = cssVar(band?.colorVar ?? '--pace-band')
-                  ctx.globalAlpha = band === undefined ? 1 : BAND_TINT_ALPHA
-                  let run: number[] = []
-                  const flush = () => {
-                    if (run.length > 1) {
-                      ctx.beginPath()
-                      run.forEach((k, n) => {
-                        const x = u.valToPos(xs[k] ?? 0, 'x', true)
-                        const y = u.valToPos(his[k] ?? 0, 'y', true)
-                        if (n === 0) ctx.moveTo(x, y)
-                        else ctx.lineTo(x, y)
-                      })
-                      for (let n = run.length - 1; n >= 0; n -= 1) {
-                        const k = run[n] ?? 0
-                        ctx.lineTo(u.valToPos(xs[k] ?? 0, 'x', true), u.valToPos(los[k] ?? 0, 'y', true))
-                      }
-                      ctx.closePath()
-                      ctx.fill()
+          ...envelopes.map(
+            ({ hi, lo, band }) =>
+              (u: uPlot) => {
+                const xs = u.data[0]
+                const his = u.data[hi]
+                const los = u.data[lo]
+                if (xs === undefined || his === undefined || los === undefined) return
+                const ctx = u.ctx
+                ctx.save()
+                ctx.beginPath()
+                ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height)
+                ctx.clip()
+                ctx.fillStyle = cssVar(band?.colorVar ?? '--pace-band')
+                ctx.globalAlpha = band === undefined ? 1 : BAND_TINT_ALPHA
+                let run: number[] = []
+                const flush = () => {
+                  if (run.length > 1) {
+                    ctx.beginPath()
+                    run.forEach((k, n) => {
+                      const x = u.valToPos(xs[k] ?? 0, 'x', true)
+                      const y = u.valToPos(his[k] ?? 0, 'y', true)
+                      if (n === 0) ctx.moveTo(x, y)
+                      else ctx.lineTo(x, y)
+                    })
+                    for (let n = run.length - 1; n >= 0; n -= 1) {
+                      const k = run[n] ?? 0
+                      ctx.lineTo(u.valToPos(xs[k] ?? 0, 'x', true), u.valToPos(los[k] ?? 0, 'y', true))
                     }
-                    run = []
+                    ctx.closePath()
+                    ctx.fill()
                   }
-                  for (let k = 0; k < xs.length; k += 1) {
-                    const a = his[k]
-                    const b = los[k]
-                    // Undefined is an instant only another series has, which
-                    // the band is drawn through as uPlot draws a line through
-                    // it; a null of the edges' own breaks it.
-                    if (a === undefined || b === undefined) continue
-                    if (a === null || b === null) flush()
-                    else run.push(k)
-                  }
-                  flush()
-                  ctx.restore()
-                },
-              ]),
+                  run = []
+                }
+                for (let k = 0; k < xs.length; k += 1) {
+                  const a = his[k]
+                  const b = los[k]
+                  // Undefined is an instant only another series has, which
+                  // the band is drawn through as uPlot draws a line through
+                  // it; a null of the edges' own breaks it.
+                  if (a === undefined || b === undefined) continue
+                  if (a === null || b === null) flush()
+                  else run.push(k)
+                }
+                flush()
+                ctx.restore()
+              },
+          ),
           ...(contextScale === null
             ? []
             : [
@@ -1047,7 +1058,7 @@ export function TrendChart({
     // `setHover` is a stable `useState` setter; `options` identity is the
     // chart's recreation key (see UPlot.tsx), so only the shape inputs
     // belong here.
-  }, [series, tickFormatter, bands, contextScale, envelope, stripCaption, height, referenceLine, invertY, band])
+  }, [series, tickFormatter, bands, contextScale, envelopes, stripCaption, height, referenceLine, invertY])
 
   const hoveredDay = hover === null ? undefined : aligned.x[hover.index]
 
@@ -1080,9 +1091,11 @@ export function TrendChart({
       <ul className={styles.legend} aria-label={`${ariaLabel} legend`}>
         {series.map((s, i) => {
           const colour = `var(${seriesColorVar(s, i)})`
-          if (band !== undefined && s.edge === true) {
+          const pair = s.edge === true ? envelopes.find((e) => e.hi === i + 1 || e.lo === i + 1) : undefined
+          const band = pair?.band
+          if (pair !== undefined && band !== undefined) {
             // A named band is keyed once, where its first edge stands.
-            if (series.findIndex((other) => other.edge === true) !== i) return null
+            if (pair.lo !== i + 1) return null
             return (
               <li key={band.label} className={styles.legendItem}>
                 <span

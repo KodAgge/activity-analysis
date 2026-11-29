@@ -2,32 +2,14 @@
 
 from __future__ import annotations
 
-import gzip
-import io
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import fitdecode
 
+from activity_analysis.ingest.compression import open_maybe_gzipped
 from activity_analysis.ingest.parsed import ParsedActivity
-
-
-@contextmanager
-def _open_maybe_gzipped(path: Path) -> Iterator[io.BufferedIOBase]:
-    """Yield a binary stream, transparently decompressing ``.gz``.
-
-    fitdecode cannot open a gzipped path itself; handed one it raises
-    FitHeaderError("not a FIT file @ 0"). It accepts a file object, so the
-    decompression happens here.
-    """
-    if path.suffix.lower() == ".gz":
-        with gzip.open(path, "rb") as handle:
-            yield handle
-    else:
-        with path.open("rb") as handle:
-            yield handle
 
 
 def field_values(fields: Iterable[Any]) -> dict[str, Any]:
@@ -56,7 +38,7 @@ def field_values(fields: Iterable[Any]) -> dict[str, Any]:
 def read_fit(path: Path) -> ParsedActivity:
     """Parse one FIT file. Field names and units are left as the format had them."""
     parsed = ParsedActivity(source_format="fit")
-    with _open_maybe_gzipped(path) as handle, fitdecode.FitReader(handle) as reader:
+    with open_maybe_gzipped(path) as handle, fitdecode.FitReader(handle) as reader:
         for frame in reader:
             if not isinstance(frame, fitdecode.FitDataMessage):
                 continue

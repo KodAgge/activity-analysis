@@ -5,48 +5,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import { calendarDayOfDate } from '../format'
 import { TrainingLoadChart } from './TrainingLoadChart'
+import { lastInstance, uPlotInstances } from '../testFixtures'
 
 type LoadDay = components['schemas']['LoadDay']
 type LoadWeek = components['schemas']['LoadWeek']
 
-/** Same harness as `VolumeBars.test.tsx`: uPlot needs a layout engine jsdom lacks, so its constructor is spied on. */
-const { instances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    // The stepped builder the distance line asks for; it draws nothing here.
-    static paths = { stepped: () => () => null }
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    redraw = () => {}
-    destroy = () => {}
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      instances.push(this)
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+/** Same harness as `VolumeBars.test.tsx`: uPlot needs a layout engine jsdom lacks, so it is replaced with the shared `MockUPlot`. */
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 // A token resolves to its own name, so a test can say which token a mark took.
 vi.mock('./cssVar', () => ({ cssVar: (name: string) => name }))
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
 })
 
-function lastInstance(): InstanceType<typeof MockUPlot> {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
-
 function week(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWeek {
-  return { week_start: weekStart, days: 7, trimp: 300, ctl_mean: 40, atl_mean: 50, form_mean: -10, distance_m: 30000, ...overrides }
+  return { week_start: weekStart, days: 7, trimp: 300, ctl_mean: 40, atl_mean: 50, form_mean: -10, distance_m: 30000, decayed_days: 0, ...overrides }
 }
 
 function daysOf(monday: string, distance7d: number): LoadDay[] {
@@ -59,6 +34,7 @@ function daysOf(monday: string, distance7d: number): LoadDay[] {
     form: -10,
     distance_m: 0,
     distance_7d_m: distance7d,
+    decayed: false,
   }))
 }
 
@@ -87,11 +63,18 @@ interface Fill {
 }
 
 /** Runs every `drawAxes` and `draw` hook against a fake uPlot and records what was filled and stroked. */
-function drawn(): { fills: Fill[]; strokes: Stroke[]; texts: string[] } {
+interface Rect {
+  x: number
+  width: number
+  fillStyle: string
+}
+
+function drawn(): { fills: Fill[]; strokes: Stroke[]; texts: string[]; rects: Rect[] } {
   const hooks = [...(lastInstance().opts.hooks?.drawAxes ?? []), ...(lastInstance().opts.hooks?.draw ?? [])]
   const fills: Fill[] = []
   const strokes: Stroke[] = []
   const texts: string[] = []
+  const rects: Rect[] = []
   let xs: number[] = []
   let ys: number[] = []
   const ctx = {
@@ -122,7 +105,7 @@ function drawn(): { fills: Fill[]; strokes: Stroke[]; texts: string[] } {
     arcTo: () => {},
     closePath: () => {},
     fill: () => fills.push({ xs, ys, fillStyle: ctx.fillStyle }),
-    fillRect: () => {},
+    fillRect: (x: number, _y: number, width: number) => rects.push({ x, width, fillStyle: ctx.fillStyle }),
     stroke: () => strokes.push({ points: xs.map((x, i) => [x, ys[i] ?? Number.NaN]), strokeStyle: ctx.strokeStyle }),
     fillText: (text: string) => texts.push(text),
   }
@@ -141,17 +124,27 @@ function drawn(): { fills: Fill[]; strokes: Stroke[]; texts: string[] } {
   for (const hook of hooks) {
     if (typeof hook === 'function') hook(fake)
   }
-  return { fills, strokes, texts }
+  return { fills, strokes, texts, rects }
 }
 
 describe('TrainingLoadChart', () => {
   it('TrainingLoadChart draws weekly bars, two lines and the distance line', () => {
-    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} />)
+    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough={null} />)
     const { opts, data } = lastInstance()
     // The distance line is drawn before fitness and fatigue, so on a
     // narrow plot its daily line passes under the two weekly ones.
     const labels = (opts.series ?? []).slice(1).map((s) => s.label)
-    expect(labels).toEqual(['TRIMP per week', '7-day distance', 'Fitness (CTL) × 7', 'Fatigue (ATL) × 7', 'Form'])
+    expect(labels).toEqual([
+      'TRIMP per week',
+      '7-day distance',
+      'Fitness (CTL) × 7',
+      'Fatigue (ATL) × 7',
+      'Form',
+      '7-day distance, no run loaded',
+      'Fitness (CTL) × 7, no run loaded',
+      'Fatigue (ATL) × 7, no run loaded',
+      'Form, no run loaded',
+    ])
 
     const defined = (row: number) => (data[row] as (number | null | undefined)[]).filter((v) => v !== undefined)
     // Weekly values, one per week, fitness and fatigue per day times seven.
@@ -175,6 +168,11 @@ describe('TrainingLoadChart', () => {
       '--series-2',
       '--series-3',
       '--series-5',
+      // The decayed lines, dashed in their measured line's colour.
+      '--series-4',
+      '--series-2',
+      '--series-3',
+      '--series-5',
     ])
 
     // The bars are drawn by hand, under the lines: one per week with TRIMP,
@@ -187,7 +185,7 @@ describe('TrainingLoadChart', () => {
   })
 
   it('the form panel draws a zero line', () => {
-    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} />)
+    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough={null} />)
     const { opts } = lastInstance()
     expect(opts.series?.[5]?.scale).toBe('form')
     const zeroY = 280
@@ -202,14 +200,14 @@ describe('TrainingLoadChart', () => {
   })
 
   it('labels the form panel and its ladder, which uPlot has no axis for', () => {
-    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} />)
+    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough={null} />)
     const { texts } = drawn()
     expect(texts).toContain('Form')
     expect(texts).toContain('0')
   })
 
   it('keys every series, the bars as a bar and the lines as lines', () => {
-    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} />)
+    render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough={null} />)
     const legend = screen.getByRole('list', { name: 'Training load legend' })
     const items = within(legend).getAllByRole('listitem').map((li) => li.textContent)
     expect(items).toEqual(['TRIMP per week', 'Fitness (CTL) × 7', 'Fatigue (ATL) × 7', '7-day distance (right)', 'Form (below)'])
@@ -217,7 +215,7 @@ describe('TrainingLoadChart', () => {
 
   it('marks the week in progress as so far in the readout, and a first partial week by its days', () => {
     const weeks = [week('2026-10-28', { days: 5 }), week('2026-11-02'), week('2026-11-09', { days: 3 })]
-    render(<TrainingLoadChart days={[]} weeks={weeks} ariaLabel="Training load" today="2026-11-11" />)
+    render(<TrainingLoadChart days={[]} weeks={weeks} ariaLabel="Training load" today="2026-11-11" measuredThrough={null} />)
     const hook = lastInstance().opts.hooks?.setCursor?.[0]
     if (typeof hook !== 'function') throw new Error('no setCursor hook')
     const xs = lastInstance().data[0] as number[]
@@ -237,7 +235,7 @@ describe('TrainingLoadChart', () => {
     // A custom period, or a store whose last run was weeks ago: the series
     // ends at the last run's week, which is short but over.
     const weeks = [week('2026-11-02'), week('2026-11-09', { days: 3 })]
-    render(<TrainingLoadChart days={[]} weeks={weeks} ariaLabel="Training load" today="2026-12-01" />)
+    render(<TrainingLoadChart days={[]} weeks={weeks} ariaLabel="Training load" today="2026-12-01" measuredThrough={null} />)
     const hook = lastInstance().opts.hooks?.setCursor?.[0]
     if (typeof hook !== 'function') throw new Error('no setCursor hook')
     const xs = lastInstance().data[0] as number[]
@@ -247,5 +245,82 @@ describe('TrainingLoadChart', () => {
     expect(screen.getByTestId('load-readout').querySelector('p')?.textContent).toBe(
       'Week of 9 November 2026, 3 days',
     )
+  })
+
+  describe('the days after the last loaded run', () => {
+    // The last run is Wednesday 11 November; the series is decayed through
+    // Tuesday 17 November, so the week of the 9th is partly decayed and the
+    // week of the 16th wholly.
+    const MEASURED_THROUGH = '2026-11-11'
+    const decayedDays = (): LoadDay[] =>
+      [...daysOf('2026-11-09', 36000), ...daysOf('2026-11-16', 6000).slice(0, 2)].map((d) => ({
+        ...d,
+        decayed: d.local_date > MEASURED_THROUGH,
+      }))
+    const decayedWeeks = (): LoadWeek[] => [
+      week('2026-11-02', { ctl_mean: 43, atl_mean: 40 }),
+      week('2026-11-09', { ctl_mean: 47, atl_mean: 60, decayed_days: 4 }),
+      week('2026-11-16', { days: 2, trimp: 0, ctl_mean: 45, atl_mean: 30, decayed_days: 2 }),
+    ]
+
+    function renderDecayed(): void {
+      render(
+        <TrainingLoadChart
+          days={[...daysOf('2026-11-02', 4000), ...decayedDays()]}
+          weeks={decayedWeeks()}
+          ariaLabel="Training load"
+          today="2026-11-17"
+          measuredThrough={MEASURED_THROUGH}
+        />,
+      )
+    }
+
+    it('draws them as dashed series of their own, joined to the last measured point', () => {
+      renderDecayed()
+      const { opts, data } = lastInstance()
+      const defined = (row: number) => (data[row] as (number | null | undefined)[]).filter((v) => v !== undefined)
+      // Measured fitness: the one week the stored series holds whole.
+      expect(defined(3)).toEqual([43 * 7])
+      // Decayed fitness: from the last measured week through the decayed weeks.
+      expect(defined(7)).toEqual([43 * 7, 47 * 7, 45 * 7])
+      expect(defined(8)).toEqual([40 * 7, 60 * 7, 30 * 7])
+      // The decayed distance starts on the last run's day, so the two lines meet.
+      expect(defined(2)).toHaveLength(7 + 3)
+      expect(defined(6)).toHaveLength(1 + 6)
+      for (const series of (opts.series ?? []).slice(6)) expect(series.dash).toEqual([4, 4])
+      for (const series of (opts.series ?? []).slice(1, 6)) expect(series.dash).toBeUndefined()
+    })
+
+    it('shades the plot from the first decayed day to its right edge', () => {
+      renderDecayed()
+      const band = drawn().rects.filter((r) => r.fillStyle === '--grid')
+      expect(band).toHaveLength(1)
+      const firstDecayed = calendarDayOfDate('2026-11-12') - calendarDayOfDate('2026-10-26')
+      expect(band[0]?.x).toBe(firstDecayed)
+      expect((band[0]?.x ?? 0) + (band[0]?.width ?? 0)).toBe(BBOX.left + BBOX.width)
+    })
+
+    it('keys them and says in the readout from which day they assume no training', () => {
+      renderDecayed()
+      const legend = screen.getByRole('list', { name: 'Training load legend' })
+      expect(within(legend).getByText('No run loaded, assumes no training')).toBeInTheDocument()
+      const hook = lastInstance().opts.hooks?.setCursor?.[0]
+      if (typeof hook !== 'function') throw new Error('no setCursor hook')
+      const xs = lastInstance().data[0] as number[]
+      act(() => {
+        hook({ cursor: { idx: xs.length - 1, left: 10 }, over: { offsetLeft: 0 }, width: 600 } as unknown as uPlot)
+      })
+      expect(screen.getByTestId('load-readout')).toHaveTextContent('Assumes no training after 11 Nov')
+      act(() => {
+        hook({ cursor: { idx: 0, left: 10 }, over: { offsetLeft: 0 }, width: 600 } as unknown as uPlot)
+      })
+      expect(screen.getByTestId('load-readout')).not.toHaveTextContent('Assumes no training')
+    })
+
+    it('draws neither band nor key entry when nothing is decayed', () => {
+      render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough="2026-11-15" />)
+      expect(drawn().rects.filter((r) => r.fillStyle === '--grid')).toHaveLength(0)
+      expect(screen.queryByText('No run loaded, assumes no training')).toBeNull()
+    })
   })
 })

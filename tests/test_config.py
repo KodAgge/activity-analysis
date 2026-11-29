@@ -23,6 +23,7 @@ def test_ensure_creates_directories(tmp_path: Path):
 
 
 def test_derived_paths_sit_under_the_derived_directory(tmp_path: Path):
+    """With no pointer, the legacy generation: files directly under derived/."""
     paths = Paths(root=tmp_path)
     assert paths.derived_streams_dir == tmp_path / "data" / "derived" / "streams_1hz"
     assert paths.derived_stream_path("abc") == paths.derived_streams_dir / "abc.parquet"
@@ -46,10 +47,12 @@ def test_profile_observations_are_canonical_not_derived(tmp_path: Path):
     )
 
 
-def test_ensure_creates_the_derived_stream_directory(tmp_path: Path):
+def test_ensure_leaves_making_a_generation_to_recompute(tmp_path: Path):
+    """A legacy grid directory in a store that never had one would be pruned unread."""
     paths = Paths(root=tmp_path)
     paths.ensure()
-    assert paths.derived_streams_dir.is_dir()
+    assert paths.derived_root.is_dir()
+    assert not paths.derived_streams_dir.exists()
 
 
 def test_the_environment_variable_names_the_root(tmp_path: Path, monkeypatch):

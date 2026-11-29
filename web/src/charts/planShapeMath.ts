@@ -1,7 +1,8 @@
 import { isoDateOfDay } from '../components/plan/planMath'
 import type { ActivitySummary, PlanVersion, Session, SpeedRange, Week } from '../components/plan/planMath'
 import { calendarDayOfDate, localCalendarDay, phaseLabel } from '../format'
-import { DEFAULT_EASY_MPS, planEasySpeed, stepSpeed } from './sessionProfileMath'
+import { stepDistances } from '../components/plan/planDistance'
+import { DEFAULT_EASY_MPS, planEasySpeed } from './sessionProfileMath'
 
 /**
  * The shape of a plan as the Plan view's four overview charts draw it -
@@ -72,24 +73,6 @@ export function todayInPlan(today: number, [start, end]: [number, number]): numb
   return today >= start && today < end ? today : null
 }
 
-type Step = Session['steps'][number]
-
-/**
- * How far a step of a session goes, in metres: its distance times its
- * repeats, or for a timed step its duration times its repeats times the
- * speed the workout profile draws it at, `sessionProfileMath.stepSpeed`:
- * the middle of its speed range, else its role's speed, so a tempo's
- * 20 minutes held by heart rate alone still count. `easyMps` is the plan's
- * easy speed, `planEasySpeed`. A step with neither counts nothing.
- */
-export function stepDistance(session: Session, step: Step, easyMps: number | null): number {
-  const distance = step.distance_m ?? null
-  if (distance !== null) return distance * step.repeat
-  const duration = step.duration_s ?? null
-  if (duration !== null) return duration * step.repeat * stepSpeed(session, step, easyMps)
-  return 0
-}
-
 /** Planned distance of one session or week, by intensity. */
 export interface Mix {
   easyM: number
@@ -105,26 +88,26 @@ const NOT_RUNNING: ReadonlySet<string> = new Set(['rest', 'cross_training'])
  * A session's planned distance split by intensity. The work steps of an
  * intervals, tempo or threshold session are quality, those of a time
  * trial or race are race, and everything else - an easy, long or strides
- * session whole, and every warm-up, recovery and cool-down - is easy.
- * What of the planned extent the steps do not cover counts as easy: the
- * session's `planned_distance_m`, else its `planned_duration_s` at the
- * plan's easy speed, else `DEFAULT_EASY_MPS`. When
- * the steps run past it, nothing is taken away. Rest and cross-training
- * are not running and count nothing. `easyMps` is as `stepDistance` takes it.
+ * session whole, and every warm-up, recovery, stride and cool-down - is
+ * easy. Each step counts the metres `planDistance.stepDistances` gives it,
+ * so a session adds up to its `sessionDistance`. A session with no steps
+ * is easy: its `planned_distance_m`, else its `planned_duration_s` at
+ * `easyMps`, the plan's easy speed, else at `DEFAULT_EASY_MPS`. Rest and
+ * cross-training are not running and count nothing.
  */
 export function sessionMix(session: Session, easyMps: number | null): Mix {
   const mix: Mix = { easyM: 0, qualityM: 0, raceM: 0 }
   if (NOT_RUNNING.has(session.kind)) return mix
-  let covered = 0
-  for (const step of session.steps) {
-    const metres = stepDistance(session, step, easyMps)
-    covered += metres
-    if (step.role === 'work' && QUALITY_KINDS.has(session.kind)) mix.qualityM += metres
-    else if (step.role === 'work' && RACE_KINDS.has(session.kind)) mix.raceM += metres
-    else mix.easyM += metres
+  if (session.steps.length === 0) {
+    mix.easyM = session.planned_distance_m ?? (session.planned_duration_s ?? 0) * (easyMps ?? DEFAULT_EASY_MPS)
+    return mix
   }
-  const plannedM = session.planned_distance_m ?? (session.planned_duration_s ?? 0) * (easyMps ?? DEFAULT_EASY_MPS)
-  mix.easyM += Math.max(0, plannedM - covered)
+  stepDistances(session).forEach((metres, i) => {
+    const role = session.steps[i]?.role
+    if (role === 'work' && QUALITY_KINDS.has(session.kind)) mix.qualityM += metres
+    else if (role === 'work' && RACE_KINDS.has(session.kind)) mix.raceM += metres
+    else mix.easyM += metres
+  })
   return mix
 }
 
@@ -143,7 +126,7 @@ export interface MixWeek extends Mix {
 export function weeklyMix(version: PlanVersion): MixWeek[] {
   const easyMps = planEasySpeed(version)
   return byStart(version.weeks).map((w) => {
-    if (!w.detailed) return { startDate: w.start_date, easyM: 0, qualityM: 0, raceM: 0, outlineM: w.planned_distance_m }
+    if (!w.detailed) return { startDate: w.start_date, easyM: 0, qualityM: 0, raceM: 0, outlineM: w.planned_distance_m ?? 0 }
     const sum: Mix = { easyM: 0, qualityM: 0, raceM: 0 }
     for (const s of w.sessions) {
       const m = sessionMix(s, easyMps)

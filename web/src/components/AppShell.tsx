@@ -50,11 +50,11 @@ function AlertIcon() {
  * is", which is a question asked once on arrival and never again. It sits at
  * the end of the scroll, in caption type, the way a footer does.
  *
- * The staleness warning is not ambient. The server holds the store as it was
- * at the moment it started (see docs/reference/api.md, "Connection model"),
- * so a `recompute` run while the server keeps going is invisible to it. The
- * symptom is a number that stops moving, which reads exactly like a bug in
- * whatever metric was just changed rather than what it is: a stale process.
+ * The staleness warning is not ambient. It says the store was written by an
+ * older version of the analysis than the server runs, so a metric whose
+ * definition just changed is still served as it was. The symptom is a number
+ * that does not move, which reads exactly like a bug in whatever metric was
+ * just changed rather than what it is: a store that wants a `recompute`.
  * Naming the fix turns that into a five-second read instead of a debugging
  * session.
  *
@@ -68,9 +68,30 @@ function AlertIcon() {
  * the view's body without reaching into `views/`, so it takes the position
  * immediately above the title: a system strip, at one line, over the screen
  * it applies to.
+ *
+ * Which fix it names depends on which side is behind. A store written by
+ * newer code than the server runs, such as a `recompute` after a version bump
+ * with `serve` left running, is cleared only by restarting `serve`; naming a
+ * rebuild there would rewrite the same newer versions and never clear it. A
+ * derived layer built by older code is rebuilt by `recompute`. Canonical rows
+ * written by an older `ingest` are not: `recompute` reads them as they are,
+ * so only re-reading the exports, the single runs `ingest` keeps under
+ * `data/raw/single_runs` and what `pull` downloaded into `data/raw/garmin_api`,
+ * with `ingest --force` rewrites them, and `ingest`
+ * recomputes afterwards, so that one fix covers both.
  */
 export function AppShell({ children }: AppShellProps) {
   const health = useQuery(queries.health())
+  const data = health.data
+  const remedy: 'restart' | 'ingest' | 'recompute' =
+    data === undefined
+      ? 'recompute'
+      : data.stored_ingest_versions.some((v) => v > data.expected_ingest_version) ||
+          data.stored_analysis_versions.some((v) => v > data.expected_analysis_version)
+        ? 'restart'
+        : data.stored_ingest_versions.some((v) => v < data.expected_ingest_version)
+          ? 'ingest'
+          : 'recompute'
 
   return (
     <div className={styles.shell}>
@@ -93,10 +114,12 @@ export function AppShell({ children }: AppShellProps) {
             {/*
              * Every word of the message survives, split across the summary
              * and the disclosure rather than shortened: the first sentence
-             * says there is a problem, the rest names the exact two-command
-             * fix. A `recompute` alone leaves the running server serving
-             * what it was already serving, so the second command is not a
-             * detail that can be dropped - only one that can be folded.
+             * says there is a problem, the rest names the exact fix. The
+             * running server serves a `recompute` from its next request, but
+             * this page holds every response it has fetched until it is
+             * reloaded (`staleTime: Infinity` in `main.tsx`), so the reload
+             * is not a detail that can be dropped - only one that can be
+             * folded.
              *
              * Folded for the eye only. A closed `<details>` keeps its body
              * out of the accessibility tree, so the alert would announce the
@@ -108,15 +131,38 @@ export function AppShell({ children }: AppShellProps) {
                 The store is stale
                 <span className={styles.more}>Details</span>
               </summary>
-              <p className={styles.noticeText}>
-                The server is still serving what it read at startup, so a number that
-                looks wrong may just be out of date. Run{' '}
-                <code className="mono">activity-analysis recompute</code>, then restart{' '}
-                <code className="mono">activity-analysis serve</code> to pick it up.
-              </p>
+              {remedy === 'restart' ? (
+                <p className={styles.noticeText}>
+                  The store was written by a newer version of activity-analysis than the
+                  running server. Restart{' '}
+                  <code className="mono">activity-analysis serve</code>, then reload this page
+                  to pick it up.
+                </p>
+              ) : remedy === 'ingest' ? (
+                <p className={styles.noticeText}>
+                  Some activities were read by an older version of ingest, which recompute
+                  cannot change. Run{' '}
+                  <code className="mono">activity-analysis ingest --force</code> on each export,
+                  on the single runs the store keeps in{' '}
+                  <code className="mono">data/raw/single_runs</code> and on what pull downloaded
+                  into <code className="mono">data/raw/garmin_api</code>, then reload this page
+                  to pick it up.
+                </p>
+              ) : (
+                <p className={styles.noticeText}>
+                  The store was written by an older version of the analysis, so a number
+                  that looks wrong may just be out of date. Run{' '}
+                  <code className="mono">activity-analysis recompute</code>, then reload this
+                  page to pick it up.
+                </p>
+              )}
             </details>
             <p className={styles.srOnly}>
-              Run activity-analysis recompute, then restart activity-analysis serve.
+              {remedy === 'restart'
+                ? 'Restart activity-analysis serve, then reload this page.'
+                : remedy === 'ingest'
+                  ? 'Run activity-analysis ingest --force on each export, on data/raw/single_runs and on data/raw/garmin_api, then reload this page.'
+                  : 'Run activity-analysis recompute, then reload this page.'}
             </p>
           </div>
         )}

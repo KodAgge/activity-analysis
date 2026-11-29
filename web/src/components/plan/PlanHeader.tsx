@@ -6,6 +6,7 @@ import {
   dayCount,
   dayMonthNear,
   duration,
+  formatPredictionBand,
   goalTitle,
   pace,
   planStatusLabel,
@@ -52,6 +53,12 @@ export interface PlanHeaderProps {
    * too; null while it loads or when the series has none.
    */
   predictedTodayS: number | null
+  /**
+   * The band around `predictedTodayS`, `planMath.latestBestEffortsBand`:
+   * where the best run of the following four weeks fell on two days in
+   * three. Null without a prediction or on a history too short to measure it.
+   */
+  predictedTodayBand?: { low: number; high: number } | null
   /** The zone boundaries in bpm the copied week labels its heart rate targets with, as the session dialog does. */
   zoneBoundaries?: readonly number[] | null
 }
@@ -68,8 +75,8 @@ const DAYS_PER_WEEK = 7
  *   under it the weeks completed against the countdown, Runna's
  *   `Weeks completed` and `Distance` pair: four layers, as Runna's card.
  * - **The estimate card** sets Claude's estimate beside today's best-effort
- *   prediction, and at its foot who made it and from which runs: the
- *   version's provenance.
+ *   prediction with its measured band under it, and at its foot who made
+ *   it and from which runs: the version's provenance.
  * - **The action card** is the PDF and week buttons as Runna's round icon
  *   buttons, each with its name under it, in two pairs: the plan's PDFs
  *   under `PDF`, the next week's under its name. It is left off the paper.
@@ -107,6 +114,7 @@ export function PlanHeader({
   week,
   today,
   predictedTodayS,
+  predictedTodayBand = null,
   zoneBoundaries = null,
 }: PlanHeaderProps) {
   const { goal, provenance } = entry.plan
@@ -202,6 +210,11 @@ export function PlanHeader({
             <div className={styles.estimateItem}>
               <dt className={styles.label}>Predicted today, best efforts</dt>
               <dd className={styles.value}>{duration(predictedTodayS)}</dd>
+              {predictedTodayS !== null && predictedTodayBand !== null && (
+                <dd className={styles.band}>
+                  {formatPredictionBand(predictedTodayBand.low, predictedTodayBand.high)}, two in three
+                </dd>
+              )}
             </div>
           </dl>
           <p className={styles.provenance}>

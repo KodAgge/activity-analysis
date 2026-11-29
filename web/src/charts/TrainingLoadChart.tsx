@@ -6,7 +6,16 @@ import { fillBarPath } from './barPath'
 import { cssPixelRatio } from './canvasPixels'
 import { cssVar } from './cssVar'
 import { bandRange, dateAxisSplits, dateTickLabels, indicesWithin } from './trendChartMath'
-import { HALF_WEEK_DAYS, loadPlot, loadScales, loadXRange, readingAt, type LoadReading } from './trainingLoadMath'
+import {
+  decayStart,
+  HALF_WEEK_DAYS,
+  isDecayedWeek,
+  loadPlot,
+  loadScales,
+  loadXRange,
+  readingAt,
+  type LoadReading,
+} from './trainingLoadMath'
 import { UPlot } from './UPlot'
 import { barGeometry, bucketHeading, clampReadoutLeft } from './volumeBarsMath'
 import styles from './TrainingLoadChart.module.css'
@@ -23,6 +32,12 @@ export interface TrainingLoadChartProps {
   ariaLabel: string
   /** The local calendar date, `YYYY-MM-DD`: only the week holding it reads `so far`. */
   today: string
+  /**
+   * The last loaded run's day, the payload's `measured_through`. The days
+   * after it are drawn dashed over a shaded band, since they assume no
+   * training. Null on an empty store.
+   */
+  measuredThrough: string | null
 }
 
 /**
@@ -106,6 +121,13 @@ const DISTANCE_ALPHA = 0.7
 const STEPPED = uPlot.paths.stepped?.({ align: 1 })
 
 /**
+ * The decayed lines' dash, in CSS pixels: the same colours as the measured
+ * lines, so each reads as the continuation of its own, and broken, so it
+ * does not read as measured.
+ */
+const DECAYED_DASH_PX = [4, 4]
+
+/**
  * The series in the key's order, slot order: the bars, then the lines.
  * uPlot draws them in another, which is also the data rows' order: the
  * bars, the distance line, so it passes under the two weekly lines, then
@@ -117,6 +139,14 @@ const SERIES = [
   { label: 'Fatigue (ATL) × 7', key: 'Fatigue (ATL) × 7', slot: 3 },
   { label: '7-day distance', key: '7-day distance (right)', slot: 4 },
   { label: 'Form', key: 'Form (below)', slot: 5 },
+] as const
+
+/** The decayed lines, in the data rows after the five measured ones; see `data`. */
+const DECAYED_SERIES = [
+  { label: '7-day distance, no run loaded', slot: 4, scale: 'km' },
+  { label: 'Fitness (CTL) × 7, no run loaded', slot: 2, scale: 'y' },
+  { label: 'Fatigue (ATL) × 7, no run loaded', slot: 3, scale: 'y' },
+  { label: 'Form, no run loaded', slot: 5, scale: 'form' },
 ] as const
 
 /** The readout's heading: the week, `so far` while it holds today, and its days when it is otherwise short. */
@@ -149,6 +179,14 @@ interface HoverState {
  * Every value is a stored column from `GET /api/training-load`; the times
  * seven is `format.perDayAsWeekly`, a unit change from per day to per week.
  *
+ * **The days after the last loaded run are drawn apart.** The endpoint
+ * serves them `decayed`, the last stored day's values carried with no
+ * training through today. They sit over a shaded band, their lines are
+ * dashed in the measured lines' colours, the key names them, and the
+ * readout says from which day they assume no training: a run since then
+ * that is not loaded leaves fatigue understated, so they must never read
+ * as measured.
+ *
  * **Two ladders, one grid.** The TRIMP ladder is on the left and the
  * distance ladder on the right, both three rungs from zero
  * (`trainingLoadMath.loadScales`), so the rules uPlot draws for the TRIMP
@@ -167,7 +205,7 @@ interface HoverState {
  * chart's box, for the reason `UPlot.tsx` documents: nothing may add
  * layout height to the box its resize observer watches.
  */
-export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoadChartProps) {
+export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrough }: TrainingLoadChartProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
   const readoutRef = useRef<HTMLDivElement | null>(null)
   const [readoutWidthPx, setReadoutWidthPx] = useState(0)
@@ -175,9 +213,21 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
   const plot = useMemo(() => loadPlot(days, weeks), [days, weeks])
   const scales = useMemo(() => loadScales(plot), [plot])
   const xRange = useMemo(() => loadXRange(days, weeks), [days, weeks])
+  const decayFrom = useMemo(() => decayStart(measuredThrough, days, weeks), [measuredThrough, days, weeks])
   const data = useMemo<uPlot.AlignedData>(
     () =>
-      [plot.x, plot.trimp, plot.distance, plot.fitness, plot.fatigue, plot.form] as unknown as uPlot.AlignedData,
+      [
+        plot.x,
+        plot.trimp,
+        plot.distance,
+        plot.fitness,
+        plot.fatigue,
+        plot.form,
+        plot.distanceDecayed,
+        plot.fitnessDecayed,
+        plot.fatigueDecayed,
+        plot.formDecayed,
+      ] as unknown as uPlot.AlignedData,
     [plot],
   )
 
@@ -186,6 +236,9 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
     const grid = cssVar('--chart-rule')
     const colours = SERIES.map((s) => cssVar(`--series-${String(s.slot)}`))
     const barColour = colours[0] ?? ''
+    // A surface token, the tone `ZoneBar` and `RowList` fill with: quieter
+    // than the chart's rules, so it shades the days rather than framing them.
+    const decayBand = cssVar('--grid')
     const { load, distance: distanceScale, form } = scales
 
     const line = (i: number, scale: string): uPlot.Series => {
@@ -227,6 +280,19 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
         line(1, 'y'),
         line(2, 'y'),
         line(4, 'form'),
+        // The decayed days, dashed in their measured line's colour.
+        ...DECAYED_SERIES.map((d): uPlot.Series => {
+          const stroke = cssVar(`--series-${String(d.slot)}`)
+          return {
+            label: d.label,
+            scale: d.scale,
+            stroke,
+            width: LINE_WIDTH_PX,
+            dash: DECAYED_DASH_PX,
+            ...(d.scale === 'km' ? { alpha: DISTANCE_ALPHA, ...(STEPPED === undefined ? {} : { paths: STEPPED }) } : {}),
+            points: { show: false, filter: lonePoint, stroke, fill: stroke },
+          }
+        }),
       ],
       axes: [
         {
@@ -286,6 +352,15 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
             ctx.beginPath()
             ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height)
             ctx.clip()
+
+            // The decayed days: a shaded band from the first of them to the
+            // plot's right edge, under everything, so the measured part and
+            // the part that assumes no training read apart at a glance.
+            if (decayFrom !== undefined) {
+              const left = Math.max(u.bbox.left, u.valToPos(decayFrom, 'x', true))
+              ctx.fillStyle = decayBand
+              ctx.fillRect(left, u.bbox.top, u.bbox.left + u.bbox.width - left, u.bbox.height)
+            }
 
             // The bars: one week a slot, centred on its Thursday.
             const baselineY = u.valToPos(0, 'y', true)
@@ -352,7 +427,7 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
         ],
       },
     }
-  }, [scales, xRange])
+  }, [scales, xRange, decayFrom])
 
   const hoveredX = hover === null ? undefined : plot.x[hover.index]
   const reading = hoveredX === undefined ? undefined : readingAt(days, weeks, hoveredX, today)
@@ -384,6 +459,12 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
             </li>
           )
         })}
+        {decayFrom !== undefined && (
+          <li className={styles.legendItem}>
+            <span aria-hidden="true" className={styles.swatchDecayed} />
+            No run loaded, assumes no training
+          </li>
+        )}
       </ul>
       <div className={styles.chart} role="img" aria-label={ariaLabel}>
         <UPlot data={data} options={options} />
@@ -423,6 +504,12 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today }: TrainingLoa
                 <span className={styles.readoutValue}>{distance(reading.day.distance_7d_m, 1)}</span>
               </p>
             )}
+            {measuredThrough !== null &&
+              (reading.day?.decayed === true || (reading.week !== undefined && isDecayedWeek(reading.week))) && (
+                <p className={styles.readoutDecayed}>
+                  Assumes no training after {dayMonthLabel(calendarDayOfDate(measuredThrough))}
+                </p>
+              )}
           </div>
         )}
       </div>

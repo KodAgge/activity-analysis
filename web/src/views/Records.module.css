@@ -55,3 +55,16 @@
   color: var(--ink);
   font-weight: var(--weight-medium);
 }
+
+/*
+ * A second paragraph of the same footnote, the age grade's basis, under
+ * the eligibility rule: one rule above the pair, not one per paragraph.
+ */
+.note + .note {
+  margin-top: var(--space-2);
+  padding-top: 0;
+}
+
+.note + .note::before {
+  content: none;
+}

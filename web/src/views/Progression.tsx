@@ -5,10 +5,13 @@ import { describeApiError, isNotFoundError } from '../api/errors'
 import { validateProgressionSearch } from '../api/progressionSearch'
 import { queries } from '../api/queries'
 import { ProgressionMark, ProgressionScatter } from '../charts/ProgressionScatter'
-import { MIN_PREDICTION_DISTANCE_M, PREDICTION_COLOR_VAR } from '../charts/progressionMath'
+import { MIN_PREDICTION_DISTANCE_M, PREDICTION_BAND_ALPHA, PREDICTION_COLOR_VAR } from '../charts/progressionMath'
 import { Absent } from '../components/Absent'
 import { Section } from '../components/Section'
+import { ageGradeBasis } from '../components/ageGradeCopy'
 import {
+  ageGradeBand,
+  ageGradePercent,
   distance,
   distanceKeyLabel,
   distanceKeyStatesTheDistance,
@@ -79,6 +82,7 @@ export function Progression() {
   const chosenPillRef = useRef<HTMLLabelElement | null>(null)
 
   const recordsQuery = useQuery(queries.records())
+  const athleteQuery = useQuery(queries.athlete())
   const progressionQuery = useQuery(queries.progression(distanceKey))
   // The distance in metres comes from the progression payload, as the
   // picker's keys are not all distances in metres. Asked for only from 1 km
@@ -92,6 +96,8 @@ export function Progression() {
   // The key names the lines only once they are drawn; until then it says
   // why they are not, as Trends and the Plan trajectory do.
   const linesDrawn = predictsHere && historyQuery.isSuccess && historyQuery.data.points.length > 0
+  const bandDrawn =
+    linesDrawn && historyQuery.data.points.some((p) => p.best_efforts_low_s !== null && p.best_efforts_high_s !== null)
 
   function onDistanceChange(event: ChangeEvent<HTMLInputElement>) {
     // `to: '.'` is this route, whatever it is mounted at; naming
@@ -131,6 +137,7 @@ export function Progression() {
   }, [distanceKey, options.length])
 
   const record = recordsQuery.data?.items.find((item) => item.distance_key === distanceKey)
+  const recordBand = ageGradeBand(record?.age_grade?.grade)
 
   const body = (() => {
     if (progressionQuery.isPending) return <p className={styles.status}>Loading the progression…</p>
@@ -214,6 +221,12 @@ export function Progression() {
               <span className={styles.bestFigure}>
                 {shortLocalDate(record.start_time_utc, record.utc_offset_s)}
               </span>
+              {record.age_grade !== null && (
+                <span>
+                  Age grade <span className={styles.bestFigure}>{ageGradePercent(record.age_grade.grade)}</span>
+                  {recordBand !== null && `, ${recordBand.toLowerCase()}`}
+                </span>
+              )}
             </dd>
           </dl>
         )}
@@ -237,6 +250,7 @@ export function Progression() {
             points={data.items}
             distanceM={data.distance_m}
             predictions={historyQuery.data?.points}
+            ageGradeBands
             showIneligible={showIneligible}
             ariaLabel={`${distanceKeyLabel(data.distance_key)} progression`}
           />
@@ -259,6 +273,15 @@ export function Progression() {
                 Ineligible
               </li>
             </ul>
+            {/* The age-grade bands, keyed only when the chart has a graded effort to draw them from. */}
+            {data.items.some((item) => item.age_grade !== null) && (
+              <ul className={styles.legend} aria-label="Age grade">
+                <li className={styles.legendItem}>
+                  <span className={styles.bandSwatch} />
+                  Age-grade bands
+                </li>
+              </ul>
+            )}
             {/* The two prediction lines, in the colours every chart draws the same models in. */}
             {predictsHere && historyQuery.isPending && (
               <p className={styles.legend} role="status">
@@ -278,6 +301,18 @@ export function Progression() {
                       <span className={styles.lineSwatch} style={{ backgroundColor: `var(${PREDICTION_COLOR_VAR.best_efforts})` }} />
                       {raceModelLabel('best_efforts')} prediction
                     </li>
+                    {bandDrawn && (
+                      <li className={styles.legendItem}>
+                        <span
+                          className={styles.bandSwatch}
+                          style={{
+                            backgroundColor: `var(${PREDICTION_COLOR_VAR.best_efforts})`,
+                            opacity: PREDICTION_BAND_ALPHA,
+                          }}
+                        />
+                        {raceModelLabel('best_efforts')} range
+                      </li>
+                    )}
                     <li className={styles.legendItem}>
                       <span className={styles.lineSwatch} style={{ backgroundColor: `var(${PREDICTION_COLOR_VAR.ordinary_runs})` }} />
                       {raceModelLabel('ordinary_runs')} prediction
@@ -336,6 +371,12 @@ export function Progression() {
               later effort has to beat. Best efforts are elapsed time and span their pauses.
               Hover a point for the run behind it.
             </p>
+            {athleteQuery.isSuccess && (
+              <p className={styles.footnoteBody}>
+                {ageGradeBasis(athleteQuery.data)} A dashed line is the time that grades a band&apos;s
+                percentage; the chart draws every band your efforts cross and the next one above your best.
+              </p>
+            )}
           </details>
         </Section>
       </>

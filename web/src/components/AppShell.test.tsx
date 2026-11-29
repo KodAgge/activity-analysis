@@ -13,6 +13,7 @@ import { api } from '../api/client'
 import type { components } from '../api/schema'
 import { NO_VALUE } from '../format'
 import { AppShell } from './AppShell'
+import { healthFixture, jsonResult } from '../testFixtures'
 
 vi.mock('../api/client', () => ({
   api: { GET: vi.fn() },
@@ -20,31 +21,8 @@ vi.mock('../api/client', () => ({
 
 type Health = components['schemas']['Health']
 
-/**
- * The expected and stored analysis versions only need to agree with each other.
- * The value is deliberately not tied to `config.py`'s `ANALYSIS_VERSION`, so a version bump does not stale this fixture.
- */
-function healthFixture(overrides: Partial<Health> = {}): Health {
-  return {
-    root: '/data',
-    canonical: '/data/canonical',
-    derived: '/data/derived',
-    counts: { activities: 1944 },
-    expected_ingest_version: 2,
-    expected_analysis_version: 4,
-    stored_ingest_versions: [2],
-    stored_analysis_versions: [4],
-    stale: false,
-    ...overrides,
-  }
-}
-
 function mockHealth(health: Health) {
-  vi.mocked(api.GET).mockResolvedValue({
-    data: health,
-    error: undefined,
-    response: new Response(),
-  } as Awaited<ReturnType<typeof api.GET>>)
+  vi.mocked(api.GET).mockResolvedValue(jsonResult(health))
 }
 
 /**
@@ -294,11 +272,11 @@ describe('AppShell', () => {
     expect(await screen.findByRole('link', { name: 'Records' })).not.toHaveAttribute('aria-current')
   })
 
-  it('warns and names recompute when a stored version does not match the expected one', async () => {
+  it('warns and names recompute when a stored analysis version does not match the expected one', async () => {
     mockHealth(
       healthFixture({
-        stored_ingest_versions: [1],
-        expected_ingest_version: 2,
+        stored_analysis_versions: [3],
+        expected_analysis_version: 4,
         stale: true,
       }),
     )
@@ -312,14 +290,62 @@ describe('AppShell', () => {
     // back into the scroll without taking a plot with it.
     const summary = within(warning).getByText('The store is stale')
     expect(summary.tagName).toBe('SUMMARY')
-    // Both halves of the fix survive the fold, not just the first: a
-    // `recompute` alone leaves the running server serving exactly what it
-    // was serving before, so a message that stopped at the first command
-    // would send the reader back to the same unchanged number.
+    // Both halves of the fix survive the fold, not just the first: the
+    // page holds every response it fetched until it is reloaded, so a
+    // message that stopped at the command would leave the reader looking at
+    // the same unchanged number.
     expect(warning).toHaveTextContent(/activity-analysis recompute/)
-    expect(warning).toHaveTextContent(/restart/)
-    expect(warning).toHaveTextContent(/activity-analysis serve/)
+    expect(warning).toHaveTextContent(/reload this page/)
   })
+
+  it('names ingest --force, not recompute, when a stored ingest version does not match', async () => {
+    // `recompute` reads the canonical rows as they are, so it cannot clear an
+    // ingest-version mismatch; naming it sent the reader round in a circle.
+    mockHealth(
+      healthFixture({
+        stored_ingest_versions: [1, 2],
+        expected_ingest_version: 2,
+        stored_analysis_versions: [3],
+        expected_analysis_version: 4,
+        stale: true,
+      }),
+    )
+
+    renderShell()
+
+    const warning = await screen.findByRole('alert')
+    expect(warning).toHaveTextContent(/activity-analysis ingest --force/)
+    // A run loaded on its own is re-read from the copy the store keeps, not from an export.
+    expect(warning).toHaveTextContent(/data\/raw\/single_runs/)
+    // So is what pull downloaded from Garmin.
+    expect(warning).toHaveTextContent(/data\/raw\/garmin_api/)
+    expect(warning).toHaveTextContent(/reload this page/)
+    expect(warning).not.toHaveTextContent(/activity-analysis recompute/)
+    const announced = within(warning).getByText(/ingest --force.*reload this page/)
+    expect(announced.closest('details')).toBeNull()
+  })
+
+  it.each([
+    ['analysis', { stored_analysis_versions: [5], expected_analysis_version: 4 }],
+    ['ingest', { stored_ingest_versions: [2, 3], expected_ingest_version: 2 }],
+  ])(
+    'names restarting serve, not a rebuild, when a stored %s version is newer than the server',
+    async (_, versions) => {
+      // A recompute or ingest by newer code than the running server writes
+      // versions the server does not expect; rebuilding again writes the same
+      // versions, so only a restart onto that code clears the warning.
+      mockHealth(healthFixture({ ...versions, stale: true }))
+
+      renderShell()
+
+      const warning = await screen.findByRole('alert')
+      expect(warning).toHaveTextContent(/Restart activity-analysis serve/)
+      expect(warning).not.toHaveTextContent(/activity-analysis recompute/)
+      expect(warning).not.toHaveTextContent(/ingest --force/)
+      const announced = within(warning).getByText(/Restart activity-analysis serve.*reload this page/)
+      expect(announced.closest('details')).toBeNull()
+    },
+  )
 
   it('announces the fix as well as the problem, not only once the disclosure is opened', async () => {
     mockHealth(healthFixture({ stale: true }))
@@ -329,8 +355,8 @@ describe('AppShell', () => {
     const warning = await screen.findByRole('alert')
     // A closed `<details>` keeps its body out of the accessibility tree, so
     // a remedy that lives only inside it is never part of what the alert
-    // announces. Some copy of both commands has to sit outside it.
-    const announced = within(warning).getByText(/recompute.*restart.*serve/)
+    // announces. Some copy of both steps has to sit outside it.
+    const announced = within(warning).getByText(/recompute.*reload this page/)
     expect(announced.closest('details')).toBeNull()
   })
 

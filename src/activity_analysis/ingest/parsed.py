@@ -25,3 +25,7 @@ class ParsedActivity:
     profile: dict[str, Any] | None = None
     zones: dict[str, Any] | None = None
     name: str | None = None
+    #: The sport a file names outside any FIT session: a GPX track's
+    #: ``type``, which Strava's and Garmin Connect's GPX exports write as
+    #: FIT's own sport names, ``running`` among them.
+    sport: str | None = None

@@ -87,6 +87,41 @@
   font-weight: var(--weight-bold);
 }
 
+/*
+ * Done or missed, beside the kind's tag and on its line: done in the
+ * kind's dark ink with `--raised` text, 5.70:1 or more, as the calendar
+ * fills a done block; missed outlined in `--ink-dim` with `--ink` text, as
+ * the calendar dashes a missed one.
+ */
+.kindLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.stateTag {
+  display: inline-block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-small);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: proportional-nums;
+  line-height: var(--leading-tight);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.stateDone {
+  background: var(--kind-ink);
+  color: var(--raised);
+}
+
+.stateMissed {
+  border: 1.5px dashed var(--ink-dim);
+  color: var(--ink);
+}
+
 /* Runna's stat row: a small dim name in capitals over a big value, the
    columns sharing the width. The names are the grid's first row and the
    values its second, so every value stands on one baseline whatever its
@@ -176,6 +211,11 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+
+/* How it went: its own card, after the workout card. */
+.actualPart {
+  gap: var(--space-3);
 }
 
 /* The dialog's workout card: the head and the profile on one surface. */

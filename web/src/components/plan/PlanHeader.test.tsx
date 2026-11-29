@@ -49,7 +49,11 @@ const entry = {
 
 const TODAY = new Date(2026, 7, 23)
 
-function renderHeader(next: WeekEntry | null, predictedTodayS: number | null = null) {
+function renderHeader(
+  next: WeekEntry | null,
+  predictedTodayS: number | null = null,
+  predictedTodayBand: { low: number; high: number } | null = null,
+) {
   return render(
     <PlanHeader
       entry={entry}
@@ -58,6 +62,7 @@ function renderHeader(next: WeekEntry | null, predictedTodayS: number | null = n
       week={next}
       today={TODAY}
       predictedTodayS={predictedTodayS}
+      predictedTodayBand={predictedTodayBand}
     />,
   )
 }
@@ -140,6 +145,16 @@ describe('PlanHeader estimate card', () => {
     expect(within(card).getByText('Predicted today, best efforts').nextSibling).toHaveTextContent('24:50')
     expect(within(card).getByText("Claude's estimate").nextSibling).toHaveTextContent('24:40')
     expect(card).not.toHaveTextContent(/ordinary/i)
+  })
+
+  it('states the measured band under today\'s prediction, and none without one', () => {
+    const { unmount } = renderHeader(week, 1490, { low: 1410, high: 1640 })
+    const value = screen.getByText('Predicted today, best efforts').nextSibling
+    expect(value).toHaveTextContent('24:50')
+    expect(value?.nextSibling).toHaveTextContent('23:30 to 27:20, two in three')
+    unmount()
+    renderHeader(week, 1490)
+    expect(screen.queryByText(/two in three/)).toBeNull()
   })
 
   it('states no time when the series has none', () => {

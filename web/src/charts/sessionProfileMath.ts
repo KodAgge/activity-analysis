@@ -101,7 +101,7 @@ function midSpeed(step: Step): number | null {
  * repeat fewer, none dropped, so 2 reps and 1 recovery is rep, recovery,
  * rep. One rep and one recovery are two steps in order.
  */
-function interleaves(work: Step, recovery: Step | undefined): boolean {
+export function interleaves(work: Step, recovery: Step | undefined): boolean {
   if (work.role !== 'work' || recovery?.role !== 'recovery') return false
   return (recovery.repeat === work.repeat && work.repeat > 1) || recovery.repeat === work.repeat - 1
 }

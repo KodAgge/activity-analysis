@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 DEFAULT_ATHLETE_ID = "default"
@@ -16,12 +17,22 @@ HOME_ENV_VAR = "ACTIVITY_ANALYSIS_HOME"
 
 APP_DIR_NAME = "activity-analysis"
 
+#: Names the folder ``ingest`` and ``plan accept`` rewrite the plan snapshot
+#: into, one that Google Drive for desktop syncs to the phone. Unset, they
+#: write none. See ``plan/snapshot.py``.
+PLAN_SNAPSHOT_DIR_ENV_VAR = "ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR"
+
 #: Stamped into every canonical activity row. Bump when the canonical row
 #: shape or a normalisation rule changes, so a row written under the older
 #: shape is identifiable rather than indistinguishable from a current one.
 #: 2 added ``utc_offset_s``.
 #: 3 stops an empty duplicated FIT field erasing its value, which emptied the
 #: lap and session speeds of every Garmin-original file.
+#: Reading a GPX track's ``type`` as its sport changed a normalisation rule
+#: without a bump, by decision: no stored activity row changes on the stores
+#: known, whose GPX files are all saved routes, and a bump would have marked
+#: every store stale until each export was re-read. A GPX run ingested before
+#: that change keeps a null sport until it is re-ingested with ``--force``.
 INGEST_VERSION = 3
 
 #: Stamped into every derived row. Bump when a metric definition changes, so
@@ -57,14 +68,57 @@ INGEST_VERSION = 3
 #: earlier draft of the same tables on the branch that built them and never
 #: reached a released store.
 #: 16 adds `best_efforts_vdot` and `ordinary_runs_vdot` to fitness_series.
-ANALYSIS_VERSION = 16
+#: 17 adds `longest_prior_30d_m` and `longest_prior_30d_ratio` to
+#: activity_metrics, the single-run spike.
+#: 18 counts a lap jogged between two reps, markedly slower than both, as the
+#: recovery an interval rep needs beside it, so a session with jogged
+#: recoveries tags Intervals rather than falling to the heart rate rules.
+#: 19 adds `best_efforts_low_vdot` and `best_efforts_high_vdot` to
+#: fitness_series, the best-efforts prediction's measured band.
+#: 20 adds the athlete's resolved sex and where it and the birth date came
+#: from (`athlete`), each eligible best effort's age grade (`age_grades`) and
+#: where each of Garmin's VO2max readings sits in the bundled populations
+#: (`device_vo2max_percentiles`).
+#: 21 rejects a threshold reading whose heart rate falls through its window,
+#: such as a hard block followed by a cool-down, and with it the run's reading.
+ANALYSIS_VERSION = 21
+
+
+#: The file under ``data/derived/`` naming the generation readers are served.
+#: ``recompute`` replaces it, in one rename, only once a generation is
+#: complete. See ``store/generations.py``.
+GENERATION_POINTER = "CURRENT"
+
+#: A generation directory's name, as ``store.generations`` makes it: a UTC
+#: stamp and a random suffix. The pointer's content becomes a path component,
+#: so anything else in it is refused rather than followed.
+GENERATION_NAME = re.compile(r"\A\d{8}T\d{6}Z-[0-9a-f]{8}\Z")
+
+#: The generation of a store written before generations existed, whose
+#: derived files sit directly in ``data/derived/``. It is what a store with no
+#: pointer serves, until its first ``recompute`` publishes a real generation.
+LEGACY_GENERATION = ""
+
+
+class CorruptGenerationPointer(ValueError):
+    """The pointer names something that is not a generation."""
 
 
 @dataclass(frozen=True)
 class Paths:
-    """Filesystem layout under a root directory, which holds ``data/``."""
+    """Filesystem layout under a root directory, which holds ``data/``.
+
+    The derived layer is generational: every ``recompute`` writes a whole new
+    ``data/derived/<generation>/`` and publishes it by replacing the pointer,
+    so a reader never sees a rebuild that is half written. ``generation``
+    pins the derived paths to one generation. ``None``, the default, follows
+    the pointer on every access, which is right for a command that reads the
+    store once; a reader that must see one generation throughout, such as the
+    server between two requests, pins with ``pinned()``.
+    """
 
     root: Path
+    generation: str | None = None
 
     @property
     def data(self) -> Path:
@@ -75,12 +129,61 @@ class Paths:
         return self.data / "raw"
 
     @property
+    def single_runs(self) -> Path:
+        """Where ``ingest`` keeps the runs downloaded on their own, see ``ingest.single_runs``."""
+        return self.raw / "single_runs"
+
+    @property
+    def garmin_api(self) -> Path:
+        """Where ``pull`` keeps what it downloads, see ``ingest.garmin_api``."""
+        return self.raw / "garmin_api"
+
+    @property
     def canonical(self) -> Path:
         return self.data / "canonical"
 
     @property
-    def derived(self) -> Path:
+    def derived_root(self) -> Path:
+        """The directory holding the pointer and every generation."""
         return self.data / "derived"
+
+    @property
+    def generation_pointer(self) -> Path:
+        return self.derived_root / GENERATION_POINTER
+
+    def generation_path(self, generation: str) -> Path:
+        """Where ``generation``'s derived files live."""
+        if generation == LEGACY_GENERATION:
+            return self.derived_root
+        return self.derived_root / generation
+
+    def current_generation(self) -> str:
+        """The generation the pointer names, or the legacy one with no pointer.
+
+        Read from disk on every call. The pointer is replaced by a rename, so
+        a read sees either the previous generation or the next one, never a
+        partial name.
+        """
+        try:
+            named = self.generation_pointer.read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            return LEGACY_GENERATION
+        if not GENERATION_NAME.match(named):
+            raise CorruptGenerationPointer(
+                f"{self.generation_pointer} names {named!r}, which is not a derived "
+                "generation. Run 'activity-analysis recompute' to publish a new one."
+            )
+        return named
+
+    def pinned(self) -> Paths:
+        """These paths with the derived layer fixed to the current generation."""
+        return replace(self, generation=self.current_generation())
+
+    @property
+    def derived(self) -> Path:
+        """The derived layer's directory: the pinned generation, else the current one."""
+        generation = self.generation if self.generation is not None else self.current_generation()
+        return self.generation_path(generation)
 
     @property
     def plans_dir(self) -> Path:
@@ -116,6 +219,19 @@ class Paths:
     @property
     def resting_hr_parquet(self) -> Path:
         return self.canonical / "resting_hr.parquet"
+
+    @property
+    def athlete_details_parquet(self) -> Path:
+        return self.canonical / "athlete_details.parquet"
+
+    @property
+    def athlete_settings(self) -> Path:
+        """The athlete's own settings, written by ``activity-analysis athlete``.
+
+        Beside the canonical layer rather than in it: nothing ingested writes
+        it, and no ingest overwrites it. See ``settings.py``.
+        """
+        return self.data / "athlete.json"
 
     @property
     def derived_streams_dir(self) -> Path:
@@ -202,6 +318,18 @@ class Paths:
         return self.derived / "training_load_weekly.parquet"
 
     @property
+    def athlete_parquet(self) -> Path:
+        return self.derived / "athlete.parquet"
+
+    @property
+    def age_grades_parquet(self) -> Path:
+        return self.derived / "age_grades.parquet"
+
+    @property
+    def device_vo2max_percentiles_parquet(self) -> Path:
+        return self.derived / "device_vo2max_percentiles.parquet"
+
+    @property
     def basemap_dir(self) -> Path:
         return self.data / "basemap"
 
@@ -227,13 +355,17 @@ class Paths:
         return self.derived_streams_dir / f"{activity_id}.parquet"
 
     def ensure(self) -> None:
-        """Create every directory this layout needs."""
+        """Create every directory this layout needs.
+
+        Not a generation's: ``store.generations`` makes each one as it is
+        written, and making one here would leave an empty legacy grid
+        directory in a store that has never had a legacy generation.
+        """
         for directory in (
             self.raw,
             self.canonical,
-            self.derived,
+            self.derived_root,
             self.streams_dir,
-            self.derived_streams_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

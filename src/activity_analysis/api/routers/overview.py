@@ -19,6 +19,7 @@ from activity_analysis.api.models import (
     Overview,
     PeriodBucket,
     Streak,
+    WeekSpike,
     ZoneTotal,
 )
 
@@ -47,6 +48,8 @@ def overview(cur: CursorDep) -> Overview:
     weeks = consistency_module.week_starts(local_dates)
     streak = consistency_module.streak(weeks, today=today)
     active = consistency_module.consistency(weeks, today=today)
+    # The current week's runs, inside the same window as everything else.
+    spike = queries.week_spike(cur, since=consistency_module.week_start(today), through=through)
 
     return Overview(
         weeks=[
@@ -71,4 +74,5 @@ def overview(cur: CursorDep) -> Overview:
         first_run_local_date=local_dates[0] if local_dates else None,
         last_run_local_date=local_dates[-1] if local_dates else None,
         last_activity_local_date=queries.last_activity_local_date(cur, through=through),
+        this_week_spike=WeekSpike(**spike) if spike is not None else None,
     )

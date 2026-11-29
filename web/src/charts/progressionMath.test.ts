@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { localCalendarDay } from '../format'
 import {
+  bandPolygon,
+  bandRuns,
   DEFAULT_PLOT_HEIGHT,
   DEFAULT_PLOT_WIDTH,
   PLOT_INSET,
@@ -351,5 +353,37 @@ describe('breakAtGaps', () => {
       { t: 25, v: null },
       { t: 50, v: 12 },
     ])
+  })
+})
+
+describe('bandRuns', () => {
+  it('keeps the points with both edges, breaking where either is null and across a gap the line breaks at', () => {
+    const runs = bandRuns([
+      { t: 0, low: 10, high: 20 },
+      { t: 1, low: 11, high: 21 },
+      { t: 2, low: null, high: 22 },
+      { t: 3, low: 13, high: 23 },
+      { t: 4, low: 14, high: 24 },
+      { t: 60, low: 15, high: 25 },
+    ])
+    expect(runs.map((run) => run.map((p) => p.t))).toEqual([[0, 1], [3, 4], [60]])
+    expect(runs[0]).toEqual([
+      { t: 0, low: 10, high: 20 },
+      { t: 1, low: 11, high: 21 },
+    ])
+  })
+
+  it('is empty when no point carries a band', () => {
+    expect(bandRuns([{ t: 0, low: null, high: null }])).toEqual([])
+  })
+})
+
+describe('bandPolygon', () => {
+  it('walks the fast edge forward and the slow edge back', () => {
+    const run = [
+      { t: 1, low: 10, high: 20 },
+      { t: 2, low: 11, high: 21 },
+    ]
+    expect(bandPolygon(run, (t) => t * 100, (v) => v)).toBe('100,10 200,11 200,21 100,20')
   })
 })

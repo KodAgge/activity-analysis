@@ -14,11 +14,15 @@ import type { TrendChartProps } from '../charts/TrendChart'
 import { linearTrend } from '../charts/trendsFindings'
 import { NO_VALUE, localCalendarTime, trimmedNumber } from '../format'
 import { Trends } from './Trends'
+import { errorResult, jsonResult } from '../testFixtures'
 
 type TrendPoint = components['schemas']['TrendPoint']
 type TrendsResponse = components['schemas']['Trends']
 type FitnessPoint = components['schemas']['FitnessPoint']
 type DeviceVo2maxPoint = components['schemas']['DeviceVo2maxPoint']
+type DeviceVo2maxPercentiles = components['schemas']['DeviceVo2maxPercentiles']
+type Vo2maxPopulation = components['schemas']['Vo2maxPopulation']
+type Athlete = components['schemas']['Athlete']
 type Predictions = components['schemas']['Predictions']
 type PredictionHistoryPoint = components['schemas']['PredictionHistoryPoint']
 type ReferencePaces = components['schemas']['ReferencePacesOut']
@@ -134,14 +138,17 @@ function loadWeek(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWee
     atl_mean: 50,
     form_mean: -10,
     distance_m: 30000,
+    decayed_days: 0,
     ...overrides,
   }
 }
 
 /** Two complete weeks and the current, unfinished one, with one day each: synthetic and round. */
 const TRAINING_LOAD: TrainingLoad = {
+  measured_through: '2025-10-12',
+  decay_warning: null,
   days: [
-    { local_date: '2025-10-12', trimp: 120, ctl: 44, atl: 58, form: -14, distance_m: 10000, distance_7d_m: 31000 },
+    { local_date: '2025-10-12', trimp: 120, ctl: 44, atl: 58, form: -14, distance_m: 10000, distance_7d_m: 31000, decayed: false },
   ],
   weeks: [
     loadWeek('2025-09-29', { trimp: 410, ctl_mean: 42, atl_mean: 55, form_mean: -13 }),
@@ -150,6 +157,9 @@ const TRAINING_LOAD: TrainingLoad = {
   ],
   runs: [],
 }
+
+/** No sex and no birth date known, which places Garmin's VO2max in no population. */
+const NO_ATHLETE: Athlete = { sex: null, sex_source: null, has_birth_date: false, birth_date_source: null }
 
 const NO_PREDICTIONS: Predictions = {
   items: [],
@@ -161,6 +171,9 @@ function mockApi({
   trends = trendsFixture([trendPoint()]),
   fitness = [fitnessPoint()],
   device = [],
+  latestDevicePercentiles = null,
+  populations = [],
+  athlete = NO_ATHLETE,
   predictions = NO_PREDICTIONS,
   trainingLoad = TRAINING_LOAD,
   history = [],
@@ -168,6 +181,9 @@ function mockApi({
   trends?: TrendsResponse
   fitness?: FitnessPoint[]
   device?: DeviceVo2maxPoint[]
+  latestDevicePercentiles?: DeviceVo2maxPercentiles | null
+  populations?: Vo2maxPopulation[]
+  athlete?: Athlete
   predictions?: Predictions
   trainingLoad?: TrainingLoad
   history?: PredictionHistoryPoint[]
@@ -175,13 +191,18 @@ function mockApi({
   getMock.mockImplementation((path: string, options?: { params?: { query?: { distance_m?: number } } }) => {
     if (path === '/api/predictions/history') {
       const distanceM = options?.params?.query?.distance_m ?? 0
-      return Promise.resolve({ data: { distance_m: distanceM, points: history }, error: undefined })
+      return Promise.resolve(jsonResult({ distance_m: distanceM, points: history }))
     }
-    if (path === '/api/training-load') return Promise.resolve({ data: trainingLoad, error: undefined })
-    if (path === '/api/trends') return Promise.resolve({ data: trends, error: undefined })
-    if (path === '/api/fitness') return Promise.resolve({ data: { items: fitness, device }, error: undefined })
-    if (path === '/api/predictions') return Promise.resolve({ data: predictions, error: undefined })
-    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` } })
+    if (path === '/api/training-load') return Promise.resolve(jsonResult(trainingLoad))
+    if (path === '/api/trends') return Promise.resolve(jsonResult(trends))
+    if (path === '/api/fitness') {
+      return Promise.resolve(
+        jsonResult({ items: fitness, device, latest_device_percentiles: latestDevicePercentiles, populations }),
+      )
+    }
+    if (path === '/api/athlete') return Promise.resolve(jsonResult(athlete))
+    if (path === '/api/predictions') return Promise.resolve(jsonResult(predictions))
+    return Promise.resolve(errorResult(`unmocked ${path}`))
   })
 }
 
@@ -760,6 +781,70 @@ describe('Trends', () => {
     expect(section).toHaveTextContent("Two estimates, and the watch's own")
   })
 
+  it("places Garmin's latest VO2max in each named population, with the spread and why they differ", async () => {
+    const placed = (population_id: string, percentile: number, beyond: string | null = null) => ({
+      population_id,
+      band_from_age: population_id === 'hunt' ? 20 : 25,
+      band_to_age: 29,
+      percentile,
+      beyond,
+    })
+    const population = (population_id: string, name: string, test: string) => ({
+      population_id,
+      name,
+      population: 'Synthetic people',
+      test,
+      citation: 'c',
+      licence: 'CC BY',
+      url: 'u',
+    })
+    mockApi({
+      device: [{ calendar_date: '2025-10-01', vo2max: 51.6, vo2max_reported: 52 }],
+      latestDevicePercentiles: {
+        calendar_date: '2025-10-01',
+        sex: 'male',
+        age_years: 29,
+        items: [placed('hunt', 36.9), placed('eb', 63.7), placed('astrand', 90, 'above')],
+      },
+      populations: [
+        population('hunt', 'HUNT 3, Norway', 'Measured on a treadmill to exhaustion'),
+        population('eb', 'Swedish workers, Ekblom-Bak test', 'Estimated from a submaximal cycle test (Ekblom-Bak)'),
+        population('astrand', 'Swedish workers, Åstrand test', 'Estimated from a submaximal cycle test (Åstrand)'),
+      ],
+      athlete: { sex: 'male', sex_source: 'fit', has_birth_date: true, birth_date_source: 'setting' },
+    })
+    renderTrends()
+    await screen.findByRole('img', { name: 'VO2max' })
+    const list = await screen.findByRole('list', { name: 'VO2max against published populations' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items.map((item) => item.firstChild?.textContent)).toEqual([
+      'HUNT 3, Norway',
+      'Swedish workers, Ekblom-Bak test',
+      'Swedish workers, Åstrand test',
+    ])
+    expect(items[0]).toHaveTextContent('about the 37th percentile')
+    expect(items[0]).toHaveTextContent('Measured on a treadmill to exhaustion')
+    expect(items[0]).toHaveTextContent('compared with men 20-29')
+    expect(items[2]).toHaveTextContent('above the 90th percentile')
+    const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
+    expect(section).toHaveTextContent(
+      "Garmin's latest, 52 on 1 October 2025, placed among men aged 29: from about the 37th percentile to above the 90th percentile, depending on the population.",
+    )
+    expect(section).toHaveTextContent('They disagree because they tested different people in different ways.')
+    // No tier and no badge: nothing names the reading as a class or a rank.
+    expect(section).not.toHaveTextContent(/Excellent|Superior|class/)
+  })
+
+  it("says Garmin's VO2max needs a sex and birth date to be placed, and how to give them", async () => {
+    mockApi({ device: [{ calendar_date: '2025-10-01', vo2max: 51.6, vo2max_reported: 52 }] })
+    renderTrends()
+    await screen.findByRole('img', { name: 'VO2max' })
+    expect(
+      await screen.findByText(/can be placed in published populations of your sex and age once both are known/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'VO2max against published populations' })).toBeNull()
+  })
+
   it('draws no Garmin line, readout or note without Garmin data, exactly as before', async () => {
     mockApi()
     renderTrends()
@@ -834,7 +919,7 @@ describe('Trends', () => {
   })
 
   it('renders the failure as an alert when a request fails, not an empty chart', async () => {
-    getMock.mockResolvedValue({ data: undefined, error: { detail: 'DuckDB: file not found' } })
+    getMock.mockResolvedValue(errorResult('DuckDB: file not found', 503))
     renderTrends()
     const alerts = await screen.findAllByRole('alert')
     expect(alerts[0]).toHaveTextContent(/file not found/)
@@ -849,6 +934,8 @@ function historyPoint(overrides: Partial<PredictionHistoryPoint> = {}): Predicti
     utc_offset_s: null,
     best_efforts_vdot: 50,
     best_efforts_s: 1500,
+    best_efforts_low_s: 1420,
+    best_efforts_high_s: 1650,
     ordinary_runs_s: 1560,
     ordinary_runs_low_s: 1500,
     ordinary_runs_high_s: 1620,
@@ -921,8 +1008,11 @@ describe('Trends race predictions', () => {
     expect(screen.getByRole('radio', { name: '10 km' })).toBeChecked()
   })
 
-  it('hands the chart best efforts as the subject, ordinary runs as a line and its band as the edges, fastest at the top', async () => {
-    mockApi({ predictions: TWO_DISTANCES, history: [historyPoint()] })
+  it('hands the chart best efforts as the subject, ordinary runs as a line and each band as edges, fastest at the top', async () => {
+    mockApi({
+      predictions: TWO_DISTANCES,
+      history: [historyPoint()],
+    })
     renderTrends()
     await screen.findByRole('img', { name: 'Predicted time over time' })
     const call = chartCalled('Predicted time over time')
@@ -930,21 +1020,46 @@ describe('Trends race predictions', () => {
     expect(call.series.map((s) => [s.label, s.edge === true])).toEqual([
       ['Best efforts', false],
       ['Ordinary runs', false],
+      ['Best efforts, faster end', true],
+      ['Best efforts, slower end', true],
       ['Ordinary runs, faster end', true],
       ['Ordinary runs, slower end', true],
     ])
     expect(call.series[0]?.points.map((p) => p.v)).toEqual([1500])
+    expect(call.series[2]?.points.map((p) => p.v)).toEqual([1420])
+    expect(call.series[3]?.points.map((p) => p.v)).toEqual([1650])
     // Best efforts apart from the records' accent; ordinary runs as on Progression and the plan.
     expect(call.series.slice(0, 2).map((s) => s.colorVar)).toEqual(['--series-5', '--series-2'])
-    // One legend entry for the band, in a tint of the ordinary-runs colour.
-    expect(call.band).toEqual({ label: 'Ordinary runs range', colorVar: '--series-2' })
+    // One legend entry per band, each in a tint of its line's colour, named on the pair's first edge.
+    expect(call.series[2]?.band).toEqual({ label: 'Best efforts range', colorVar: '--series-5' })
+    expect(call.series[4]?.band).toEqual({ label: 'Ordinary runs range', colorVar: '--series-2' })
     // Rules on whole or half minutes, not on 200 s steps.
     const scale = call.yScale?.(1380, 2000)
     expect(scale?.splits.length).toBeGreaterThan(2)
     for (const tick of scale?.splits ?? []) expect(tick % 30).toBe(0)
     expect(scale?.min).toBeLessThanOrEqual(1380)
     expect(scale?.max).toBeGreaterThanOrEqual(2000)
-    expect(call.series[3]?.points.map((p) => p.v)).toEqual([1620])
+    expect(call.series[5]?.points.map((p) => p.v)).toEqual([1620])
+  })
+
+  it('keys no best-efforts band on a history too short to measure one', async () => {
+    mockApi({
+      predictions: TWO_DISTANCES,
+      history: [historyPoint({ best_efforts_low_s: null, best_efforts_high_s: null })],
+    })
+    renderTrends()
+    await screen.findByRole('img', { name: 'Predicted time over time' })
+    const call = chartCalled('Predicted time over time')
+    expect(call.series.map((s) => s.label)).toEqual([
+      'Best efforts',
+      'Ordinary runs',
+      'Ordinary runs, faster end',
+      'Ordinary runs, slower end',
+    ])
+    expect(call.series.flatMap((s) => (s.band === undefined ? [] : [s.band.label]))).toEqual([
+      'Ordinary runs range',
+      'Ordinary runs range',
+    ])
   })
 
   it('breaks every history line where runs are more than six weeks apart', async () => {
@@ -1438,8 +1553,34 @@ describe('Trends training load', () => {
     expect(loadSection()).toHaveTextContent(/week of 29 September 2025/)
   })
 
+  it('warns in the open that the days after the last loaded run assume no training', async () => {
+    mockApi({
+      trainingLoad: {
+        ...TRAINING_LOAD,
+        decay_warning: 'The days after 2025-10-12 assume no training.',
+        days: [
+          ...TRAINING_LOAD.days,
+          { local_date: '2025-10-13', trimp: 0, ctl: 43, atl: 51, form: -8, distance_m: 0, distance_7d_m: 31000, decayed: true },
+        ],
+      },
+    })
+    renderTrends()
+    await screen.findByTestId('load-chart')
+    const note = within(loadSection()).getByTestId('load-decay-warning')
+    expect(note).toHaveTextContent('No run loaded since 12 October 2025')
+    expect(note).toHaveTextContent('assume no training')
+    expect(note).toHaveTextContent('fatigue is understated if a run since then has not been loaded')
+  })
+
+  it('says nothing about decay when every day served is measured', async () => {
+    mockApi()
+    renderTrends()
+    await screen.findByTestId('load-chart')
+    expect(within(loadSection()).queryByTestId('load-decay-warning')).toBeNull()
+  })
+
   it('draws a period shorter than a week when its days carry TRIMP', async () => {
-    mockApi({ trainingLoad: { days: TRAINING_LOAD.days, weeks: [], runs: [] } })
+    mockApi({ trainingLoad: { ...TRAINING_LOAD, weeks: [] } })
     renderTrends('/?period=custom&from=2025-10-10&to=2025-10-13')
     expect(await screen.findByTestId('load-chart')).toBeInTheDocument()
   })
@@ -1449,6 +1590,7 @@ describe('Trends training load', () => {
   it('says so when no run has TRIMP', async () => {
     mockApi({
       trainingLoad: {
+        ...TRAINING_LOAD,
         days: TRAINING_LOAD.days.map((d) => ({ ...d, trimp: 0 })),
         weeks: [loadWeek('2025-10-06', { trimp: 0 })],
         runs: [],
@@ -1478,7 +1620,7 @@ describe('Trends training load', () => {
   })
 
   it('names the period when the period has no TRIMP', async () => {
-    mockApi({ trainingLoad: { days: [], weeks: [], runs: [] } })
+    mockApi({ trainingLoad: { measured_through: null, decay_warning: null, days: [], weeks: [], runs: [] } })
     renderTrends('/?period=year_2025')
     await screen.findByRole('heading', { level: 2, name: 'Training load' })
     const reason = 'No run in this period has a heart rate and a resting and maximum heart rate to weigh it by.'
@@ -1490,7 +1632,7 @@ describe('Trends training load', () => {
     const served = getMock.getMockImplementation()
     getMock.mockImplementation((path: string) =>
       path === '/api/training-load'
-        ? Promise.resolve({ data: undefined, error: { detail: 'no training load table' } })
+        ? Promise.resolve(errorResult('no training load table', 503))
         : served?.(path),
     )
     renderTrends()

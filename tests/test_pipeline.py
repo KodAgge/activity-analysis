@@ -6,12 +6,13 @@ import pandas as pd
 import pytest
 
 from activity_analysis.config import Paths
-from activity_analysis.ingest.discover import sha256_file
+from activity_analysis.ingest.archive import SINGLE_RUNS
+from activity_analysis.ingest.discover import SourceFile, sha256_file
 from activity_analysis.ingest.garmin_metrics import METRICS_DIR
 from activity_analysis.ingest.garmin_wellness import AGGREGATOR_DIR
 from activity_analysis.ingest.ledger import append_ledger, load_ledger
 from activity_analysis.ingest.pipeline import ingest
-from activity_analysis.models import SOURCE_GARMIN_FIT, SOURCE_GPX, SOURCE_STRAVA_FIT
+from activity_analysis.models import SOURCE_FIT, SOURCE_GARMIN_FIT, SOURCE_GPX, SOURCE_STRAVA_FIT
 from activity_analysis.store.writer import (
     read_activities,
     read_device_vo2max,
@@ -450,11 +451,42 @@ def test_a_strava_export_writes_no_resting_heart_rate(tmp_path: Path) -> None:
     assert read_resting_hr(paths).empty
 
 
-def test_territory_parts_is_the_last_table_recompute_writes(ingested_store: Paths):
-    """``derived_is_behind`` reads its modification time as when the recompute finished."""
+def test_the_pointer_is_written_after_every_table_of_its_generation(ingested_store: Paths):
+    """``derived_is_behind`` reads the pointer's time as when the recompute finished."""
     from activity_analysis.analysis.pipeline import derived_is_behind
 
-    tables = list(ingested_store.derived.glob("*.parquet"))
-    last = max(tables, key=lambda table: table.stat().st_mtime_ns)
-    assert last == ingested_store.territory_parts_parquet
+    written = [*ingested_store.derived.glob("*.parquet")]
+    written += ingested_store.derived_streams_dir.glob("*.parquet")
+    newest = max(table.stat().st_mtime_ns for table in written)
+    assert ingested_store.generation_pointer.stat().st_mtime_ns >= newest
     assert not derived_is_behind(ingested_store)
+
+
+def test_a_single_run_is_labelled_a_fit_of_unknown_origin(tmp_path: Path, reference_fit: Path):
+    """Ingested as the file itself, outside any export."""
+    paths = Paths(root=tmp_path / "store")
+
+    result = ingest(
+        paths,
+        reference_fit.parent,
+        archive_kind=SINGLE_RUNS,
+        files=[SourceFile(path=reference_fit, fmt="fit")],
+    )
+
+    assert result.ingested == 1
+    assert list(read_activities(paths)["source"]) == [SOURCE_FIT]
+
+
+def test_a_gpx_single_run_stays_the_gpx_source(tmp_path: Path, reference_gpx: Path):
+    paths = Paths(root=tmp_path / "store")
+
+    ingest(
+        paths,
+        reference_gpx.parent,
+        archive_kind=SINGLE_RUNS,
+        files=[SourceFile(path=reference_gpx, fmt="gpx")],
+    )
+
+    stored = read_activities(paths)
+    assert list(stored["source"]) == [SOURCE_GPX]
+    assert list(stored["sport"]) == ["running"]

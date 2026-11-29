@@ -7,12 +7,12 @@ be excluded from trend analysis.
 
 from __future__ import annotations
 
-import gzip
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from activity_analysis.ingest.compression import open_maybe_gzipped
 from activity_analysis.ingest.parsed import ParsedActivity
 
 GPX_NS = "http://www.topografix.com/GPX/1/1"
@@ -21,10 +21,8 @@ _NS = {"g": GPX_NS, "tpx": TPX_NS}
 
 
 def _read_bytes(path: Path) -> bytes:
-    if path.suffix.lower() == ".gz":
-        with gzip.open(path, "rb") as handle:
-            return handle.read()
-    return path.read_bytes()
+    with open_maybe_gzipped(path) as handle:
+        return handle.read()
 
 
 def _parse_time(text: str) -> datetime:
@@ -53,6 +51,9 @@ def read_gpx(path: Path) -> ParsedActivity:
     name_node = root.find("g:trk/g:name", _NS)
     if name_node is not None:
         parsed.name = name_node.text
+    type_node = root.find("g:trk/g:type", _NS)
+    if type_node is not None and type_node.text and type_node.text.strip():
+        parsed.sport = type_node.text.strip().lower()
 
     for point in root.iterfind(".//g:trkpt", _NS):
         time_node = point.find("g:time", _NS)

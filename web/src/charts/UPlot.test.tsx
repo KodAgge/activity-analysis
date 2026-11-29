@@ -2,6 +2,7 @@ import { render } from '@testing-library/react'
 import type uPlot from 'uplot'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UPlot } from './UPlot'
+import { lastInstance, uPlotInstances } from '../testFixtures'
 
 /**
  * The four lifecycle rules this wrapper exists to enforce (see its own doc
@@ -9,30 +10,10 @@ import { UPlot } from './UPlot'
  * data-only change through `setData` rather than rebuilding, and size from
  * a `ResizeObserver` via `setSize`. None of this can be watched by letting
  * the real `uplot` package draw - jsdom has no layout engine for it to draw
- * into - so, as in `StreamPanel.test.tsx`, the constructor itself is
- * spied on.
+ * into - so, as in `StreamPanel.test.tsx`, the package is replaced with
+ * the shared `MockUPlot`, whose constructions and method calls are recorded.
  */
-const { instances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    target: unknown
-    setData = vi.fn()
-    setSize = vi.fn()
-    redraw = vi.fn()
-    destroy = vi.fn()
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData, target: unknown) {
-      this.opts = opts
-      this.data = data
-      this.target = target
-      instances.push(this)
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 
 // jsdom has no `ResizeObserver` at all (see UPlot.tsx's own doc comment),
@@ -50,7 +31,7 @@ class FakeResizeObserver {
 }
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
   resizeCallback = null
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
 })
@@ -58,12 +39,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
 })
-
-function lastInstance(): InstanceType<typeof MockUPlot> {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
 
 function baseOptions(): uPlot.Options {
   return { width: 10, height: 10, series: [{}] }
@@ -73,15 +48,15 @@ describe('UPlot', () => {
   it('builds the chart once per distinct options identity, and rebuilds only when it changes', () => {
     const options = baseOptions()
     const { rerender } = render(<UPlot data={[[0, 1]]} options={options} />)
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
 
     // The same `options` reference across a re-render: no second build.
     rerender(<UPlot data={[[0, 1]]} options={options} />)
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
 
     // A genuinely new `options` identity does rebuild the chart.
     rerender(<UPlot data={[[0, 1]]} options={baseOptions()} />)
-    expect(instances).toHaveLength(2)
+    expect(uPlotInstances).toHaveLength(2)
   })
 
   it('destroys the chart on unmount', () => {
@@ -101,7 +76,7 @@ describe('UPlot', () => {
     rerender(<UPlot data={[[0, 2]]} options={options} />)
 
     // Still the one instance from the first render...
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
     // ...pushed the new data through setData instead.
     expect(instance.setData).toHaveBeenCalledWith([[0, 2]])
   })
@@ -115,7 +90,7 @@ describe('UPlot', () => {
 
     rerender(<UPlot data={data} options={options} redrawKey={2} />)
 
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
     expect(instance.redraw).toHaveBeenCalledTimes(1)
     expect(instance.setData).not.toHaveBeenCalled()
 

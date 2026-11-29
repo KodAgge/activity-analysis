@@ -92,6 +92,7 @@ def test_propose_prints_paces_and_how_to_accept(ingested_store: Paths, tmp_path:
             "speed": {"low_mps": 3.8462, "high_mps": 3.9216},
         }
     ]
+    data["weeks"][0]["sessions"][1]["planned_distance_m"] = None
     result = _propose(ingested_store, tmp_path, PlanDraft.model_validate(data))
     assert result.exit_code == 0, result.stderr
     assert "4 x 0.8 km @ 4:15-4:20/km" in result.stdout
@@ -206,6 +207,37 @@ def test_check_refuses_what_propose_refuses(ingested_store: Paths, tmp_path: Pat
     result = _invoke(ingested_store, "plan", "check", str(path), "--today", TODAY)
     assert result.exit_code == 1
     assert "outside the week of" in result.stderr
+
+
+def test_check_refuses_a_distance_its_steps_contradict(
+    ingested_store: Paths, tmp_path: Path
+) -> None:
+    # As a stored plan was found written: 10 km stated, while a 2.5 km warm-up, four
+    # strides, 6 x 800 m with 400 m between and a 1.5 km cool-down add up to 11.38 km.
+    data = _draft().model_dump(mode="json")
+    data["weeks"][0]["sessions"][1] |= {
+        "planned_distance_m": 10000.0,
+        "steps": [
+            {"role": "warmup", "distance_m": 2500.0},
+            {"role": "strides", "repeat": 4, "duration_s": 20.0},
+            {
+                "role": "work",
+                "repeat": 6,
+                "distance_m": 800.0,
+                "speed": {"low_mps": 3.8462, "high_mps": 3.9216},
+            },
+            {"role": "recovery", "repeat": 6, "distance_m": 400.0},
+            {"role": "cooldown", "distance_m": 1500.0},
+        ],
+    }
+    path = _write(tmp_path, PlanDraft.model_validate(data), ingested_store)
+    result = _invoke(ingested_store, "plan", "check", str(path), "--today", TODAY)
+    assert result.exit_code == 1
+    assert "intervals  Intervals, 11.38 km" in result.stdout
+    assert (
+        "- session w1-intervals has steps, which add up to 11.38 km, so its distance is "
+        "theirs; leave out planned_distance_m (10 km)"
+    ) in result.stderr
 
 
 def test_propose_says_why_it_stamped_no_expected_load(

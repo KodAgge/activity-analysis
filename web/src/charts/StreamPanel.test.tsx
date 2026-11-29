@@ -23,76 +23,17 @@ import {
   paceYRange,
   STOP_SPEED_MPS,
 } from './streamPanelMath'
+import { lastInstance, uPlotInstances } from '../testFixtures'
 
 /**
  * uPlot needs a real layout engine to draw, which jsdom does not have, so
- * these tests spy on the constructor instead of letting uPlot actually run
- * (see this task's brief, "uPlot in jsdom"). `UPlot.tsx` is the only file
- * that imports the real `uplot` package, so mocking that one specifier here
- * is enough to intercept every chart built on top of it.
+ * the `uplot` package is replaced with the shared `MockUPlot` from
+ * `testFixtures.ts`, which records each chart it is constructed with in
+ * `uPlotInstances` instead of drawing it. Mocking that one specifier
+ * intercepts every import of the package, the `UPlot.tsx` wrapper's and
+ * each chart's own.
  */
-const { instances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    static paths = { bars: () => undefined }
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    destroy = () => {}
-    // The moment: a real cursor's own state, and the calls StreamPanel.tsx
-    // makes against it, both recorded so a test can assert on them without
-    // uPlot actually drawing anything.
-    cursor = { idx: null as number | null, left: -10 }
-    setCursorCalls: { left: number; top: number; fireHook: boolean | undefined }[] = []
-    setCursor = (opts: { left: number; top: number }, fireHook?: boolean) => {
-      this.setCursorCalls.push({ ...opts, fireHook })
-    }
-    // 1 (ready) by default, so most tests need not simulate uPlot's own
-    // async startup by hand: a real chart's first commit, and therefore its
-    // `ready` hook, fires as a microtask very soon after construction - well
-    // before anything in one of these synchronous test bodies gets to run.
-    // The dedicated "not ready yet" test below sets this back to 0 to
-    // exercise that narrower window directly.
-    status: 0 | 1 = 1
-    // Unusable before the chart is ready, exactly like the real uPlot 1.6.32
-    // (confirmed directly against it, in a browser): its x
-    // scale has no range until the first commit's own `setScales()` runs,
-    // and `valToPos` returns `Infinity` before that.
-    valToPos = (v: number) => (this.status === 1 ? v * 10 : Infinity)
-    posToIdx = (left: number) => Math.round(left / 10)
-    over = document.createElement('div')
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      instances.push(this)
-      // uPlot's own `mouseleave` listener on `over`, which hides the cursor.
-      // Registered here, at construction, as the real one is, so it runs
-      // ahead of any listener `StreamPanel.tsx` adds to the same element.
-      // Recorded with an undefined `fireHook`, the one call a caller never
-      // makes.
-      this.over.addEventListener('mouseleave', () => {
-        this.setCursorCalls.push({ left: -10, top: -10, fireHook: undefined })
-      })
-      // Fires `ready` synchronously when constructed already "ready",
-      // mirroring what a real chart's own first commit does moments after
-      // construction - `StreamPanel.tsx`'s `placeCursor` relies on exactly
-      // this hook to place a moment already active on a freshly built chart.
-      if (this.status === 1) {
-        // `Options['hooks']` types each hook as an array *or* a bare
-        // function (`Hooks.ArraysOrFuncs`); `StreamPanel.tsx` always hands
-        // an array, but normalising both keeps this mock honest to the
-        // wider type rather than assuming its one caller's shape.
-        const readyHooks = opts.hooks?.ready
-        const readyList = Array.isArray(readyHooks) ? readyHooks : readyHooks === undefined ? [] : [readyHooks]
-        for (const fn of readyList) fn?.(this as unknown as uPlot)
-      }
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 
 /**
@@ -106,14 +47,8 @@ vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 vi.mock('./cssVar', () => ({ cssVar: (name: string) => name }))
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
 })
-
-function lastInstance(): InstanceType<typeof MockUPlot> {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
 
 const FLAT = (n: number, value = false) => Array.from({ length: n }, () => value)
 
@@ -406,7 +341,7 @@ describe('StreamPanel', () => {
       />,
     )
 
-    expect(instances).toHaveLength(0)
+    expect(uPlotInstances).toHaveLength(0)
     expect(screen.getByText(/no cadence recorded/i)).toBeInTheDocument()
     // I6: through the shared `Absent` component, not a component-local
     // `.empty` paragraph - `role="note"` is `Absent`'s own contract.
@@ -425,7 +360,7 @@ describe('StreamPanel', () => {
       <StreamPanel channel="hr" t={t} values={values} paused={paused} outage={FLAT(3)} average={140} />,
     )
 
-    expect(instances).toHaveLength(0)
+    expect(uPlotInstances).toHaveLength(0)
     expect(screen.getByText(/no heart rate recorded/i)).toBeInTheDocument()
   })
 
@@ -436,7 +371,7 @@ describe('StreamPanel', () => {
       const outage = [false, false, false, false]
 
       expect(containsNearZeroSpeed(values, paused, outage)).toBe(true)
-      expect(paceYRange(values, paused, outage, 2.9, 3.1)).toEqual([0, 3.1])
+      expect(paceYRange(containsNearZeroSpeed(values, paused, outage), 2.9, 3.1)).toEqual([0, 3.1 * 1.1])
     })
 
     it('anchors at zero when the channel contains an outage, independently of paused', () => {
@@ -445,7 +380,7 @@ describe('StreamPanel', () => {
       const outage = [false, false, true, false]
 
       expect(containsNearZeroSpeed(values, paused, outage)).toBe(true)
-      expect(paceYRange(values, paused, outage, 2.9, 3.1)).toEqual([0, 3.1])
+      expect(paceYRange(containsNearZeroSpeed(values, paused, outage), 2.9, 3.1)).toEqual([0, 3.1 * 1.1])
     })
 
     it('anchors at zero when a raw sample is below the stop threshold, even with no pause flag', () => {
@@ -457,7 +392,65 @@ describe('StreamPanel', () => {
       const outage = [false, false, false, false]
 
       expect(containsNearZeroSpeed(values, paused, outage)).toBe(true)
-      expect(paceYRange(values, paused, outage, 0.2, 3)).toEqual([0, 3])
+      expect(paceYRange(containsNearZeroSpeed(values, paused, outage), 0.2, 3)).toEqual([0, 3 * 1.1])
+    })
+
+    it('keeps the chart across a values-only refresh, rebuilding only when the zero anchoring flips', () => {
+      // The flags keep their identity across the refresh, as a stream query's
+      // arrays do: the pause bands are built from them, and a new array
+      // there is a real reason to rebuild.
+      const t = [0, 1, 2, 3]
+      const paused = FLAT(4)
+      const outage = FLAT(4)
+      const { rerender } = render(
+        <MomentProvider>
+          <StreamPanel channel="pace" t={t} values={[3, 3.1, 3.2, 3.1]} paused={paused} outage={outage} average={3.1} />
+        </MomentProvider>,
+      )
+      const chart = lastInstance()
+      const setData = vi.spyOn(chart, 'setData')
+      const built = uPlotInstances.length
+
+      rerender(
+        <MomentProvider>
+          <StreamPanel channel="pace" t={t} values={[3.3, 3.4, 3.5, 3.4]} paused={paused} outage={outage} average={3.1} />
+        </MomentProvider>,
+      )
+      expect(uPlotInstances.length).toBe(built)
+      expect(setData).toHaveBeenCalled()
+
+      // A refresh that now holds a near-stop changes the range rule itself,
+      // so that one does rebuild, onto the zero-anchored range.
+      rerender(
+        <MomentProvider>
+          <StreamPanel channel="pace" t={t} values={[3.3, 0.2, 3.5, 3.4]} paused={paused} outage={outage} average={3.1} />
+        </MomentProvider>,
+      )
+      expect(uPlotInstances.length).toBe(built + 1)
+      const range = lastInstance().opts.scales?.y?.range
+      if (typeof range !== 'function') throw new Error('expected a range function on the pace y scale')
+      expect(range(lastInstance() as unknown as uPlot, 0.2, 3.5, 'y')[0]).toBe(0)
+    })
+
+    it('pads the top of the zero-anchored range, and its pace ticks still land inside it', () => {
+      // A stop-containing run whose fastest second is 4 m/s (4:10/km): the
+      // line must sit below the panel's top edge, not flush with it.
+      const values = [4, 3.5, 0, 3.8]
+      const paused = [false, false, false, false]
+      const outage = [false, false, false, false]
+
+      const [lo, hi] = paceYRange(containsNearZeroSpeed(values, paused, outage), 0, 4)
+      expect(lo).toBe(0)
+      expect(hi).toBeCloseTo(4.4, 10)
+
+      const splits = paceAxisSplits(lo, hi)
+      expect(splits[0]).toBe(0)
+      const paceSplits = splits.slice(1)
+      expect(paceSplits.length).toBeGreaterThanOrEqual(2)
+      for (const split of paceSplits) {
+        expect(split).toBeGreaterThan(0)
+        expect(split).toBeLessThanOrEqual(hi)
+      }
     })
 
     it('crops to a padded range around the data instead of anchoring at zero when the channel has no stop', () => {
@@ -466,7 +459,7 @@ describe('StreamPanel', () => {
       const outage = [false, false, false]
 
       expect(containsNearZeroSpeed(values, paused, outage)).toBe(false)
-      const [lo, hi] = paceYRange(values, paused, outage, 2.7, 2.8)
+      const [lo, hi] = paceYRange(containsNearZeroSpeed(values, paused, outage), 2.7, 2.8)
       expect(lo).toBeGreaterThan(0)
       expect(lo).toBeLessThan(2.7)
       expect(hi).toBeGreaterThan(2.8)
@@ -486,7 +479,7 @@ describe('StreamPanel', () => {
       const outage = [false, false]
 
       expect(containsNearZeroSpeed(values, paused, outage)).toBe(false)
-      const [lo, hi] = paceYRange(values, paused, outage, 0.55, 7)
+      const [lo, hi] = paceYRange(containsNearZeroSpeed(values, paused, outage), 0.55, 7)
 
       expect(lo).toBeGreaterThanOrEqual(STOP_SPEED_MPS)
       expect(lo).toBeLessThanOrEqual(0.55)
@@ -511,7 +504,7 @@ describe('StreamPanel', () => {
       const paused = [false, false]
       const outage = [false, false]
 
-      const [lo, hi] = paceYRange(values, paused, outage, dataMin, dataMax)
+      const [lo, hi] = paceYRange(containsNearZeroSpeed(values, paused, outage), dataMin, dataMax)
       const bandPercent = ((p95 - p5) / (hi - lo)) * 100
 
       expect(bandPercent).toBeGreaterThan(25)
@@ -535,7 +528,7 @@ describe('StreamPanel', () => {
       const outage = [false, false, false, false]
 
       expect(containsNearZeroSpeed(values, paused, outage)).toBe(false)
-      const [lo, hi] = paceYRange(values, paused, outage, dataMin, dataMax)
+      const [lo, hi] = paceYRange(containsNearZeroSpeed(values, paused, outage), dataMin, dataMax)
       const splits = paceAxisSplits(lo, hi)
 
       expect(splits.length).toBeGreaterThanOrEqual(4)
@@ -561,7 +554,7 @@ describe('StreamPanel', () => {
       const paused = [false, false]
       const outage = [false, false]
 
-      const [lo, hi] = paceYRange(values, paused, outage, dataMin, dataMax)
+      const [lo, hi] = paceYRange(containsNearZeroSpeed(values, paused, outage), dataMin, dataMax)
       const splits = paceAxisSplits(lo, hi)
 
       expect(splits.filter((s) => s >= dataMin && s <= dataMax).length).toBeGreaterThanOrEqual(2)
@@ -636,7 +629,7 @@ describe('StreamPanel', () => {
       const original = window.devicePixelRatio
       window.devicePixelRatio = pixelRatio
       try {
-        instances.length = 0
+        uPlotInstances.length = 0
         const { unmount } = render(
           <StreamPanel
             channel="pace"
@@ -753,7 +746,7 @@ describe('StreamPanel', () => {
 
     /** The fill baseline the panel resolves for one band, through its own scale range and `fillTo`. */
     function fillBaselineFor(dataMin: number, dataMax: number): { baseline: number; min: number; max: number } {
-      instances.length = 0
+      uPlotInstances.length = 0
       render(
         <StreamPanel
           channel="elevation"
@@ -905,7 +898,7 @@ describe('StreamPanel', () => {
       // The end-to-end version of the two assertions above: what actually
       // reaches the context, through the real hook.
       const drawn = atRatio(2, () => {
-        instances.length = 0
+        uPlotInstances.length = 0
         render(
           <StreamPanel
             channel="hr"
@@ -961,7 +954,7 @@ describe('StreamPanel', () => {
       // dash assertions above hold.
       const widthsInCssPx = [1, 2, 3].map((ratio) =>
         atRatio(ratio, () => {
-          instances.length = 0
+          uPlotInstances.length = 0
           render(
             <StreamPanel
               channel="hr"
@@ -1107,7 +1100,7 @@ describe('StreamPanel', () => {
       // screen. At the padded 0.72 m range the 0.6 m band used to get,
       // that increment is 0.15 m and every tick in it rounds to 50 or 51.
       for (const [dataMin, dataMax, id] of NARROW_BANDS) {
-        instances.length = 0
+        uPlotInstances.length = 0
         render(
           <StreamPanel
             channel="elevation"
@@ -1463,7 +1456,7 @@ describe('StreamPanel', () => {
       const store: MomentStore = captured
 
       act(() => store.setPointer(1))
-      const firstInstanceCount = instances.length
+      const firstInstanceCount = uPlotInstances.length
 
       rerender(
         <MomentProvider>
@@ -1472,7 +1465,7 @@ describe('StreamPanel', () => {
         </MomentProvider>,
       )
 
-      expect(instances.length).toBeGreaterThan(firstInstanceCount)
+      expect(uPlotInstances.length).toBeGreaterThan(firstInstanceCount)
       const rebuilt = lastInstance()
       // valToPos is mocked as v * 10, so t[1] (= 1) lands at 10.
       expect(rebuilt.setCursorCalls.at(-1)?.left).toBe(10)

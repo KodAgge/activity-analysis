@@ -119,6 +119,21 @@ def test_without_planned_load_both_decay_from_the_last_measured_day() -> None:
     assert result.expected.start.ctl == 42.0
 
 
+def test_decayed_context_days_do_not_move_the_start() -> None:
+    """The context's decayed days are left out: the projection starts from
+    the last measured day and decays it itself, so they change nothing."""
+    measured = [_load(SUNDAY_BEFORE - timedelta(days=3), 42.0, 70.0)]
+    decayed = [
+        {**_load(SUNDAY_BEFORE - timedelta(days=3) + timedelta(days=n), 1.0, 1.0), "decayed": True}
+        for n in (1, 2, 3)
+    ]
+    plain = project_load(five_week_draft(), load=measured, per_minute=[0.0] * 5)
+    with_decay = project_load(five_week_draft(), load=measured + decayed, per_minute=[0.0] * 5)
+    assert with_decay == plain
+    assert with_decay.expected is not None
+    assert with_decay.expected.start.local_date == SUNDAY_BEFORE - timedelta(days=3)
+
+
 def test_a_steady_daily_load_holds_fitness_and_fatigue_where_they_are() -> None:
     draft = _outline("steady", FIRST_MONDAY, 5, RACE_DATE)
     result = project_load(draft, load=[_load(SUNDAY_BEFORE, 10.0, 10.0)], per_minute=ONES)

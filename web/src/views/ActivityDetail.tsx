@@ -13,6 +13,7 @@ import type { components } from '../api/schema'
 import { Absent } from '../components/Absent'
 import { BackControl } from '../components/BackControl'
 import { Decoupling } from '../components/Decoupling'
+import { RunSpike } from '../components/RunSpike'
 import { RouteHero } from '../components/RouteHero'
 import { Splits } from '../components/Splits'
 import { Stat, StatGroup } from '../components/Stat'
@@ -594,6 +595,21 @@ export function ActivityDetail() {
                     ))}
                 </section>
               )}
+
+              {/*
+                * The run against the longest run of the 30 days before it,
+                * first after the header because it is about the distance the
+                * header leads with. Drawn for every run, with the API's reason
+                * when the longest prior run is not known.
+                */}
+              <section className={`${styles.section} ${styles.divided}`} aria-labelledby="section-spike">
+                <h2 id="section-spike">Against the last 30 days</h2>
+                <RunSpike
+                  ratio={derived.metrics.longest_prior_30d_ratio}
+                  longestPriorM={derived.metrics.longest_prior_30d_m}
+                  absentReason={derived.spike_absent_reason}
+                />
+              </section>
 
               <section className={`${styles.section} ${styles.divided}`} aria-labelledby="section-zones">
                 <h2 id="section-zones">Time in zone</h2>

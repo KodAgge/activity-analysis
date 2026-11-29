@@ -82,6 +82,7 @@ def test_recompute_counts_each_run_then_names_the_history_steps(
         "estimating threshold heart rate and load",
         "finding recurring routes",
         "mapping territory",
+        "grading against age and sex",
     ]
 
 

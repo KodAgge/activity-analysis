@@ -104,15 +104,21 @@ def project_load(
     per_minute: Sequence[float | None] | None,
     others: Sequence[PlanDraft] = (),
 ) -> Projection:
-    """The expected series from the context's last ``load`` day through the race.
+    """The expected series from the context's last measured ``load`` day through the race.
 
     ``others`` are the other goals' plans still to be run. A day before the
     draft's first week takes the planned TRIMP of the one among them whose span,
     its first week's Monday through its race, holds the day, the soonest race
     first; a day no plan holds is a rest day.
+
+    The context's ``decayed`` days, after the last loaded run through the day
+    it was built for, are left out: they are the last measured day decayed
+    with no training, which this projection does for itself, except where
+    another plan supplies the planned load.
     """
     if per_minute is None:
         return Projection(None, "the context has no TRIMP per minute to price the weeks with")
+    load = [row for row in load if not row.get("decayed")]
     if not load:
         return Projection(None, "the context has no measured load to start from")
     last = load[-1]

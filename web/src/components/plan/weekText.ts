@@ -14,6 +14,7 @@ import {
   stepRoleLabel,
   weekdayDayMonthNear,
 } from '../../format'
+import { sessionDistance, weekDistance } from './planDistance'
 import type { WeekLoadFigures } from './planLoadMath'
 import type { SessionEntry, WeekEntry } from './planMath'
 
@@ -45,8 +46,8 @@ export function weekRangeLabel(entry: WeekEntry): string {
  * `Build. Add one quality session. 26 km planned.`
  */
 export function weekSummary(entry: WeekEntry): string {
-  const { phase, focus, planned_distance_m: planned } = entry.week
-  const km = stepAmount(1, planned, null)
+  const { phase, focus } = entry.week
+  const km = stepAmount(1, weekDistance(entry.week), null)
   const parts = [
     phaseLabel(phase),
     focus.trim().replace(/\.+$/, ''),
@@ -93,7 +94,7 @@ function sessionText({ session }: SessionEntry, todayDay: number, boundaries: re
     `${weekdayDayMonthNear(calendarDayOfDate(session.date), todayDay)} · ${sessionKindLabel(session.kind)} · ${session.title}`,
   ]
   const planned = [
-    stepAmount(1, session.planned_distance_m ?? null, null),
+    stepAmount(1, sessionDistance(session), null),
     stepAmount(1, null, session.planned_duration_s ?? null),
   ].filter((p) => p !== NO_VALUE)
   if (planned.length > 0) lines.push(`Planned ${planned.join(' · ')}`)

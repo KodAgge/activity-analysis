@@ -48,6 +48,18 @@ REP_PACE_FRACTION = 0.90
 #: with a walk between them is a fartlek or a hill, not an interval session.
 MIN_REPS = 3
 
+#: A lap at running cadence is still a recovery when it sits between two reps
+#: and its pace is at least this many times the slower of them: a jogged
+#: recovery, which cadence alone cannot tell from a rep. Measured over the 352
+#: runs in the real store on 2026-11-17, every `-` lap between two `R` laps
+#: falls in one of four bands of this ratio: 1.10 to 1.20 on 1 km auto-lap
+#: runs that are not interval sessions, 1.36 on one treadmill run that has
+#: only two reps at any ratio, 1.48 to 1.73 on the one session with jogged
+#: recoveries, and 1.95 to 2.20 on walked recoveries the cadence rule already
+#: finds. Every ratio from 1.2 to 1.4 gives the same tags; 1.3 is the middle
+#: of that band. See docs/reference/math/tags.md.
+JOG_RECOVERY_PACE_RATIO = 1.3
+
 #: Fractions of maximum heart rate, tabulated in docs/reference/math/tags.md.
 EASY_BELOW = 0.75
 STEADY_BELOW = 0.85
@@ -136,20 +148,29 @@ def interval_reps(laps: pd.DataFrame, avg_moving_pace_s_per_km: float) -> tuple[
     trigger misses them: that was the first rule tried and it scored 7 of 9.
 
     A rep is a lap that is running (cadence) and fast for this run (pace),
-    with a non-running lap immediately beside it. The adjacency requirement is
+    with a recovery immediately beside it. The adjacency requirement is
     what separates an interval session from a tempo block: three fast
     kilometres in a row have no recovery between them and are not reps.
 
-    A recovery is decided on cadence alone, so it is recognised even on a lap
+    A walked recovery is decided on cadence alone, so it is recognised on a lap
     with no usable distance. An athlete who stops the watch through every
     recovery records those laps with a distance of zero, and requiring a pace
     there would leave every rep without the neighbour it needs and lose the
     whole session. Nothing is lost by not requiring one: a lap at walking
     cadence is a recovery whatever distance the watch credited it with.
+
+    A recovery can also be jogged, at a cadence no different from a rep's.
+    Such a lap is a recovery only between two reps and only when its pace is
+    at least ``JOG_RECOVERY_PACE_RATIO`` times the slower of them. Requiring a
+    rep on both sides keeps the warm-up kilometre before a first rep and the
+    easy kilometre after a tempo block from becoming recoveries. A jogged
+    recovery is written ``W`` in the pattern like a walked one; the pattern
+    says which laps were recoveries, not how they were covered.
     """
     if laps.empty:
         return 0, ""
     labels: list[str] = []
+    paces: list[float | None] = []
     for _, row in laps.iterrows():
         cadence = row.get("avg_cadence_spm")
         pace = _lap_pace_s_per_km(row.get("distance_m"), row.get("elapsed_time_s"))
@@ -165,6 +186,20 @@ def interval_reps(laps: pd.DataFrame, avg_moving_pace_s_per_km: float) -> tuple[
             labels.append("R")
         else:
             labels.append("-")
+        # A lap with no cadence is never read as a jog: nothing says it was run.
+        paces.append(None if cadence is None or pd.isna(cadence) else pace)
+    # Jogged recoveries, read against the labels the first pass gave, so a
+    # recovery found here never makes a neighbouring lap a recovery too.
+    jogs = [
+        i
+        for i in range(1, len(labels) - 1)
+        if labels[i] == "-"
+        and labels[i - 1] == "R"
+        and labels[i + 1] == "R"
+        and _is_jog_recovery(paces[i - 1], paces[i], paces[i + 1])
+    ]
+    for i in jogs:
+        labels[i] = "W"
     reps = sum(
         1
         for i, label in enumerate(labels)
@@ -172,6 +207,13 @@ def interval_reps(laps: pd.DataFrame, avg_moving_pace_s_per_km: float) -> tuple[
         and ((i > 0 and labels[i - 1] == "W") or (i + 1 < len(labels) and labels[i + 1] == "W"))
     )
     return reps, "".join(labels)
+
+
+def _is_jog_recovery(before: float | None, pace: float | None, after: float | None) -> bool:
+    """Whether a lap's pace is markedly slower than both reps beside it."""
+    if pace is None or before is None or after is None:
+        return False
+    return pace >= JOG_RECOVERY_PACE_RATIO * max(before, after)
 
 
 @dataclass(frozen=True)
@@ -218,6 +260,10 @@ def classify_effort(
     measurement of the session, and classifying from them produces both a
     wrong tag and a reason that asserts something about the run which is
     demonstrably false.
+
+    An ``intervals`` tag also carries ``rep_count``, the number of reps it
+    fired at, and ``rep_pattern``, the per-lap pattern it read them from;
+    both are None on every other branch.
     """
     reps, pattern = interval_reps(laps, avg_moving_pace_s_per_km)
     if reps >= MIN_REPS:

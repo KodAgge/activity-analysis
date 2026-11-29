@@ -1,4 +1,8 @@
-"""The canonical device_vo2max table: one row per athlete and day, later update wins."""
+"""The canonical device_vo2max table: one row per athlete and day.
+
+An export's row beats an API row for the same day; within one source the
+later update wins.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ from activity_analysis.store.db import connect
 from activity_analysis.store.writer import read_device_vo2max, upsert_device_vo2max
 
 
-def _frame(*rows: tuple[str, float, str]) -> pd.DataFrame:
+def _frame(*rows: tuple[str, float, str], source: str = "garmin_export") -> pd.DataFrame:
     return pd.DataFrame(
         [
             {
@@ -23,6 +27,7 @@ def _frame(*rows: tuple[str, float, str]) -> pd.DataFrame:
                 "device_id": "d",
                 "updated_at": pd.Timestamp(updated),
                 "source_file_sha256": "h",
+                "source": source,
             }
             for day, value, updated in rows
         ]
@@ -74,3 +79,41 @@ def test_the_view_reads_the_stored_table(tmp_path: Path) -> None:
     assert con.execute("SELECT calendar_date, vo2max FROM device_vo2max").fetchall() == [
         (dt.date(2025, 1, 1), 48.0)
     ]
+
+
+def test_export_day_beats_api_day_whatever_the_update_time(tmp_path: Path) -> None:
+    export = _frame(("2026-11-20", 50.4, "2026-11-21T09:00"))
+    api = _frame(("2026-11-20", 50.1, "2026-11-29T09:00"), source="garmin_api")
+    for order in ((export, api), (api, export)):
+        paths = Paths(root=tmp_path / str(id(order)))
+        for frame in order:
+            upsert_device_vo2max(paths, frame)
+        stored = read_device_vo2max(paths)
+        assert stored["vo2max"].tolist() == [50.4]
+        assert stored["source"].tolist() == ["garmin_export"]
+
+
+def test_api_rows_replace_api_rows_by_update_time(tmp_path: Path) -> None:
+    paths = Paths(root=tmp_path)
+    upsert_device_vo2max(
+        paths, _frame(("2026-11-20", 50.1, "2026-11-28T09:00"), source="garmin_api")
+    )
+    upsert_device_vo2max(
+        paths, _frame(("2026-11-20", 50.3, "2026-11-29T09:00"), source="garmin_api")
+    )
+    upsert_device_vo2max(
+        paths, _frame(("2026-11-20", 49.9, "2026-11-27T09:00"), source="garmin_api")
+    )
+    assert read_device_vo2max(paths)["vo2max"].tolist() == [50.3]
+
+
+def test_file_without_source_column_reads_as_export(tmp_path: Path) -> None:
+    paths = Paths(root=tmp_path)
+    old = _frame(("2026-11-20", 50.4, "2026-11-21T09:00")).drop(columns="source")
+    paths.device_vo2max_parquet.parent.mkdir(parents=True, exist_ok=True)
+    old.to_parquet(paths.device_vo2max_parquet, index=False)
+    assert read_device_vo2max(paths)["source"].tolist() == ["garmin_export"]
+    upsert_device_vo2max(
+        paths, _frame(("2026-11-20", 50.1, "2026-11-29T09:00"), source="garmin_api")
+    )
+    assert read_device_vo2max(paths)["vo2max"].tolist() == [50.4]

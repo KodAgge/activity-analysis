@@ -7,6 +7,7 @@ import { describeApiError } from '../api/errors'
 import { queries } from '../api/queries'
 import { Section } from '../components/Section'
 import { StatRail } from '../components/StatRail'
+import { WeekSpike } from '../components/WeekSpike'
 import styles from './Overview.module.css'
 
 const TWELVE_WEEKS = 12
@@ -59,10 +60,7 @@ export function Overview() {
           started:
         </p>
         <pre className="mono">activity-analysis ingest &lt;export.zip&gt;</pre>
-        <p>
-          Then restart <code className="mono">activity-analysis serve</code>, which reads the store
-          once, at startup.
-        </p>
+        <p>Then reload this page.</p>
       </div>
     )
   }
@@ -132,6 +130,9 @@ export function Overview() {
           streak={overview.streak}
           consistency={overview.consistency}
         />
+        {/* The week's biggest single-run step, under the week's distance it
+            is part of; nothing when the week has no run yet. */}
+        <WeekSpike spike={overview.this_week_spike} />
       </header>
 
       <Section title="Last 12 weeks" note="Distance run each week" divided>

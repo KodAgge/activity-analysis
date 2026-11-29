@@ -62,6 +62,9 @@ These are the stages it passes through, in order.
 | 17 | Count a run slower than 9:00/km as a walk | built | [reclassification.md](reclassification.md) |
 | 18 | Estimate threshold heart rate, zone each run on it, weigh the load as TRIMP | built | [threshold-and-load.md](threshold-and-load.md) |
 | 19 | Project a training plan's fitness, fatigue and form | built | [plan-projection.md](plan-projection.md) |
+| 20 | Measure each run against the longest run of the 30 days before it | built | [single-run-spike.md](single-run-spike.md) |
+| 21 | Grade each eligible best effort against the standard for the athlete's sex and age | built | [age-grading.md](age-grading.md) |
+| 22 | Place Garmin's VO2max in published populations of the athlete's sex and age | built | [vo2max-percentiles.md](vo2max-percentiles.md) |
 
 Stage 17 runs between stages 5 and 6: it needs the grid's moving time, and an activity it counts as a walk reaches none of the stages after it. It is numbered last because it was added last, and the numbers above are cited elsewhere.
 
@@ -144,7 +147,7 @@ On the real history the heart-rate estimate sits at about 1.6 times VDOT, and th
 
 [vo2max.md](vo2max.md) derives both, sources every constant, states the regression inversion the heart-rate method rests on and bounds its bias against a properly directed published fit, shows by measurement why the reported series is a trailing 42-day mean, and compares both against Garmin's own VO2max.
 
-Race times come from two series in VDOT, inverted to a time at any distance: one from the mean of the three best runs in the last 90 days, and one calibrated from the smoothed heart-rate estimate, which needs no maximal effort, carries its own band, and reads what typical training supports.
+Race times come from two series in VDOT, inverted to a time at any distance: one from the mean of the three best runs in the last 90 days, with a band measured from its own error against the best run of the following four weeks, and one calibrated from the smoothed heart-rate estimate, which needs no maximal effort, carries the residual band of its calibration, and reads what typical training supports.
 Each is a daily value averaged over 42 days, which on the real history moves neither by more than 0.17 VDOT units in a day, and each run's row stores the value on its day, which is what the charts draw over time.
 
 [predictions.md](predictions.md) derives the two series, measures them against the best run of the following four weeks and measures how far they lag a rise and a fall, records why Riegel, Cameron and a critical-speed fit were removed, measures why the ordinary-run prediction sits slower than the best efforts after a breakthrough run, and traces the error that propagates from an undetected jump in the recorded distance into a predicted race time.
@@ -215,7 +218,7 @@ Five zones as percentages of it split each run's heart-rate time.
 Each run's load is Banister's TRIMP, every second weighed by where its heart rate sits between the measured resting heart rate and a maximum read from the history's peaks, and the daily TRIMP gives fitness, fatigue and form as exponentially weighted means, with their weekly means beside them.
 Its inputs are the whole history's best efforts, the runs not known to be outdoors, the runs the effort tag calls all out, the running athlete profile, the canonical daily resting heart rate and the written grids; it reads nothing the fitness pass writes, and sits after it only to keep the whole-history passes together.
 
-[threshold-and-load.md](threshold-and-load.md) derives the eligibility rule and why each part of it exists, the zones, TRIMP and the rest and max it rests on, the two time constants and the weekly means, and measures the lock-on guard, the window and the minimum reading count, the rest and max windows, the sawtooth and an outside check against Strava's Relative Effort on the real store.
+[threshold-and-load.md](threshold-and-load.md) derives the eligibility rule and why each part of it exists, the zones, TRIMP and the rest and max it rests on, the two time constants and the weekly means, and measures the lock-on guard, the fall guard, the window and the minimum reading count, the rest and max windows, the sawtooth and an outside check against Strava's Relative Effort on the real store.
 
 ### 19. Project a training plan's fitness, fatigue and form
 
@@ -224,6 +227,28 @@ A goal queued behind another runs the other's plan up to its own first week.
 The stamp holds the start, the race-morning values and the weekly means.
 
 [plan-projection.md](plan-projection.md) derives the spreading, the race-morning convention, the first week's mean and the bridge between queued goals, and measures how much the spreading and an error in TRIMP per minute move race morning on the real store.
+
+### 20. Measure each run against the longest run of the 30 days before it
+
+The longest canonical run distance in the 30 days before each run, and the run's distance as a ratio of it, which a cohort of 5205 runners linked to overuse injury above 10% where week-to-week change in volume showed no link.
+Written into `activity_metrics.longest_prior_30d_m` and `longest_prior_30d_ratio`, whole-history like stage 15, with no threshold applied; the frontend draws the published 10% line beside it at the maintainer's choice.
+
+[single-run-spike.md](single-run-spike.md) gives the study's figures and their limits, records the decision to draw the line, measures why treadmill runs are kept at their session total, and separates a window with no run from one the history does not reach.
+
+### 21. Grade each eligible best effort against the standard for the athlete's sex and age
+
+The 2025 road age-grade standard for the athlete's sex, the effort's distance and their whole age on its local day, over the effort's time: 100% is the standard, which sits near the best time run at that age.
+Only an effort the records would count is graded, at the thirteen distances the bundled table covers, and only once the athlete's sex and birth date are known, from the `athlete` setting, a Garmin export's profile or, for sex alone, FIT.
+Written into `age_grades`, whole-history like the tag flags, after them.
+
+[age-grading.md](age-grading.md) derives the grade and the bands, describes the bundled CC0 table and how it is built, works an example on the fixtures, and states where sex and age come from and what the API and the plan snapshot reveal of the birth date.
+
+### 22. Place Garmin's VO2max in published populations of the athlete's sex and age
+
+Each of Garmin's daily readings, as a percentile of three openly licensed populations: HUNT 3's treadmill-measured volunteers in Norway, read from a normal distribution, and the Swedish occupational health screenings' two submaximal cycle tests, read between their published percentile boundaries.
+Written into `device_vo2max_percentiles`; no tier is applied.
+
+[vo2max-percentiles.md](vo2max-percentiles.md) gives the populations and their transcription, the two readings, a worked example, the spread measured on the real store and why the populations disagree.
 
 ## Conventions for documents in this directory
 

@@ -9,10 +9,13 @@ rather than a loud one.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 import pandas as pd
 
+from activity_analysis.analysis.age_grade import age_grade_rows, bundled_table
+from activity_analysis.analysis.athlete import athlete_table, resolve_athletes
 from activity_analysis.analysis.best_efforts import (
     best_efforts,
     grid_jump_reason,
@@ -45,17 +48,26 @@ from activity_analysis.analysis.routes import (
     resample_trace,
     route_tables,
 )
+from activity_analysis.analysis.run_spike import longest_prior_runs
 from activity_analysis.analysis.tags import TagHistory, classify_effort
 from activity_analysis.analysis.territory import Track, claim_territory, territory_tables
 from activity_analysis.analysis.threshold import estimate_at, run_readings, zone_boundaries
 from activity_analysis.analysis.trimp import max_at, peak_hr, rest_at, run_trimp, trimp_by_zone
+from activity_analysis.analysis.vo2max_norms import vo2max_percentile_rows
 from activity_analysis.analysis.zones import zone_time
-from activity_analysis.config import ANALYSIS_VERSION, Paths
+from activity_analysis.config import (
+    ANALYSIS_VERSION,
+    LEGACY_GENERATION,
+    CorruptGenerationPointer,
+    Paths,
+)
 from activity_analysis.models import (
     ACTIVITY_EFFICIENCY_SCHEMA,
     ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_TAG_SCHEMA,
+    AGE_GRADE_SCHEMA,
     ATHLETE_FIT_SCHEMA,
+    ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
     FITNESS_SERIES_SCHEMA,
     HR_HISTOGRAM_SCHEMA,
@@ -69,14 +81,19 @@ from activity_analysis.models import (
     THRESHOLD_READING_SCHEMA,
     TRAINING_LOAD_WEEKLY_SCHEMA,
     TRAINING_SERIES_SCHEMA,
+    VO2MAX_PERCENTILE_SCHEMA,
     ZONE_TIME_ESTIMATED_SCHEMA,
     ZONE_TIME_SCHEMA,
     empty_frame,
 )
 from activity_analysis.progress import SILENT, Progress
+from activity_analysis.settings import read_all as read_athlete_settings
+from activity_analysis.store.generations import building_generation
 from activity_analysis.store.writer import (
     read_activities,
+    read_athlete_details,
     read_derived_stream,
+    read_device_vo2max,
     read_laps,
     read_profile_observations,
     read_resting_hr,
@@ -84,10 +101,13 @@ from activity_analysis.store.writer import (
     write_activity_efficiency,
     write_activity_metrics,
     write_activity_tags,
+    write_age_grades,
+    write_athlete,
     write_athlete_fit,
     write_athlete_profile,
     write_best_efforts,
     write_derived_stream,
+    write_device_vo2max_percentiles,
     write_fitness_series,
     write_hr_histogram,
     write_route_runs,
@@ -128,23 +148,12 @@ class RecomputeResult:
     territory_area_m2: float = 0.0
     #: Runs counted as walks, which got nothing else from the rebuild.
     reclassified: int = 0
+    #: Efforts given an age grade, and Garmin VO2max readings placed in a
+    #: population, one count per population.
+    age_grades: int = 0
+    vo2max_percentiles: int = 0
     skipped_no_streams: int = 0
     errors: list[tuple[str, str]] = field(default_factory=list)
-
-
-def _clear_orphaned_grids(paths: Paths, keep: set[str]) -> None:
-    """Remove every derived grid this rebuild did not write.
-
-    A full rebuild that leaves orphans behind is not a full rebuild, and an
-    orphan is not only an activity that left the canonical store: an activity
-    that failed or had no streams this time round would otherwise keep a grid
-    that none of the other derived tables has a row for.
-    """
-    if not paths.derived_streams_dir.exists():
-        return
-    for path in paths.derived_streams_dir.glob("*.parquet"):
-        if path.stem not in keep:
-            path.unlink()
 
 
 def _start_instants(runs: pd.DataFrame) -> dict[str, pd.Timestamp]:
@@ -389,30 +398,60 @@ def _threshold_tables(
 
 
 def derived_is_behind(paths: Paths) -> bool:
-    """Whether the canonical store holds data no finished recompute has seen.
+    """Whether the canonical store holds data no published recompute has seen.
 
-    Read from modification times: ``recompute`` writes every derived table in
-    one burst at its end, ``territory_parts`` last, so a ``territory_parts``
-    older than ``activities.parquet`` or ``resting_hr.parquet``, or missing
-    beside them, means the last recompute was interrupted or never run since
-    the last ingest. The resting series counts because every run's TRIMP is
-    weighed against it.
+    Read from modification times: a generation is published by replacing the
+    pointer, so the pointer's time is when the last finished recompute
+    finished, and an interrupted one never moved it. A pointer older than
+    ``activities.parquet`` or ``resting_hr.parquet`` means the last ingest has
+    not been recomputed. The resting series counts because every run's TRIMP
+    is weighed against it. Garmin's VO2max history, the export's athlete
+    details and the athlete's own settings count because the age grades and
+    the VO2max percentiles are read from them.
+
+    A store written before generations has no pointer, and its
+    ``territory_parts``, which that recompute wrote last, stands in for it. A
+    corrupt pointer names no published recompute, so it is behind.
     """
     if not paths.activities_parquet.is_file():
         return False
-    last_written = paths.territory_parts_parquet
-    if not last_written.is_file():
+    try:
+        current = paths.current_generation()
+    except CorruptGenerationPointer:
+        return True
+    if current == LEGACY_GENERATION:
+        finished = paths.generation_path(LEGACY_GENERATION) / paths.territory_parts_parquet.name
+    else:
+        finished = paths.generation_pointer
+    if not finished.is_file():
         return True
     newest_input = max(
         source.stat().st_mtime
-        for source in (paths.activities_parquet, paths.resting_hr_parquet)
+        for source in (
+            paths.activities_parquet,
+            paths.resting_hr_parquet,
+            paths.device_vo2max_parquet,
+            paths.athlete_details_parquet,
+            paths.athlete_settings,
+        )
         if source.is_file()
     )
-    return last_written.stat().st_mtime < newest_input
+    return finished.stat().st_mtime < newest_input
 
 
 def recompute(paths: Paths, progress: Progress = SILENT) -> RecomputeResult:
-    """Rebuild every derived table from the canonical layer."""
+    """Rebuild every derived table from the canonical layer, as a new generation.
+
+    Written aside and published whole, so a server reading the store goes on
+    serving the previous generation until this one is complete. See
+    ``store/generations.py``.
+    """
+    with building_generation(paths) as building:
+        return _rebuild(building, progress)
+
+
+def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
+    """Write every derived table into the generation ``paths`` is pinned to."""
     paths.ensure()
     result = RecomputeResult()
 
@@ -421,9 +460,8 @@ def recompute(paths: Paths, progress: Progress = SILENT) -> RecomputeResult:
 
     # Scoped to running because zone settings are per sport in FIT. See
     # observations_for_sport for what happens when they are not scoped.
-    profile = version_profile(
-        observations_for_sport(read_profile_observations(paths), activities, RUNNING_SPORT)
-    )
+    observations = read_profile_observations(paths)
+    profile = version_profile(observations_for_sport(observations, activities, RUNNING_SPORT))
     profile["analysis_version"] = ANALYSIS_VERSION
     write_athlete_profile(paths, profile)
     result.profile_intervals = len(profile)
@@ -565,8 +603,6 @@ def recompute(paths: Paths, progress: Progress = SILENT) -> RecomputeResult:
         except Exception as exc:  # noqa: BLE001 - one bad activity must not abort the rebuild
             result.errors.append((activity_id, f"{type(exc).__name__}: {exc}"))
 
-    _clear_orphaned_grids(paths, written)
-
     # Every whole-history pass below reads `runs`, so a walk leaves it here:
     # it is not the previous run of the next one, not one of the runs a long
     # run is measured against, and not a start in the efficiency fit's time
@@ -604,6 +640,19 @@ def recompute(paths: Paths, progress: Progress = SILENT) -> RecomputeResult:
     except Exception as exc:  # noqa: BLE001 - the table still has to be written
         result.errors.append(("rest_days", f"{type(exc).__name__}: {exc}"))
         metrics_all["days_since_previous_run"] = pd.array([pd.NA] * len(metrics_all), dtype="Int32")
+
+    # The single-run spike, over the same whole history and contained the
+    # same way: a run with no streams still happened, so it can be the
+    # longest run another is measured against.
+    try:
+        spikes = longest_prior_runs(runs)
+        ids = metrics_all["activity_id"].astype(str)
+        for column in ("longest_prior_30d_m", "longest_prior_30d_ratio"):
+            metrics_all[column] = ids.map(spikes[column]).astype("float64")
+    except Exception as exc:  # noqa: BLE001 - the table still has to be written
+        result.errors.append(("run_spike", f"{type(exc).__name__}: {exc}"))
+        for column in ("longest_prior_30d_m", "longest_prior_30d_ratio"):
+            metrics_all[column] = float("nan")
 
     # A treadmill effort's distance comes from an uncalibrated footpod, so it
     # must not become a personal record, and it must not become the baseline a
@@ -800,6 +849,42 @@ def recompute(paths: Paths, progress: Progress = SILENT) -> RecomputeResult:
         regions_frame = empty_frame(TERRITORY_REGION_SCHEMA)
         parts_frame = empty_frame(TERRITORY_PART_SCHEMA)
 
+    progress.stage("grading against age and sex")
+    # The athlete's sex and age, and what they grade. Contained like the
+    # passes above: an unreadable settings file or a failure here leaves the
+    # three tables written empty rather than stale, and the error reported.
+    athlete_frame = empty_frame(ATHLETE_SCHEMA)
+    age_grades_all = empty_frame(AGE_GRADE_SCHEMA)
+    percentiles_all = empty_frame(VO2MAX_PERCENTILE_SCHEMA)
+    try:
+        athletes = resolve_athletes(
+            activities["athlete_id"].astype(str),
+            settings=read_athlete_settings(paths, today=date.today()),
+            details=read_athlete_details(paths),
+            observations=observations,
+        )
+        athlete_frame = athlete_table(athletes)
+        athlete_frame["analysis_version"] = ANALYSIS_VERSION
+        grades = age_grade_rows(
+            efforts_all,
+            runs,
+            excluded_activity_ids=not_known_outdoors,
+            athletes=athletes,
+            table=bundled_table(),
+        )
+        if not grades.empty:
+            grades["analysis_version"] = ANALYSIS_VERSION
+            age_grades_all = grades
+        placed = vo2max_percentile_rows(read_device_vo2max(paths), athletes)
+        if not placed.empty:
+            placed["analysis_version"] = ANALYSIS_VERSION
+            percentiles_all = placed
+    except Exception as exc:  # noqa: BLE001 - the tables still have to be written
+        result.errors.append(("athlete", f"{type(exc).__name__}: {exc}"))
+        athlete_frame = empty_frame(ATHLETE_SCHEMA)
+        age_grades_all = empty_frame(AGE_GRADE_SCHEMA)
+        percentiles_all = empty_frame(VO2MAX_PERCENTILE_SCHEMA)
+
     write_sport_reclassifications(paths, reclassifications_all)
     write_best_efforts(paths, efforts_all)
     write_zone_time(paths, zones_all)
@@ -820,15 +905,19 @@ def recompute(paths: Paths, progress: Progress = SILENT) -> RecomputeResult:
     write_training_load(paths, threshold.daily)
     write_training_load_weekly(paths, threshold.weekly)
 
+    write_athlete(paths, athlete_frame)
+    write_age_grades(paths, age_grades_all)
+    write_device_vo2max_percentiles(paths, percentiles_all)
+
     write_routes(paths, routes_frame)
     write_route_runs(paths, route_runs_frame)
 
     write_territory_claims(paths, claims_frame)
     write_territory_regions(paths, regions_frame)
-    # Last, and kept last: derived_is_behind reads its modification time as
-    # the moment this recompute finished.
     write_territory_parts(paths, parts_frame)
 
+    result.age_grades = len(age_grades_all)
+    result.vo2max_percentiles = len(percentiles_all)
     result.reclassified = len(reclassifications_all)
     result.best_efforts = len(efforts_all)
     result.efficiency_rows = len(efficiency_frame)

@@ -18,6 +18,7 @@ import {
   CHANNEL_UNIT,
   chartFurniturePx,
   computePauseBands,
+  containsNearZeroSpeed,
   elevationYRange,
   formatAverage,
   hasChartableValue,
@@ -373,6 +374,17 @@ export function StreamPanel({
 
   const momentValue = momentValueFor(channel, values, paused, outage, index)
 
+  // The pace range reads the values only for whether the run touches a
+  // near-zero speed, so `options` depends on that one boolean rather than on
+  // the arrays: a values-only refresh that leaves it unchanged keeps the same
+  // `options` and takes `UPlot`'s `setData` path, cursor and zoom intact.
+  // A ref the range function read instead would be stale on that path,
+  // since the child's `setData` effect runs before this component's own.
+  const anchoredAtZero = useMemo(
+    () => channel === 'pace' && containsNearZeroSpeed(values, paused, outage),
+    [channel, values, paused, outage],
+  )
+
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     // `--grid`, deliberately, where every other chart here now reads
@@ -431,7 +443,7 @@ export function StreamPanel({
 
     const yScale: uPlot.Scales =
       channel === 'pace'
-        ? { y: { range: (_u, dataMin, dataMax) => paceYRange(values, paused, outage, dataMin, dataMax) } }
+        ? { y: { range: (_u, dataMin, dataMax) => paceYRange(anchoredAtZero, dataMin, dataMax) } }
         : channel === 'elevation'
           ? { y: { range: (_u, dataMin, dataMax) => elevationYRange(dataMin, dataMax) } }
           : {}
@@ -528,7 +540,7 @@ export function StreamPanel({
         ready: [(u: uPlot) => placeCursorRef.current(u)],
       },
     }
-  }, [channel, bands, average, values, paused, outage, timeAxis])
+  }, [channel, bands, average, anchoredAtZero, timeAxis])
 
   if (!hasAnyValue) {
     return (

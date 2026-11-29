@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, getRouteApi } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
-import { ALL_SPORTS, UNKNOWN_SPORT, isUnfilteredSearch } from '../api/activitySearch'
+import { ALL_SPORTS, DEFAULT_SPORT, NON_FILTER_KEYS, UNKNOWN_SPORT, isUnfilteredSearch } from '../api/activitySearch'
 import type { ActivitySearch } from '../api/activitySearch'
 import { describeApiError } from '../api/errors'
 import { queries } from '../api/queries'
@@ -43,6 +43,7 @@ const DEFAULT_ORDER: NonNullable<ActivitySearch['order']> = 'desc'
 
 const SOURCE_OPTIONS: { value: SourceValue; label: string }[] = [
   { value: 'garmin_fit', label: 'Garmin FIT' },
+  { value: 'fit', label: 'Single-run FIT' },
   { value: 'strava_fit', label: 'Strava FIT' },
   { value: 'gpx', label: 'GPX' },
 ]
@@ -403,12 +404,9 @@ function SortMark({ direction }: { direction: Direction }) {
  * the five filters added after that check was first written were not added
  * to it, and it went quietly wrong.
  */
-const PRESENTATION_KEYS: ReadonlySet<string> = new Set(['sort', 'order', 'offset', 'limit'])
-const DEFAULT_SPORT = 'running'
-
 function activeFilterCount(search: ActivitySearch): number {
   return Object.entries(search).filter(([key, value]) => {
-    if (PRESENTATION_KEYS.has(key)) return false
+    if (NON_FILTER_KEYS.has(key)) return false
     if (key === 'sport') return value !== DEFAULT_SPORT && value !== ALL_SPORTS
     return value !== undefined && value !== ''
   }).length

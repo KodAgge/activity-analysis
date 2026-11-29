@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Fails when Vitest collected fewer tests than the floor below.
 //
-// `npm run check` is the frontend's only gate, and `vitest run` is given
-// `--passWithNoTests` because there is a commit on this branch where the
-// suite legitimately does not exist yet. That flag turns a total loss of
-// coverage into a green run: `vite.config.ts` narrows `include` to
-// `src/**/*.test.{ts,tsx}`, so a directory move, a change of naming
-// convention, or an edit to `include` silently collects zero tests and
-// the gate still exits 0. A floor keeps the flag's one real use
-// while making "nothing ran" the failure it should be.
+// `npm run check` is the gate the frontend's unit tests run under, and
+// `vitest run` is given `--passWithNoTests` because there is a commit on
+// this branch where the suite legitimately does not exist yet. That flag
+// turns a total loss of coverage into a green run: `vite.config.ts`
+// narrows `include` to `src/**/*.test.{ts,tsx}`, so a directory move, a
+// change of naming convention, or an edit to `include` silently collects
+// zero tests and the gate still exits 0. A floor keeps the flag's one real
+// use while making "nothing ran" the failure it should be.
 //
 // The floor is deliberately well below the current count: it is a
 // tripwire for the suite vanishing, not a ratchet that has to be bumped

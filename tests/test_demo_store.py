@@ -187,3 +187,38 @@ def test_refuses_an_end_before_the_fixtures(script: ModuleType, tmp_path: Path) 
     with pytest.raises(ValueError, match="--end"):
         script.build(tmp_path, end=date(2026, 8, 1), weeks=WEEKS)
     assert not (tmp_path / "data").exists()
+
+
+def test_refuses_too_short_a_history(script: ModuleType, tmp_path: Path) -> None:
+    # Three weeks start the history on the plan's first Monday, leaving the
+    # first version no runs to read an easy pace from.
+    with pytest.raises(ValueError, match="--weeks"):
+        script.build(tmp_path, end=END, weeks=3)
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize(
+    ("end", "weeks"),
+    [
+        # Two runs done by this Tuesday plus its four later template days made
+        # six runs in the week, more than the plan's five.
+        (date(2026, 11, 17), 4),
+        # The first version's expected VDOT started from the store's newest
+        # prediction, more than the check allows from the series on its day.
+        (date(2026, 11, 28), 6),
+    ],
+)
+def test_the_plan_is_accepted_for_ends_that_were_refused(
+    script: ModuleType, tmp_path: Path, end: date, weeks: int
+) -> None:
+    summary = script.build(tmp_path, end=end, weeks=weeks)
+
+    store = PlanStore(Paths(root=tmp_path))
+    index = store.index(summary.plan_goal)
+    assert [(e.number, e.status) for e in index.versions] == [(1, "superseded"), (2, "accepted")]
+    revised = store.version(summary.plan_goal, 2)
+    limit = revised.constraints.runs_per_week
+    assert all(len(w.sessions) <= limit for w in revised.weeks)
+    # The week holding --end still has its long run to come.
+    week_of_end = next(w for w in revised.weeks if 0 <= (end - w.start_date).days < 7)
+    assert any(s.kind == "long" and s.date > end for s in week_of_end.sessions)

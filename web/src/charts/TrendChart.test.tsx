@@ -3,30 +3,14 @@ import type uPlot from 'uplot'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localCalendarDay, localCalendarTime } from '../format'
 import { TrendChart, type TrendSeries } from './TrendChart'
+import { lastInstance, uPlotInstances } from '../testFixtures'
 
 /**
  * Same harness shape as `VolumeBars.test.tsx`: uPlot needs a real layout
- * engine jsdom does not have, so the constructor is spied on rather than
- * let run for real.
+ * engine jsdom does not have, so the package is replaced with the shared
+ * `MockUPlot`, which records each construction rather than drawing it.
  */
-const { instances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    destroy = () => {}
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      instances.push(this)
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 // jsdom has no stylesheet to resolve a token against, so the resolved
 // colour is the token's own name: enough to assert *which* palette entry a
@@ -34,14 +18,8 @@ vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 vi.mock('./cssVar', () => ({ cssVar: (name: string) => name }))
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
 })
-
-function lastInstance(): InstanceType<typeof MockUPlot> {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
 
 function day(date: string): number {
   return localCalendarDay(`${date}T12:00:00Z`, 7200)
@@ -406,8 +384,9 @@ describe('TrendChart', () => {
   it('keys a named band once, in its own tint, and fills it in that tint', () => {
     render(
       <TrendChart
-        series={threePaces().map((s, i) => (i === 1 ? s : { ...s, edge: true }))}
-        band={{ label: 'Spread', colorVar: '--series-2' }}
+        series={threePaces().map((s, i) =>
+          i === 1 ? s : { ...s, edge: true, ...(i === 0 ? { band: { label: 'Spread', colorVar: '--series-2' } } : {}) },
+        )}
         yLabel="bpm"
         formatValue={(v) => `${String(Math.round(v))} bpm`}
         emptyReason="none"
@@ -463,6 +442,62 @@ describe('TrendChart', () => {
     const ticks = splits({} as uPlot, 1, 0, 0, 0, 0) as number[]
     expect(ticks).toHaveLength(2)
     expect((ticks[1] ?? 0) - (ticks[0] ?? 0)).toBeGreaterThan(14)
+  })
+
+  it('pairs the edges in order and fills each pair in its own tint, keyed once each', () => {
+    const at = (v: number) => DAYS.map((t) => ({ t, v }))
+    render(
+      <TrendChart
+        series={[
+          { label: 'Line', points: at(150) },
+          { label: 'A low', points: at(140), edge: true, band: { label: 'A', colorVar: '--series-5' } },
+          { label: 'A high', points: at(160), edge: true },
+          { label: 'B low', points: at(145), edge: true, band: { label: 'B', colorVar: '--series-2' } },
+          { label: 'B high', points: at(155), edge: true },
+        ]}
+        yLabel="bpm"
+        formatValue={(v) => `${String(Math.round(v))} bpm`}
+        emptyReason="none"
+        ariaLabel="Two bands"
+      />,
+    )
+    const legend = screen.getByRole('list', { name: /legend/ })
+    expect(within(legend).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Line', 'A', 'B'])
+    const hooks = lastInstance().opts.hooks?.drawAxes ?? []
+    expect(hooks).toHaveLength(2)
+    const fills = hooks.map((hook) => {
+      if (typeof hook !== 'function') throw new Error('an envelope hook is not a function')
+      const ctx = {
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        closePath: vi.fn(),
+        fill: vi.fn(),
+        fillStyle: '',
+        globalAlpha: 1,
+      }
+      hook({
+        ctx,
+        data: [DAYS, ...[150, 140, 160, 145, 155].map((v) => at(v).map((p) => p.v))],
+        bbox: { left: 0, top: 0, width: 100, height: 100 },
+        valToPos: (v: number) => v,
+      } as unknown as uPlot)
+      // The first fast-edge point is the pair's own: 160 for A, 155 for B.
+      return { style: ctx.fillStyle, first: ctx.moveTo.mock.calls[0]?.[1] }
+    })
+    expect(fills).toEqual([
+      { style: '--series-5', first: 160 },
+      { style: '--series-2', first: 155 },
+    ])
+  })
+
+  it('draws no envelope for an odd count of edges, rather than guessing a pair', () => {
+    renderChart(threePaces().map((s, i) => (i === 1 ? s : i === 0 ? { ...s, edge: true } : s)))
+    expect(lastInstance().opts.hooks?.drawAxes ?? []).toHaveLength(0)
   })
 
   it('draws no band when nothing is marked as an edge', () => {
@@ -628,7 +663,7 @@ describe('TrendChart', () => {
   it('states the absence in words when no series has a value to draw', () => {
     renderChart([{ label: 'a', points: DAYS.map((t) => ({ t, v: null })) }])
     expect(screen.getByRole('note')).toHaveTextContent('No efficiency fit has been computed yet.')
-    expect(instances).toHaveLength(0)
+    expect(uPlotInstances).toHaveLength(0)
   })
 })
 
@@ -669,10 +704,10 @@ describe('TrendChart hover readout', () => {
     // uPlot's recreation key, so a default formatter created per render
     // rebuilt the chart on every mousemove, resetting its cursor each time.
     renderChart()
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
     moveCursorTo(1, 200)
     moveCursorTo(2, 300)
-    expect(instances).toHaveLength(1)
+    expect(uPlotInstances).toHaveLength(1)
     expect(screen.getByTestId('trend-readout')).toBeInTheDocument()
   })
 

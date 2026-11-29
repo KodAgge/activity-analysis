@@ -136,6 +136,21 @@ def test_a_run_with_no_streams_still_counts_as_the_previous_run(ingested: Paths)
     assert metrics.loc[second_id, "days_since_previous_run"] == expected
 
 
+def test_the_fixtures_are_too_close_to_the_history_start_for_a_spike(ingested: Paths) -> None:
+    """All five fixtures fall within 30 days of the first, so none has a spike.
+
+    The window before each reaches back before the history starts, where the
+    store cannot say which runs happened; that is unknown, not a longest
+    prior run of 0. The columns still round-trip as floats.
+    """
+    recompute(ingested)
+    metrics = read_activity_metrics(ingested)
+    assert len(metrics) == 5
+    assert metrics["longest_prior_30d_m"].isna().all()
+    assert metrics["longest_prior_30d_ratio"].isna().all()
+    assert metrics["longest_prior_30d_m"].dtype == "float64"
+
+
 def test_every_positioned_activity_keeps_its_place_through_parquet(ingested: Paths) -> None:
     """The place columns survive being written and read back, per activity.
 

@@ -5,12 +5,10 @@
 # so it needs the Python environment (uv, the project's venv) on PATH. That
 # also holds for `npm run check:api` and `npm run check`, which call this.
 #
-# Nothing invokes `npm run check` automatically - it is a convenience for a
-# human working in web/, not a gate. The thing that actually stands between
-# a renamed backend field and a stale committed client is
-# tests/test_cli_openapi.py::test_generated_typescript_matches_the_live_schema,
-# which runs under `uv run pytest`, the command this project's gate already
-# runs on every change.
+# CI runs `npm run check` on every pull request. Independently of web/,
+# tests/test_cli_openapi.py::test_generated_typescript_matches_the_live_schema
+# stands between a renamed backend field and a stale committed client under
+# `uv run pytest`.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."  # web/

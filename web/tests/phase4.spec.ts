@@ -64,6 +64,13 @@ async function loadIsWeighed(page: Page): Promise<boolean> {
   return (body.weeks ?? []).some((w) => w.trimp > 0)
 }
 
+/** `/api/training-load`'s decay fields: where the stored series ends and whether a decayed day is served. */
+async function loadDecay(
+  page: Page,
+): Promise<{ measured_through: string | null; decay_warning: string | null; days: { decayed: boolean }[] }> {
+  return (await (await page.request.get('/api/training-load?runs=false')).json()) as never
+}
+
 async function progressionRows(page: Page, key: string): Promise<{ items: { activity_id: string; is_record: boolean; is_eligible: boolean; elapsed_time_s: number }[]; effort_count: number; eligible_count: number }> {
   return (await (await page.request.get(`/api/progression/${key}`)).json()) as never
 }
@@ -424,8 +431,11 @@ test('/trends draws the training load section with its figures, its key and a re
   for (const label of ['Fitness (CTL)', 'Fatigue (ATL)', 'Form']) {
     await expect(section.getByText(label, { exact: true })).toBeVisible()
   }
+  // Five series, and a sixth entry for the decayed days when the store's
+  // last run is before today.
+  const decayed = (await loadDecay(page)).decay_warning !== null
   const legend = section.getByRole('list', { name: 'Training load legend' })
-  await expect(legend.getByRole('listitem')).toHaveCount(5)
+  await expect(legend.getByRole('listitem')).toHaveCount(decayed ? 6 : 5)
 
   // The canvas is built at the height of the box the stylesheet gives it,
   // so neither is cut off nor leaves a gap under the date axis.
@@ -448,6 +458,41 @@ test('/trends draws the training load section with its figures, its key and a re
   await expect(page.getByTestId('load-readout')).toBeVisible()
   await expect(page.getByTestId('load-readout')).toContainText(/Week of/i)
   expect((await chart.boundingBox())?.height).toBe(before.height)
+})
+
+test('/trends warns that the days after the last loaded run assume no training, and draws them apart', async ({ page }) => {
+  test.skip(!(await loadIsWeighed(page)), needsRows(['/api/training-load']))
+  const body = await loadDecay(page)
+  // The fixture runs are from August 2026, so any later day has decayed days.
+  test.skip(body.decay_warning === null || body.measured_through === null, 'the store has a run today, so nothing is decayed')
+  expect(body.decay_warning).toContain('assume no training')
+  expect(body.decay_warning).toContain('fatigue is understated if a run since then has not been loaded')
+  expect(body.days.at(-1)?.decayed).toBe(true)
+
+  await openSettled(page, TRENDS_ALL_TIME)
+  const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Training load' }) })
+  const chart = section.getByRole('img', { name: 'Training load' })
+  await chart.locator('canvas').waitFor()
+  const lastLoaded = new Date(`${body.measured_through ?? ''}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+  const note = section.getByTestId('load-decay-warning')
+  await expect(note).toBeVisible()
+  await expect(note).toContainText(`No run loaded since ${lastLoaded}`)
+  await expect(note).toContainText('assume no training')
+  await expect(note).toContainText('fatigue is understated if a run since then has not been loaded')
+  await expect(section.getByRole('list', { name: 'Training load legend' }).getByText('No run loaded, assumes no training')).toBeVisible()
+
+  // The right end of the plot is today, a decayed day, and the readout says so.
+  await chart.scrollIntoViewIfNeeded()
+  await waitForBoxToSettle(page, chart)
+  const plot = await chart.locator('.u-over').boundingBox()
+  if (plot === null) throw new Error('the training load chart has no plot')
+  await page.mouse.move(plot.x + plot.width - 2, plot.y + plot.height * 0.3)
+  await expect(page.getByTestId('load-readout')).toContainText('Assumes no training after')
 })
 
 test('the decoupling chart draws its 5% durability line and names its population', async ({ page }) => {

@@ -6,6 +6,8 @@ export interface PlanChartStat {
   value: string
   /** Set beside the value at its own weight, `km` or `/km`; omitted for a bare count. */
   unit?: string
+  /** A dim line under the value saying what it is measured over, `week of 16 Nov`; omitted for most. */
+  detail?: string
 }
 
 /**
@@ -31,6 +33,7 @@ export function PlanChartStats({ stats }: { stats: PlanChartStat[] }) {
               </span>
             )}
           </dd>
+          {s.detail !== undefined && <dd className={styles.detail}>{s.detail}</dd>}
         </div>
       ))}
     </dl>

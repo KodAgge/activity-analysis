@@ -10,6 +10,8 @@ from activity_analysis.models import (
     LAP_SCHEMA,
     LEDGER_SCHEMA,
     PROFILE_OBSERVATION_SCHEMA,
+    SOURCE_FIT,
+    SOURCE_GARMIN_FIT,
     SOURCE_GPX,
     SOURCE_PRIORITY,
     SOURCE_STRAVA_FIT,
@@ -22,6 +24,12 @@ from activity_analysis.models import (
 
 def test_fit_outranks_gpx():
     assert SOURCE_PRIORITY[SOURCE_STRAVA_FIT] > SOURCE_PRIORITY[SOURCE_GPX]
+
+
+def test_a_fit_of_unknown_origin_ranks_between_the_two_exports_fit_files():
+    """At worst Strava's copy and at best Garmin's; identity.md has every arrival order."""
+    ranked = sorted(SOURCE_PRIORITY, key=SOURCE_PRIORITY.__getitem__, reverse=True)
+    assert ranked == [SOURCE_GARMIN_FIT, SOURCE_FIT, SOURCE_STRAVA_FIT, SOURCE_GPX]
 
 
 def test_garmin_fit_is_the_highest_priority_source():

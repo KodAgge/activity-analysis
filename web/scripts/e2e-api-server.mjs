@@ -24,10 +24,15 @@
  * run through `plan propose` and `plan accept` as of a fixed day, 2026-08-29,
  * the day after the last fixture run, so the stored plan does not drift with
  * the calendar. Its weeks are built around the fixture runs' dates; `plan.spec.ts`
- * is the only spec that reads it.
+ * and `planSnapshot.spec.ts` read it.
+ *
+ * Beside it a second goal, `TEN_K_GOAL`, is proposed and left pending: the
+ * same draft with a ten kilometre goal, so `/plan` has to choose between the
+ * active goal and another goal's proposal, as it does when the athlete is
+ * training to one race and has been proposed the next.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -52,10 +57,17 @@ const PNG_1X1 = Buffer.from(
 
 rmSync(root, { recursive: true, force: true })
 
+/**
+ * The environment every command below runs under, without the folder
+ * `ingest` and `plan accept` rewrite the plan snapshot into: on a machine
+ * where it names a Drive folder, the e2e plan would replace the real one.
+ */
+const { ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR: _snapshotDir, ...ENV } = process.env
+
 const ingest = spawnSync(
   'uv',
   ['run', 'activity-analysis', 'ingest', 'data/examples', '--archive-kind', 'garmin', '--root', root],
-  { cwd: PROJECT_ROOT, stdio: 'inherit' },
+  { cwd: PROJECT_ROOT, stdio: 'inherit', env: ENV },
 )
 if (ingest.status !== 0) {
   console.error(`ingesting data/examples into ${root} failed`)
@@ -63,11 +75,17 @@ if (ingest.status !== 0) {
 }
 
 const PLAN_DRAFT = fileURLToPath(new URL('../tests/fixtures/plan-draft.json', import.meta.url))
+/** The pending goal's draft: the e2e plan with a ten kilometre goal on the same race day. */
+const TEN_K_GOAL = { goal_id: 'e2e-ten-k', distance_m: 10000.0, target_time_s: 3300.0 }
+const TEN_K_DRAFT = join(root, 'plan-draft-ten-k.json')
+const draft = JSON.parse(readFileSync(PLAN_DRAFT, 'utf8'))
+writeFileSync(TEN_K_DRAFT, JSON.stringify({ ...draft, goal: { ...draft.goal, ...TEN_K_GOAL } }))
 for (const args of [
   ['plan', 'propose', PLAN_DRAFT, '--root', root, '--today', '2026-08-29'],
   ['plan', 'accept', '--root', root],
+  ['plan', 'propose', TEN_K_DRAFT, '--root', root, '--today', '2026-08-29'],
 ]) {
-  const step = spawnSync('uv', ['run', 'activity-analysis', ...args], { cwd: PROJECT_ROOT, stdio: 'inherit' })
+  const step = spawnSync('uv', ['run', 'activity-analysis', ...args], { cwd: PROJECT_ROOT, stdio: 'inherit', env: ENV })
   if (step.status !== 0) {
     console.error(`seeding the e2e plan failed at: plan ${args[1]}`)
     process.exit(step.status ?? 1)
@@ -115,6 +133,7 @@ writeFileSync(
 const server = spawn('uv', ['run', 'activity-analysis', 'serve', '--root', root, '--port', port], {
   cwd: PROJECT_ROOT,
   stdio: 'inherit',
+  env: ENV,
 })
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal))
 server.on('exit', (code, signal) => process.exit(code ?? (signal === null ? 1 : 0)))

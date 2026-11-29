@@ -3,41 +3,17 @@ import type uPlot from 'uplot'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import { TerritoryGrowth, type TerritoryGrowthProps } from './TerritoryGrowth'
+import { MockUPlot, lastInstance, uPlotInstances } from '../testFixtures'
 
 type TerritoryGrowthPoint = components['schemas']['TerritoryGrowthPoint']
 
 /** uPlot needs a layout engine jsdom lacks, so its constructor is recorded rather than run. */
-const { instances, MockUPlot, stepped } = vi.hoisted(() => {
-  const stepped = vi.fn(() => () => null)
-  class MockUPlot {
-    static paths = { stepped }
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    destroy = () => {}
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      instances.push(this)
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot, stepped }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
 })
-
-function lastInstance() {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
 
 function point(start: string, newM2: number, cumulative: number): TerritoryGrowthPoint {
   return {
@@ -63,7 +39,7 @@ describe('TerritoryGrowth', () => {
     render(<TerritoryGrowth growth={growth} />)
     const chart = lastInstance()
     expect(chart.data[1]).toEqual([0.25, 0.25, 5])
-    expect(stepped).toHaveBeenCalledWith({ align: 1 })
+    expect(MockUPlot.paths.stepped).toHaveBeenCalledWith({ align: 1 })
   })
 
   it('anchors the scale at zero and labels it in km²', () => {

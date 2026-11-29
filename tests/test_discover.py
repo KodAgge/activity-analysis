@@ -2,7 +2,7 @@ import gzip
 import hashlib
 from pathlib import Path
 
-from activity_analysis.ingest.discover import discover, find_unsupported, sha256_file
+from activity_analysis.ingest.discover import discover, find_unsupported, sha256_file, sniff_format
 
 
 def test_sha256_matches_hashlib(tmp_path: Path):
@@ -59,3 +59,35 @@ def test_unrelated_files_are_not_reported_as_unsupported(tmp_path: Path):
     (tmp_path / "activities.csv").write_text("id\n1\n")
     (tmp_path / "profile.jpg").write_bytes(b"x")
     assert find_unsupported(tmp_path) == []
+
+
+def test_sniffing_recognises_each_format_from_its_bytes(
+    tmp_path: Path, reference_fit: Path, reference_gpx: Path
+):
+    samples = {
+        "fit": reference_fit.read_bytes(),
+        "gzipped fit": gzip.compress(reference_fit.read_bytes()),
+        "gpx": reference_gpx.read_bytes(),
+        "gzipped gpx": gzip.compress(reference_gpx.read_bytes()),
+        "tcx": b'<?xml version="1.0"?>\n<TrainingCenterDatabase xmlns="x"/>',
+        "zip": b"PK\x03\x04rest of a zip",
+        "text": b"ran 5 km",
+        "empty": b"",
+        "broken gzip": b"\x1f\x8bnot really",
+    }
+    found = {}
+    for name, content in samples.items():
+        path = tmp_path / name.replace(" ", "_")
+        path.write_bytes(content)
+        found[name] = sniff_format(path)
+    assert found == {
+        "fit": "fit",
+        "gzipped fit": "fit",
+        "gpx": "gpx",
+        "gzipped gpx": "gpx",
+        "tcx": None,
+        "zip": "zip",
+        "text": None,
+        "empty": None,
+        "broken gzip": None,
+    }

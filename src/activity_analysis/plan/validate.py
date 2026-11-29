@@ -7,11 +7,13 @@ problem is one sentence, so Claude can read the list and fix the draft.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
 
+from activity_analysis.plan.distance import step_distances_m, steps_distance_m, week_distance_m
 from activity_analysis.plan.models import (
     EXPECTED_VDOT_START_TOLERANCE,
     RUNNING_KINDS,
@@ -20,6 +22,7 @@ from activity_analysis.plan.models import (
     PlanVersion,
     Session,
 )
+from activity_analysis.plan.render import format_km
 
 
 def resolve_pointer(document: Any, pointer: str) -> Any:
@@ -144,6 +147,144 @@ def _detail_problems(
     return problems
 
 
+#: The description blocks check 24 reads, by label with its case, spaces and hyphens dropped.
+_BLOCKS = {"warmup": "warmup", "mainset": "main", "cooldown": "cooldown"}
+_DISTANCE = re.compile(r"(\d+(?:\.\d+)?)\s*(km|m)\b")
+#: A distance that is not a pace, such as the ``5 km`` of ``at 5 km race pace``.
+_NOT_PACE = re.compile(r"(\d+(?:\.\d+)?)\s*(km|m)\b(?!\s+(?i:(?:race\s+)?pace)\b)")
+_REPS = re.compile(r"(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(km|m)\b")
+
+
+def _metres(value: str, unit: str) -> float:
+    return float(value) * 1000 if unit == "km" else float(value)
+
+
+def _block_items(description: str) -> dict[str, list[str]]:
+    """The items of each warm-up, main set and cool-down block, by block.
+
+    A block is a label line ending in ``:`` and the ``- `` items under it, up to
+    a blank line, as the Plan view reads a description. A label matches with
+    any case and with ``-``, a space or nothing between its two words.
+    """
+    items: dict[str, list[str]] = {}
+    block: str | None = None
+    for raw in description.splitlines():
+        line = raw.strip()
+        if not line:
+            block = None
+        elif line.endswith(":") and not line.startswith("- "):
+            block = _BLOCKS.get(re.sub(r"[\s-]+", "", line[:-1].lower()))
+        elif block is not None and line.startswith("- "):
+            items.setdefault(block, []).append(line[2:])
+    return items
+
+
+def _main_set_problems(session: Session, items: list[str]) -> list[str]:
+    """A main set's ``N x D`` figures and recovery distance are its steps'.
+
+    Each ``N x D`` must be a work or strides step's repeat and distance, and the last
+    distance before ``between`` in an item, paces left out, a recovery step's,
+    only against steps written by distance.
+    """
+    problems: list[str] = []
+    reps_steps = [
+        s for s in session.steps if s.role in ("work", "strides") and s.distance_m is not None
+    ]
+    roles = " and ".join(r for r in ("work", "strides") if any(s.role == r for s in reps_steps))
+    recoveries = [s for s in session.steps if s.role == "recovery" and s.distance_m is not None]
+    for item in items:
+        for reps in _REPS.finditer(item):
+            count, metres = int(reps.group(1)), _metres(reps.group(2), reps.group(3))
+            if reps_steps and not any(
+                s.repeat == count and abs((s.distance_m or 0.0) - metres) <= 0.5 for s in reps_steps
+            ):
+                written = ", ".join(
+                    f"{s.repeat} x {format_km(s.distance_m or 0.0)}" for s in reps_steps
+                )
+                problems.append(
+                    f"session {session.id}'s main set block says {reps.group(0)}, but its "
+                    f"{roles} steps are {written}; make the description and the steps agree"
+                )
+        rest = _REPS.sub("", item)
+        at = rest.lower().find("between")
+        before = list(_NOT_PACE.finditer(rest[:at])) if at >= 0 else []
+        if not before or not recoveries:
+            continue
+        between = before[-1]
+        metres = _metres(between.group(1), between.group(2))
+        if not any(abs((s.distance_m or 0.0) - metres) <= 0.5 for s in recoveries):
+            written = ", ".join(format_km(s.distance_m or 0.0) for s in recoveries)
+            problems.append(
+                f"session {session.id}'s main set block says {between.group(0)} between the "
+                f"reps, but its recovery steps are {written}; make the description and the "
+                "steps agree"
+            )
+    return problems
+
+
+def _description_problems(session: Session) -> list[str]:
+    """Check 24: the warm-up, main set and cool-down blocks quote their steps' distances."""
+    problems: list[str] = []
+    blocks = _block_items(session.description)
+    metres = step_distances_m(session)
+    for role, label in (("warmup", "warm-up"), ("cooldown", "cool-down")):
+        quoted = next(
+            (m for item in blocks.get(role, []) if (m := _DISTANCE.search(item)) is not None),
+            None,
+        )
+        steps = [(s, m) for s, m in zip(session.steps, metres, strict=True) if s.role == role]
+        if quoted is None or not steps or any(s.distance_m is None for s, _ in steps):
+            continue
+        said = _metres(quoted.group(1), quoted.group(2))
+        written = sum(m for _, m in steps)
+        if abs(written - said) > 0.5:
+            problems.append(
+                f"session {session.id}'s {label} block says {format_km(said)}, but its "
+                f"{role} step is {format_km(written)}; make the description and the step agree"
+            )
+    problems.extend(_main_set_problems(session, blocks.get("main", [])))
+    return problems
+
+
+def _distance_problems(
+    draft: PlanDraft, previous: PlanVersion | None, data_through: date | None
+) -> list[str]:
+    """Checks 22 to 24: distances come from the steps, and the descriptions agree with them.
+
+    Sessions and weeks check 8 and check 14 freeze are exempt, since a version
+    stored before this rule may state a distance its steps contradict.
+    """
+    frozen_through = data_through if previous is not None else None
+    problems: list[str] = []
+    for week in draft.weeks:
+        ended = frozen_through is not None and week.start_date + timedelta(days=6) <= frozen_through
+        stated = week.planned_distance_m
+        if not ended and week.detailed and stated is not None:
+            derived = week_distance_m(week) or 0.0
+            problems.append(
+                f"week of {week.start_date} is detailed, so its distance is its sessions', "
+                f"{format_km(derived)}; leave out planned_distance_m ({format_km(stated)})"
+            )
+        if not ended and not week.detailed and stated is None:
+            problems.append(f"week of {week.start_date} is an outline and needs planned_distance_m")
+        for s in week.sessions:
+            if frozen_through is not None and s.date <= frozen_through:
+                continue
+            steps = steps_distance_m(s)
+            if steps is not None and s.planned_distance_m is not None:
+                problems.append(
+                    f"session {s.id} has steps, which add up to {format_km(steps)}, so its "
+                    f"distance is theirs; leave out planned_distance_m "
+                    f"({format_km(s.planned_distance_m)})"
+                )
+            if s.kind in RUNNING_KINDS and steps is None and s.planned_distance_m is None:
+                problems.append(
+                    f"session {s.id} is a run with no steps, so it needs planned_distance_m"
+                )
+            problems.extend(_description_problems(s))
+    return problems
+
+
 def check_draft(
     draft: PlanDraft,
     *,
@@ -264,6 +405,7 @@ def check_draft(
 
     if draft.result is None:
         problems.extend(_detail_problems(draft, data_through, context))
+        problems.extend(_distance_problems(draft, previous, data_through))
 
     if previous is not None:
         if goal.goal_id != previous.goal.goal_id:

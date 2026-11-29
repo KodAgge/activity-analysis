@@ -13,8 +13,11 @@ from activity_analysis.models import (
     ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_SCHEMA,
     ACTIVITY_TAG_SCHEMA,
+    AGE_GRADE_SCHEMA,
+    ATHLETE_DETAILS_SCHEMA,
     ATHLETE_FIT_SCHEMA,
     ATHLETE_PROFILE_SCHEMA,
+    ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
     DEVICE_VO2MAX_SCHEMA,
     FITNESS_SERIES_SCHEMA,
@@ -34,6 +37,8 @@ from activity_analysis.models import (
     THRESHOLD_READING_SCHEMA,
     TRAINING_LOAD_WEEKLY_SCHEMA,
     TRAINING_SERIES_SCHEMA,
+    VO2MAX_PERCENTILE_SCHEMA,
+    VO2MAX_SOURCE_EXPORT,
     ZONE_TIME_ESTIMATED_SCHEMA,
     ZONE_TIME_SCHEMA,
     empty_frame,
@@ -76,31 +81,95 @@ def upsert_laps(paths: Paths, frame: pd.DataFrame) -> None:
 
 
 def read_profile_observations(paths: Paths) -> pd.DataFrame:
-    return _read(paths.profile_observations_parquet, PROFILE_OBSERVATION_SCHEMA)
+    """The stored observations, with ``sex`` null on a file written before it existed.
+
+    One file, so absent really is absent for every row it holds: the
+    tolerance ``store.db`` gives a single-file view. Filled here rather than
+    left to the caller because ``_upsert`` concatenates the stored rows with
+    new ones, and a store that predates the column must take new rows that
+    carry it without a ``--force`` of everything first.
+    """
+    frame = _read(paths.profile_observations_parquet, PROFILE_OBSERVATION_SCHEMA)
+    for name in PROFILE_OBSERVATION_SCHEMA.names:
+        if name not in frame.columns:
+            frame[name] = None
+    ordered: pd.DataFrame = frame[PROFILE_OBSERVATION_SCHEMA.names]
+    return ordered
 
 
 def upsert_profile_observations(paths: Paths, frame: pd.DataFrame) -> None:
-    _upsert(paths.profile_observations_parquet, PROFILE_OBSERVATION_SCHEMA, frame)
+    if frame.empty:
+        return
+    existing = read_profile_observations(paths)
+    replaced_ids = set(frame["activity_id"].unique())
+    kept = existing[~existing["activity_id"].isin(replaced_ids)]
+    combined = pd.concat(
+        [part for part in (kept, frame[PROFILE_OBSERVATION_SCHEMA.names]) if not part.empty],
+        ignore_index=True,
+    )
+    paths.profile_observations_parquet.parent.mkdir(parents=True, exist_ok=True)
+    combined.to_parquet(
+        paths.profile_observations_parquet, index=False, schema=PROFILE_OBSERVATION_SCHEMA
+    )
 
 
-def read_device_vo2max(paths: Paths) -> pd.DataFrame:
-    return _read(paths.device_vo2max_parquet, DEVICE_VO2MAX_SCHEMA)
+def read_athlete_details(paths: Paths) -> pd.DataFrame:
+    return _read(paths.athlete_details_parquet, ATHLETE_DETAILS_SCHEMA)
 
 
-def upsert_device_vo2max(paths: Paths, frame: pd.DataFrame) -> None:
-    """Merge ``frame`` in, one row per athlete and day, the later update winning.
+def upsert_athlete_details(paths: Paths, frame: pd.DataFrame) -> None:
+    """Merge ``frame`` in, one row per athlete, the row read last winning.
 
-    Keyed on the day rather than on ``activity_id`` like ``_upsert``: these
-    rows belong to no activity. A newer export overlapping an older one
-    replaces the days they share, and an older file ingested after a newer
-    one cannot roll a day back.
+    Keyed on the athlete: an export's profile is the account as it was when
+    the export was made, so the one read most recently is the one in force.
+    A value the newer file lacks is kept from the older row rather than
+    erased, since an absent field says nothing about the athlete.
     """
     if frame.empty:
         return
-    existing = _read(paths.device_vo2max_parquet, DEVICE_VO2MAX_SCHEMA)
+    existing = _read(paths.athlete_details_parquet, ATHLETE_DETAILS_SCHEMA)
+    rows = {str(row["athlete_id"]): dict(row) for _, row in existing.iterrows()}
+    for _, row in frame.iterrows():
+        athlete_id = str(row["athlete_id"])
+        merged = dict(row)
+        previous = rows.get(athlete_id)
+        if previous is not None:
+            for column in ("sex", "birth_date"):
+                if merged[column] is None or pd.isna(merged[column]):
+                    merged[column] = previous[column]
+        rows[athlete_id] = merged
+    combined = pd.DataFrame(list(rows.values()), columns=ATHLETE_DETAILS_SCHEMA.names)
+    combined = combined.sort_values("athlete_id").reset_index(drop=True)
+    paths.athlete_details_parquet.parent.mkdir(parents=True, exist_ok=True)
+    combined.to_parquet(paths.athlete_details_parquet, index=False, schema=ATHLETE_DETAILS_SCHEMA)
+
+
+def read_device_vo2max(paths: Paths) -> pd.DataFrame:
+    frame = _read(paths.device_vo2max_parquet, DEVICE_VO2MAX_SCHEMA)
+    if "source" not in frame.columns:
+        frame["source"] = VO2MAX_SOURCE_EXPORT
+    return frame
+
+
+def upsert_device_vo2max(paths: Paths, frame: pd.DataFrame) -> None:
+    """Merge ``frame`` in, one row per athlete and day.
+
+    Keyed on the day rather than on ``activity_id`` like ``_upsert``: these
+    rows belong to no activity. An export's row beats an API row for the same
+    day whatever their update times, since the export's ``maxMet`` is
+    unrounded where the API rounds to 0.1. Between rows of one source the
+    later update wins: a newer export overlapping an older one replaces the
+    days they share, and an older file ingested after a newer one cannot roll
+    a day back.
+    """
+    if frame.empty:
+        return
+    existing = read_device_vo2max(paths)
     combined = pd.concat([existing, frame[DEVICE_VO2MAX_SCHEMA.names]], ignore_index=True)
-    combined = combined.sort_values("updated_at", kind="stable")
+    combined["_export"] = combined["source"] == VO2MAX_SOURCE_EXPORT
+    combined = combined.sort_values(["_export", "updated_at"], kind="stable")
     combined = combined.drop_duplicates(["athlete_id", "calendar_date"], keep="last")
+    combined = combined.drop(columns="_export")
     combined = combined.sort_values(["athlete_id", "calendar_date"]).reset_index(drop=True)
     paths.device_vo2max_parquet.parent.mkdir(parents=True, exist_ok=True)
     combined.to_parquet(paths.device_vo2max_parquet, index=False, schema=DEVICE_VO2MAX_SCHEMA)
@@ -196,6 +265,16 @@ def write_activity_tags(paths: Paths, frame: pd.DataFrame) -> None:
 
 
 def read_activity_tags(paths: Paths) -> pd.DataFrame:
+    """The stored tag rows, with ``rep_count`` as ``float64``, not an integer.
+
+    Parquet stores the column as a nullable ``int32``, and pandas reads a
+    nullable integer column holding any null as ``float64``, so a five-rep
+    session reads ``5.0``. Every reader in the store shares that one
+    ``_read`` and every nullable integer column, ``utc_offset_s`` among them,
+    reads the same way; giving this one column ``Int64`` alone would make it
+    the only exception. The API reads the column through DuckDB, which keeps
+    the integer.
+    """
     return _read(paths.activity_tags_parquet, ACTIVITY_TAG_SCHEMA)
 
 
@@ -317,3 +396,27 @@ def write_training_load_weekly(paths: Paths, frame: pd.DataFrame) -> None:
 
 def read_training_load_weekly(paths: Paths) -> pd.DataFrame:
     return _read(paths.training_load_weekly_parquet, TRAINING_LOAD_WEEKLY_SCHEMA)
+
+
+def write_athlete(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.athlete_parquet, ATHLETE_SCHEMA, frame)
+
+
+def read_athlete(paths: Paths) -> pd.DataFrame:
+    return _read(paths.athlete_parquet, ATHLETE_SCHEMA)
+
+
+def write_age_grades(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.age_grades_parquet, AGE_GRADE_SCHEMA, frame)
+
+
+def read_age_grades(paths: Paths) -> pd.DataFrame:
+    return _read(paths.age_grades_parquet, AGE_GRADE_SCHEMA)
+
+
+def write_device_vo2max_percentiles(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.device_vo2max_percentiles_parquet, VO2MAX_PERCENTILE_SCHEMA, frame)
+
+
+def read_device_vo2max_percentiles(paths: Paths) -> pd.DataFrame:
+    return _read(paths.device_vo2max_percentiles_parquet, VO2MAX_PERCENTILE_SCHEMA)

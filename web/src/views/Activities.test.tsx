@@ -7,6 +7,7 @@ import { api } from '../api/client'
 import type { components } from '../api/schema'
 import { NO_VALUE, duration, formatLocal, formatLocalShort } from '../format'
 import { router } from '../router'
+import { activitySummaryFixture, healthFixture, jsonResult } from '../testFixtures'
 
 vi.mock('../api/client', () => ({
   api: { GET: vi.fn() },
@@ -16,40 +17,6 @@ type ActivitySummary = components['schemas']['ActivitySummary']
 type ActivityPage = components['schemas']['ActivityPage']
 type SportCount = components['schemas']['SportCount']
 type Health = components['schemas']['Health']
-
-/**
- * Shaped from the generated `ActivitySummary` type, matching the
- * `/api/activities` payload checked against a running server, with the
- * 2026-08-28 reference fixture's own values: every field the endpoint
- * actually sends, not a subset a test happens to read.
- */
-function activityFixture(overrides: Partial<ActivitySummary> = {}): ActivitySummary {
-  return {
-    activity_id: '854fd775d479ca9f',
-    start_time_utc: '2026-08-28T18:19:14Z',
-    utc_offset_s: 7200,
-    sport: 'running',
-    recorded_sport: 'running',
-    sub_sport: 'generic',
-    name: 'Run',
-    distance_m: 7456.06,
-    elapsed_time_s: 2931.205,
-    timer_time_s: 2931.205,
-    moving_time_s: 2931.0,
-    ascent_m: 56.0,
-    descent_m: 52.0,
-    avg_speed_mps: 2.544,
-    max_speed_mps: 2.855,
-    avg_hr_bpm: 156.0,
-    max_hr_bpm: 172.0,
-    avg_cadence_spm: 162.75,
-    calories: 660.0,
-    source: 'strava_fit',
-    pr_distance_keys: [],
-    effort_tags: [],
-    ...overrides,
-  }
-}
 
 function pageFixture(items: ActivitySummary[], overrides: Partial<ActivityPage> = {}): ActivityPage {
   return { total: items.length, limit: 50, offset: 0, items, ...overrides }
@@ -65,31 +32,6 @@ function sportsFixture(overrides: SportCount[] = []): SportCount[] {
         { sport: 'walking', count: 804 },
         { sport: null, count: 3 },
       ]
-}
-
-/**
- * The expected and stored analysis versions only need to agree with each other.
- * The value is deliberately not tied to `config.py`'s `ANALYSIS_VERSION`, so a version bump does not stale this fixture.
- */
-function healthFixture(overrides: Partial<Health> = {}): Health {
-  return {
-    root: '/data',
-    canonical: '/data/canonical',
-    derived: '/data/derived',
-    counts: { activities: 1944 },
-    expected_ingest_version: 2,
-    expected_analysis_version: 4,
-    stored_ingest_versions: [2],
-    stored_analysis_versions: [4],
-    stale: false,
-    ...overrides,
-  }
-}
-
-type ApiGetResult = Awaited<ReturnType<typeof api.GET>>
-
-function jsonResult<T>(data: T): ApiGetResult {
-  return { data, error: undefined, response: new Response() } as ApiGetResult
 }
 
 /**
@@ -246,7 +188,7 @@ beforeEach(() => {
 
 describe('Activities', () => {
   it('leads each card with the local date, never the activity name', async () => {
-    const run = activityFixture({ name: 'Run' })
+    const run = activitySummaryFixture({ name: 'Run' })
     mockApi({ activities: pageFixture([run]) })
 
     renderActivitiesAt('/activities')
@@ -283,7 +225,7 @@ describe('Activities', () => {
     // its whole face now, but that is a stretched `::after` on this very
     // anchor rather than a synthetic handler, which is what keeps the
     // browser's "open in new tab" and a screen reader's link list working.
-    const run = activityFixture({ activity_id: 'a1b2c3d4e5f6a7b8' })
+    const run = activitySummaryFixture({ activity_id: 'a1b2c3d4e5f6a7b8' })
     mockApi({ activities: pageFixture([run]) })
 
     const testRouter = renderActivitiesAt('/activities')
@@ -349,7 +291,7 @@ describe('Activities', () => {
     // running server): a treadmill has no GPS, so ascent_m and descent_m
     // are genuinely null here, not just left at the base fixture's outdoor
     // values.
-    const treadmillRun = activityFixture({
+    const treadmillRun = activitySummaryFixture({
       activity_id: 'c0ffeec0ffeec0ff',
       sub_sport: 'treadmill',
       name: null,
@@ -381,7 +323,7 @@ describe('Activities', () => {
     // sensor is missing both, and leaving max_speed_mps at the base
     // fixture's outdoor value would claim a maximum of a speed that was
     // never recorded. No heart rate; cadence and ascent both present.
-    const noHr = activityFixture({
+    const noHr = activitySummaryFixture({
       avg_speed_mps: null,
       max_speed_mps: null,
       avg_hr_bpm: null,
@@ -409,7 +351,7 @@ describe('Activities', () => {
     // exactly what a later "just add one more" change would do. The
     // no-value rendering of both is still covered - on the detail view,
     // where they still appear.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities')
 
     const card = await findFirstCard()
@@ -431,7 +373,7 @@ describe('Activities', () => {
     // a substring, which "– km" would also satisfy - this is the specific
     // assertion that catches a unit stapled onto the glyph, the same class
     // of bug `paceCell` above was already written to avoid.
-    const noDistance = activityFixture({ distance_m: null })
+    const noDistance = activitySummaryFixture({ distance_m: null })
     mockApi({ activities: pageFixture([noDistance]) })
 
     renderActivitiesAt('/activities')
@@ -449,7 +391,7 @@ describe('Activities', () => {
     // claim the athlete moved for no time at all, a claim about their
     // training rather than a formatting slip - which is exactly the
     // mutation this test is built to catch (see the task report).
-    const strengthTraining = activityFixture({
+    const strengthTraining = activitySummaryFixture({
       activity_id: 'b0b0b0b0b0b0b0b0',
       sport: 'training',
       sub_sport: 'strength_training',
@@ -483,7 +425,7 @@ describe('Activities', () => {
     // alpine_skiing one too) - the sensor this project's cadence column
     // reads is a running footpod/accelerometer metric, never populated for
     // a sport that does not use one.
-    const strengthTraining = activityFixture({
+    const strengthTraining = activitySummaryFixture({
       activity_id: 'b0b0b0b0b0b0b0b0',
       sport: 'training',
       sub_sport: 'strength_training',
@@ -519,7 +461,7 @@ describe('Activities', () => {
   })
 
   it('marks a GPX-sourced row with a null utc_offset_s as UTC, never guessing the local hour', async () => {
-    const gpxRun = activityFixture({ source: 'gpx', utc_offset_s: null })
+    const gpxRun = activitySummaryFixture({ source: 'gpx', utc_offset_s: null })
     mockApi({ activities: pageFixture([gpxRun]) })
 
     renderActivitiesAt('/activities')
@@ -537,7 +479,7 @@ describe('Activities', () => {
     // reverted to elapsed_time_s would still render *a* duration, just the
     // wrong one, and a header renamed back to "Elapsed time" without
     // touching the cell would not be found at all.
-    const activity = activityFixture({ elapsed_time_s: 3711.567, moving_time_s: 3318.0 })
+    const activity = activitySummaryFixture({ elapsed_time_s: 3711.567, moving_time_s: 3318.0 })
     mockApi({ activities: pageFixture([activity]) })
 
     renderActivitiesAt('/activities')
@@ -559,7 +501,7 @@ describe('Activities', () => {
     // among them since I2. A column whose `sortKey` reverted to
     // 'elapsed_time_s' - the exact defect the final review found - would
     // put that string in the URL instead.
-    mockApi({ activities: pageFixture([activityFixture()]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture()]) })
 
     const testRouter = renderActivitiesAt('/activities')
 
@@ -606,7 +548,7 @@ describe('Activities', () => {
     // An earlier version returned early on this error, hiding the table,
     // the row and every other filter underneath a failure that only ever
     // affected the sport dropdown - a nicety lost, not the whole page.
-    const run = activityFixture()
+    const run = activitySummaryFixture()
     vi.mocked(api.GET).mockImplementation((path) => {
       if (path === '/api/sports') return Promise.reject(new Error('sports endpoint down'))
       if (path === '/api/activities') return Promise.resolve(jsonResult(pageFixture([run])))
@@ -705,7 +647,7 @@ describe('Activities', () => {
     // Pace header sorts by `avg_speed_mps`. Descending speed is ascending
     // pace, which is what puts the fastest run on top - the maintainer's choice, and
     // the same "biggest number first" behaviour every other column has.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities')
 
     await findFeed()
@@ -723,7 +665,7 @@ describe('Activities', () => {
     // A ▼ beside Pace under `order=desc` would tell the reader the slowest
     // run is on top while the fastest one is. Every other field can show
     // the query's own direction; this one cannot.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities?sport=running&sort=avg_speed_mps&order=desc')
 
     await findFeed()
@@ -743,7 +685,7 @@ describe('Activities', () => {
     // The caret is `aria-hidden` and the word beside it is what is
     // announced, and both come from one `sortState` call so they cannot
     // disagree.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities?sport=running&sort=avg_speed_mps&order=desc')
 
     await findFeed()
@@ -757,7 +699,7 @@ describe('Activities', () => {
   })
 
   it('announces a non-inverted sort in the query direction, so only pace is flipped', async () => {
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities?sport=running&sort=distance_m&order=desc')
 
     await findFeed()
@@ -767,7 +709,7 @@ describe('Activities', () => {
   })
 
   it('sorts heart rate by heart rate', async () => {
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities')
 
     await findFeed()
@@ -783,7 +725,7 @@ describe('Activities', () => {
     // project; a reader thinks in kilometres. The conversion happens once,
     // at the control, so a shared link and an API request say the same
     // thing.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities')
     await findFeed()
     await openFilters()
@@ -796,7 +738,7 @@ describe('Activities', () => {
   })
 
   it('writes SI to the URL from the minutes slider', async () => {
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities')
     await findFeed()
     await openFilters()
@@ -813,7 +755,7 @@ describe('Activities', () => {
     // longer than that, the longest by more than a quarter, so a slider
     // that capped there would hide real runs from a reader who asked for
     // none to be hidden.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities?max_distance_m=12000')
     await findFeed()
     await openFilters()
@@ -826,7 +768,7 @@ describe('Activities', () => {
   })
 
   it('renders a filter set in the URL back as kilometres and minutes', async () => {
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities?sport=running&min_distance_m=7500&max_moving_time_s=2700')
     await findFeed()
     await openFilters()
@@ -839,7 +781,7 @@ describe('Activities', () => {
     // A zero-metre floor is a filter that matches everything, which looks
     // identical to no filter until the reader shares the URL or wonders why
     // it is still in the address bar.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities?sport=running&min_distance_m=7500')
     await findFeed()
     await openFilters()
@@ -857,7 +799,7 @@ describe('Activities', () => {
     // Coercing it away left the readout saying "0 km to 0 km" over a feed
     // showing every activity - the one state where the control lies about
     // what the feed is.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities?max_distance_m=12000')
     await findFeed()
     await openFilters()
@@ -876,7 +818,7 @@ describe('Activities', () => {
     // and one `/api/activities` request per event - is worse here, not
     // better: Back would need a press per notch to leave the page. The
     // browser test sets the value in one event and so would never see it.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
 
     const testRouter = renderActivitiesAt('/activities')
     await openFilters()
@@ -905,7 +847,7 @@ describe('Activities', () => {
     // `[0, undefined]` and `[0, 20]` are the same filter, and the draft
     // round-trips through the URL as the former. A control that read the
     // round trip as a navigation would snap the open bound shut mid-drag.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities?sport=running&min_distance_m=3000')
     await findFeed()
     await openFilters()
@@ -922,7 +864,7 @@ describe('Activities', () => {
     // One real activity in the store set a 1k, a 1mi and a 3k record at
     // once, so "PR" alone throws information away.
     mockApi({
-      activities: pageFixture([activityFixture({ pr_distance_keys: ['1k', '1mi', '3k'] })]),
+      activities: pageFixture([activitySummaryFixture({ pr_distance_keys: ['1k', '1mi', '3k'] })]),
     })
     renderActivitiesAt('/activities')
 
@@ -935,7 +877,7 @@ describe('Activities', () => {
   })
 
   it('marks no badge on a row that set no record', async () => {
-    mockApi({ activities: pageFixture([activityFixture({ pr_distance_keys: [] })]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({ pr_distance_keys: [] })]) })
     renderActivitiesAt('/activities')
 
     const card = await findFirstCard()
@@ -949,7 +891,7 @@ describe('Activities', () => {
     // panel. `hidden` rather than merely styled out, so the controls are
     // genuinely out of the accessibility tree and out of the tab order
     // until the reader asks for them.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities')
 
     await findFeed()
@@ -972,7 +914,7 @@ describe('Activities', () => {
     // the controls hidden, this count is the only thing that says why -
     // and the endpoint's own default sport is not one of them, or every
     // unfiltered landing would claim a filter.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities?sport=running&min_distance_m=15000&q=Run')
 
     await findFeed()
@@ -980,7 +922,7 @@ describe('Activities', () => {
   })
 
   it('counts no filter on an unfiltered landing, because the default sport is not a choice', async () => {
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities')
 
     await findFeed()
@@ -992,7 +934,7 @@ describe('Activities', () => {
     // `useTypedFilter` holds an uncommitted draft: a reader who closes the
     // panel mid-word would otherwise lose it, and the debounce means a
     // short word may not have reached the URL yet either.
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     renderActivitiesAt('/activities')
 
     await findFeed()
@@ -1006,7 +948,7 @@ describe('Activities', () => {
   })
 
   it('filters to the runs that set a record, and writes it to the URL', async () => {
-    mockApi({ activities: pageFixture([activityFixture({})]) })
+    mockApi({ activities: pageFixture([activitySummaryFixture({})]) })
     const testRouter = renderActivitiesAt('/activities')
     await findFeed()
     await openFilters()

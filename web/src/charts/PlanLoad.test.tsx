@@ -21,6 +21,23 @@ describe('PlanLoad', () => {
     expect(figures).toEqual(['Planned1,080 TRIMP', 'Biggest week400 TRIMP', 'Run so far280 TRIMP'])
   })
 
+  it("leads with this week's TRIMP against its plan, and states none for a week not begun or outside the plan", () => {
+    const { container, unmount } = render(
+      <PlanLoad weeks={WEEKS} plannedNote={null} runsNote={null} thisWeekStart="2026-11-16" />,
+    )
+    const figures = () => Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
+    expect(figures()[0]).toBe('This week280 of 320 TRIMP')
+    unmount()
+    for (const start of ['2026-11-30', null]) {
+      const other = render(<PlanLoad weeks={WEEKS} plannedNote={null} runsNote={null} thisWeekStart={start} />)
+      expect(other.container.textContent).not.toMatch(/This week/)
+      other.unmount()
+    }
+    // While the runs are unknown it states no week's load.
+    const loading = render(<PlanLoad weeks={WEEKS} plannedNote={null} runsNote="Loading." thisWeekStart="2026-11-16" />)
+    expect(loading.container.textContent).not.toMatch(/This week/)
+  })
+
   it('PlanLoad draws planned and run bars per week', () => {
     const { container } = render(<PlanLoad weeks={WEEKS} plannedNote={null} runsNote={null} />)
 

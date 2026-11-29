@@ -4,7 +4,7 @@ import type { components } from '../api/schema'
 import { cadence, distance, duration, elevationChange, heartRate, netElevationChange, pace } from '../format'
 import { Absent } from './Absent'
 import styles from './Splits.module.css'
-import type { ClassifiedLap, KmSplit, LapRole, PaceScale } from './splitsMath'
+import type { ClassifiedLap, LapRole, PaceScale } from './splitsMath'
 import { paceBarScale, paceBarWidthPercent, perKilometreSplits, rolesFromPattern } from './splitsMath'
 
 type Lap = components['schemas']['Lap']
@@ -22,11 +22,6 @@ function lapRoleLabel(classified: ClassifiedLap): string {
   if (classified.role === 'rep') return `Rep ${String(classified.repNumber ?? '')}`
   if (classified.role === 'recovery') return 'Recovery'
   return `Lap ${String(classified.lap.lap_index + 1)}`
-}
-
-function splitAvgSpeed(split: KmSplit): number | null {
-  if (split.elapsedS <= 0) return null
-  return split.distanceM / split.elapsedS
 }
 
 interface RowData {
@@ -335,7 +330,7 @@ export function Splits({
       label: split.partial ? 'Partial' : `Km ${String(split.index)}`,
       distanceM: split.distanceM,
       elapsedS: split.elapsedS,
-      avgSpeedMps: splitAvgSpeed(split),
+      avgSpeedMps: split.avgSpeedMps,
       avgHrBpm: split.avgHrBpm,
       avgCadenceSpm: split.avgCadenceSpm,
       elevationChangeM: split.elevationChangeM,

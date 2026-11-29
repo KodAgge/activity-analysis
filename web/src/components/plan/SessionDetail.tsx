@@ -8,6 +8,7 @@ import {
   distance,
   formatLocalShort,
   heartRateRange,
+  localCalendarDay,
   localTimeLabel,
   NO_VALUE,
   outcomeLabel,
@@ -23,7 +24,10 @@ import { SessionProfile } from '../../charts/SessionProfile'
 import { isHard, stepSpeed } from '../../charts/sessionProfileMath'
 import { PlanCard, PlanSurface } from './PlanCard'
 import { PlanProse } from './PlanProse'
-import type { ActivitySummary, Outcome, Session, SessionEntry, WeekEntry } from './planMath'
+import { sessionDistance } from './planDistance'
+import { countedRuns, isDone, isMissed } from './planMath'
+import { PlanVsActual } from './PlanVsActual'
+import type { ActivitySummary, Outcome, Session, SessionEntry, SessionState, WeekEntry } from './planMath'
 import { ceilingShare } from './planLoadMath'
 import type { RunLoad } from './planLoadMath'
 import { weekRangeLabel, weekSummary } from './weekText'
@@ -39,6 +43,12 @@ export interface SessionDetailProps {
   entry: SessionEntry
   /** Claude's verdict on the session, once it has passed and been judged. */
   outcome: Outcome | null
+  /**
+   * From `sessionStates`: whether the session is done or missed, which the
+   * head states under the kind. Null or left out, it states neither, as on
+   * the next session and on paper.
+   */
+  state?: SessionState | null
   /** From `runsByLocalDay`: the runs done on the session's day, and the matched runs' dates. */
   runsByDay: Map<number, ActivitySummary[]>
   today: Date
@@ -68,6 +78,11 @@ export interface SessionDetailProps {
    */
   withDescription?: boolean
   /**
+   * How the run went against the plan, set after the workout card: the
+   * dialog's `PlanVsActual` for a done session. None elsewhere.
+   */
+  actual?: ReactNode
+  /**
    * Whether the body holds the steps. `NextSession` sets them on a card of
    * their own, `StepTable`, as the dialog sets them on a surface of their
    * own, so the page and the dialog are one layout.
@@ -88,8 +103,8 @@ interface Stat {
  * order, each with its pace, treadmill speed and heart rate, Claude's
  * description set out as the blocks it is written in, in two columns once
  * the width holds them, and once it has
- * passed, Claude's verdict with the runs it matched and every other run
- * done that day.
+ * passed, Claude's verdict with the runs it matched, the run that did it
+ * a day early or late, and every other run done that day.
  *
  * One body for the next session, the calendar's detail dialog and the
  * print appendix, so the three never say a session differently. It lays
@@ -100,6 +115,7 @@ interface Stat {
 export function SessionDetail({
   entry,
   outcome,
+  state = null,
   runsByDay,
   today,
   zoneBoundaries = null,
@@ -109,13 +125,14 @@ export function SessionDetail({
   framed = false,
   withDescription = true,
   withSteps = true,
+  actual = null,
 }: SessionDetailProps) {
   const { session, phase } = entry
   const Title = headingLevel === 2 ? 'h2' : 'h3'
   const Sub = headingLevel === 2 ? 'h3' : 'h4'
   const todayDay = calendarDayOfLocalDate(today)
   const day = calendarDayOfDate(session.date)
-  const plannedDistance = stepAmount(1, session.planned_distance_m ?? null, null)
+  const plannedDistance = stepAmount(1, sessionDistance(session), null)
   const plannedDuration = stepAmount(1, null, session.planned_duration_s ?? null)
   const stats: Stat[] = [
     ...(plannedDistance === NO_VALUE ? [] : [{ label: 'Distance', value: plannedDistance }]),
@@ -135,6 +152,10 @@ export function SessionDetail({
           return share === null ? [] : [share]
         })
   const runsThatDay = (runsByDay.get(day) ?? []).filter((r) => !matchedIds.includes(r.activity_id))
+  const movedRun =
+    state?.state === 'ran'
+      ? state.runs.find((r) => localCalendarDay(r.start_time_utc, r.utc_offset_s) !== day)
+      : undefined
   const kind = kindSlotClass(session.kind)
   const hasSteps = withSteps && session.steps.length > 0
   const hasDescription = withDescription && session.description.trim() !== ''
@@ -168,6 +189,7 @@ export function SessionDetail({
         </Title>
         <p className={styles.kindLine}>
           <span className={`${styles.tag} ${KIND_MARK.tint}`}>{sessionKindLabel(session.kind)}</span>
+          {state !== null && <StateTag state={state} day={day} todayDay={todayDay} />}
         </p>
       </div>
       <div className={styles.statBlock}>
@@ -207,6 +229,11 @@ export function SessionDetail({
           {profile}
         </div>
       )}
+      {actual !== null && (
+        <Part framed={framed} className={styles.actualPart}>
+          {actual}
+        </Part>
+      )}
       {steps}
       {description}
       {outcome !== null && (
@@ -235,15 +262,25 @@ export function SessionDetail({
           )}
         </Part>
       )}
+      {movedRun !== undefined && (
+        <Part framed={framed} className={styles.block}>
+          <Sub className={styles.sub}>
+            Run on {weekdayDayMonthNear(localCalendarDay(movedRun.start_time_utc, movedRun.utc_offset_s), todayDay)}
+          </Sub>
+          <ul className={styles.runs}>
+            <li>
+              <DayRunLink run={movedRun} />
+            </li>
+          </ul>
+        </Part>
+      )}
       {runsThatDay.length > 0 && (
         <Part framed={framed} className={styles.block}>
           <Sub className={styles.sub}>{matchedIds.length > 0 ? 'Other runs on this day' : 'Runs on this day'}</Sub>
           <ul className={styles.runs}>
             {runsThatDay.map((r) => (
               <li key={r.activity_id}>
-                <Link to="/activities/$activityId" params={{ activityId: r.activity_id }} className={styles.run}>
-                  {localTimeLabel(r.start_time_utc, r.utc_offset_s)} · {distance(r.distance_m, 1)}
-                </Link>
+                <DayRunLink run={r} />
               </li>
             ))}
           </ul>
@@ -251,6 +288,58 @@ export function SessionDetail({
       )}
     </div>
   )
+}
+
+/** A run under a heading that names its day: its local time and distance, linking to it. */
+function DayRunLink({ run }: { run: ActivitySummary }) {
+  return (
+    <Link to="/activities/$activityId" params={{ activityId: run.activity_id }} className={styles.run}>
+      {localTimeLabel(run.start_time_utc, run.utc_offset_s)} · {distance(run.distance_m, 1)}
+    </Link>
+  )
+}
+
+/** ` on Friday 12 February` for a run on another day than the session's, else nothing. */
+function runDayLabel(run: ActivitySummary, day: number, todayDay: number): string {
+  const runDay = localCalendarDay(run.start_time_utc, run.utc_offset_s)
+  return runDay === day ? '' : ` on ${weekdayDayMonthNear(runDay, todayDay)}`
+}
+
+/**
+ * Whether the session is done or missed, beside its kind in the head: a
+ * done one in its kind's dark ink, `✓ Done · Run at 18:46, 12.3 km` before
+ * Claude has judged it, `✓ Done · Run on Friday 12 February at
+ * 18:30, 9.4 km` when the run was a day early or late, Claude's verdict's glyph and word once it has; a
+ * missed one outlined, `Missed · No run on this day`. Nothing for a
+ * session still to come.
+ */
+function StateTag({ state, day, todayDay }: { state: SessionState; day: number; todayDay: number }) {
+  if (isDone(state)) {
+    const verdict = state.state === 'judged' ? state.outcome.verdict : 'done'
+    const run = state.state === 'ran' && state.runs.length === 1 ? state.runs[0] : undefined
+    const runs = state.state === 'ran' ? state.runs.length : 0
+    const detail =
+      run !== undefined
+        ? ` · Run${runDayLabel(run, day, todayDay)} at ${localTimeLabel(run.start_time_utc, run.utc_offset_s)}, ${distance(run.distance_m, 1)}`
+        : runs > 1
+          ? ` · ${String(runs)} runs on this day`
+          : ''
+    return (
+      <span className={`${styles.stateTag} ${styles.stateDone}`}>
+        <span aria-hidden="true">{VERDICT_GLYPH[verdict]}</span> {outcomeLabel(verdict)}
+        {detail}
+      </span>
+    )
+  }
+  if (isMissed(state)) {
+    return (
+      <span className={`${styles.stateTag} ${styles.stateMissed}`}>
+        <span aria-hidden="true">{VERDICT_GLYPH.missed}</span> Missed
+        {state.state === 'missed' ? ' · No run on this day' : ''}
+      </span>
+    )
+  }
+  return null
 }
 
 /** The line under the stat row that says which of its figures are the plan's, or null for none. */
@@ -495,6 +584,10 @@ export interface SessionDialogProps extends Omit<SessionDetailProps, 'headingLev
  * removes it without a `close` event, so it is unmounted all the same.
  */
 export function SessionDialog({ onClose, ...detail }: SessionDialogProps) {
+  // A done session is compared with the runs it counts: those of its day,
+  // else the one run that did it a day early or late, or those Claude's
+  // verdict names, wherever the loaded runs hold them.
+  const compared = countedRuns(detail.state ?? undefined, [...detail.runsByDay.values()].flat())
   const ref = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const titleId = useId()
@@ -537,7 +630,17 @@ export function SessionDialog({ onClose, ...detail }: SessionDialogProps) {
             Close
           </button>
         </div>
-        <SessionDetail {...detail} headingLevel={2} titleId={titleId} framed />
+        <SessionDetail
+          {...detail}
+          headingLevel={2}
+          titleId={titleId}
+          framed
+          actual={
+            compared.length > 0 ? (
+              <PlanVsActual session={detail.entry.session} runs={compared} runLoads={detail.runLoads} />
+            ) : null
+          }
+        />
       </div>
     </dialog>
   )

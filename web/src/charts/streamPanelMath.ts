@@ -272,9 +272,11 @@ const CROPPED_PAD_FRACTION = 0.1
 
 /**
  * The pace panel's y-scale range: zero-anchored when the run actually
- * touches a near-zero speed, so a stop still reads as a stop exactly where
- * there is a stop to read, and otherwise cropped to a symmetrically padded
- * band around the visible data.
+ * touches a near-zero speed - `anchoredAtZero`, which the caller takes from
+ * `containsNearZeroSpeed` once per data change rather than on every
+ * redraw - so a stop still reads as a stop exactly where there is a stop
+ * to read, and otherwise cropped to a symmetrically padded band around the
+ * visible data.
  *
  * Forcing every pace panel to zero regardless of the run's own shape was
  * an earlier version's mistake, caught by measurement: a genuinely
@@ -288,6 +290,12 @@ const CROPPED_PAD_FRACTION = 0.1
  * padding exists to keep the plotted line clear of the panel's own top and
  * bottom edges, which is a concern on both sides equally.
  *
+ * The zero-anchored branch pads only its top, by the same fraction of its
+ * own span, `dataMax - 0`: its bottom is zero by construction, and a pad
+ * below it would be a negative speed. A pad taken from the data's span
+ * instead would vanish on a run that stops once and otherwise holds an
+ * even pace, the case this branch draws most often.
+ *
  * The cropped bottom is floored at `STOP_SPEED_MPS`. The symmetric pad is
  * a fraction of the *span*, so on a wide range (`dataMax > 11 * dataMin`,
  * which an interval session with a walked segment reaches) it exceeds
@@ -299,14 +307,8 @@ const CROPPED_PAD_FRACTION = 0.1
  * keeps the bottom both positive and above the speed that would have made
  * this the anchored branch instead.
  */
-export function paceYRange(
-  values: (number | null)[],
-  paused: (boolean | null)[],
-  outage: (boolean | null)[],
-  dataMin: number,
-  dataMax: number,
-): [number, number] {
-  if (containsNearZeroSpeed(values, paused, outage)) return [0, dataMax]
+export function paceYRange(anchoredAtZero: boolean, dataMin: number, dataMax: number): [number, number] {
+  if (anchoredAtZero) return [0, dataMax * (1 + CROPPED_PAD_FRACTION)]
   const pad = (dataMax - dataMin) * CROPPED_PAD_FRACTION
   return [Math.max(dataMin - pad, STOP_SPEED_MPS), dataMax + pad]
 }

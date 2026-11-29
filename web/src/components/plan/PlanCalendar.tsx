@@ -6,6 +6,8 @@ import {
   dayOfMonthLabel,
   distance,
   distanceKm,
+  duration,
+  localCalendarDay,
   outcomeLabel,
   phaseLabel,
   sessionKindLabel,
@@ -17,25 +19,47 @@ import type { SessionProfileOptions } from '../../charts/sessionProfileMath'
 import { DESKTOP_OR_PRINT_QUERY, useMediaQuery } from '../../views/useMediaQuery'
 import { PlanCard } from './PlanCard'
 import { ProgressDashes } from './ProgressDashes'
+import { sessionDistance, weekDistance } from './planDistance'
 import type { DashState } from './ProgressDashes'
 import {
   RUNS_LOADING,
   calendarWeeks,
+  countedRuns,
+  isDone,
+  isMissed,
   isoDateOfDay,
-  outcomeBySession,
+  otherSportFigures,
+  otherSportKind,
+  otherSportName,
   paceRange,
   profileBasis,
+  sessionStates,
   sessionTarget,
   weeklyDistance,
 } from './planMath'
-import type { ActivitySummary, CalendarDay, CalendarWeek, Outcome, PlanVersion, Session } from './planMath'
-import { KIND_MARK, SLOT_KEY, VERDICT_GLYPH, kindSlotClass } from './sessionMarks'
+import type {
+  ActivitySummary,
+  OtherSportKind,
+  CalendarDay,
+  CalendarWeek,
+  Outcome,
+  PlanVersion,
+  Session,
+  SessionState,
+} from './planMath'
+import { KIND_MARK, OTHER_SLOT_KEY, SLOT_KEY, VERDICT_GLYPH, kindSlotClass, otherSlotClass } from './sessionMarks'
 import styles from './PlanCalendar.module.css'
 
 export interface PlanCalendarProps {
   version: PlanVersion
   /** From `runsByLocalDay`: every run in the plan's span, under its local day. */
   runsByDay: Map<number, ActivitySummary[]>
+  /**
+   * The activities of other sports in the plan's span, the gym, a ride or
+   * tennis, under their local day: drawn as small cards that no session
+   * counts.
+   */
+  othersByDay?: Map<number, ActivitySummary[]>
   /** From `changedSessionIds`: the sessions the shown proposal changes. */
   changed: Set<string>
   today: Date
@@ -51,6 +75,8 @@ export interface PlanCalendarProps {
   onOpenSession: (id: string) => void
 }
 
+const NO_OTHERS = new Map<number, ActivitySummary[]>()
+
 /** Monday first, as the plan's weeks run. */
 const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -61,9 +87,17 @@ const CHANGED = 'Changed in this proposal'
  * Sunday, each day with its planned session, every run on it and Claude's
  * verdict on the session once it has passed.
  *
- * The runs are filed by the athlete's local calendar day and nothing here
- * matches a run to a session: a run on a rest day shows on the rest day,
- * and the matching that counts is Claude's, in the outcomes.
+ * The runs are filed by the athlete's local calendar day. A running
+ * session with a run on its day, or one that did it a day early or late,
+ * is done until Claude's outcome says otherwise (`sessionStates`): its
+ * block is filled in its kind's dark ink with a tick and the run inside
+ * it, so a done session reads at a glance. A past session with no run and
+ * no outcome is missed: no fill, a dashed edge, its title struck and the
+ * word. A run no session counts, one on a rest day for one, is a chip
+ * under the day's sessions. An activity of another sport, the gym, a ride
+ * or tennis, is a smaller card under those, tinted blue for cardio and
+ * orange for the gym, with its sport and one or two figures: it counts
+ * toward no session, distance or load.
  *
  * Each week opens the way Runna's week card does: its dates, its number
  * and phase, a dash per session, filled once Claude has judged it run, and
@@ -79,6 +113,7 @@ const CHANGED = 'Changed in this proposal'
 export function PlanCalendar({
   version,
   runsByDay,
+  othersByDay = NO_OTHERS,
   changed,
   today,
   runsError = null,
@@ -86,14 +121,16 @@ export function PlanCalendar({
   onOpenSession,
 }: PlanCalendarProps) {
   const desktop = useMediaQuery(DESKTOP_OR_PRINT_QUERY)
-  const weeks = calendarWeeks(version, runsByDay)
+  const weeks = calendarWeeks(version, runsByDay, othersByDay)
   const runsKnown = !runsLoading && runsError === null
   const runM = new Map(runsKnown ? weeklyDistance(version, runsByDay, today).map((w) => [w.startDate, w.runM]) : [])
-  const outcomes = outcomeBySession(version)
+  const states = sessionStates(version, runsKnown ? runsByDay : null, today)
   const todayDay = calendarDayOfLocalDate(today)
   const profile = profileBasis(version)
-  const next = nextSessionId(weeks, outcomes, todayDay)
-  const shared = { weeks, runM, outcomes, changed, todayDay, onOpenSession, profile, next }
+  const next = nextSessionId(weeks, states, todayDay)
+  const counted = countedBySession(version, states, runsByDay)
+  const countedIds = new Set([...counted.values()].flat().map((r) => r.activity_id))
+  const shared = { weeks, runM, states, counted, countedIds, changed, todayDay, onOpenSession, profile, next }
   return (
     <PlanCard title="Calendar">
       {runsError !== null && (
@@ -107,7 +144,11 @@ export function PlanCalendar({
         </p>
       )}
       {desktop ? <Grid {...shared} /> : <DayList {...shared} />}
-      <Legend showChanged={changed.size > 0} />
+      <Legend
+        showChanged={changed.size > 0}
+        showMissed={[...states.values()].some(isMissed)}
+        otherKinds={new Set([...othersByDay.values()].flat().map(otherSportKind))}
+      />
     </PlanCard>
   )
 }
@@ -120,7 +161,12 @@ interface LayoutProps {
    * since a week whose runs have not arrived would read as nothing run.
    */
   runM: Map<string, number | null>
-  outcomes: Map<string, Outcome>
+  /** From `sessionStates`: each session done, missed, judged or still to come. */
+  states: Map<string, SessionState>
+  /** From `countedBySession`: the runs each session counts, wherever their day. */
+  counted: Map<string, ActivitySummary[]>
+  /** The ids of every run in `counted`, which `chipRuns` leaves out of their own day. */
+  countedIds: Set<string>
   changed: Set<string>
   todayDay: number
   onOpenSession: (id: string) => void
@@ -131,15 +177,32 @@ interface LayoutProps {
 }
 
 /**
- * The next session to run: the first one on or after today, rest days
- * aside, that Claude has not judged yet. Its dash is the week's current
- * one, so the dashes say where in the plan today stands.
+ * The runs each session counts (`countedRuns`), by session id, taken from
+ * every loaded run rather than its day's: a session done a day early or
+ * late, or one Claude judged moved, counts a run filed under another day.
  */
-function nextSessionId(weeks: CalendarWeek[], outcomes: Map<string, Outcome>, todayDay: number): string | null {
+function countedBySession(
+  version: PlanVersion,
+  states: Map<string, SessionState>,
+  runsByDay: Map<number, ActivitySummary[]>,
+): Map<string, ActivitySummary[]> {
+  const runs = [...runsByDay.values()].flat()
+  return new Map(version.weeks.flatMap((w) => w.sessions).map((s) => [s.id, countedRuns(states.get(s.id), runs)]))
+}
+
+/**
+ * The next session to run: the first one on or after today, rest days
+ * aside, that Claude has not judged and no run has done yet. Its dash is
+ * the week's current one, so the dashes say where in the plan today stands.
+ */
+function nextSessionId(weeks: CalendarWeek[], states: Map<string, SessionState>, todayDay: number): string | null {
   for (const w of weeks) {
     for (const d of w.days) {
       if (d.day < todayDay) continue
-      const session = d.sessions.find((s) => counts(s) && !outcomes.has(s.id))
+      const session = d.sessions.find((s) => {
+        const state = states.get(s.id)
+        return counts(s) && state?.state !== 'judged' && !isDone(state)
+      })
       if (session !== undefined) return session.id
     }
   }
@@ -147,22 +210,36 @@ function nextSessionId(weeks: CalendarWeek[], outcomes: Map<string, Outcome>, to
 }
 
 /**
- * Which weekdays, Monday first, hold a session or a run in some written
- * week. The grid gives these the width and shrinks the rest to their
- * dates, once across the whole plan so every week's days stay in line.
+ * The runs on a day that no session counts, drawn as chips on it. A run a
+ * session counts is drawn inside that session's block instead, also when
+ * the session is on the day before or after the run's.
  */
-function busyWeekdays(weeks: CalendarWeek[]): boolean[] {
+function chipRuns(day: CalendarDay, countedIds: Set<string>): ActivitySummary[] {
+  return day.runs.filter((r) => !countedIds.has(r.activity_id))
+}
+
+/** A day with no session, no run and no other activity of its own to draw. */
+function isEmptyDay(day: CalendarDay, countedIds: Set<string>): boolean {
+  return day.sessions.length === 0 && chipRuns(day, countedIds).length === 0 && day.others.length === 0
+}
+
+/**
+ * Which weekdays, Monday first, hold a session, a chip run or another sport in some
+ * written week. The grid gives these the width and shrinks the rest to
+ * their dates, once across the whole plan so every week's days stay in line.
+ */
+function busyWeekdays(weeks: CalendarWeek[], countedIds: Set<string>): boolean[] {
   return WEEKDAY_HEADERS.map((_, i) =>
     weeks.some((w) => {
       const d = w.days[i]
-      return d !== undefined && (d.sessions.length > 0 || d.runs.length > 0)
+      return d !== undefined && !isEmptyDay(d, countedIds)
     }),
   )
 }
 
-function Grid({ weeks, runM, outcomes, changed, todayDay, onOpenSession, profile, next }: LayoutProps) {
+function Grid({ weeks, runM, states, counted, countedIds, changed, todayDay, onOpenSession, profile, next }: LayoutProps) {
   const firstDay = weeks[0]?.days[0]?.day
-  const busy = busyWeekdays(weeks)
+  const busy = busyWeekdays(weeks, countedIds)
   // A plan with nothing on any day yet keeps seven equal columns.
   const sized = busy.some((b) => b)
   return (
@@ -186,11 +263,11 @@ function Grid({ weeks, runM, outcomes, changed, todayDay, onOpenSession, profile
         {weeks.map((w) => (
           <tr key={w.week.start_date} className={styles.gridWeek}>
             <th scope="row" className={styles.weekHead}>
-              <WeekSummary week={w} runM={runM.get(w.week.start_date) ?? null} outcomes={outcomes} next={next} />
+              <WeekSummary week={w} runM={runM.get(w.week.start_date) ?? null} states={states} next={next} />
             </th>
             {w.days.length === 0 ? (
               <td colSpan={7} className={styles.outlineCell}>
-                <OutlineWeek week={w} />
+                <OutlineWeek week={w} countedIds={countedIds} />
               </td>
             ) : (
               w.days.map((d, i) => (
@@ -200,7 +277,7 @@ function Grid({ weeks, runM, outcomes, changed, todayDay, onOpenSession, profile
                     styles.day,
                     sized && busy[i] !== true ? styles.restDay : null,
                     d.day === todayDay ? styles.today : null,
-                    d.sessions.length === 0 && d.runs.length === 0 ? styles.empty : null,
+                    isEmptyDay(d, countedIds) ? styles.empty : null,
                   ]
                     .filter((c) => c !== null)
                     .join(' ')}
@@ -213,7 +290,9 @@ function Grid({ weeks, runM, outcomes, changed, todayDay, onOpenSession, profile
                   <DayContents
                     day={d}
                     todayDay={todayDay}
-                    outcomes={outcomes}
+                    states={states}
+                    counted={counted}
+                    countedIds={countedIds}
                     changed={changed}
                     onOpenSession={onOpenSession}
                     profile={profile}
@@ -228,23 +307,23 @@ function Grid({ weeks, runM, outcomes, changed, todayDay, onOpenSession, profile
   )
 }
 
-function DayList({ weeks, runM, outcomes, changed, todayDay, onOpenSession, profile, next }: LayoutProps) {
+function DayList({ weeks, runM, states, counted, countedIds, changed, todayDay, onOpenSession, profile, next }: LayoutProps) {
   return (
     <ol className={styles.weeks}>
       {weeks.map((w) => {
-        const days = w.days.filter((d) => d.sessions.length > 0 || d.runs.length > 0 || d.day === todayDay)
+        const days = w.days.filter((d) => !isEmptyDay(d, countedIds) || d.day === todayDay)
         return (
           <li key={w.week.start_date} className={styles.listWeek}>
             <WeekSummary
               week={w}
               runM={runM.get(w.week.start_date) ?? null}
-              outcomes={outcomes}
+              states={states}
               next={next}
               heading
             />
             {w.days.length === 0 ? (
               <div className={styles.listOutline}>
-                <OutlineWeek week={w} />
+                <OutlineWeek week={w} countedIds={countedIds} />
               </div>
             ) : (
               <ol className={styles.days}>
@@ -271,13 +350,15 @@ function DayList({ weeks, runM, outcomes, changed, todayDay, onOpenSession, prof
                         <DayContents
                           day={d}
                           todayDay={todayDay}
-                          outcomes={outcomes}
+                          states={states}
+                          counted={counted}
+                          countedIds={countedIds}
                           changed={changed}
                           onOpenSession={onOpenSession}
                           profile={profile}
                           verbose
                         />
-                        {d.sessions.length === 0 && d.runs.length === 0 && (
+                        {isEmptyDay(d, countedIds) && (
                           <p className={styles.nothing}>Nothing planned.</p>
                         )}
                       </div>
@@ -326,15 +407,10 @@ function counts(session: Session): boolean {
   return session.kind !== 'rest'
 }
 
-/** Judged as run in some form: done, partly, on another day or as another session. */
-function ran(outcome: Outcome | undefined): boolean {
-  return outcome !== undefined && outcome.verdict !== 'missed'
-}
-
 interface WeekSummaryProps {
   week: CalendarWeek
   runM: number | null
-  outcomes: Map<string, Outcome>
+  states: Map<string, SessionState>
   /** The session to run next, drawn as the current dash in its week. */
   next: string | null
   /** The phone list heads each week with an `h3`; the grid's row header has none. */
@@ -350,16 +426,16 @@ interface WeekSummaryProps {
  * weekly distance chart has it.
  * An outline week has no sessions yet, so it has no dashes and no count.
  */
-function WeekSummary({ week, runM, outcomes, next, heading = false }: WeekSummaryProps) {
+function WeekSummary({ week, runM, states, next, heading = false }: WeekSummaryProps) {
   const sessions = week.days.flatMap((d) => d.sessions).filter(counts)
-  const done = sessions.filter((s) => ran(outcomes.get(s.id))).length
+  const done = sessions.filter((s) => isDone(states.get(s.id))).length
   const dashes: DashState[] = sessions.map((s) => {
-    if (ran(outcomes.get(s.id))) return 'done'
+    if (isDone(states.get(s.id))) return 'done'
     return s.id === next ? 'current' : 'todo'
   })
   const upcoming = sessions.find((s) => s.id === next)
   const label = `Week ${String(week.number)}: ${String(done)} of ${String(sessions.length)} sessions run`
-  const planned = distance(week.week.planned_distance_m, 0)
+  const planned = distance(weekDistance(week.week), 0)
   const Title = heading ? 'h3' : 'p'
   return (
     <div className={styles.summary}>
@@ -395,19 +471,26 @@ function WeekSummary({ week, runM, outcomes, next, heading = false }: WeekSummar
 
 /**
  * A week not yet written out: its focus, why it has no days, and any run
- * already done in it, which a plan left unrevised past the week's start
- * would otherwise hide.
+ * already done in it that no session counts, and any other sport, which a
+ * plan left unrevised past the week's start would otherwise hide.
  */
-function OutlineWeek({ week }: { week: CalendarWeek }) {
+function OutlineWeek({ week, countedIds }: { week: CalendarWeek; countedIds: Set<string> }) {
+  const runs = week.outlineRuns.filter((r) => !countedIds.has(r.activity_id))
+  const others = week.outlineOthers
   return (
     <div className={styles.outline}>
       <p className={styles.focus}>{week.week.focus}</p>
       <p className={styles.outlineNote}>Sessions are written out when the week comes within three weeks.</p>
-      {week.outlineRuns.length > 0 && (
+      {runs.length + others.length > 0 && (
         <ul className={styles.outlineRuns}>
-          {week.outlineRuns.map((r) => (
+          {runs.map((r) => (
             <li key={r.activity_id}>
               <RunLink run={r} />
+            </li>
+          ))}
+          {others.map((a) => (
+            <li key={a.activity_id}>
+              <OtherLink activity={a} />
             </li>
           ))}
         </ul>
@@ -419,7 +502,9 @@ function OutlineWeek({ week }: { week: CalendarWeek }) {
 interface DayContentsProps {
   day: CalendarDay
   todayDay: number
-  outcomes: Map<string, Outcome>
+  states: Map<string, SessionState>
+  counted: Map<string, ActivitySummary[]>
+  countedIds: Set<string>
   changed: Set<string>
   onOpenSession: (id: string) => void
   profile: SessionProfileOptions
@@ -427,7 +512,22 @@ interface DayContentsProps {
   verbose?: boolean
 }
 
-function DayContents({ day, todayDay, outcomes, changed, onOpenSession, profile, verbose = false }: DayContentsProps) {
+/**
+ * A day's sessions, then its `chipRuns`, then its other sports. A run a
+ * done session counts is drawn inside that session's block and opened
+ * from its detail, so it is not drawn twice.
+ */
+function DayContents({
+  day,
+  todayDay,
+  states,
+  counted,
+  countedIds,
+  changed,
+  onOpenSession,
+  profile,
+  verbose = false,
+}: DayContentsProps) {
   return (
     <>
       {day.sessions.map((s) => (
@@ -435,15 +535,19 @@ function DayContents({ day, todayDay, outcomes, changed, onOpenSession, profile,
           key={s.id}
           session={s}
           dateLabel={weekdayDayMonthNear(day.day, todayDay)}
-          outcome={outcomes.get(s.id)}
+          state={states.get(s.id) ?? { state: 'upcoming' }}
+          runs={counted.get(s.id) ?? []}
           changed={changed.has(s.id)}
           onOpen={onOpenSession}
           profile={profile}
           verbose={verbose}
         />
       ))}
-      {day.runs.map((r) => (
+      {chipRuns(day, countedIds).map((r) => (
         <RunLink key={r.activity_id} run={r} />
+      ))}
+      {day.others.map((a) => (
+        <OtherLink key={a.activity_id} activity={a} />
       ))}
     </>
   )
@@ -453,7 +557,9 @@ interface SessionBlockProps {
   session: Session
   /** The day for a screen reader, which reaches the button out of its cell: `Tuesday 17 November`. */
   dateLabel: string
-  outcome: Outcome | undefined
+  state: SessionState
+  /** From `countedRuns`: the runs the block counts, drawn inside it, on its day or the one before or after. */
+  runs: ActivitySummary[]
   changed: boolean
   onOpen: (id: string) => void
   profile: SessionProfileOptions
@@ -468,20 +574,30 @@ interface SessionBlockProps {
  * session the proposal changes has a dashed outline, which reads without
  * colour, and says so to a screen reader.
  *
+ * A done session is filled in its kind's dark ink rather than tinted, with
+ * the run it counts inside it, `Run 12.3 km · 1:13:44`, and a tick, or
+ * Claude's verdict's glyph once judged; a missed one loses its fill, its
+ * edge dashed and its title struck, and says `Missed`. Each state is also
+ * said in words, so none rests on the fill alone.
+ *
  * The whole block is a native button that opens the session's detail, so
  * Enter and Space open it as a click does and a screen reader's name for
  * it starts with the day and the title. `data-session-id` is how the
  * detail gives focus back to it on closing.
  */
-function SessionBlock({ session, dateLabel, outcome, changed, onOpen, profile, verbose }: SessionBlockProps) {
+function SessionBlock({ session, dateLabel, state, runs, changed, onOpen, profile, verbose }: SessionBlockProps) {
   const target = blockTarget(session)
+  const outcome = state.state === 'judged' ? state.outcome : undefined
+  const done = isDone(state)
+  const missed = isMissed(state)
   const classes = [
     styles.session,
     kindSlotClass(session.kind),
     KIND_MARK.bar,
-    KIND_MARK.tint,
+    done ? styles.done : KIND_MARK.tint,
+    missed ? styles.missed : null,
     changed ? styles.changed : null,
-    outcome !== undefined ? styles.judged : null,
+    outcome !== undefined || done ? styles.judged : null,
   ]
   return (
     <button
@@ -502,6 +618,9 @@ function SessionBlock({ session, dateLabel, outcome, changed, onOpen, profile, v
           <SessionProfile session={session} size="mini" {...profile} />
         </span>
       </span>
+      {runs.length > 0 && <> <span className={styles.ranLine}>{ranSummary(session, runs)}</span></>}
+      {state.state === 'ran' && <> <RanMark /></>}
+      {state.state === 'missed' && <> <span className={styles.missedWord}>Missed</span></>}
       {outcome !== undefined && <> <Verdict outcome={outcome} verbose={verbose} /></>}
       {changed && <> <span className={verbose ? styles.changedNote : styles.hidden}>{CHANGED}</span></>}
     </button>
@@ -515,11 +634,44 @@ function SessionBlock({ session, dateLabel, outcome, changed, onOpen, profile, v
  * distance says what `sessionTarget` picks.
  */
 function blockTarget(session: Session): string | null {
-  const plannedM = session.planned_distance_m ?? null
+  const plannedM = sessionDistance(session)
   if (plannedM === null) return sessionTarget(session)
   const planned = stepAmount(1, plannedM, null)
   const speed = session.steps.find((s) => s.role === 'work' && (s.speed ?? null) !== null)?.speed ?? null
   return speed === null ? planned : `${planned} · ${paceRange(speed)}`
+}
+
+/**
+ * What a done block says of the run it counts: `Run 12.3 km · 1:13:44`,
+ * with its day for a run on the day before or after, `Run 12 Feb 9.4 km ·
+ * 56:40`, or for several runs on the day their count and summed distance.
+ */
+function ranSummary(session: Session, runs: ActivitySummary[]): string {
+  const [run] = runs
+  if (runs.length === 1 && run !== undefined) {
+    const time = run.moving_time_s
+    const day = localCalendarDay(run.start_time_utc, run.utc_offset_s)
+    const on = day === calendarDayOfDate(session.date) ? '' : ` ${dayMonthLabel(day)}`
+    return `Run${on} ${distance(run.distance_m, 1)}${time === null ? '' : ` · ${duration(time)}`}`
+  }
+  const total = runs.reduce((sum, r) => sum + (r.distance_m ?? 0), 0)
+  return `${String(runs.length)} runs · ${distance(total, 1)}`
+}
+
+/**
+ * A session done by a run on its day, or one moved to it, that Claude has
+ * not judged yet: a tick in the corner's disc, and `Done` for a screen
+ * reader, the same word Claude's own verdict would give it.
+ */
+function RanMark() {
+  return (
+    <span className={styles.verdict}>
+      <span aria-hidden="true" className={styles.glyph}>
+        {VERDICT_GLYPH.done}
+      </span>
+      <span className={styles.hidden}>{outcomeLabel('done')}</span>
+    </span>
+  )
 }
 
 /**
@@ -548,8 +700,38 @@ function RunLink({ run }: { run: ActivitySummary }) {
   )
 }
 
-/** What the colours, the glyphs and the dashed outline mean. */
-function Legend({ showChanged }: { showChanged: boolean }) {
+/**
+ * An activity of another sport, the gym, a ride or tennis: a card smaller
+ * than a run's chip, tinted in its kind with a thin bar of it down its
+ * side, its name over its figures, `Indoor cycling` over `45:00 · 128
+ * bpm` (`otherSportName`, `otherSportFigures`).
+ */
+function OtherLink({ activity }: { activity: ActivitySummary }) {
+  const figures = otherSportFigures(activity)
+  const classes = [styles.other, otherSlotClass(otherSportKind(activity)), KIND_MARK.bar, KIND_MARK.tint]
+  return (
+    <Link
+      to="/activities/$activityId"
+      params={{ activityId: activity.activity_id }}
+      className={classes.filter((c) => c !== '').join(' ')}
+    >
+      <span className={styles.otherName}>{otherSportName(activity)}</span>
+      {figures.length > 0 && <> <span className={styles.otherFigures}>{figures.join(' · ')}</span></>}
+    </Link>
+  )
+}
+
+/** What the colours, the fills, the glyphs and the dashed outlines mean. */
+function Legend({
+  showChanged,
+  showMissed,
+  otherKinds,
+}: {
+  showChanged: boolean
+  showMissed: boolean
+  /** The kinds of other sport the calendar draws, each keyed only when drawn. */
+  otherKinds: Set<OtherSportKind>
+}) {
   return (
     <ul className={styles.legend} aria-label="Key">
       {SLOT_KEY.map(({ slot, label }) => (
@@ -558,6 +740,22 @@ function Legend({ showChanged }: { showChanged: boolean }) {
           {label}
         </li>
       ))}
+      <li className={styles.legendKind}>
+        <span aria-hidden="true" className={`${kindSlotClass('easy')} ${styles.swatch} ${styles.swatchDone}`} />
+        Filled: run
+      </li>
+      {OTHER_SLOT_KEY.filter(({ kind }) => otherKinds.has(kind)).map(({ kind, label }) => (
+        <li key={kind} className={styles.legendKind}>
+          <span aria-hidden="true" className={`${KIND_MARK.swatch} ${otherSlotClass(kind)} ${styles.swatch}`} />
+          {label}
+        </li>
+      ))}
+      {showMissed && (
+        <li className={styles.legendKind}>
+          <span aria-hidden="true" className={`${kindSlotClass('easy')} ${styles.swatch} ${styles.swatchMissed}`} />
+          Missed
+        </li>
+      )}
       <li className={styles.legendVerdicts}>
         {(Object.keys(VERDICT_GLYPH) as Outcome['verdict'][]).map((v) => (
           <span key={v} className={styles.legendVerdict}>

@@ -9,18 +9,16 @@ import './theme/global.css'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // Every endpoint in this API reads the store the server built at
-      // startup and holds for its entire process lifetime (see
-      // docs/reference/api.md, "Connection model"): a `recompute` running
-      // underneath it is invisible until the server itself restarts. None
-      // of these responses can change while a tab is open, so there is no
-      // duration at which "stale" would mean anything for them - Infinity
-      // is the honest value here, not an arbitrarily long one. A restart is
-      // picked up on the next full page load regardless, which discards
-      // this whole cache, so a shorter staleTime would only buy wasted
-      // refetches of data guaranteed identical - most visibly
-      // `refetchOnWindowFocus` re-running `/api/health`'s 136 ms query (it
-      // counts 1.46 million rows) every time the tab regains focus.
+      // Every response changes only when an `ingest` or a `recompute`
+      // publishes a new derived generation, which the server serves from
+      // its next request (docs/reference/api.md, "Connection model"). That
+      // happens a few times a week, by a command the reader ran themselves,
+      // so the page shows it on the next full load, which discards this
+      // whole cache, and the empty-store and stale-store messages say to
+      // reload. Any shorter staleTime would buy refetches of data that is
+      // almost always identical - most visibly `refetchOnWindowFocus`
+      // re-running `/api/health`'s 136 ms query (it counts 1.46 million
+      // rows) every time the tab regains focus.
       staleTime: Infinity,
       // The default of 3 retries at 1s/2s/4s leaves the shell blank for
       // about 7s with the backend down, for an app whose only backend is a

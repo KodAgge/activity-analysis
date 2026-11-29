@@ -20,12 +20,21 @@ import pyarrow as pa
 from activity_analysis.config import INGEST_VERSION
 
 SOURCE_GARMIN_FIT = "garmin_fit"
+#: A FIT file loaded on its own, outside any export, whose origin it cannot
+#: tell: the watch's own file, Garmin Connect's "Export Original", or
+#: Strava's, which is either the same bytes or a copy with fields removed.
+SOURCE_FIT = "fit"
 SOURCE_STRAVA_FIT = "strava_fit"
 SOURCE_GPX = "gpx"
 
 #: Higher wins when two source files resolve to the same activity identity.
+#: ``fit`` sits between the two exports' FIT files because it is at worst
+#: Strava's copy and at best Garmin's: ranked so, a Garmin export arriving
+#: later replaces it and a Strava export does not, whichever it was.
+#: ``docs/reference/math/identity.md`` has every arrival order.
 SOURCE_PRIORITY: dict[str, int] = {
-    SOURCE_GARMIN_FIT: 3,
+    SOURCE_GARMIN_FIT: 4,
+    SOURCE_FIT: 3,
     SOURCE_STRAVA_FIT: 2,
     SOURCE_GPX: 1,
 }
@@ -265,6 +274,15 @@ ACTIVITY_METRICS_SCHEMA = pa.schema(
         #: see ``analysis/rest_days.py`` and
         #: ``docs/reference/math/rest-days.md``.
         ("days_since_previous_run", pa.int32()),
+        #: The longest canonical run distance in the 30 days before this
+        #: run's start, 0.0 when that window holds no run, null when the
+        #: history does not reach 30 days back. Whole-history like the gap
+        #: above - see ``analysis/run_spike.py`` and
+        #: ``docs/reference/math/single-run-spike.md``.
+        ("longest_prior_30d_m", pa.float64()),
+        #: This run's canonical distance over ``longest_prior_30d_m``, null
+        #: when that is null or 0.0.
+        ("longest_prior_30d_ratio", pa.float64()),
         ("analysis_version", pa.int32()),
     ]
 )
@@ -282,12 +300,36 @@ PROFILE_OBSERVATION_SCHEMA = pa.schema(
         ("max_hr_bpm", pa.float64()),
         ("hr_zone_boundaries", pa.list_(pa.float64())),
         ("hr_calc_type", pa.string()),
+        #: FIT ``user_profile.gender`` as the file names it, ``male`` or
+        #: ``female``. Null in a file with no ``user_profile``, and in every
+        #: row a store wrote before the column existed, until that file is
+        #: ingested again with ``--force``.
+        ("sex", pa.string()),
+    ]
+)
+
+#: Canonical. What a Garmin export's ``user_profile.json`` says about the
+#: athlete: sex and birth date. One row per athlete, the export read last
+#: winning. The birth date stays in the store: nothing serves it, see
+#: docs/reference/math/age-grading.md, "Where sex and age come from".
+ATHLETE_DETAILS_SCHEMA = pa.schema(
+    [
+        ("athlete_id", pa.string()),
+        #: ``male`` or ``female``, lower-cased from Garmin's ``MALE``.
+        ("sex", pa.string()),
+        ("birth_date", pa.date32()),
+        ("source_file_sha256", pa.string()),
+        ("ingested_at", _TS),
     ]
 )
 
 #: Canonical. Garmin's own running VO2max, one row per athlete and calendar
-#: day, from a Garmin export's MaxMet files. ``updated_at`` is Garmin's
-#: ``updateTimestamp``, which states no zone, so it carries none.
+#: day, from a Garmin export's MaxMet files or the Personal API. ``updated_at``
+#: is Garmin's ``updateTimestamp``, which states no zone, so it carries none;
+#: an API row has none and carries the time of the pull. ``source`` is one of
+#: the two constants below. A file written before it existed reads as the
+#: export's through ``read_device_vo2max``, which every such row is; the DuckDB
+#: view shows it null until the next upsert rewrites the file.
 DEVICE_VO2MAX_SCHEMA = pa.schema(
     [
         ("athlete_id", pa.string()),
@@ -297,8 +339,14 @@ DEVICE_VO2MAX_SCHEMA = pa.schema(
         ("device_id", pa.string()),
         ("updated_at", pa.timestamp("us")),
         ("source_file_sha256", pa.string()),
+        ("source", pa.string()),
     ]
 )
+
+#: ``device_vo2max.source``: a Garmin export's MaxMet file, or the Personal
+#: API's daily VO2max. An export row beats an API row for the same day.
+VO2MAX_SOURCE_EXPORT = "garmin_export"
+VO2MAX_SOURCE_API = "garmin_api"
 
 #: Canonical. The daily resting heart rate, one row per athlete and calendar
 #: day, from a Garmin export's UDS files. ``record_version`` is Garmin's
@@ -450,6 +498,12 @@ FITNESS_SERIES_SCHEMA = pa.schema(
         #: of the calibrated heart-rate estimate. Null where no day in the 42
         #: has a value. Times are inverted from these on read.
         ("best_efforts_vdot", pa.float64()),
+        #: The best-efforts value plus each edge of its measured band, the 16th
+        #: and 84th percentiles of where the best run of the next four weeks
+        #: fell against the series over the whole history. Null on every row
+        #: when the history scores fewer than a year of days.
+        ("best_efforts_low_vdot", pa.float64()),
+        ("best_efforts_high_vdot", pa.float64()),
         ("ordinary_runs_vdot", pa.float64()),
         #: Qualifying 30 s segments behind hr_vo2max, so a consumer can tell
         #: an estimate from 10 minutes of data from one from an hour.
@@ -682,6 +736,68 @@ TRAINING_LOAD_WEEKLY_SCHEMA = pa.schema(
         ("atl_mean", pa.float64()),
         ("form_mean", pa.float64()),
         ("distance_m", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. The sex and birth date the derived layer used for one athlete,
+#: and where each came from: ``setting``, ``garmin_export`` or ``fit``. The
+#: birth date itself is not here; ``has_birth_date`` says whether one was
+#: known. See ``analysis.athlete``.
+ATHLETE_SCHEMA = pa.schema(
+    [
+        ("athlete_id", pa.string()),
+        ("sex", pa.string()),
+        ("sex_source", pa.string()),
+        ("has_birth_date", pa.bool_()),
+        ("birth_date_source", pa.string()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per eligible best effort at a distance the bundled
+#: age-grade tables cover, when the athlete's sex and age on the effort's
+#: day are known. ``age_grade`` is a fraction, ``age_standard_s /
+#: elapsed_time_s``. See docs/reference/math/age-grading.md.
+AGE_GRADE_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("distance_key", pa.string()),
+        ("sex", pa.string()),
+        #: Whole years on the effort's local calendar day.
+        ("age_years", pa.int16()),
+        #: The table's factor for that age and distance, 1 at the open ages.
+        ("age_factor", pa.float64()),
+        #: The open standard at the distance, the same at every age.
+        ("open_standard_s", pa.float64()),
+        #: ``open_standard_s / age_factor``: the standard for this age.
+        ("age_standard_s", pa.float64()),
+        ("age_grade", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. Where each of Garmin's daily VO2max readings sits in each bundled
+#: population, for the athlete's sex and age on that day. A day whose age no
+#: band of a population covers has no row for it. See
+#: docs/reference/math/vo2max-percentiles.md.
+VO2MAX_PERCENTILE_SCHEMA = pa.schema(
+    [
+        ("athlete_id", pa.string()),
+        ("calendar_date", pa.date32()),
+        ("population_id", pa.string()),
+        ("sex", pa.string()),
+        ("age_years", pa.int16()),
+        #: The population's age band the reading is compared within. The
+        #: upper bound is null for an open band, such as HUNT's 70 and over.
+        ("band_from_age", pa.int16()),
+        ("band_to_age", pa.int16()),
+        #: The percentile, 0 to 100. When ``beyond`` is set it is the last
+        #: anchor of the table the reading is past, not an estimate.
+        ("percentile", pa.float64()),
+        #: ``below`` or ``above`` when the reading is outside the range the
+        #: population's table resolves, else null.
+        ("beyond", pa.string()),
         ("analysis_version", pa.int32()),
     ]
 )

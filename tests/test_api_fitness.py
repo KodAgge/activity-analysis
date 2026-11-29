@@ -73,7 +73,19 @@ def test_the_endpoint_serves_the_ingested_store(api_client: TestClient) -> None:
 
 
 def test_the_endpoint_is_empty_on_an_empty_store(empty_api_client: TestClient) -> None:
-    assert empty_api_client.get("/api/fitness").json() == {"items": [], "device": []}
+    payload = empty_api_client.get("/api/fitness").json()
+    assert {key: payload[key] for key in ("items", "device", "latest_device_percentiles")} == {
+        "items": [],
+        "device": [],
+        "latest_device_percentiles": None,
+    }
+    # The populations are the bundled catalogue, named whether or not a
+    # reading is placed in them.
+    assert [p["population_id"] for p in payload["populations"]] == [
+        "hunt3_treadmill",
+        "hpi_ekblom_bak_cycle",
+        "hpi_astrand_cycle",
+    ]
 
 
 @pytest.fixture
@@ -99,6 +111,57 @@ def test_the_device_series_is_served_oldest_first(device_store: duckdb.DuckDBPyC
         {"calendar_date": dt.date(2023, 9, 10), "vo2max": 49.02, "vo2max_reported": 49},
         {"calendar_date": dt.date(2026, 2, 1), "vo2max": 50.38, "vo2max_reported": 50},
     ]
+
+
+def _percentiles(con: duckdb.DuckDBPyConnection, rows: str) -> None:
+    con.execute(
+        "CREATE TABLE device_vo2max_percentiles (athlete_id VARCHAR, calendar_date DATE, "
+        "population_id VARCHAR, sex VARCHAR, age_years SMALLINT, band_from_age SMALLINT, "
+        "band_to_age SMALLINT, percentile DOUBLE, beyond VARCHAR)"
+    )
+    if rows:
+        con.execute(f"INSERT INTO device_vo2max_percentiles VALUES {rows}")
+
+
+def test_only_the_latest_readings_percentiles_are_served_with_one_age(
+    device_store: duckdb.DuckDBPyConnection,
+) -> None:
+    _percentiles(
+        device_store,
+        "('a', '2023-09-10', 'hunt3_treadmill', 'male', 28, 20, 29, 41.0, NULL), "
+        "('a', '2026-02-01', 'hunt3_treadmill', 'male', 30, 30, 39, 55.0, NULL), "
+        "('a', '2026-02-01', 'hpi_astrand_cycle', 'male', 30, 30, 39, 99.0, 'above')",
+    )
+    assert queries.latest_device_percentiles(device_store.cursor()) == {
+        "calendar_date": dt.date(2026, 2, 1),
+        "sex": "male",
+        "age_years": 30,
+        "items": [
+            {
+                "population_id": "hpi_astrand_cycle",
+                "band_from_age": 30,
+                "band_to_age": 39,
+                "percentile": 99.0,
+                "beyond": "above",
+            },
+            {
+                "population_id": "hunt3_treadmill",
+                "band_from_age": 30,
+                "band_to_age": 39,
+                "percentile": 55.0,
+                "beyond": None,
+            },
+        ],
+    }
+
+
+def test_an_older_placement_does_not_stand_in_for_an_unplaced_latest_reading(
+    device_store: duckdb.DuckDBPyConnection,
+) -> None:
+    _percentiles(
+        device_store, "('a', '2023-09-10', 'hunt3_treadmill', 'male', 28, 20, 29, 41.0, NULL)"
+    )
+    assert queries.latest_device_percentiles(device_store.cursor()) is None
 
 
 def test_the_endpoint_serves_an_empty_device_list_when_no_garmin_export_was_ingested(

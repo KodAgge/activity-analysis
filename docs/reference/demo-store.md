@@ -15,7 +15,7 @@ uv run activity-analysis serve --root <root>
 
 `<root>` is a store root, the same as `--root`: the store lands in `<root>/data`.
 The script refuses a root whose `data` directory already exists, so it cannot write into a real store.
-`--end` must be on or after 2026-08-28, the last fixture run, and `--weeks` at least 3.
+`--end` must be on or after 2026-08-28, the last fixture run, and `--weeks` at least 4: the plan's first version reads its easy pace from the runs of the week before the plan starts, two weeks before the week holding `--end`.
 
 The same `--end` and `--weeks` build the same store.
 Only the five fixtures' `ingested_at` and the ledger's timestamps differ between two builds, because `ingest` takes them from the clock.
@@ -105,10 +105,13 @@ Neither version is written by Claude; both are scripted, and both go through `Pl
 The weeks up to `--end` hold one session per stored run, so every past session is done and the calendar shows each beside its run.
 A run tagged intervals becomes an interval session, one of 14 km or more a long run, and every other an easy run.
 The weeks after `--end` hold intervals on Tuesday, easy runs on Wednesday, Thursday and Saturday and a long run on Sunday, and the race week two easy runs and the race.
+The week holding `--end` keeps only as many of its later template sessions as the five runs a week the plan allows leave after the runs already done in it: the long run first, then the intervals, then the easy runs from the latest.
+Taking every later template day put six runs in that week for some end dates, which `plan propose` refuses.
 The first four weeks and the race week are detailed; the five between are outlines.
 
 The estimate is the best-efforts 10 km prediction, and the target 2.5% under it, rounded to 30 s.
-`expected_vdot` rises by 0.15 a week from that prediction's VDOT, which is the best-efforts series' value in version 1's context.
+`expected_vdot` rises by 0.15 a week from the best-efforts series' value in the version's own context, where `plan propose` checks that the curve starts: version 1 from its first week, version 2 from its first week not yet ended.
+The prediction's VDOT is not that value: the context's predictions are the store's newest, which for version 1's context lie after its day, and on a short history they sat further from its series value than the check allows.
 Both versions take their paces and estimate from version 1's context, since a revision that changed a past session's paces would be refused.
 
 **The plan has no heart-rate zones.**

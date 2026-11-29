@@ -6,8 +6,11 @@ import {
   UNFACTORED_ZONE,
   FITNESS_LEAD_DAYS,
   ceilingShare,
+  currentWeekStart,
   fitnessFirstDay,
   fitnessSeries,
+  latestLoad,
+  sessionTrimp,
   weekLoad,
   outlookSeries,
   plannedLoadNote,
@@ -188,6 +191,8 @@ describe('outlookSeries', () => {
       utc_offset_s: offset,
       best_efforts_vdot: vdot,
       best_efforts_s: vdot === null ? null : 3000,
+      best_efforts_low_s: null,
+      best_efforts_high_s: null,
       ordinary_runs_s: 3100,
       ordinary_runs_low_s: 3000,
       ordinary_runs_high_s: 3200,
@@ -257,6 +262,7 @@ describe('outlookSeries', () => {
 describe('fitnessSeries', () => {
   const loadWeek = (start: string, ctl: number, atl: number): S['LoadWeek'] => ({
     week_start: start,
+    decayed_days: 0,
     days: 7,
     trimp: 7 * ctl,
     ctl_mean: ctl,
@@ -404,5 +410,54 @@ describe('weekLoad', () => {
     expect(weekLoad(plan([w]), w)).toMatchObject({ start: null, end: null, note: null })
     const older = { ...stamp, weeks: stamp.weeks.map(({ start: _s, end: _e, ...rest }) => rest) }
     expect(weekLoad(plan([w], { expected_load: older }), w)).toMatchObject({ start: null, end: null })
+  })
+})
+
+describe('latestLoad', () => {
+  const loadWeek = (start: string, days: number, ctl: number): S['LoadWeek'] => ({
+    week_start: start,
+    decayed_days: 0,
+    days,
+    trimp: 7 * ctl,
+    ctl_mean: ctl,
+    atl_mean: ctl + 5,
+    form_mean: -5,
+    distance_m: 0,
+  })
+
+  it('states the newest whole week ending by the last loaded run, as Trends does', () => {
+    const weeks = [loadWeek('2027-02-01', 7, 40), loadWeek('2027-02-08', 7, 42), loadWeek('2027-02-15', 3, 44)]
+    // The week of 15 February is in progress, so its means are of three days and it is not the one stated.
+    expect(latestLoad(weeks, '2027-02-17')).toEqual({ weekStart: '2027-02-08', ctl: 42, atl: 47, form: -5 })
+    // Runs loaded through Saturday 13 February: that week has not ended in the data.
+    expect(latestLoad(weeks, '2027-02-13')).toEqual({ weekStart: '2027-02-01', ctl: 40, atl: 45, form: -5 })
+  })
+
+  it('states nothing without a loaded run or a whole week', () => {
+    expect(latestLoad([loadWeek('2027-02-01', 7, 40)], null)).toBeNull()
+    expect(latestLoad([loadWeek('2027-02-01', 3, 40)], '2027-02-03')).toBeNull()
+  })
+})
+
+describe('currentWeekStart', () => {
+  it('names the plan week holding today, and none outside the plan', () => {
+    const version = plan([week('2027-02-08'), week('2027-02-15')])
+    expect(currentWeekStart(version, new Date(2027, 1, 15))).toBe('2027-02-15')
+    expect(currentWeekStart(version, new Date(2027, 1, 14))).toBe('2027-02-08')
+    expect(currentWeekStart(version, new Date(2027, 1, 22))).toBeNull()
+    expect(currentWeekStart(version, new Date(2027, 1, 7))).toBeNull()
+  })
+})
+
+describe('sessionTrimp', () => {
+  it('sums the runs that have a TRIMP, leaving out a run without heart rate', () => {
+    const loads = [runLoad('a', { trimp: 40 }), runLoad('b', { trimp: 25 }), runLoad('c', { trimp: null })]
+    expect(sessionTrimp([{ activity_id: 'a' }, { activity_id: 'b' }], loads)).toBe(65)
+    expect(sessionTrimp([{ activity_id: 'a' }, { activity_id: 'c' }], loads)).toBe(40)
+  })
+
+  it('is null when no run has one, rather than an effortless zero', () => {
+    expect(sessionTrimp([{ activity_id: 'c' }], [runLoad('c', { trimp: null })])).toBeNull()
+    expect(sessionTrimp([{ activity_id: 'a' }], [])).toBeNull()
   })
 })

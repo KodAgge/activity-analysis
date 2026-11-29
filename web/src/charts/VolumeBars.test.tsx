@@ -15,42 +15,19 @@ import {
   periodTickIndices,
   volumeScale,
 } from './volumeBarsMath'
+import { lastInstance, uPlotInstances } from '../testFixtures'
 
 /**
  * Same harness shape as `StreamPanel.test.tsx`: uPlot needs a real layout
- * engine jsdom does not have, so the constructor is spied on rather than
- * let run for real.
+ * engine jsdom does not have, so the package is replaced with the shared
+ * `MockUPlot`, which records each construction rather than drawing it.
  */
-const { instances, MockUPlot } = vi.hoisted(() => {
-  class MockUPlot {
-    static paths = { bars: () => undefined }
-    opts: uPlot.Options
-    data: uPlot.AlignedData
-    setData = () => {}
-    setSize = () => {}
-    destroy = () => {}
-    constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
-      this.opts = opts
-      this.data = data
-      instances.push(this)
-    }
-  }
-  const instances: InstanceType<typeof MockUPlot>[] = []
-  return { instances, MockUPlot }
-})
-
-vi.mock('uplot', () => ({ default: MockUPlot }))
+vi.mock('uplot', async () => ({ default: (await import('../testFixtures')).MockUPlot }))
 vi.mock('uplot/dist/uPlot.min.css', () => ({}))
 
 beforeEach(() => {
-  instances.length = 0
+  uPlotInstances.length = 0
 })
-
-function lastInstance(): InstanceType<typeof MockUPlot> {
-  const instance = instances.at(-1)
-  if (instance === undefined) throw new Error('uPlot was never constructed')
-  return instance
-}
 
 /** The plotting area a fake uPlot reports, in canvas pixels. */
 const BBOX = { left: 60, top: 10, width: 600, height: 200 }
@@ -116,7 +93,7 @@ function drawnGeometry(props: {
   lines: Line[]
   order: ('bar' | 'line')[]
 } {
-  instances.length = 0
+  uPlotInstances.length = 0
   render(
     <VolumeBars
       periods={props.periods ?? PERIODS_WITH_A_GAP}

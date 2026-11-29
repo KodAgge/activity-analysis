@@ -130,3 +130,8 @@
   flex: none;
   overflow: visible;
 }
+
+/* The best-efforts band: a fill only, under the lines. */
+.band {
+  stroke: none;
+}

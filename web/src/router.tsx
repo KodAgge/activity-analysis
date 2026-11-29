@@ -77,6 +77,12 @@ const activitiesRoute = createRoute({
   component: Activities,
 })
 
+/**
+ * Reads no search params, so it has no `validateSearch` and no cleaning
+ * `beforeLoad`. A search param added here needs both, copied from
+ * `activitiesRoute` above: see "The validator that drops a key silently
+ * loses it" in docs/reference/frontend.md.
+ */
 const activityDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/activities/$activityId',
@@ -185,8 +191,8 @@ const territoryRoute = createRoute({
 })
 
 /**
- * The training plan: `/plan` opens on the goal that most needs looking at
- * and `/plan/$goalId` on one goal, both on the same view. `version` is
+ * The training plan: `/plan` opens on the plan being trained to, the active
+ * goal, and `/plan/$goalId` on one goal, both on the same view. `version` is
  * optional, as Territory's region is, so the redirect only strips an
  * unknown key or a malformed number.
  */

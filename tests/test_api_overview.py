@@ -7,7 +7,12 @@ from fastapi.testclient import TestClient
 from activity_analysis.api.main import create_app
 from activity_analysis.api.routers import overview as overview_router
 from activity_analysis.config import Paths
-from activity_analysis.store.writer import read_activities, upsert_activities
+from activity_analysis.store.writer import (
+    read_activities,
+    read_activity_metrics,
+    upsert_activities,
+    write_activity_metrics,
+)
 
 
 def test_the_overview_buckets_runs_into_weeks_and_months(api_client: TestClient):
@@ -298,3 +303,48 @@ def test_a_run_in_the_next_month_inside_the_window_keeps_its_bucket(
     september = [m for m in months if m["period_start"] == "2026-09-01"]
     assert len(september) == 1
     assert september[0]["runs"] == 1
+
+
+def _set_spikes(paths: Paths, spikes: dict[str, tuple[float | None, float | None]]) -> None:
+    """Overwrite the stored spike columns of the named runs."""
+    metrics = read_activity_metrics(paths)
+    for activity_id, (longest, ratio) in spikes.items():
+        row = metrics["activity_id"] == activity_id
+        metrics.loc[row, "longest_prior_30d_m"] = longest
+        metrics.loc[row, "longest_prior_30d_ratio"] = ratio
+    write_activity_metrics(paths, metrics)
+
+
+def _fixture_week_runs(paths: Paths) -> list[str]:
+    """The three fixtures of the week starting 2026-08-24, oldest first."""
+    stored = read_activities(paths).sort_values("start_time_utc")
+    return [str(a) for a in stored["activity_id"].iloc[-3:]]
+
+
+def test_the_week_spike_is_null_while_the_week_has_no_run(
+    ingested_store: Paths, as_of_month_end: None
+) -> None:
+    # Today is Monday 2026-08-31, so the current week holds no fixture yet.
+    with TestClient(create_app(ingested_store)) as client:
+        assert client.get("/api/overview").json()["this_week_spike"] is None
+
+
+def test_the_week_spike_ranks_a_first_run_in_30_days_then_the_ratio(
+    ingested_store: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(overview_router, "_today", lambda: date(2026, 8, 28))
+    first, second, third = _fixture_week_runs(ingested_store)
+    _set_spikes(ingested_store, {first: (5000.0, 1.3), second: (5000.0, 1.5), third: (None, None)})
+    with TestClient(create_app(ingested_store)) as client:
+        spike = client.get("/api/overview").json()["this_week_spike"]
+    assert spike["activity_id"] == second
+    assert spike["longest_prior_30d_ratio"] == pytest.approx(1.5)
+    assert spike["longest_prior_30d_m"] == pytest.approx(5000.0)
+    assert spike["utc_offset_s"] is not None
+
+    _set_spikes(ingested_store, {third: (0.0, None)})
+    with TestClient(create_app(ingested_store)) as client:
+        spike = client.get("/api/overview").json()["this_week_spike"]
+    assert spike["activity_id"] == third
+    assert spike["longest_prior_30d_m"] == 0.0
+    assert spike["longest_prior_30d_ratio"] is None

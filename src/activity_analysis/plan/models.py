@@ -120,6 +120,10 @@ class Session(_Strict):
     kind: SessionKind
     title: str
     description: str
+    #: Only for a session without steps: one with steps goes as far as they add
+    #: up to, ``distance.session_distance_m``, and ``propose`` refuses a draft
+    #: stating both. A version stored before that rule may state one, which is
+    #: kept but not read.
     planned_distance_m: float | None = Field(default=None, gt=0)
     planned_duration_s: float | None = Field(default=None, gt=0)
     steps: list[Step] = []
@@ -129,7 +133,10 @@ class Week(_Strict):
     start_date: date
     phase: str
     focus: str
-    planned_distance_m: float = Field(ge=0)
+    #: Only for an outline week: a detailed week goes as far as its sessions,
+    #: ``distance.week_distance_m``, and ``propose`` refuses a draft stating it.
+    #: A version stored before that rule states one for every week.
+    planned_distance_m: float | None = Field(default=None, ge=0)
     detailed: bool
     sessions: list[Session] = []
     #: Minutes planned in heart-rate zones 1 to 5.

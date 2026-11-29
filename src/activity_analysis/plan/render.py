@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from activity_analysis.plan.distance import session_distance_m, week_distance_m
 from activity_analysis.plan.models import (
     ExpectedLoad,
     ExpectedLoadWeek,
@@ -78,8 +79,9 @@ def _step_line(step: Step, boundaries: list[float] | None) -> str:
 
 def _session_lines(session: Session, boundaries: list[float] | None) -> list[str]:
     extent = ""
-    if session.planned_distance_m is not None:
-        extent = f", {format_km(session.planned_distance_m)}"
+    distance = session_distance_m(session)
+    if distance is not None:
+        extent = f", {format_km(distance)}"
     elif session.planned_duration_s is not None:
         extent = f", {format_duration(session.planned_duration_s)}"
     lines = [f"  {session.date:%a} {session.date}  {session.kind}  {session.title}{extent}"]
@@ -147,10 +149,9 @@ def render_version(version: PlanVersion, status: VersionStatus) -> str:
     for week in version.weeks:
         end = date.fromordinal(week.start_date.toordinal() + 6)
         lines.append("")
-        lines.append(
-            f"Week {week.start_date} to {end}: {week.phase}, {week.focus}, "
-            f"{format_km(week.planned_distance_m)}"
-        )
+        distance = week_distance_m(week)
+        line = f"Week {week.start_date} to {end}: {week.phase}, {week.focus}"
+        lines.append(line if distance is None else f"{line}, {format_km(distance)}")
         load = None
         if week.planned_zone_minutes is not None and provenance.trimp_per_minute is not None:
             load = planned_trimp(week.planned_zone_minutes, provenance.trimp_per_minute)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 
 import numpy as np
 import pandas as pd
@@ -12,6 +13,9 @@ from activity_analysis.analysis.load import (
     ATL_TAU_DAYS,
     CTL_TAU_DAYS,
     daily_series,
+    decay_tail_since,
+    decay_to,
+    decay_warning,
     hr_histogram,
     weekly_series,
 )
@@ -116,3 +120,106 @@ def test_weekly_series_of_no_days_is_a_typed_empty_frame() -> None:
     assert weekly.empty
     expected = empty_frame(TRAINING_LOAD_WEEKLY_SCHEMA).drop(columns="analysis_version")
     assert weekly.dtypes.to_dict() == expected.dtypes.to_dict()
+
+
+def _stored_series() -> pd.DataFrame:
+    """Three runs over a week and a half, ending on a Wednesday."""
+    runs = pd.DataFrame(
+        {
+            "local_date": [_d("2026-06-01"), _d("2026-06-05"), _d("2026-06-10")],
+            "trimp": [80.0, 120.0, 60.0],
+            "distance_m": [8000.0, 12000.0, 6000.0],
+        }
+    )
+    return daily_series(runs)
+
+
+def test_decay_matches_the_stored_recursion_over_rest_days() -> None:
+    """The closed form equals ``daily_series`` with the rest days actually stored.
+
+    A zero-TRIMP, zero-distance run on the last day extends the stored series
+    through it, which is the recursion ``recompute`` runs; the decay must
+    reproduce every column of it from the last stored day alone.
+    """
+    stored = _stored_series()
+    through = _d("2026-06-24")
+    last = stored["local_date"].iloc[-1]
+    tail = stored[stored["local_date"] >= decay_tail_since(last)]
+    decayed = decay_to(tail, through)
+
+    runs = pd.DataFrame(
+        {
+            "local_date": [_d("2026-06-01"), _d("2026-06-05"), _d("2026-06-10"), through],
+            "trimp": [80.0, 120.0, 60.0, 0.0],
+            "distance_m": [8000.0, 12000.0, 6000.0, 0.0],
+        }
+    )
+    full = daily_series(runs)
+    expected = full[full["local_date"] > last].reset_index(drop=True)
+    assert decayed.days["local_date"].tolist() == expected["local_date"].tolist()
+    for column in ("trimp", "ctl", "atl", "form", "distance_m", "distance_7d_m"):
+        np.testing.assert_allclose(
+            decayed.days[column].to_numpy(), expected[column].to_numpy(), rtol=1e-12, atol=1e-12
+        )
+
+    weeks = weekly_series(full).set_index("week_start")
+    for row in decayed.weeks.to_dict("records"):
+        stored_week = weeks.loc[row["week_start"]]
+        assert row["days"] == stored_week["days"]
+        for column in ("trimp", "ctl_mean", "atl_mean", "form_mean", "distance_m"):
+            assert row[column] == pytest.approx(stored_week[column], rel=1e-12)
+
+
+def test_decay_is_the_closed_form_of_the_last_day() -> None:
+    stored = _stored_series()
+    last = stored.iloc[-1]
+    decayed = decay_to(stored, last["local_date"] + timedelta(days=10))
+    tenth = decayed.days.iloc[-1]
+    assert tenth["ctl"] == pytest.approx(last["ctl"] * math.exp(-10 / CTL_TAU_DAYS))
+    assert tenth["atl"] == pytest.approx(last["atl"] * math.exp(-10 / ATL_TAU_DAYS))
+    assert tenth["form"] == pytest.approx(tenth["ctl"] - tenth["atl"])
+    # Fatigue falls faster than fitness, so form rises through the break.
+    assert tenth["form"] > last["form"]
+
+
+def test_decay_counts_decayed_days_per_week() -> None:
+    stored = _stored_series()  # ends Wednesday 2026-06-10
+    decayed = decay_to(stored, _d("2026-06-16"))  # through the next Tuesday
+    weeks = decayed.weeks.set_index("week_start")
+    assert weeks.loc[_d("2026-06-08"), "days"] == 7
+    assert weeks.loc[_d("2026-06-08"), "decayed_days"] == 4
+    assert weeks.loc[_d("2026-06-15"), "days"] == 2
+    assert weeks.loc[_d("2026-06-15"), "decayed_days"] == 2
+    # The 7-day distance keeps the last run until it leaves the seven days.
+    by_day = decayed.days.set_index("local_date")["distance_7d_m"]
+    assert by_day[_d("2026-06-16")] == 6000.0
+    assert decayed.days["trimp"].eq(0.0).all()
+
+
+def test_decay_after_a_sunday_leaves_the_stored_week_whole() -> None:
+    runs = pd.DataFrame(
+        {
+            "local_date": [_d("2026-06-01"), _d("2026-06-07")],  # Monday, Sunday
+            "trimp": [80.0, 60.0],
+            "distance_m": [8000.0, 6000.0],
+        }
+    )
+    decayed = decay_to(daily_series(runs), _d("2026-06-09"))
+    assert decayed.weeks["week_start"].tolist() == [_d("2026-06-08")]
+    assert decayed.weeks["days"].tolist() == [2]
+    assert decayed.weeks["decayed_days"].tolist() == [2]
+
+
+def test_decay_through_the_last_day_or_earlier_is_empty() -> None:
+    stored = _stored_series()
+    last = stored["local_date"].iloc[-1]
+    assert decay_to(stored, last).days.empty
+    assert decay_to(stored, last - timedelta(days=3)).weeks.empty
+    assert decay_to(stored.iloc[0:0], last).days.empty
+
+
+def test_decay_warning_names_the_day_and_the_understated_fatigue() -> None:
+    warning = decay_warning(_d("2026-06-10"))
+    assert "2026-06-10" in warning
+    assert "assume no training" in warning
+    assert "fatigue is understated if a run since then has not been loaded" in warning

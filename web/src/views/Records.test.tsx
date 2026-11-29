@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import { NO_VALUE } from '../format'
 import { Records } from './Records'
+import { errorResult, jsonResult } from '../testFixtures'
 
 type Record_ = components['schemas']['Record']
 type RouteSummary = components['schemas']['RouteSummary']
+type Athlete = components['schemas']['Athlete']
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }))
 vi.mock('../api/client', () => ({ api: { GET: getMock } }))
@@ -24,6 +26,7 @@ function recordFixture(overrides: Partial<Record_> = {}): Record_ {
     start_time_utc: '2025-10-12T16:00:00Z',
     utc_offset_s: 7200,
     name: 'Run',
+    age_grade: null,
     ...overrides,
   }
 }
@@ -47,12 +50,21 @@ function routeFixture(overrides: Partial<RouteSummary> = {}): RouteSummary {
   }
 }
 
-/** `/api/records` answers `items`; `/api/routes` answers `routes`, none by default. */
-function mockRecords(items: Record_[], routes: RouteSummary[] = []): void {
+/** A man whose sex came from FIT and birth date from a Garmin export. */
+const KNOWN_ATHLETE: Athlete = {
+  sex: 'male',
+  sex_source: 'fit',
+  has_birth_date: true,
+  birth_date_source: 'garmin_export',
+}
+
+/** `/api/records` answers `items`; `/api/routes` answers `routes`, none by default; `/api/athlete` is unmocked unless given. */
+function mockRecords(items: Record_[], routes: RouteSummary[] = [], athlete?: Athlete): void {
   getMock.mockImplementation((path: string) => {
-    if (path === '/api/records') return Promise.resolve({ data: { items }, error: undefined })
-    if (path === '/api/routes') return Promise.resolve({ data: routes, error: undefined })
-    return Promise.resolve({ data: undefined, error: { detail: `unmocked ${path}` } })
+    if (path === '/api/records') return Promise.resolve(jsonResult({ items }))
+    if (path === '/api/routes') return Promise.resolve(jsonResult(routes))
+    if (path === '/api/athlete' && athlete !== undefined) return Promise.resolve(jsonResult(athlete))
+    return Promise.resolve(errorResult(`unmocked ${path}`))
   })
 }
 
@@ -88,6 +100,56 @@ beforeEach(() => {
 })
 
 describe('Records', () => {
+  it("closes a graded record's meta with its age grade, and the band's name once it has one", async () => {
+    mockRecords(
+      [
+        recordFixture({
+          age_grade: { grade: 0.6125, sex: 'male', standard_s: 918.75 },
+        }),
+        recordFixture({
+          distance_key: '10k',
+          distance_m: 10000,
+          elapsed_time_s: 3000,
+          age_grade: { grade: 0.528, sex: 'male', standard_s: 1584 },
+        }),
+        recordFixture({ distance_key: '400m', distance_m: 400, elapsed_time_s: 96 }),
+      ],
+      [],
+      KNOWN_ATHLETE,
+    )
+    renderRecords()
+
+    expect(await screen.findByText('Age grade 61.3%, local class')).toBeInTheDocument()
+    expect(screen.getByText('Age grade 52.8%')).toBeInTheDocument()
+    // 400 m is no column of the tables, so its row says nothing about it.
+    const rows = screen.getAllByRole('listitem')
+    expect(within(rows[2] as HTMLElement).queryByText(/Age grade/)).toBeNull()
+  })
+
+  it('says what the age grades were read against and where it came from', async () => {
+    mockRecords([recordFixture()], [], KNOWN_ATHLETE)
+    renderRecords()
+
+    expect(await screen.findByText(/2025 road standard for men of your age/)).toBeInTheDocument()
+    expect(screen.getByText(/Sex from the watch's user profile, birth date from the Garmin export's profile/)).toBeInTheDocument()
+    expect(screen.getByText(/60% is called local class, 70% regional, 80% national and 90% world class/)).toBeInTheDocument()
+  })
+
+  it('names a shared source once', async () => {
+    mockRecords([recordFixture()], [], { ...KNOWN_ATHLETE, sex_source: 'garmin_export' })
+    renderRecords()
+
+    expect(await screen.findByText(/Sex and birth date from the Garmin export's profile\./)).toBeInTheDocument()
+  })
+
+  it('says what is missing for an age grade, and how to set it', async () => {
+    mockRecords([recordFixture()], [], { ...KNOWN_ATHLETE, has_birth_date: false, birth_date_source: null })
+    renderRecords()
+
+    expect(await screen.findByText(/Age grades need your birth date/)).toBeInTheDocument()
+    expect(screen.getByText(/activity-analysis athlete --sex female\|male --birth-date YYYY-MM-DD/)).toBeInTheDocument()
+  })
+
   it('shows each distance with its own time, pace, heart rate and attempt count', async () => {
     mockRecords([recordFixture()])
     renderRecords()
@@ -241,7 +303,7 @@ describe('Records', () => {
   })
 
   it('renders the failure as an alert when the request fails', async () => {
-    getMock.mockResolvedValue({ data: undefined, error: { detail: 'DuckDB: file not found' } })
+    getMock.mockResolvedValue(errorResult('DuckDB: file not found', 503))
     renderRecords()
 
     const alert = await screen.findByRole('alert')
@@ -364,8 +426,8 @@ describe('Records, the Routes section', () => {
 
   it('says the routes could not be loaded, without losing the ladder above', async () => {
     getMock.mockImplementation((path: string) => {
-      if (path === '/api/records') return Promise.resolve({ data: { items: [recordFixture()] }, error: undefined })
-      return Promise.resolve({ data: undefined, error: { detail: 'routes table missing' } })
+      if (path === '/api/records') return Promise.resolve(jsonResult({ items: [recordFixture()] }))
+      return Promise.resolve(errorResult('routes table missing', 503))
     })
     renderRecords()
 

@@ -7,6 +7,7 @@ import type { components } from '../api/schema'
 import type { ProgressionScatterProps } from '../charts/ProgressionScatter'
 import { NO_VALUE } from '../format'
 import { router } from '../router'
+import { errorResult, healthFixture, jsonResult, type ApiGetResult } from '../testFixtures'
 
 vi.mock('../api/client', () => ({
   api: { GET: vi.fn() },
@@ -38,7 +39,6 @@ type RouteDetailResponse = components['schemas']['RouteDetail']
 type RouteRun = components['schemas']['RouteRun']
 type Streams = components['schemas']['Streams']
 type Basemap = components['schemas']['Basemap']
-type Health = components['schemas']['Health']
 
 const ROUTE_ID = '0a1b2c3d4e5f6a7b'
 const REFERENCE_ID = 'b2c3d4e5f6a7b8c9'
@@ -123,30 +123,6 @@ function streamsFixture(overrides: Partial<Streams> = {}): Streams {
     outage: t.map(() => false),
     ...overrides,
   }
-}
-
-function healthFixture(): Health {
-  return {
-    root: '/data',
-    canonical: '/data/canonical',
-    derived: '/data/derived',
-    counts: { activities: 1944 },
-    expected_ingest_version: 2,
-    expected_analysis_version: 8,
-    stored_ingest_versions: [2],
-    stored_analysis_versions: [8],
-    stale: false,
-  }
-}
-
-type ApiGetResult = Awaited<ReturnType<typeof api.GET>>
-
-function jsonResult<T>(data: T): ApiGetResult {
-  return { data, error: undefined, response: new Response() } as ApiGetResult
-}
-
-function errorResult(detail: string, status: number): ApiGetResult {
-  return { data: undefined, error: { detail }, response: new Response(null, { status }) } as ApiGetResult
 }
 
 interface MockOpts {

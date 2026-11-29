@@ -64,6 +64,14 @@
   --series-4: #0999b2;
   --series-5: #007742;
 
+  /* The two kinds of other sport the plan calendar draws beside the runs:
+     cardio, a ride, tennis or a walk, and the gym. Hues no session kind
+     takes, blue and orange, since on the Plan view a colour says a kind;
+     each card also names its sport, so the hue is never read alone.
+     sessionMarks.test.ts holds the text on their tints to 4.5:1. */
+  --other-cardio: #2f5bd0;
+  --other-strength: #c2560c;
+
   /* Sequential, for the three reference paces, which are ordinal: slow,
      median, fast. Ordinal quantities get a ramp here rather than the
      categorical palette, the same decision the zone ramp below records, and

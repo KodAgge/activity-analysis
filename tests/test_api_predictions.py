@@ -22,6 +22,7 @@ from activity_analysis.analysis.fitness import (
 )
 from activity_analysis.api import queries
 from activity_analysis.api.models import Predictions
+from activity_analysis.api.routers.predictions import prediction_history
 
 
 @pytest.fixture
@@ -29,7 +30,9 @@ def store() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     con.execute(
         """
-        CREATE TABLE activities (activity_id VARCHAR, sport VARCHAR, start_time_utc TIMESTAMPTZ);
+        CREATE TABLE activities (
+            activity_id VARCHAR, sport VARCHAR, start_time_utc TIMESTAMPTZ, utc_offset_s INTEGER
+        );
         CREATE TABLE activity_metrics (activity_id VARCHAR, is_indoor BOOLEAN);
         CREATE TABLE best_efforts (
             activity_id VARCHAR,
@@ -43,7 +46,9 @@ def store() -> duckdb.DuckDBPyConnection:
             activity_id VARCHAR,
             start_time_utc TIMESTAMPTZ,
             best_efforts_vdot DOUBLE,
-            ordinary_runs_vdot DOUBLE
+            ordinary_runs_vdot DOUBLE,
+            best_efforts_low_vdot DOUBLE,
+            best_efforts_high_vdot DOUBLE
         );
         """
     )
@@ -59,7 +64,7 @@ def _run(
     sport: str = "running",
 ) -> None:
     con.execute(
-        "INSERT INTO activities VALUES (?, ?, ?::TIMESTAMPTZ)", [activity_id, sport, started]
+        "INSERT INTO activities VALUES (?, ?, ?::TIMESTAMPTZ, 3600)", [activity_id, sport, started]
     )
     con.execute("INSERT INTO activity_metrics VALUES (?, ?)", [activity_id, indoor])
 
@@ -150,17 +155,17 @@ def test_the_newest_row_with_either_vdot_is_read(store: duckdb.DuckDBPyConnectio
     store.execute(
         """
         INSERT INTO fitness_series VALUES
-            ('a', '2026-01-01 10:00:00+00', 40.0, 38.0),
-            ('b', '2026-02-01 10:00:00+00', NULL, 41.0),
-            ('c', '2026-03-01 10:00:00+00', NULL, NULL)
+            ('a', '2026-01-01 10:00:00+00', 40.0, 38.0, 36.0, 43.0),
+            ('b', '2026-02-01 10:00:00+00', NULL, 41.0, NULL, NULL),
+            ('c', '2026-03-01 10:00:00+00', NULL, NULL, NULL, NULL)
         """
     )
-    assert queries.latest_prediction_vdots(store.cursor()) == (None, 41.0)
+    assert queries.latest_prediction_vdots(store.cursor()) == (None, 41.0, None, None)
 
 
 def test_nothing_in_the_store_is_no_vdot(store: duckdb.DuckDBPyConnection) -> None:
     assert queries.recent_eligible_efforts(store.cursor(), window_days=90) == []
-    assert queries.latest_prediction_vdots(store.cursor()) == (None, None)
+    assert queries.latest_prediction_vdots(store.cursor()) == (None, None, None, None)
 
 
 def test_the_response_validates_with_a_band_on_the_ordinary_run_model(
@@ -168,7 +173,9 @@ def test_the_response_validates_with_a_band_on_the_ordinary_run_model(
 ) -> None:
     """End to end through the response model, whose validator refuses an
     ordinary_runs prediction without a band."""
-    store.execute("INSERT INTO fitness_series VALUES ('a', '2026-01-01 10:00:00+00', 45.0, 40.0)")
+    store.execute(
+        "INSERT INTO fitness_series VALUES ('a', '2026-01-01 10:00:00+00', 45.0, 40.0, NULL, NULL)"
+    )
     body = Predictions.model_validate(
         race_predictions(*queries.latest_prediction_vdots(store.cursor()))
     )
@@ -180,6 +187,43 @@ def test_the_response_validates_with_a_band_on_the_ordinary_run_model(
         assert by_model["ordinary_runs"].low_s is not None
         assert by_model["ordinary_runs"].high_s is not None
         assert by_model["best_efforts"].low_s is None
+        assert by_model["best_efforts"].high_s is None
+
+
+def test_a_stored_band_reaches_the_best_efforts_model(store: duckdb.DuckDBPyConnection) -> None:
+    """The newest row's band edges are inverted at each distance, the higher
+    VDOT giving the faster time, around the prediction they were measured on."""
+    store.execute(
+        "INSERT INTO fitness_series VALUES ('a', '2026-01-01 10:00:00+00', 45.0, 40.0, 41.0, 48.0)"
+    )
+    body = Predictions.model_validate(
+        race_predictions(*queries.latest_prediction_vdots(store.cursor()))
+    )
+    for item in body.items:
+        best = next(m for m in item.models if m.model == "best_efforts")
+        assert best.low_s == pytest.approx(time_for_vdot(item.distance_m, 48.0))
+        assert best.high_s == pytest.approx(time_for_vdot(item.distance_m, 41.0))
+        assert best.low_s is not None and best.high_s is not None
+        assert best.low_s < best.predicted_time_s < best.high_s
+
+
+def test_history_inverts_the_band_on_each_point(store: duckdb.DuckDBPyConnection) -> None:
+    """Each point carries its own row's band, and a row without one carries none."""
+    _run(store, "a", "2026-01-01 10:00:00+00")
+    _run(store, "b", "2026-01-08 10:00:00+00")
+    store.execute(
+        """
+        INSERT INTO fitness_series VALUES
+            ('a', '2026-01-01 10:00:00+00', 45.0, NULL, 41.0, 48.0),
+            ('b', '2026-01-08 10:00:00+00', 46.0, NULL, NULL, NULL)
+        """
+    )
+    body = prediction_history(store.cursor(), 10_000.0)
+    first, second = body.points
+    assert first.best_efforts_low_s == pytest.approx(time_for_vdot(10_000.0, 48.0))
+    assert first.best_efforts_high_s == pytest.approx(time_for_vdot(10_000.0, 41.0))
+    assert second.best_efforts_low_s is None
+    assert second.best_efforts_high_s is None
 
 
 def test_the_endpoint_answers_on_the_ingested_store(api_client: TestClient) -> None:
@@ -240,7 +284,10 @@ def test_history_last_point_matches_api_predictions(api_client: TestClient) -> N
     )
     by_model = {m["model"]: m for m in item["models"]}
     if "best_efforts" in by_model:
-        assert last["best_efforts_s"] == pytest.approx(by_model["best_efforts"]["predicted_time_s"])
+        best = by_model["best_efforts"]
+        assert last["best_efforts_s"] == pytest.approx(best["predicted_time_s"])
+        for edge in ("low_s", "high_s"):
+            assert last[f"best_efforts_{edge}"] == pytest.approx(best[edge])
     if "ordinary_runs" in by_model:
         ordinary = by_model["ordinary_runs"]
         assert last["ordinary_runs_s"] == pytest.approx(ordinary["predicted_time_s"])

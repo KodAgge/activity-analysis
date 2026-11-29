@@ -1,8 +1,10 @@
+import createClient from 'openapi-fetch'
 import { describe, expect, it, vi } from 'vitest'
 import type { ActivitySearch } from './activitySearch'
 import { api } from './client'
-import { isNotFoundError } from './errors'
+import { ApiError, describeApiError, isNotFoundError } from './errors'
 import { queries } from './queries'
+import type { paths } from './schema'
 
 vi.mock('./client', () => ({ api: { GET: vi.fn() } }))
 
@@ -132,11 +134,10 @@ describe('queries.streams (M9)', () => {
 
     const caught = await caughtBy(queries.streams('abc123'))
 
-    // The mutation this catches: reverting to the bare `if (error) throw
-    // error` every other query in this file uses would still reject, and
-    // still carry the same message - but the rejection would no longer be
-    // an ApiError, so `isNotFoundError` would read it as a failure rather
-    // than the absence a 404 actually is.
+    // The mutation this catches: throwing the bare `error` body would still
+    // reject, and still carry the same message - but the rejection would no
+    // longer be an ApiError, so `isNotFoundError` would read it as a failure
+    // rather than the absence a 404 actually is.
     expect(isNotFoundError(caught)).toBe(true)
   })
 
@@ -322,5 +323,36 @@ describe('the route queries', () => {
     }
     expect(caught).toBeInstanceOf(Error)
     expect(isNotFoundError(caught)).toBe(false)
+  })
+})
+
+describe('an error response with no body', () => {
+  // The real `openapi-fetch` client, not a mocked result: what it resolves a
+  // body-less error to is the thing under test. It gives `error: ''` for an
+  // empty body and `error: undefined` when the response says
+  // `Content-Length: 0`, and a Vite dev server whose API is down answers
+  // every request with such a 502.
+  async function bodylessFailure(headers: Record<string, string>): Promise<unknown> {
+    const real = createClient<paths>({
+      baseUrl: 'http://localhost/',
+      fetch: () => Promise.resolve(new Response('', { status: 502, headers })),
+    })
+    vi.mocked(api.GET).mockReset().mockImplementation(real.GET)
+    try {
+      await invokeQueryFn(queries.health())
+    } catch (error) {
+      return error
+    }
+    throw new Error('expected the queryFn to reject')
+  }
+
+  it.each([
+    ['an empty body', {}],
+    ['Content-Length: 0', { 'Content-Length': '0' }],
+  ])('rejects on %s rather than resolving to undefined', async (_label, headers) => {
+    const caught = await bodylessFailure(headers)
+    expect(caught).toBeInstanceOf(ApiError)
+    expect(isNotFoundError(caught)).toBe(false)
+    expect(describeApiError(caught)).toBe('an unknown error')
   })
 })

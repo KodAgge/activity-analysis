@@ -1,0 +1,105 @@
+.spike {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.compact {
+  gap: var(--space-2);
+}
+
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+/* The decoupling headline's figure, so the two sections read alike. */
+.value {
+  font-size: var(--text-stat-lg);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: proportional-nums;
+}
+
+.sentence {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-small);
+}
+
+.caption {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+/* The labels sit in their own lines above and below the track, so the
+   reference line's label and the longest run's can never overlap. */
+.scale {
+  position: relative;
+  max-width: 32rem;
+  padding: calc(var(--text-caption) + var(--space-3)) 0;
+}
+
+.track {
+  position: relative;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--grid);
+}
+
+/* Lighter than the ticks, so both ticks stay visible where they cross it. */
+.bar {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--chart-rule);
+}
+
+.longest,
+.reference {
+  position: absolute;
+  top: -0.5rem;
+  bottom: -0.5rem;
+  width: 0;
+}
+
+.longest {
+  border-left: 2px solid var(--ink);
+}
+
+/* Dashed like the 5% durability rule on the Trends chart, drawn as a
+   gradient so the dashes stay legible on a line this short. */
+.reference {
+  width: 2px;
+  background: repeating-linear-gradient(to bottom, var(--ink) 0 3px, transparent 3px 6px);
+}
+
+.label {
+  position: absolute;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: proportional-nums;
+}
+
+.above {
+  top: 0;
+}
+
+.below {
+  bottom: 0;
+}
+
+.after {
+  left: var(--at);
+  padding-left: var(--space-1);
+}
+
+.before {
+  right: calc(100% - var(--at));
+  padding-right: var(--space-1);
+}

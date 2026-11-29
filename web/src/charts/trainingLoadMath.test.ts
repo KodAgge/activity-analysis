@@ -3,6 +3,7 @@ import type { components } from '../api/schema'
 import { calendarDayOfDate } from '../format'
 import {
   HALF_WEEK_DAYS,
+  decayStart,
   latestCompleteWeek,
   loadPlot,
   loadScales,
@@ -23,6 +24,7 @@ function week(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWeek {
     atl_mean: 50,
     form_mean: -10,
     distance_m: 30000,
+    decayed_days: 0,
     ...overrides,
   }
 }
@@ -36,6 +38,7 @@ function day(localDate: string, overrides: Partial<LoadDay> = {}): LoadDay {
     form: -10,
     distance_m: 0,
     distance_7d_m: 25000,
+    decayed: false,
     ...overrides,
   }
 }
@@ -187,5 +190,46 @@ describe('readingAt', () => {
     const reading = readingAt([], [week('2026-11-02')], calendarDayOfDate('2026-11-08'), '2026-11-20')
     expect(reading.week?.week_start).toBe('2026-11-02')
     expect(reading.day).toBeUndefined()
+  })
+})
+
+describe('decayed days', () => {
+  const weeks = [week('2026-11-02'), week('2026-11-09', { ctl_mean: 41, decayed_days: 3 })]
+  const days = [
+    day('2026-11-11', { distance_7d_m: 20000 }),
+    day('2026-11-12', { distance_7d_m: 15000, decayed: true }),
+    day('2026-11-13', { distance_7d_m: 15000, decayed: true }),
+  ]
+
+  it('splits each line at the last measured point, which both parts share', () => {
+    const plot = loadPlot(days, weeks)
+    const defined = (row: (number | undefined)[]) => row.filter((v) => v !== undefined)
+    expect(defined(plot.fitness)).toEqual([40 * 7])
+    expect(defined(plot.fitnessDecayed)).toEqual([40 * 7, 41 * 7])
+    expect(defined(plot.distance)).toEqual([20000])
+    expect(defined(plot.distanceDecayed)).toEqual([20000, 15000, 15000])
+    // The bars are the loaded runs' TRIMP either way, so they are not split.
+    expect(defined(plot.trimp)).toEqual([300, 300])
+  })
+
+  it('leaves the decayed lines empty when nothing is decayed', () => {
+    const plot = loadPlot([day('2026-11-11')], [week('2026-11-09')])
+    expect(plot.fitnessDecayed.every((v) => v === undefined)).toBe(true)
+    expect(plot.distanceDecayed.every((v) => v === undefined)).toBe(true)
+  })
+
+  it('starts the band the day after the last loaded run, and only when a day or week is decayed', () => {
+    expect(decayStart('2026-11-11', days, weeks)).toBe(calendarDayOfDate('2026-11-12'))
+    expect(decayStart('2026-11-11', [day('2026-11-11')], [week('2026-11-09')])).toBeUndefined()
+    expect(decayStart(null, days, weeks)).toBeUndefined()
+    // A period cut before the decayed days still shades a decayed week it holds.
+    expect(decayStart('2026-11-11', [], weeks)).toBe(calendarDayOfDate('2026-11-12'))
+  })
+
+  it('reads the decayed lines into the ladders', () => {
+    const plot = loadPlot(days, [week('2026-11-09', { ctl_mean: 400, form_mean: -90, decayed_days: 3 })])
+    const scales = loadScales(plot)
+    expect(scales.load.max).toBeGreaterThanOrEqual(400 * 7)
+    expect(scales.form.min).toBeLessThanOrEqual(-90)
   })
 })

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build -c vite.snapshot.config.ts",
     "lint": "oxlint",
     "preview": "vite preview",
     "typecheck": "tsc -b",
