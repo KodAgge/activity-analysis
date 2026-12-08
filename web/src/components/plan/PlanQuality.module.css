@@ -1,0 +1,195 @@
+/*
+ * The Quality reps card, `PlanQuality.tsx`: a list of weeks, each a head
+ * as the calendar's week is headed, `Week 3` with its phase pill, and its
+ * count at the far end, over its run quality sessions. A session is a row
+ * with the bar of its kind down its left edge, its day and title as a
+ * button, and its reps as chips that read without colour: in range solid
+ * ink, outside it outlined, as the session dialog's verdicts are drawn.
+ */
+.weeks,
+.sessions,
+.reps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week + .week {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.weekTitle {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.weekNumber {
+  white-space: nowrap;
+}
+
+/* `PlanCalendar.module.css`'s phase pill. */
+.phase {
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink) 7%, var(--raised));
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.count {
+  margin: 0;
+  text-align: right;
+}
+
+.countValue,
+.total {
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.unjudgedCount {
+  display: block;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.sessions {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.session {
+  padding-left: var(--space-3);
+}
+
+/* The day and title, which open the session's dialog: a row of text, not
+   a boxed button, underlined on hover and ringed on keyboard focus. */
+.open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.open:hover .title {
+  text-decoration: underline;
+}
+
+.open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.day {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.title {
+  font-weight: var(--weight-bold);
+}
+
+.sessionCount {
+  margin-left: auto;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.range {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.reps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* `PlanVsActual.module.css`'s chip. */
+.chip {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  line-height: 1.5;
+  white-space: nowrap;
+  /* Proportional, as the plan's other lone times. */
+  font-variant-numeric: proportional-nums;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.chipIn {
+  background: var(--ink);
+  color: var(--raised);
+}
+
+.chipOff {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  color: var(--ink);
+}
+
+.chipNone {
+  background: var(--panel);
+  color: var(--ink-dim);
+}
+
+.quiet,
+.unjudged {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+/* Read out, not shown. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}

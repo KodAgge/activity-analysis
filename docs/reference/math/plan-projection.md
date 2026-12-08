@@ -94,8 +94,8 @@ The projection is exact arithmetic on its inputs, so its error is theirs:
   Measured on the real store's 5 km plan, pricing every zone 10% higher raises race-morning fitness by 5.4% and lowers race-morning form by 3.0% of fitness.
   As the athlete gets fitter, a minute in a zone defined by heart rate costs about the same TRIMP, since TRIMP is computed from heart rate; the factor moves with the zones' boundaries and the resting and maximum heart rate.
 - **Planned against done.** The projection assumes every planned minute is run.
-  The Plan view's weekly load card draws planned against run TRIMP per week; the fitness card draws the measured weekly means against the expected ones, so a gap between them is visible as the weeks pass.
-- **The starting day.** $d_0$ is the newest run in the store.
+  The Plan view's weekly load card draws planned against measured TRIMP per week; the fitness card draws the measured weekly means against the expected ones, so a gap between them is visible as the weeks pass.
+- **The starting day.** $d_0$ is the newest run or HIIT session in the store.
   Days between it and the date the version is written are projected from the plan, so a run done but not yet ingested is counted as planned, and a rest day not yet followed by a run is counted as whatever the plan had on it.
 
 ## Deliberately not modelled
@@ -103,4 +103,4 @@ The projection is exact arithmetic on its inputs, so its error is theirs:
 - **A target for race-morning form.** The stamp states the value; the `training-plan` skill tells Claude how to read it, and no check enforces a range.
 - **Banister's performance model.** Form here is the plain difference of the two means with equal gains, as in the measured series; no performance is fitted to it, so the stamp predicts no race time.
 - **Intensity within a week.** See "Spreading a week over its days" above.
-- **Load from other sports.** `cross_training` sessions get no share, as the measured series counts running only.
+- **Load from other sports.** `cross_training` sessions get no share, as the measured series counts running and HIIT only; a week holding a HIIT session therefore measures above its planned TRIMP by that session's ([threshold-and-load.md](threshold-and-load.md), "Load from HIIT").

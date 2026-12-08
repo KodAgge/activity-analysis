@@ -1,5 +1,5 @@
 import { Link, type LinkProps } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import styles from './RowList.module.css'
 
 /**
@@ -123,6 +123,14 @@ export interface RowProps {
    * hit area is a date string is a row that looks tappable and is not.
    */
   link?: LinkProps
+  /**
+   * The desktop meta columns, as a `grid-template-columns` value, for a
+   * list whose fragments are not of one width. Absent, every slot gets an
+   * equal share, which is right while every fragment is short. Every row of
+   * one list must pass the same value, or the columns stop lining up down
+   * the page. Ignored on a phone, where the meta is a wrapped run of text.
+   */
+  metaTracks?: string
 }
 
 const SEPARATOR = '·'
@@ -140,13 +148,16 @@ function isEmptySlot(item: ReactNode): boolean {
   return item === null || item === undefined || item === false || item === ''
 }
 
-export function Row({ label, value, meta, detail, link }: RowProps) {
+export function Row({ label, value, meta, detail, link, metaTracks }: RowProps) {
   const content = (
     <>
       <span className={styles.label}>{label}</span>
       <span className={styles.value}>{value}</span>
       {meta !== undefined && (
-        <span className={styles.meta}>
+        <span
+          className={styles.meta}
+          style={metaTracks === undefined ? undefined : ({ '--meta-tracks': metaTracks } as CSSProperties)}
+        >
           {meta.map((item, index) => {
             // A separator belongs between two fragments, so it is drawn on
             // the second of the two: this slot has something in it and some

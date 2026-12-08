@@ -76,11 +76,3 @@
 .footnote {
   composes: footnote from './Progression.module.css';
 }
-
-.footnoteSummary {
-  composes: footnoteSummary from './Progression.module.css';
-}
-
-.footnoteBody {
-  composes: footnoteBody from './Progression.module.css';
-}

@@ -37,13 +37,13 @@ This project normalises for those circumstances and plots what is left:
 
 ![An activity page](docs/images/activity.jpg)
 
-**Trends**: heart rate and cadence at three reference paces, decoupling, VO2max from two methods beside Garmin's own, where Garmin's VO2max sits in three published populations of your sex and age, the race predictions, and the weekly training load with fitness, fatigue and form, over a period you pick.
+**Trends**: heart rate and cadence at three reference paces, decoupling, VO2max from two methods beside Garmin's own, where Garmin's VO2max sits in three published populations of your sex and age, the race predictions, and the weekly training load with fitness, fatigue and form and the heart-rate zone mix it was run at, over a period you pick.
 
 **Progression**: every effort at a distance over time, with the record staircase and each effort's age grade.
 
 ![Progression at 5 km](docs/images/progression.png)
 
-**Records**: the best effort at each distance with its age grade, and recurring routes, each with its runs ranked.
+**Records**: the best effort at each distance with its age grade, all time or within one year against the year before, and recurring routes, each with its runs ranked.
 
 ![A recurring route](docs/images/route.jpg)
 
@@ -151,10 +151,10 @@ Homebrew's `brew install uv` and Windows' `winget install --id=astral-sh.uv -e` 
 **Install the app.** Open a new terminal, so that it finds `uv`, then run:
 
 ```bash
-uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.4.0/activity_analysis-0.4.0-py3-none-any.whl
+uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.5.0/activity_analysis-0.5.0-py3-none-any.whl
 ```
 
-That is release 0.4.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
+That is release 0.5.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
 `--python 3.12` makes uv download Python 3.12 when the computer lacks it, since an older Python fails the install.
 If the terminal then cannot find `activity-analysis`, run `uv tool update-shell` and open a new terminal.
 
@@ -276,6 +276,7 @@ It estimates the time your recent best efforts support, writes the plan, checks 
 Open the app's **Plan** view to read it, then tell Claude to accept or reject it.
 
 **Each week**, load the week's runs, run `/training-plan` again and accept or reject the revision.
+Claude first asks about any niggles or injuries and how hard each run felt, from 1 to 10, and keeps your answers in a log that every later plan reads, whatever the goal; the Trends view marks the niggles and injuries on its training load chart.
 Claude judges each past session against what you ran and changes the coming weeks where the runs call for it, with a reason for each change.
 The Plan view prints the coming week as a PDF, or copies it as text.
 
@@ -314,6 +315,8 @@ activity-analysis activities   # list what is stored, newest first
 activity-analysis info         # where the store is and what it holds
 activity-analysis athlete      # show or set your sex and birth date (--sex, --birth-date), which win over the files
 activity-analysis plan list    # the training plans; the other plan commands are for /training-plan
+activity-analysis log list     # your logged niggles, injuries and run efforts; /training-plan writes them with log niggle|injury|resolved|effort
+activity-analysis correct distance <run> --km 10   # a race the watch measured short or long: its distances, paces and best efforts are scaled to the official course; correct list shows them, --clear forgets one
 activity-analysis plan snapshot   # the plan as one HTML file that opens on a phone with no server
 activity-analysis openapi      # print the API's OpenAPI document, which web/ generates its types from
 ```

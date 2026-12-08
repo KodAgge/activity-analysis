@@ -315,6 +315,35 @@ def test_check_refuses_an_outcome_for_an_unknown_or_future_session() -> None:
     )
 
 
+def test_check_refuses_a_checkpoint_result_for_a_future_session() -> None:
+    through = date(2027, 2, 10)
+    past = Checkpoint(session_id="w1-easy", description="Trial", result_time_s=700.0)
+    assert _check(five_week_draft(checkpoints=[past]), through=through) == []
+    future = Checkpoint(session_id="w1-long", description="Trial", result_time_s=700.0)
+    problems = _check(five_week_draft(checkpoints=[future]), through=through)
+    assert (
+        "checkpoint w1-long gives a result, but its session is dated 2027-02-13, "
+        "which is not in the past of the data"
+    ) in problems
+    problems = _check(five_week_draft(checkpoints=[past]), through=None)
+    assert any("checkpoint w1-easy gives a result" in p for p in problems)
+
+
+def test_check_refuses_dropping_or_changing_an_earlier_checkpoint_result() -> None:
+    through = date(2027, 2, 10)
+    recorded = Checkpoint(session_id="w1-easy", description="Trial", result_time_s=700.0)
+    previous = _version(five_week_draft(checkpoints=[recorded]))
+    message = (
+        "the result of checkpoint w1-easy in the previous version is missing from the draft "
+        "or differs; earlier checkpoint results are kept"
+    )
+    unrecorded = recorded.model_copy(update={"result_time_s": None})
+    assert message in _check(five_week_draft(checkpoints=[unrecorded]), previous, through)
+    changed = recorded.model_copy(update={"result_time_s": 710.0})
+    assert message in _check(five_week_draft(checkpoints=[changed]), previous, through)
+    assert _check(five_week_draft(checkpoints=[recorded]), previous, through) == []
+
+
 def test_check_refuses_a_goal_change_not_flagged_and_a_new_goal_id() -> None:
     previous = _version(five_week_draft())
     goal = previous.goal.model_dump() | {"target_time_s": 1450.0}

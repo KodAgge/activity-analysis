@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { validatePlanSearch } from '../api/planSearch'
 import type { components } from '../api/schema'
+import { trendsResult } from '../testFixtures'
 import { Plan } from './Plan'
 
 type S = components['schemas']
@@ -212,13 +213,17 @@ const THRESHOLD: S['Threshold'] = {
   current: { lthr_bpm: 172, boundaries_bpm: [140, 152, 162, 172] },
 }
 
+/** `/api/trends` on a store the efficiency pass fitted nothing in. */
+const NO_TRENDS = trendsResult([])
+
 /**
  * `/api/plans` answers `plans`; `/api/plans/{goal_id}` answers the matching
  * detail or a 404; `/api/activities` answers the `runs` whose UTC date is
  * in `[from, to)` and whose sport is the one asked for, or any for `all`,
  * as one page, a run with no sport given counting as running; `/api/training-load` answers `loads` and `weeks`,
  * `/api/threshold` `threshold`, `/api/predictions/history` `history` at
- * whatever distance is asked, and `/api/fitness` no VO2max at all.
+ * whatever distance is asked, `/api/fitness` no VO2max at all, and
+ * `/api/trends` `trends`, no fitted run by default.
  */
 function mockPlans(
   plans: PlanSummary[],
@@ -229,11 +234,13 @@ function mockPlans(
     weeks = [],
     threshold = THRESHOLD,
     history = [],
+    trends = NO_TRENDS,
   }: {
     loads?: S['RunLoad'][]
     weeks?: S['LoadWeek'][]
     threshold?: S['Threshold']
     history?: S['PredictionHistoryPoint'][]
+    trends?: S['Trends']
   } = {},
 ): void {
   getMock.mockImplementation((path: string, init?: MockInit) => {
@@ -244,6 +251,7 @@ function mockPlans(
     }
     if (path === '/api/threshold') return ok(threshold)
     if (path === '/api/fitness') return ok({ items: [], device: [], latest_device_percentiles: null, populations: [] })
+    if (path === '/api/trends') return ok(trends)
     if (path === '/api/activities') {
       const { from, to, sport = 'running' } = init?.params?.query ?? {}
       const items = runs
@@ -360,7 +368,7 @@ function historyPoint(start: string, bestS: number | null, ordinaryS: number | n
 
 /** One run before the plan's first week, then three in its first two weeks, newest 25:45. */
 const HISTORY = [
-  historyPoint('2027-02-01T06:30:00Z', 1580, 1660),
+  historyPoint('2027-02-01T06:30:00Z', 1580, 1665),
   historyPoint('2027-02-09T06:30:00Z', 1555, 1650),
   historyPoint('2027-02-16T06:30:00Z', 1548, 1645),
   historyPoint('2027-02-18T06:30:00Z', 1545, 1640),
@@ -448,6 +456,31 @@ describe('Plan', () => {
 
     const header = await findHeader()
     expect(within(header).getByText("Claude's estimate").nextSibling).toHaveTextContent('Set by the race on 13 March')
+  })
+
+  it('a plan with a checkpoint closes its charts on the checkpoints card, after the trajectory', async () => {
+    const trial = planVersion({
+      number: 1,
+      checkpoints: [{ session_id: 'w2-easy', description: '3 km time trial', target_time_s: 690 }],
+    })
+    const plan: PlanVersion = {
+      ...trial,
+      weeks: trial.weeks.map((w) => ({
+        ...w,
+        sessions: w.sessions.map((s) => (s.id === 'w2-easy' ? { ...s, kind: 'time_trial', title: 'Time trial' } : s)),
+      })),
+    }
+    mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
+    const { container } = renderPlan('/plan', new Date(2027, 1, 12))
+
+    const card = await findSection('Checkpoints')
+    const titles = Array.from(container.querySelectorAll('h2')).map((h) => h.textContent ?? '')
+    expect(titles.indexOf('Checkpoints')).toBe(titles.indexOf('Trajectory') + 1)
+    expect(within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent)).toEqual([
+      expect.stringContaining('Time trial'),
+      expect.stringContaining('Race, 5 km'),
+    ])
+    expect(within(card).getByText('In 4 days')).toBeInTheDocument()
   })
 
   it('a plan with no estimate and no time trial says there is no estimate yet', async () => {
@@ -814,7 +847,7 @@ describe('Plan', () => {
     // The shown proposal's line starts at its data_through, 18 February,
     // on the newest run on or before that day: 25:45.
     expect(name).toContain('expected 25:45 on 18 Feb to 25:20 on 13 Mar')
-    expect(name).toContain('ordinary runs 27:40 on 1 Feb to 27:20 on 18 Feb')
+    expect(name).toContain('ordinary runs 27:45 on 1 Feb to 27:20 on 18 Feb')
     expect(within(section).getByText('Target 25:15')).toBeInTheDocument()
     // The prediction history is asked for at the goal's own distance.
     expect(historyRequests()).toEqual([5000])
@@ -943,7 +976,23 @@ describe('Plan', () => {
     expect(why).toHaveTextContent('Cited: Predictions on 5 February')
   })
 
-  it('reads top to bottom: the header with its phases, calendar, next session, its steps and its description, assessment, then the charts', async () => {
+  it("opens on the phone's glance card, above the header, stating the header's own figures", async () => {
+    mockPlans([summary()], [REVISED], [], { history: HISTORY })
+    renderPlan('/plan', new Date(2027, 1, 19))
+
+    const header = await findHeader()
+    const glance = await screen.findByRole('region', { name: 'Progress at a glance' })
+    // The very top of the page: the page's first card, before the header.
+    expect(glance.parentElement?.firstElementChild).toBe(glance)
+    expect(glance.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(glance).getByText('Race day').nextSibling).toHaveTextContent('22 days to go')
+    // Once the runs are in, the kilometres the plan card counts.
+    await waitFor(() => expect(within(header).getByText('Run so far')).toBeInTheDocument())
+    const run = within(header).getByText('Run so far').parentElement?.textContent ?? ''
+    expect(within(glance).getByText('Run so far').parentElement).toHaveTextContent(run)
+  })
+
+  it('reads top to bottom: the header with its phases, calendar, next session, its steps and its description, assessment, aerobic fitness, then the charts', async () => {
     mockPlans([summary()], [REVISED])
     const { container } = renderPlan('/plan', new Date(2027, 1, 19))
 
@@ -958,8 +1007,10 @@ describe('Plan', () => {
       'Steps',
       'Description',
       'Assessment',
+      'Aerobic fitness',
       'The 8 weeks before the plan',
       'Weekly distance',
+      'Accumulated',
       'Weekly load',
       'Heart-rate mix',
       'Fitness and fatigue',
@@ -967,6 +1018,7 @@ describe('Plan', () => {
       'Weekly intensity mix',
       'Target paces',
       'Trajectory',
+      'Quality reps',
       'History',
     ])
     // The phase strip is in the header, under the goal, and before the proposal.
@@ -1062,6 +1114,7 @@ describe('Plan', () => {
     }
     const measured = (start: string, ctl: number): S['LoadWeek'] => ({
       week_start: start,
+      zone_minutes: null,
       decayed_days: 0,
       days: 7,
       trimp: 7 * ctl,
@@ -1115,11 +1168,13 @@ describe('Plan', () => {
     renderPlan('/plan', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
-    expect(
-      within(weekly).getByText(
-        "Planned against run TRIMP. Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone.",
-      ),
-    ).toBeInTheDocument()
+    expect(within(weekly).getByText('Planned against the TRIMP of runs and HIIT sessions.')).toBeVisible()
+    // How planned TRIMP is priced is method, folded behind the card's `About`.
+    const method = within(weekly).getByText(
+      "Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone.",
+    )
+    expect(method).not.toBeVisible()
+    expect(method.closest('details')).toHaveTextContent('What this measures')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="planned"]')).toHaveLength(1))
     expect(within(weekly).getByRole('img').getAttribute('aria-label')).toContain('W2: 130 planned')
   })
@@ -1279,6 +1334,39 @@ describe('Plan session detail', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(router.state.location.search).toEqual({})
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Thursday 11 February, Intervals/ }))
+  })
+
+  it('one opened from the Quality reps card gives focus back to its row there on closing', async () => {
+    // The intervals run on their day, so the card lists them.
+    const run = { activity_id: 'r', start_time_utc: '2027-02-11T06:30:00Z', utc_offset_s: 3600, distance_m: 9000 }
+    mockPlans([summary()], [REVISED], [run] as S['ActivitySummary'][])
+    renderPlan('/plan?version=1', new Date(2027, 1, 19))
+
+    const card = await findSection('Quality reps')
+    const opener = await within(card).findByRole('button', { name: /6 × 800 m/ })
+    // A click that leaves focus where it was, as WebKit's on a button does.
+    fireEvent.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: '6 × 800 m' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('one opened from the calendar after one from the card gives focus back to the calendar', async () => {
+    const run = { activity_id: 'r', start_time_utc: '2027-02-11T06:30:00Z', utc_offset_s: 3600, distance_m: 9000 }
+    mockPlans([summary()], [REVISED], [run] as S['ActivitySummary'][])
+    renderPlan('/plan?version=1', new Date(2027, 1, 19))
+
+    const card = await findSection('Quality reps')
+    fireEvent.click(await within(card).findByRole('button', { name: /6 × 800 m/ }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '6 × 800 m' })).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    const inCalendar = screen.getByRole('button', { name: /^Thursday 11 February, Intervals/ })
+    fireEvent.click(inCalendar)
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '6 × 800 m' })).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(inCalendar)
   })
 
   it('a session clicked in the calendar opens, is named in the URL, and closing goes back', async () => {

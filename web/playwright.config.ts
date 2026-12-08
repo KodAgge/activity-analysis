@@ -25,6 +25,14 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
+  // A Plan session's run comparison waits on three requests in turn, the
+  // plan, then its runs, then the run's laps, each drawn by React's
+  // development build. Eight workers beside the Vite and API servers on one
+  // machine stretched that past the default 5 s: the page was still
+  // "Loading the runs done on these days" when the wait ran out, and the
+  // same test passed on retry. A wait that holds only on failure costs a
+  // passing run nothing.
+  expect: { timeout: 10_000 },
 
   use: {
     baseURL: WEB_ORIGIN,

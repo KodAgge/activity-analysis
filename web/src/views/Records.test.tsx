@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import { NO_VALUE } from '../format'
@@ -10,6 +10,7 @@ import { errorResult, jsonResult } from '../testFixtures'
 type Record_ = components['schemas']['Record']
 type RouteSummary = components['schemas']['RouteSummary']
 type Athlete = components['schemas']['Athlete']
+type SeasonBest = components['schemas']['SeasonBest']
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }))
 vi.mock('../api/client', () => ({ api: { GET: getMock } }))
@@ -58,19 +59,53 @@ const KNOWN_ATHLETE: Athlete = {
   birth_date_source: 'garmin_export',
 }
 
-/** `/api/records` answers `items`; `/api/routes` answers `routes`, none by default; `/api/athlete` is unmocked unless given. */
-function mockRecords(items: Record_[], routes: RouteSummary[] = [], athlete?: Athlete): void {
+/** One year's best at one distance, as `/api/records/seasons` serves it: an even 5:00/km 5 km in 2025. */
+function seasonFixture(overrides: Partial<SeasonBest> = {}): SeasonBest {
+  return {
+    year: 2025,
+    distance_key: '5k',
+    distance_m: 5000,
+    elapsed_time_s: 1500,
+    avg_hr_bpm: 160.0,
+    effort_count: 64,
+    is_record: false,
+    activity_id: 'season-best',
+    start_time_utc: '2025-10-12T16:00:00Z',
+    utc_offset_s: 7200,
+    name: 'Run',
+    age_grade: null,
+    ...overrides,
+  }
+}
+
+/**
+ * `/api/records` answers `items`; `/api/routes` answers `routes`, none by
+ * default; `/api/athlete` is unmocked unless given; `/api/records/seasons`
+ * answers `seasons`, none by default.
+ */
+function mockRecords(
+  items: Record_[],
+  routes: RouteSummary[] = [],
+  athlete?: Athlete,
+  seasons: SeasonBest[] = [],
+): void {
   getMock.mockImplementation((path: string) => {
     if (path === '/api/records') return Promise.resolve(jsonResult({ items }))
+    if (path === '/api/records/seasons') return Promise.resolve(jsonResult({ items: seasons }))
     if (path === '/api/routes') return Promise.resolve(jsonResult(routes))
     if (path === '/api/athlete' && athlete !== undefined) return Promise.resolve(jsonResult(athlete))
     return Promise.resolve(errorResult(`unmocked ${path}`))
   })
 }
 
-function renderRecords() {
+function renderRecords(initialPath = '/') {
   const rootRoute = createRootRoute()
-  const recordsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: Records })
+  const recordsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    validateSearch: (search: Record<string, unknown>) => search,
+    component: Records,
+  })
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/activities/$activityId',
@@ -83,16 +118,17 @@ function renderRecords() {
   })
   const router = createRouter({
     routeTree: rootRoute.addChildren([recordsRoute, detailRoute, routeRoute]),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
   })
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { ...view, router }
 }
 
 beforeEach(() => {
@@ -427,6 +463,7 @@ describe('Records, the Routes section', () => {
   it('says the routes could not be loaded, without losing the ladder above', async () => {
     getMock.mockImplementation((path: string) => {
       if (path === '/api/records') return Promise.resolve(jsonResult({ items: [recordFixture()] }))
+      if (path === '/api/records/seasons') return Promise.resolve(jsonResult({ items: [] }))
       return Promise.resolve(errorResult('routes table missing', 503))
     })
     renderRecords()
@@ -435,3 +472,147 @@ describe('Records, the Routes section', () => {
     expect(screen.getByText('5 km')).toBeInTheDocument()
   })
 })
+
+describe('Records, the season bests', () => {
+  /** The 2022 to 2024 history of one distance: 2023 slower than 2022, 2024 the record. */
+  const MILE_SEASONS = [
+    seasonFixture({ year: 2024, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 420, is_record: true, activity_id: 'mile-2024', start_time_utc: '2024-05-04T08:00:00Z', effort_count: 30 }),
+    seasonFixture({ year: 2023, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 480, activity_id: 'mile-2023', start_time_utc: '2023-05-04T08:00:00Z', effort_count: 10 }),
+    seasonFixture({ year: 2022, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 450, activity_id: 'mile-2022', start_time_utc: '2022-05-04T08:00:00Z', effort_count: 1 }),
+  ]
+
+  it('offers All time and each year holding a season best, most recent first', async () => {
+    mockRecords([recordFixture()], [], undefined, [
+      seasonFixture({ year: 2023 }),
+      seasonFixture({ year: 2025 }),
+      seasonFixture({ year: 2024, distance_key: '1k', distance_m: 1000, elapsed_time_s: 240 }),
+    ])
+    renderRecords()
+
+    const picker = await screen.findByRole('group', { name: 'Period' })
+    await within(picker).findByRole('radio', { name: '2025' })
+    const labels = within(picker)
+      .getAllByRole('radio')
+      .map((radio) => radio.closest('label')?.textContent)
+    expect(labels).toEqual(['All time', '2025', '2024', '2023'])
+    expect(within(picker).getByRole('radio', { name: 'All time' })).toBeChecked()
+    expect(screen.getByRole('heading', { name: 'Best efforts' })).toBeInTheDocument()
+  })
+
+  it("shows the chosen year's best at each distance, with its own count, linking to its run", async () => {
+    mockRecords([recordFixture({ elapsed_time_s: 1380 })], [], undefined, [
+      seasonFixture({ year: 2025, elapsed_time_s: 1440, effort_count: 60, activity_id: 'five-2025' }),
+      seasonFixture({ year: 2024, elapsed_time_s: 1500, effort_count: 40, activity_id: 'five-2024' }),
+    ])
+    const { router } = renderRecords('/?year=2025')
+
+    const group = await findGroup('Season bests 2025')
+    const row = within(group).getByRole('listitem')
+    // 1440 s is 24:00, against 2024's 25:00: a minute faster.
+    expect(within(row).getByText('24:00')).toBeInTheDocument()
+    expect(within(row).getByText('best of 60')).toBeInTheDocument()
+    expect(within(row).getByText('1:00 faster than 2024')).toBeInTheDocument()
+    expect(within(row).getByRole('link')).toHaveAttribute('href', '/activities/five-2025')
+    expect(screen.getByRole('radio', { name: '2025' })).toBeChecked()
+    expect(screen.queryByRole('heading', { name: 'Best efforts' })).toBeNull()
+    expect(router.state.location.search).toEqual({ year: 2025 })
+  })
+
+  it('says when a year is slower than the one before, which the all-time ladder hides', async () => {
+    mockRecords([recordFixture()], [], undefined, MILE_SEASONS)
+    renderRecords('/?year=2023')
+
+    const group = await findGroup('Season bests 2023')
+    // 480 s against 450 s: 30 s slower.
+    expect(within(group).getByText('0:30 slower than 2022')).toBeInTheDocument()
+    expect(within(group).queryByTitle('All-time record')).toBeNull()
+  })
+
+  it('marks the season best that is also the all-time record, and compares nothing for a first year', async () => {
+    mockRecords([recordFixture()], [], undefined, MILE_SEASONS)
+    renderRecords('/?year=2024')
+
+    const group = await findGroup('Season bests 2024')
+    expect(within(group).getByTitle('All-time record')).toHaveTextContent('PR')
+    cleanupAndRender('/?year=2022')
+    const first = await findGroup('Season bests 2022')
+    expect(within(first).queryByText(/than 20/)).toBeNull()
+  })
+
+  it('switches the ladder to a year and back, keeping the year in the URL', async () => {
+    mockRecords([recordFixture()], [], undefined, [seasonFixture({ year: 2025, elapsed_time_s: 1440 })])
+    const { router } = renderRecords()
+
+    fireEvent.click(await screen.findByRole('radio', { name: '2025' }))
+    expect(await findGroup('Season bests 2025')).toBeInTheDocument()
+    expect(router.state.location.search).toEqual({ year: 2025 })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'All time' }))
+    expect(await findGroup('Best efforts')).toBeInTheDocument()
+    expect(router.state.location.search).toEqual({})
+  })
+
+  it('states a year the store holds no season best in rather than drawing an empty list', async () => {
+    mockRecords([recordFixture()], [], undefined, [seasonFixture({ year: 2025 })])
+    renderRecords('/?year=2019')
+
+    expect(await screen.findByText('No season bests in 2019')).toBeInTheDocument()
+  })
+
+  it('keeps the all-time ladder when the season bests fail, saying so', async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === '/api/records') return Promise.resolve(jsonResult({ items: [recordFixture()] }))
+      if (path === '/api/routes') return Promise.resolve(jsonResult([]))
+      return Promise.resolve(errorResult('seasons broke', 503))
+    })
+    renderRecords()
+
+    expect(await screen.findByText(/Could not load the season bests: .*seasons broke/)).toBeInTheDocument()
+    expect(screen.getByText('25:00')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Period' })).toBeNull()
+  })
+
+  it('falls back to the all-time ladder when the season bests fail with a year chosen', async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === '/api/records') return Promise.resolve(jsonResult({ items: [recordFixture()] }))
+      if (path === '/api/routes') return Promise.resolve(jsonResult([]))
+      return Promise.resolve(errorResult('seasons broke', 503))
+    })
+    renderRecords('/?year=2025')
+
+    expect(await screen.findByText(/Could not load the season bests: .*seasons broke/)).toBeInTheDocument()
+    const group = await findGroup('Best efforts')
+    expect(within(group).getByText('25:00')).toBeInTheDocument()
+    expect(screen.queryByText(/A season best is the fastest eligible effort/)).toBeNull()
+    expect(screen.queryByText('Loading the season bests…')).toBeNull()
+  })
+
+  it('folds the eligibility rule, the season best and the age grade into one closed disclosure', async () => {
+    mockRecords([recordFixture()], [], KNOWN_ATHLETE, [seasonFixture({ year: 2025 })])
+    renderRecords('/?year=2025')
+
+    const season = await screen.findByText(/A season best is the fastest eligible effort/)
+    const about = season.closest('details')
+    expect(about).not.toBeNull()
+    expect(about).not.toHaveAttribute('open')
+    expect(season).not.toBeVisible()
+    expect(about?.querySelector('summary')).toHaveTextContent('What counts, and why')
+    expect(screen.getByText(/Best efforts are elapsed time and span their pauses/).closest('details')).toBe(about)
+    expect((await screen.findByText(/Age grades compare a time/)).closest('details')).toBe(about)
+  })
+
+  it('explains what a season best is only while one is shown', async () => {
+    mockRecords([recordFixture()], [], undefined, [seasonFixture({ year: 2025 })])
+    renderRecords('/?year=2025')
+
+    expect(await screen.findByText(/A season best is the fastest eligible effort/)).toBeInTheDocument()
+    cleanupAndRender('/')
+    await findGroup('Best efforts')
+    expect(screen.queryByText(/A season best is the fastest eligible effort/)).toBeNull()
+  })
+})
+
+function cleanupAndRender(initialPath: string) {
+  cleanup()
+  renderRecords(initialPath)
+}

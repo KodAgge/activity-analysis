@@ -16,13 +16,16 @@ import duckdb
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
-from activity_analysis import settings
+from activity_analysis import athlete_log, settings
 from activity_analysis.analysis.fitness import PREDICTION_WINDOW_DAYS
 from activity_analysis.analysis.load import decay_warning
 from activity_analysis.analysis.pipeline import recompute
 from activity_analysis.api import queries
 from activity_analysis.api.load_series import load_series
+from activity_analysis.athlete_log import AthleteLog
+from activity_analysis.cli import app
 from activity_analysis.config import Paths
 from activity_analysis.plan.context import build_context
 from activity_analysis.plan.models import PlanDraft
@@ -33,7 +36,7 @@ from activity_analysis.store.writer import (
     read_fitness_series,
     upsert_activities,
 )
-from tests.test_pipeline_threshold import write_resting, write_store
+from tests.test_pipeline_threshold import write_resting, write_session, write_store
 from tests.test_plan_models import five_week_draft
 
 
@@ -59,7 +62,7 @@ def _newest_run(paths: Paths) -> date:
 
 
 def _context(cur: duckdb.DuckDBPyConnection, paths: Paths, today: date) -> dict[str, Any]:
-    return build_context(cur, today=today, store=PlanStore(paths))
+    return build_context(cur, today=today, store=PlanStore(paths), log=AthleteLog())
 
 
 def test_context_predictions_equal_what_the_api_serves(
@@ -285,6 +288,154 @@ def test_context_weekly_volume_is_26_weeks_ending_with_today(
     assert sum(week["runs"] for week in weekly) == len(_local_dates(ingested_store))
 
 
+def _add_other_sports(paths: Paths, rows: list[dict[str, Any]]) -> None:
+    """Each of ``rows`` stored as a copy of the first fixture run with its fields replaced."""
+    stored = read_activities(paths)
+    template = stored.iloc[[0]]
+    added = []
+    for fields in rows:
+        row = template.copy()
+        for name, value in fields.items():
+            row[name] = value
+        added.append(row)
+    upsert_activities(paths, pd.concat([stored, *added], ignore_index=True))
+
+
+def test_other_sports_are_empty_in_a_store_of_runs(
+    cur: duckdb.DuckDBPyConnection, ingested_store: Paths
+) -> None:
+    context = _context(cur, ingested_store, _newest_run(ingested_store) + timedelta(days=1))
+    assert context["recent_runs"]
+    assert context["other_sports"] == []
+
+
+def test_other_sports_hold_the_window_oldest_first_without_runs_or_walks(
+    ingested_store: Paths,
+) -> None:
+    """Every other sport from 84 days before today through it, as the calendar's cards show it.
+
+    The gym at 23:30Z at +01:00 is half past midnight on the next local day,
+    and records no distance; the ride has no timer, so its time is the
+    elapsed time. A walk is left out, as the calendar leaves it out, and so
+    is anything outside the window.
+    """
+    today = date(2026, 9, 30)
+    _add_other_sports(
+        ingested_store,
+        [
+            {
+                "activity_id": "gym",
+                "start_time_utc": pd.Timestamp("2026-09-20T23:30:00Z"),
+                "utc_offset_s": 3600,
+                "sport": "training",
+                "recorded_sport": "training",
+                "sub_sport": "strength_training",
+                "distance_m": 0.0,
+                "timer_time_s": 3000.0,
+                "elapsed_time_s": 3300.0,
+                "avg_hr_bpm": 110.0,
+                "max_hr_bpm": 150.0,
+            },
+            {
+                "activity_id": "ride",
+                "start_time_utc": pd.Timestamp("2026-09-10T08:00:00Z"),
+                "utc_offset_s": 7200,
+                "sport": "cycling",
+                "recorded_sport": "cycling",
+                "sub_sport": "road",
+                "distance_m": 30000.0,
+                "timer_time_s": None,
+                "elapsed_time_s": 4000.0,
+                "avg_hr_bpm": 130.0,
+                "max_hr_bpm": 160.0,
+            },
+            {
+                "activity_id": "walk",
+                "start_time_utc": pd.Timestamp("2026-09-15T08:00:00Z"),
+                "sport": "walking",
+                "recorded_sport": "walking",
+            },
+            {
+                "activity_id": "before",
+                "start_time_utc": pd.Timestamp("2026-07-07T12:00:00Z"),
+                "utc_offset_s": 0,
+                "sport": "tennis",
+                "recorded_sport": "tennis",
+            },
+            {
+                "activity_id": "first",
+                "start_time_utc": pd.Timestamp("2026-07-08T12:00:00Z"),
+                "utc_offset_s": 0,
+                "sport": "tennis",
+                "recorded_sport": "tennis",
+                "sub_sport": None,
+                "distance_m": None,
+                "avg_hr_bpm": None,
+                "max_hr_bpm": None,
+            },
+            {
+                "activity_id": "after",
+                "start_time_utc": pd.Timestamp("2026-10-01T06:00:00Z"),
+                "utc_offset_s": 0,
+                "sport": "hiking",
+                "recorded_sport": "hiking",
+            },
+        ],
+    )
+    con = connect(ingested_store)
+    try:
+        con.execute("SET TimeZone = 'Pacific/Auckland'")
+        context = _context(con, ingested_store, today)
+    finally:
+        con.close()
+    assert today - timedelta(days=84) == date(2026, 7, 8)
+    others = context["other_sports"]
+    assert [o["activity_id"] for o in others] == ["first", "ride", "gym"]
+    first, ride, gym = others
+    assert gym == {
+        "activity_id": "gym",
+        "local_date": "2026-09-21",
+        "sport": "training",
+        "sub_sport": "strength_training",
+        "duration_s": 3000.0,
+        "distance_m": None,
+        "avg_hr_bpm": 110.0,
+        "max_hr_bpm": 150.0,
+        "trimp": None,
+    }
+    assert (ride["local_date"], ride["duration_s"], ride["distance_m"]) == (
+        "2026-09-10",
+        4000.0,
+        30000.0,
+    )
+    assert first["local_date"] == "2026-07-08"
+    assert (first["distance_m"], first["avg_hr_bpm"], first["max_hr_bpm"]) == (None, None, None)
+    json.dumps(context, allow_nan=False)
+
+
+def test_a_hiit_session_in_other_sports_carries_its_trimp(tmp_path: Path) -> None:
+    """A HIIT session counts towards the load, so the plan's author sees its share.
+
+    The gym session beside it does not count, and its ``trimp`` is null
+    rather than 0: it was not weighed, not weighed as effortless.
+    """
+    paths = Paths(root=tmp_path)
+    write_store(paths)
+    write_session(paths, "h1", 3, "hiit", 160.0)
+    write_session(paths, "gym", 3.1, "training", 110.0)
+    assert recompute(paths).errors == []
+    con = connect(paths)
+    try:
+        loads = {r["activity_id"]: r for r in queries.run_loads(con, since=None, through=None)}
+        context = _context(con, paths, date(2026, 6, 8))
+    finally:
+        con.close()
+    others = {o["activity_id"]: o for o in context["other_sports"]}
+    assert others["h1"]["trimp"] == pytest.approx(loads["h1"]["trimp"])
+    assert others["h1"]["trimp"] > 0
+    assert others["gym"]["trimp"] is None
+
+
 def test_context_is_json_serialisable(
     cur: duckdb.DuckDBPyConnection, ingested_store: Paths
 ) -> None:
@@ -296,12 +447,14 @@ def test_context_is_json_serialisable(
         "zones",
         "load",
         "recent_runs",
+        "other_sports",
         "weekly",
         "predictions",
         "records",
         "fitness_now",
         "trends",
         "plan",
+        "athlete_log",
     }
     json.dumps(context, allow_nan=False)
     assert context["plan"] is None
@@ -324,10 +477,10 @@ def test_context_carries_the_active_plan(
     today = _newest_run(ingested_store) + timedelta(days=1)
     store = PlanStore(ingested_store)
     draft = five_week_draft(goal=five_week_draft().goal.model_dump() | {"goal_id": "5k-2027-03-13"})
-    seen = build_context(cur, today=today, store=store)
+    seen = build_context(cur, today=today, store=store, log=AthleteLog())
     store.propose(_on_series(draft, seen), seen, now=datetime(2026, 11, 14, 12, 0, tzinfo=UTC))
 
-    context = build_context(cur, today=today, store=store)
+    context = build_context(cur, today=today, store=store, log=AthleteLog())
     assert context["plan"]["goal_id"] == "5k-2027-03-13"
     assert context["plan"]["accepted"] is None
     assert context["plan"]["pending"]["goal"]["goal_id"] == "5k-2027-03-13"
@@ -335,7 +488,7 @@ def test_context_carries_the_active_plan(
     json.dumps(context, allow_nan=False)
 
     store.accept("5k-2027-03-13")
-    accepted = build_context(cur, today=today, store=store)["plan"]
+    accepted = build_context(cur, today=today, store=store, log=AthleteLog())["plan"]
     assert accepted["accepted"]["goal"]["goal_id"] == "5k-2027-03-13"
     assert accepted["pending"] is None
 
@@ -347,28 +500,31 @@ def test_context_shows_a_new_goal_proposed_while_another_is_active(
     store = PlanStore(ingested_store)
     base = five_week_draft().goal.model_dump()
     now = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
-    seen = build_context(cur, today=today, store=store)
+    seen = build_context(cur, today=today, store=store, log=AthleteLog())
     store.propose(
         _on_series(five_week_draft(goal=base | {"goal_id": "5k-2027-03-13"}), seen),
         seen,
         now=now,
     )
     store.accept("5k-2027-03-13")
-    seen = build_context(cur, today=today, store=store)
+    seen = build_context(cur, today=today, store=store, log=AthleteLog())
     store.propose(
         _on_series(five_week_draft(goal=base | {"goal_id": "10k-2027-03-01"}), seen),
         seen,
         now=now + timedelta(days=1),
     )
 
-    plan = build_context(cur, today=today, store=store)["plan"]
+    plan = build_context(cur, today=today, store=store, log=AthleteLog())["plan"]
     assert plan["goal_id"] == "5k-2027-03-13"
     assert plan["accepted"]["goal"]["goal_id"] == "5k-2027-03-13"
     assert plan["pending"] is None
     assert plan["pending_new_goal"]["goal"]["goal_id"] == "10k-2027-03-01"
 
     store.reject("10k-2027-03-01")
-    assert build_context(cur, today=today, store=store)["plan"]["pending_new_goal"] is None
+    assert (
+        build_context(cur, today=today, store=store, log=AthleteLog())["plan"]["pending_new_goal"]
+        is None
+    )
 
 
 def test_context_lists_the_recent_best_effort_at_every_distance(
@@ -484,7 +640,7 @@ def test_propose_stamps_five_trimp_per_minute_values(
 ) -> None:
     paths, con = synthetic
     store = PlanStore(paths)
-    context = build_context(con, today=date(2026, 6, 10), store=store)
+    context = build_context(con, today=date(2026, 6, 10), store=store, log=AthleteLog())
     version = store.propose(
         five_week_draft(), context, now=datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
     )
@@ -568,3 +724,49 @@ def test_context_reports_how_old_the_measured_resting_heart_rate_is(tmp_path: Pa
     assert freshness["days_since_resting_hr"] == (date(2026, 6, 10) - measured).days
     flags = {r["activity_id"]: r["rest_from_setting"] for r in context["recent_runs"]}
     assert flags == {"a1": False, "a2": True, "a3": True, "b1": True, "c1": True}
+
+
+def test_context_carries_the_athlete_log_across_goals_and_each_runs_effort(
+    cur: duckdb.DuckDBPyConnection, ingested_store: Paths
+) -> None:
+    """Every body entry, whatever goal is active, and the RPE of each recent run that has one."""
+    today = _newest_run(ingested_store) + timedelta(days=1)
+    dates = _local_dates(ingested_store)
+    newest_id = str(dates.idxmax())
+    now = datetime(2026, 12, 4, 19, 0, tzinfo=UTC)
+    log = AthleteLog()
+    for on, status, severity in (
+        (date(2025, 3, 1), "injury", 7),
+        (date(2025, 4, 2), "resolved", 0),
+        (today + timedelta(days=1), "niggle", 2),
+    ):
+        log, _ = athlete_log.add_entry(
+            log, on=on, site="left calf", status=status, severity=severity, note=None, now=now
+        )
+    log, _ = athlete_log.set_effort(
+        log, activity_id=newest_id, rpe=8, note="last rep hard", now=now
+    )
+
+    context = build_context(cur, today=today, store=PlanStore(ingested_store), log=log)
+
+    # An entry a year before the recent runs' window is kept; one after today is not.
+    assert [e["id"] for e in context["athlete_log"]["entries"]] == ["2025-03-01-1", "2025-04-02-1"]
+    assert context["athlete_log"]["entries"][0]["severity"] == 7
+    by_id = {r["activity_id"]: r for r in context["recent_runs"]}
+    assert (by_id[newest_id]["rpe"], by_id[newest_id]["rpe_note"]) == (8, "last rep hard")
+    others = [r for r in context["recent_runs"] if r["activity_id"] != newest_id]
+    assert others and all(r["rpe"] is None and r["rpe_note"] is None for r in others)
+    json.dumps(context, allow_nan=False)
+
+
+def test_plan_context_reads_what_log_wrote(ingested_store: Paths) -> None:
+    runner = CliRunner()
+    root = ["--root", str(ingested_store.root)]
+    logged = runner.invoke(
+        app, ["log", "niggle", "--site", "knee", "--severity", "2", "--date", "2026-08-27", *root]
+    )
+    assert logged.exit_code == 0, logged.output
+    printed = runner.invoke(app, ["plan", "context", "--today", "2026-08-29", *root])
+    assert printed.exit_code == 0, printed.output
+    entries = json.loads(printed.stdout)["athlete_log"]["entries"]
+    assert [(e["site"], e["status"]) for e in entries] == [("knee", "niggle")]

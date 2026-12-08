@@ -7,7 +7,6 @@ import socket
 import threading
 import time
 import webbrowser
-from collections.abc import Iterator, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated
@@ -17,9 +16,10 @@ import typer
 
 from activity_analysis import settings as athlete_settings
 from activity_analysis.analysis.athlete import resolve_athletes
-from activity_analysis.analysis.pipeline import RecomputeResult, derived_is_behind
+from activity_analysis.analysis.pipeline import derived_is_behind
 from activity_analysis.analysis.pipeline import recompute as run_recompute
 from activity_analysis.analysis.places import place_count
+from activity_analysis.athlete_log_cli import log_app
 from activity_analysis.basemap.fetch import (
     BasemapError,
     load_run_traces,
@@ -27,7 +27,9 @@ from activity_analysis.basemap.fetch import (
     urllib_fetch,
 )
 from activity_analysis.cli_options import RootOption, paths_from
+from activity_analysis.cli_recompute import PROGRESS, report_recompute
 from activity_analysis.config import DEFAULT_ATHLETE_ID, Paths
+from activity_analysis.corrections_cli import correct_app
 from activity_analysis.ingest.archive import (
     GARMIN,
     GARMIN_API,
@@ -48,7 +50,6 @@ from activity_analysis.ingest.single_runs import stage as stage_single_runs
 from activity_analysis.models import SOURCE_GARMIN_FIT
 from activity_analysis.plan.cli import plan_app
 from activity_analysis.plan.snapshot import deliver as deliver_plan_snapshot
-from activity_analysis.progress import Progress
 from activity_analysis.store.db import connect
 from activity_analysis.store.writer import (
     read_activities,
@@ -58,6 +59,8 @@ from activity_analysis.store.writer import (
 
 app = typer.Typer(help="Advanced training analysis for runners.", no_args_is_help=True)
 app.add_typer(plan_app, name="plan")
+app.add_typer(log_app, name="log")
+app.add_typer(correct_app, name="correct")
 
 #: An activity's start as a local wall clock, from the UTC instant and the
 #: offset it was recorded under.
@@ -71,25 +74,6 @@ LOCAL_START_SQL = (
     "strftime(start_time_utc AT TIME ZONE 'UTC' "
     "+ to_seconds(coalesce(utc_offset_s, 0)), '%Y-%m-%d %H:%M')"
 )
-
-
-class _TerminalProgress(Progress):
-    """A bar for each counted loop, and a line for each step that has no count.
-
-    A full export takes minutes to ingest, and a command that prints nothing
-    for that long looks hung. Off a terminal, ``click`` prints each bar's label
-    once instead of redrawing it.
-    """
-
-    def track[T](self, items: Sequence[T], label: str) -> Iterator[T]:
-        with typer.progressbar(items, label=label, show_pos=True) as bar:
-            yield from bar
-
-    def stage(self, label: str) -> None:
-        typer.echo(label)
-
-
-PROGRESS = _TerminalProgress()
 
 
 def _export_kind(source: Path, archive_kind: str, paths: Paths) -> str | None:
@@ -388,7 +372,7 @@ def _finish(paths: Paths, result: IngestResult, *, recompute: bool, failed: bool
     )
     if recompute and (changed or derived_is_behind(paths)):
         typer.echo("recomputing the derived layer")
-        rebuilt = _report_recompute(run_recompute(paths, PROGRESS))
+        rebuilt = report_recompute(run_recompute(paths, PROGRESS))
     # The phone's copy of the plan follows the store, when a folder is set
     # for it; a store left behind by --no-recompute would date it wrongly.
     if not derived_is_behind(paths):
@@ -397,34 +381,13 @@ def _finish(paths: Paths, result: IngestResult, *, recompute: bool, failed: bool
         raise typer.Exit(code=1)
 
 
-def _report_recompute(result: RecomputeResult) -> bool:
-    """Print what a recompute built, and whether every activity was rebuilt."""
-    typer.echo(
-        f"{result.activities} activities, {result.best_efforts} best efforts, "
-        f"{result.zone_rows} zone rows, {result.tag_rows} tags, "
-        f"{result.profile_intervals} profile intervals, "
-        f"{result.efficiency_rows} efficiency rows, {result.fitness_rows} fitness rows"
-        f", {result.threshold_readings} threshold readings"
-        f", {result.reclassified} run(s) counted as walks"
-        f", {result.routes} routes"
-        f", {result.territory_claims} territory claims"
-        f" ({result.territory_area_m2 / 1e6:.2f} km2)"
-        f", {result.age_grades} age grades"
-    )
-    if result.skipped_no_streams:
-        typer.echo(f"  {result.skipped_no_streams} activity/activities had no stream data")
-    for activity_id, message in result.errors:
-        typer.echo(f"  error: {activity_id}: {message}")
-    return not result.errors
-
-
 @app.command("recompute")
 def recompute_command(root: RootOption = None) -> None:
     """Rebuild the derived layer from the canonical store."""
     # A partial rebuild is a failure, not a warning: a scripted
     # `recompute && <next step>` must not proceed against a derived layer
     # that is missing activities.
-    if not _report_recompute(run_recompute(paths_from(root), PROGRESS)):
+    if not report_recompute(run_recompute(paths_from(root), PROGRESS)):
         raise typer.Exit(code=1)
 
 
@@ -511,7 +474,7 @@ def athlete(
 
     if changed and recompute and paths.activities_parquet.is_file():
         typer.echo("recomputing the derived layer")
-        if not _report_recompute(run_recompute(paths, PROGRESS)):
+        if not report_recompute(run_recompute(paths, PROGRESS)):
             raise typer.Exit(code=1)
 
 

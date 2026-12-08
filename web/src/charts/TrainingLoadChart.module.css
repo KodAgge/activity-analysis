@@ -118,3 +118,48 @@
   font-size: var(--text-caption);
   line-height: var(--leading-tight);
 }
+
+/* A body entry's swatch: the disc the chart draws at the top of its rule. */
+.swatchMark {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 1px solid;
+  border-radius: 50%;
+}
+
+.mark_injury {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.mark_niggle {
+  border-color: var(--ink-dim);
+}
+
+.mark_resolved {
+  border-color: var(--chart-rule);
+}
+
+/* A logged entry under the day's figures, set off by a rule like the decay note's line. */
+.readoutEntry {
+  margin: var(--space-1) 0 0;
+  padding-top: var(--space-1);
+  border-top: var(--hairline);
+  white-space: normal;
+  max-width: 16rem;
+}
+
+.readoutEntryLabel {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.readoutEntryNote {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}

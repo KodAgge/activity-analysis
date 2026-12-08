@@ -23,8 +23,10 @@ from activity_analysis.store.writer import (
     read_best_efforts,
     read_derived_stream,
     read_laps,
+    read_profile_observations,
     read_streams,
     read_zone_time,
+    upsert_profile_observations,
 )
 
 
@@ -227,6 +229,73 @@ def test_the_athlete_profile_is_rebuilt(ingested: Paths) -> None:
     profile = read_athlete_profile(ingested)
     assert not profile.empty
     assert profile["effective_to"].isna().sum() == 1
+
+
+def _efforts(paths: Paths) -> dict[str, str]:
+    tags = read_activity_tags(paths)
+    efforts = tags[tags["kind"] == "effort"]
+    return dict(zip(efforts["activity_id"], efforts["tag"], strict=True))
+
+
+def _unrecorded_maximum(paths: Paths, *, keep_boundaries: bool, keep_latest: bool) -> None:
+    """Rewrite the canonical observations as a device that wrote no maximum.
+
+    With ``keep_latest`` the newest observation keeps its recorded maximum, as
+    the real store's later intervals do, and so forms an interval of its own.
+    """
+    observations = read_profile_observations(paths)
+    unrecorded = pd.Series(True, index=observations.index)
+    if keep_latest:
+        unrecorded[observations["observed_at"].idxmax()] = False
+    observations.loc[unrecorded, "max_hr_bpm"] = None
+    if not keep_boundaries:
+        observations["hr_zone_boundaries"] = [None] * len(observations)
+    upsert_profile_observations(paths, observations)
+
+
+def test_a_run_in_an_interval_with_no_recorded_maximum_still_gets_an_effort_tag(
+    ingested: Paths,
+) -> None:
+    """The real store's first running interval records zones but no maximum.
+
+    Its runs got zone rows but no effort tag. With the maximum taken from the
+    top zone boundary, the same 207 the newest fixture still records over the
+    same zones, every run classifies exactly as it does with the recorded
+    maximum.
+    """
+    recompute(ingested)
+    recorded = _efforts(ingested)
+    assert recorded, "the fixtures must classify at least one run"
+
+    _unrecorded_maximum(ingested, keep_boundaries=True, keep_latest=True)
+    recompute(ingested)
+
+    profile = read_athlete_profile(ingested)
+    assert len(profile) == 2
+    assert profile["max_hr_bpm"].eq(207.0).all()
+    assert _efforts(ingested) == recorded
+
+
+@pytest.mark.parametrize(
+    "keep_boundaries",
+    [False, True],
+    ids=["no zones", "zones no recorded maximum confirms"],
+)
+def test_a_run_with_no_maximum_to_take_gets_no_heart_rate_effort_tag(
+    ingested: Paths, keep_boundaries: bool
+) -> None:
+    """The controls: no boundaries, or boundaries no recorded maximum confirms."""
+    recompute(ingested)
+    recorded = _efforts(ingested)
+
+    _unrecorded_maximum(ingested, keep_boundaries=keep_boundaries, keep_latest=False)
+    recompute(ingested)
+
+    profile = read_athlete_profile(ingested)
+    assert profile["max_hr_bpm"].isna().all()
+    # Only a session classified by its recorded reps survives without a maximum.
+    assert set(_efforts(ingested).values()) <= {"intervals"}
+    assert len(_efforts(ingested)) < len(recorded)
 
 
 def test_recompute_is_idempotent(ingested: Paths) -> None:

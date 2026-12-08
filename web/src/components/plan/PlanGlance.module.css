@@ -1,0 +1,65 @@
+/*
+ * The phone's glance card: the header's four figures in one card at the
+ * top of the page, two to a line, a dim label over a bold value with a dim
+ * caption under it where the figure needs one, as the plan card's counts
+ * set them. The value is a step smaller than the header's, `--text-stat`
+ * rather than `--text-stat-lg`, so the card stays short above the header
+ * that repeats it in full.
+ *
+ * Drawn only on a phone (`PlanGlance`), so it needs no desktop rules.
+ */
+.glance {
+  min-width: 0;
+}
+
+.items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.label {
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.value {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-stat);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+/* A unit after a value, as the header's counts set it. */
+.unit {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+}
+
+.detail {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-tight);
+}
+
+/* The component leaves the paper by `DESKTOP_OR_PRINT_QUERY`, as the
+   calendar's phone list does; this holds it off a print laid out before
+   that re-render lands. */
+@media print {
+  .glance {
+    display: none;
+  }
+}

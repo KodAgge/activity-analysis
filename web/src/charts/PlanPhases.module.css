@@ -109,6 +109,65 @@
   width: 100%;
 }
 
+/* A phase's weeks split into sessions (`SessionWeeks`): each week as wide
+   as a whole dash and rounded only at its two ends, its sessions sharing
+   it a hairline apart, so a week still reads as one dash against the
+   wider gap between weeks. The colours are `ProgressDashes`' own, done in
+   ink and to come in its light rule; a partial session is that ink
+   hatched over the rule and a missed one an outline, so the four read
+   apart without colour. */
+.weeks {
+  --segment-todo: color-mix(in srgb, var(--chart-rule) 50%, var(--border));
+  display: flex;
+  gap: var(--week-gap);
+  width: 100%;
+  min-width: 0;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.week {
+  display: flex;
+  flex: 1 1 0;
+  gap: 1px;
+  min-width: var(--strip-dash);
+}
+
+.segment {
+  flex: 1 1 0;
+  min-width: 2px;
+  height: var(--strip-dash);
+  background: var(--segment-todo);
+}
+
+.segment:first-child {
+  border-top-left-radius: var(--radius-pill);
+  border-bottom-left-radius: var(--radius-pill);
+}
+
+.segment:last-child {
+  border-top-right-radius: var(--radius-pill);
+  border-bottom-right-radius: var(--radius-pill);
+}
+
+.segment[data-session='done'],
+.segment[data-week='done'] {
+  background: var(--ink);
+}
+
+.segment[data-week='current'] {
+  background: var(--ink-dim);
+}
+
+.segment[data-session='partial'] {
+  background: repeating-linear-gradient(135deg, var(--ink) 0 2px, var(--segment-todo) 2px 4px);
+}
+
+.segment[data-session='missed'] {
+  background: none;
+  box-shadow: inset 0 0 0 1.25px var(--ink-dim);
+}
+
 /* Today: an ink tick through its week's dash, a step taller than the dash. */
 .today {
   position: absolute;

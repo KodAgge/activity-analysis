@@ -3,6 +3,7 @@ import { activitySearchRedirectTarget, validateActivitySearch } from './api/acti
 import { distributionSearchRedirectTarget, validateDistributionSearch } from './api/distributionSearch'
 import { planSearchRedirectTarget, validatePlanSearch } from './api/planSearch'
 import { progressionSearchRedirectTarget, validateProgressionSearch } from './api/progressionSearch'
+import { recordsSearchRedirectTarget, validateRecordsSearch } from './api/recordsSearch'
 import { territorySearchRedirectTarget, validateTerritorySearch } from './api/territorySearch'
 import { trendsSearchRedirectTarget, validateTrendsSearch } from './api/trendsSearch'
 import { AppShell } from './components/AppShell'
@@ -92,11 +93,20 @@ const activityDetailRoute = createRoute({
 /**
  * Declared after `/activities/$activityId` and matched on a literal path, so
  * there is no ambiguity between them: `/records` is not a child of
- * `/activities` and cannot be read as an activity id.
+ * `/activities` and cannot be read as an activity id. `year` is optional,
+ * absent being the all-time ladder, so the redirect only strips an unknown
+ * key or a malformed year.
  */
 const recordsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/records',
+  validateSearch: validateRecordsSearch,
+  beforeLoad: ({ location }) => {
+    const target = recordsSearchRedirectTarget(location.search)
+    if (target !== null) {
+      throw redirect({ to: '/records', search: target, replace: true })
+    }
+  },
   component: Records,
 })
 

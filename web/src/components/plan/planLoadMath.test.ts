@@ -262,6 +262,7 @@ describe('outlookSeries', () => {
 describe('fitnessSeries', () => {
   const loadWeek = (start: string, ctl: number, atl: number): S['LoadWeek'] => ({
     week_start: start,
+    zone_minutes: null,
     decayed_days: 0,
     days: 7,
     trimp: 7 * ctl,
@@ -416,6 +417,7 @@ describe('weekLoad', () => {
 describe('latestLoad', () => {
   const loadWeek = (start: string, days: number, ctl: number): S['LoadWeek'] => ({
     week_start: start,
+    zone_minutes: null,
     decayed_days: 0,
     days,
     trimp: 7 * ctl,

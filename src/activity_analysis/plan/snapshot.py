@@ -297,7 +297,7 @@ def goal_requests(detail: dict[str, Any]) -> list[Request]:
     do in the app. The plans and the goal itself are asked first, by
     ``build_snapshot``.
     """
-    requests = [Request("/api/threshold"), Request("/api/fitness")]
+    requests = [Request("/api/threshold"), Request("/api/fitness"), Request("/api/trends")]
     for version in detail["versions"]:
         requests += plan_requests(version["plan"])
     return list(dict.fromkeys(requests))

@@ -64,6 +64,18 @@ async function loadIsWeighed(page: Page): Promise<boolean> {
   return (body.weeks ?? []).some((w) => w.trimp > 0)
 }
 
+/**
+ * Whether a week on `/api/training-load` has minutes in an estimated zone,
+ * which is when the training load section draws its heart-rate mix rather
+ * than saying no run has estimated zones yet.
+ */
+async function mixIsZoned(page: Page): Promise<boolean> {
+  const body = (await (await page.request.get('/api/training-load?runs=false')).json()) as {
+    weeks?: { zone_minutes: number[] | null }[]
+  }
+  return (body.weeks ?? []).some((w) => (w.zone_minutes ?? []).some((m) => m > 0))
+}
+
 /** `/api/training-load`'s decay fields: where the stored series ends and whether a decayed day is served. */
 async function loadDecay(
   page: Page,
@@ -354,8 +366,10 @@ test('/trends draws all three reference-pace series and the model-output caveat 
   // decoupling, and the training load when a run carries TRIMP. The cadence
   // slope states its finding and draws nothing, because the quantity does
   // not trend - see `docs/reference/frontend.md`.
+  // The heart-rate mix adds one more when a week has estimated zones.
   const weighed = await loadIsWeighed(page)
-  await expect(page.locator('canvas')).toHaveCount(weighed ? 6 : 5)
+  const zoned = weighed && (await mixIsZoned(page))
+  await expect(page.locator('canvas')).toHaveCount(5 + (weighed ? 1 : 0) + (zoned ? 1 : 0))
 })
 
 test('/trends draws the predicted time over time under the table, ending at the time the table prints', async ({
@@ -460,6 +474,42 @@ test('/trends draws the training load section with its figures, its key and a re
   expect((await chart.boundingBox())?.height).toBe(before.height)
 })
 
+test('/trends draws the heart-rate mix under the training load, on its own box, with a readout', async ({ page }) => {
+  test.skip(!(await loadIsWeighed(page)) || !(await mixIsZoned(page)), needsRows(['/api/training-load zone_minutes']))
+
+  await openSettled(page, TRENDS_ALL_TIME)
+  const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Training load' }) })
+  await expect(section.getByRole('heading', { level: 3, name: 'Heart-rate mix' })).toBeVisible()
+  const chart = section.getByRole('img', { name: /^Heart-rate mix\./ })
+  await chart.locator('canvas').waitFor()
+  const legend = section.getByRole('list', { name: 'Heart-rate mix legend' })
+  await expect(legend.getByRole('listitem')).toHaveText(['Zones 1-2', 'Zone 3', 'Zones 4-5'])
+
+  await waitForBoxToSettle(page, chart)
+  const heights = await chart.evaluate((box) => ({
+    box: box.getBoundingClientRect().height,
+    canvas: box.querySelector('canvas')?.getBoundingClientRect().height,
+  }))
+  expect(heights.box).toBeGreaterThan(0)
+  expect(heights.canvas).toBe(heights.box)
+
+  // Its plot spans the load chart's, so a week's stack stands under its bar.
+  const loadPlot = await section.getByRole('img', { name: 'Training load' }).locator('.u-over').boundingBox()
+  const plot = await chart.locator('.u-over').boundingBox()
+  if (loadPlot === null || plot === null) throw new Error('a chart has no plot')
+  expect(Math.abs(plot.x - loadPlot.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(plot.width - loadPlot.width)).toBeLessThanOrEqual(1)
+
+  await chart.scrollIntoViewIfNeeded()
+  await waitForBoxToSettle(page, chart)
+  const before = await chart.boundingBox()
+  const over = await chart.locator('.u-over').boundingBox()
+  if (before === null || over === null) throw new Error('the heart-rate mix has no box')
+  await page.mouse.move(over.x + over.width * 0.5, over.y + over.height * 0.5)
+  await expect(page.getByTestId('zone-mix-readout')).toContainText(/Week of/i)
+  expect((await chart.boundingBox())?.height).toBe(before.height)
+})
+
 test('/trends warns that the days after the last loaded run assume no training, and draws them apart', async ({ page }) => {
   test.skip(!(await loadIsWeighed(page)), needsRows(['/api/training-load']))
   const body = await loadDecay(page)
@@ -493,6 +543,42 @@ test('/trends warns that the days after the last loaded run assume no training, 
   if (plot === null) throw new Error('the training load chart has no plot')
   await page.mouse.move(plot.x + plot.width - 2, plot.y + plot.height * 0.3)
   await expect(page.getByTestId('load-readout')).toContainText('Assumes no training after')
+})
+
+test('/trends marks the logged niggles and injuries on the training load chart, with the caveat beside them', async ({ page }) => {
+  test.skip(!(await loadIsWeighed(page)), needsRows(['/api/training-load']))
+  // The fixture store has no athlete log, so the entries are served here,
+  // dated inside the fixture runs' weeks; the endpoint itself is tested in
+  // tests/test_api_athlete_log.py.
+  const entries = [
+    { id: '2026-08-23-1', date: '2026-08-23', site: 'left calf', status: 'injury', severity: 6, note: 'Stopped after 3 km', recorded_at: '2026-08-23T20:00:00Z' },
+    { id: '2026-08-26-1', date: '2026-08-26', site: 'right knee', status: 'niggle', severity: 2, note: null, recorded_at: '2026-08-26T20:00:00Z' },
+  ]
+  await page.route('**/api/athlete-log*', (route) => route.fulfill({ json: { entries } }))
+
+  await openSettled(page, TRENDS_ALL_TIME)
+  const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Training load' }) })
+  const chart = section.getByRole('img', { name: 'Training load' })
+  await chart.locator('canvas').waitFor()
+  await expect(section.getByTestId('load-log-caveat')).toContainText('A pattern across a handful of episodes is an anecdote')
+  const legend = section.getByRole('list', { name: 'Training load legend' })
+  await expect(legend.getByText('Injury logged')).toBeVisible()
+  await expect(legend.getByText('Niggle logged')).toBeVisible()
+  await expect(legend.getByText('Resolved logged')).toHaveCount(0)
+
+  // Sweep the pointer across the plot until the readout lists the injury.
+  await chart.scrollIntoViewIfNeeded()
+  await waitForBoxToSettle(page, chart)
+  const plot = await chart.locator('.u-over').boundingBox()
+  if (plot === null) throw new Error('the training load chart has no plot')
+  const listed: string[] = []
+  for (let x = plot.x + 1; x < plot.x + plot.width; x += 2) {
+    await page.mouse.move(x, plot.y + plot.height * 0.3)
+    const shown = await page.getByTestId('load-readout-entry').allTextContents()
+    if (shown.length > 0) listed.push(...shown)
+    if (listed.some((t) => t.includes('injury'))) break
+  }
+  expect(listed).toContain('Left calf, injury 6/10Stopped after 3 km')
 })
 
 test('the decoupling chart draws its 5% durability line and names its population', async ({ page }) => {

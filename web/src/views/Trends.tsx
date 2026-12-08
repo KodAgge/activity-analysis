@@ -11,8 +11,11 @@ import {
   validateTrendsSearch,
   type TrendsSearch,
 } from '../api/trendsSearch'
+import { entriesWithin } from '../charts/athleteLogMarks'
 import { TrainingLoadChart } from '../charts/TrainingLoadChart'
-import { latestCompleteWeek, weighsAnyRun } from '../charts/trainingLoadMath'
+import { ZoneMixChart } from '../charts/ZoneMixChart'
+import { anyZoneMinutes } from '../charts/zoneMixMath'
+import { latestCompleteWeek, loadXRange, weighsAnyRun } from '../charts/trainingLoadMath'
 import { TrendChart, type TrendPointDatum, type TrendSeries } from '../charts/TrendChart'
 import { timeLadder } from '../charts/planChartMath'
 import { PREDICTION_COLOR_VAR, breakAtGaps } from '../charts/progressionMath'
@@ -34,6 +37,7 @@ import {
   type TrendFinding,
 } from '../charts/trendsFindings'
 import { Absent } from '../components/Absent'
+import { About } from '../components/About'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { Section } from '../components/Section'
 import { Stat, StatGroup } from '../components/Stat'
@@ -77,6 +81,10 @@ type TrendPoint = components['schemas']['TrendPoint']
 type FitnessPoint = components['schemas']['FitnessPoint']
 type Prediction = components['schemas']['Prediction']
 type PredictionHistoryPoint = components['schemas']['PredictionHistoryPoint']
+type BodyEntry = components['schemas']['BodyEntry']
+
+/** The chart's entries before the log has loaded: one stable empty list, so the chart's memo holds. */
+const NO_ENTRIES: readonly BodyEntry[] = []
 
 /**
  * The classifier's effort tags in the order it ranks them, for the filter's
@@ -463,33 +471,6 @@ function valueAt(point: TrendPoint | undefined, field: keyof TrendPoint): number
   return typeof raw === 'number' ? raw : null
 }
 
-/**
- * The disclosure that holds a section's full explanation.
- *
- * The screen keeps one visible caption per section, the way the reference
- * runs a single `Past 12 weeks` over its chart, and folds the rest behind
- * this. It is the same affordance `components/AppShell.tsx` uses for the
- * staleness strip - marker off, summary at caption size in dim ink, with an
- * underline carrying the affordance rather than a colour - so a reader who
- * has met one has met both.
- *
- * **What may not go in here.** The VO2max caveat, the prediction range's
- * caveat, the decoupling population, the cadence slope's finding and the
- * effort filter's stated scope are required
- * rather than decorative: each is what makes the number beside it honest,
- * and a reader who never opens a disclosure must still meet all of them.
- * They stay in the open. What folds is the teaching - what the quantity is,
- * how it is fitted, what a reader should take from it.
- */
-function About({ children }: { children: ReactNode }) {
-  return (
-    <details className={styles.about}>
-      <summary className={styles.aboutSummary}>What this measures</summary>
-      <div className={styles.aboutBody}>{children}</div>
-    </details>
-  )
-}
-
 /*
  * The copy below states figures about the viewer's own history, computed by
  * `charts/trendsFindings.ts` from the payloads this page already holds. Each
@@ -669,6 +650,23 @@ export function Trends() {
       ...(loadLastDay === undefined ? {} : { to: loadLastDay }),
       runs: false,
     }),
+  )
+  // The athlete's body entries over the same days, marked on the load chart.
+  // Read from the file the `log` command writes, so a new entry shows with
+  // no recompute; the chart draws without them while they load or fail.
+  const athleteLogQuery = useQuery(
+    queries.athleteLog({
+      ...(dateRange.from === null ? {} : { from: dateRange.from }),
+      ...(loadLastDay === undefined ? {} : { to: loadLastDay }),
+    }),
+  )
+  const loggedEntries = athleteLogQuery.data?.entries ?? NO_ENTRIES
+  // Only the entries the load chart's x range holds: one dated before the
+  // first loaded run would get a key item and the caveat with no mark.
+  const loadData = loadQuery.data
+  const chartedEntries = useMemo(
+    () => (loadData === undefined ? NO_ENTRIES : entriesWithin(loggedEntries, loadXRange(loadData.days, loadData.weeks))),
+    [loggedEntries, loadData],
   )
   // Every tag present is shown until the reader unticks it. The set is
   // kept as the *hidden* keys so a tag that appears later is shown by
@@ -1004,15 +1002,14 @@ export function Trends() {
        * "included" on its own, so it is gone: a control that states in a
        * sentence what its own marks already say asks to be read twice.
        */}
-      <details className={styles.filterAbout}>
-        <summary className={styles.filterSummary}>What this changes</summary>
-        <p className={styles.filterNote}>
+      <About summary="What this changes" className={styles.filterAbout}>
+        <p>
           Filters the per-run points on the heart rate and cadence charts. The lines through them are
           trailing means over the whole history, so their values do not change, and the aerobic decoupling
           and VO2max charts are outside the filter entirely. The axis rescales as points come and go, which
           spreads the lines further apart once the fastest sessions are out.
         </p>
-      </details>
+      </About>
     </fieldset>
   )
 
@@ -1568,7 +1565,42 @@ export function Trends() {
           ariaLabel="Training load"
           today={today}
           measuredThrough={loadQuery.data.measured_through}
+          entries={chartedEntries}
         />
+        {/* Said beside the marks rather than in the disclosure: a handful of
+            episodes cannot carry a pattern, and the chart invites one. */}
+        {chartedEntries.length > 0 && (
+          <p className={styles.caveat} data-testid="load-log-caveat">
+            Marks are the niggles and injuries you logged. A pattern across a handful of episodes is an anecdote, not
+            a finding.
+          </p>
+        )}
+        {athleteLogQuery.isError && (
+          <p className={styles.status} role="alert">
+            Could not load the logged niggles and injuries: {describeApiError(athleteLogQuery.error)}
+          </p>
+        )}
+        {/* The mix of the same weeks, on the same axis: what the load was made of. */}
+        <div className={styles.subsection} data-testid="zone-mix">
+          <h3 className={styles.subheading}>Heart-rate mix</h3>
+          <p className={styles.subnote}>Minutes of runs and HIIT sessions per week in the estimated zones 1-2, 3 and 4-5</p>
+          {anyZoneMinutes(loadQuery.data.weeks) ? (
+            <ZoneMixChart
+              days={loadQuery.data.days}
+              weeks={loadQuery.data.weeks}
+              ariaLabel="Heart-rate mix"
+              today={today}
+            />
+          ) : (
+            <Absent
+              reason={
+                allTime
+                  ? 'No run has estimated heart-rate zones yet: they need a threshold estimate.'
+                  : 'No week in this period has a run with estimated heart-rate zones.'
+              }
+            />
+          )}
+        </div>
       </>
     )
   })()
@@ -1578,8 +1610,8 @@ export function Trends() {
       {loadBody}
       <About>
         <p>
-          TRIMP weighs each minute of a run by where its heart rate sat between resting and maximum, more
-          steeply towards the top, and a bar is a week&apos;s total. Rest days count as zero. Fitness, kondition
+          TRIMP weighs each minute of a run or a HIIT session by where its heart rate sat between resting and
+          maximum, more steeply towards the top, and a bar is a week&apos;s total. Rest days count as zero. Fitness, kondition
           in Swedish, is a 42-day weighted mean of the daily TRIMP, and fatigue, trötthet, a 7-day one. Both
           are per day, so the lines show them times seven: fitness as the weekly load the athlete is used
           to, fatigue as the weekly load of late. Form is fitness less fatigue, below zero when the recent
@@ -1601,6 +1633,20 @@ export function Trends() {
           dashed, are that day&apos;s fitness and fatigue decayed as if no training happened, which is what a break
           does to them: fatigue falls by about an eighth a day and fitness by about a fortieth. They are only as
           right as that assumption, so load every run first.
+        </p>
+        <p>
+          The heart-rate mix stacks each week&apos;s minutes of runs and HIIT sessions by the estimated zone their
+          heart rate sat in, zones 1-2, 3 and 4-5 as the training plan groups them. The zones are fractions of the
+          threshold heart rate estimated from your all-out efforts, the one in force at each session, not the
+          watch&apos;s zones, so a week before the first estimate or of sessions without heart rate has no stack. It
+          shows the mix and does not judge it.
+        </p>
+        <p>
+          A mark on a day is a niggle, an injury or its end that the athlete logged with{' '}
+          <code>activity-analysis log</code>, usually through the training plan&apos;s weekly check-in: an injury
+          solid, a niggle as a ring, a resolved site dimmest. Hover the day to read the entries. A previous injury
+          is the most consistent risk factor for the next, so the weeks of load before each mark are worth reading,
+          but a few episodes are too few to say what caused one.
         </p>
       </About>
     </Section>

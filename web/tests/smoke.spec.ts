@@ -1151,9 +1151,12 @@ test('the records view names a record per distance, with the jump-flagged effort
   // the store, rather than leaving a reader to distrust it. The page names
   // what the flag is defined on, an advance in the recorded distance, and
   // names no cause - see "The flag names no cause" in docs/reference/frontend.md.
-  // `.first()` because the eligibility rule appears in the prose note and,
-  // on an empty store, in the absence reason too.
-  await expect(page.getByText(/jump in the recorded distance/i).first()).toBeVisible()
+  // The rule is folded into the page's "What counts, and why", one tap away.
+  const rule = page.getByText(/Best efforts are elapsed time/)
+  await expect(rule).toBeHidden()
+  await page.locator('summary', { hasText: 'What counts, and why' }).click()
+  await expect(rule).toBeVisible()
+  await expect(rule).toContainText(/jump in the recorded distance/i)
 })
 
 test('a record links to the activity that set it', async ({ page }) => {

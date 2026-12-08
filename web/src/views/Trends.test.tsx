@@ -10,6 +10,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import type { TrainingLoadChartProps } from '../charts/TrainingLoadChart'
+import type { ZoneMixChartProps } from '../charts/ZoneMixChart'
 import type { TrendChartProps } from '../charts/TrendChart'
 import { linearTrend } from '../charts/trendsFindings'
 import { NO_VALUE, localCalendarTime, trimmedNumber } from '../format'
@@ -28,11 +29,13 @@ type PredictionHistoryPoint = components['schemas']['PredictionHistoryPoint']
 type ReferencePaces = components['schemas']['ReferencePacesOut']
 type TrainingLoad = components['schemas']['TrainingLoad']
 type LoadWeek = components['schemas']['LoadWeek']
+type AthleteLog = components['schemas']['AthleteLogOut']
 
-const { getMock, trendChartCalls, loadChartCalls } = vi.hoisted(() => ({
+const { getMock, trendChartCalls, loadChartCalls, zoneMixCalls } = vi.hoisted(() => ({
   getMock: vi.fn(),
   trendChartCalls: [] as TrendChartProps[],
   loadChartCalls: [] as TrainingLoadChartProps[],
+  zoneMixCalls: [] as ZoneMixChartProps[],
 }))
 vi.mock('../api/client', () => ({ api: { GET: getMock } }))
 
@@ -60,6 +63,13 @@ vi.mock('../charts/TrainingLoadChart', () => ({
   TrainingLoadChart: (props: TrainingLoadChartProps) => {
     loadChartCalls.push(props)
     return <div data-testid="load-chart" role="img" aria-label={props.ariaLabel} />
+  },
+}))
+
+vi.mock('../charts/ZoneMixChart', () => ({
+  ZoneMixChart: (props: ZoneMixChartProps) => {
+    zoneMixCalls.push(props)
+    return <div data-testid="zone-mix-chart" role="img" aria-label={props.ariaLabel} />
   },
 }))
 
@@ -139,6 +149,7 @@ function loadWeek(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWee
     form_mean: -10,
     distance_m: 30000,
     decayed_days: 0,
+    zone_minutes: null,
     ...overrides,
   }
 }
@@ -151,9 +162,9 @@ const TRAINING_LOAD: TrainingLoad = {
     { local_date: '2025-10-12', trimp: 120, ctl: 44, atl: 58, form: -14, distance_m: 10000, distance_7d_m: 31000, decayed: false },
   ],
   weeks: [
-    loadWeek('2025-09-29', { trimp: 410, ctl_mean: 42, atl_mean: 55, form_mean: -13 }),
-    loadWeek('2025-10-06', { trimp: 460, ctl_mean: 44.4, atl_mean: 61.6, form_mean: -17.2 }),
-    loadWeek('2025-10-13', { days: 3, trimp: 150, ctl_mean: 46, atl_mean: 70, form_mean: -24 }),
+    loadWeek('2025-09-29', { trimp: 410, ctl_mean: 42, atl_mean: 55, form_mean: -13, zone_minutes: [120, 60, 30, 20, 10] }),
+    loadWeek('2025-10-06', { trimp: 460, ctl_mean: 44.4, atl_mean: 61.6, form_mean: -17.2, zone_minutes: [100, 80, 40, 20, 0] }),
+    loadWeek('2025-10-13', { days: 3, trimp: 150, ctl_mean: 46, atl_mean: 70, form_mean: -24, zone_minutes: [40, 20, 0, 0, 0] }),
   ],
   runs: [],
 }
@@ -177,6 +188,7 @@ function mockApi({
   predictions = NO_PREDICTIONS,
   trainingLoad = TRAINING_LOAD,
   history = [],
+  athleteLog = { entries: [] },
 }: {
   trends?: TrendsResponse
   fitness?: FitnessPoint[]
@@ -187,6 +199,7 @@ function mockApi({
   predictions?: Predictions
   trainingLoad?: TrainingLoad
   history?: PredictionHistoryPoint[]
+  athleteLog?: AthleteLog
 } = {}): void {
   getMock.mockImplementation((path: string, options?: { params?: { query?: { distance_m?: number } } }) => {
     if (path === '/api/predictions/history') {
@@ -194,6 +207,7 @@ function mockApi({
       return Promise.resolve(jsonResult({ distance_m: distanceM, points: history }))
     }
     if (path === '/api/training-load') return Promise.resolve(jsonResult(trainingLoad))
+    if (path === '/api/athlete-log') return Promise.resolve(jsonResult(athleteLog))
     if (path === '/api/trends') return Promise.resolve(jsonResult(trends))
     if (path === '/api/fitness') {
       return Promise.resolve(
@@ -247,6 +261,7 @@ beforeEach(() => {
   getMock.mockReset()
   trendChartCalls.length = 0
   loadChartCalls.length = 0
+  zoneMixCalls.length = 0
 })
 
 describe('Trends', () => {
@@ -1518,6 +1533,34 @@ describe('Trends training load', () => {
     expect(about?.textContent).toMatch(/TRIMP measures the heart/)
   })
 
+  it('draws the heart-rate mix of the same weeks under the load chart, with no advice', async () => {
+    mockApi()
+    renderTrends()
+    await screen.findByTestId('zone-mix-chart')
+    const section = loadSection()
+    const mix = within(section).getByTestId('zone-mix')
+    expect(within(mix).getByRole('heading', { level: 3, name: 'Heart-rate mix' })).toBeInTheDocument()
+    expect(mix).toHaveTextContent('Minutes of runs and HIIT sessions per week in the estimated zones 1-2, 3 and 4-5')
+    // The payload's own weeks and days, untouched, so it shares the load chart's axis.
+    expect(zoneMixCalls.at(-1)?.weeks).toEqual(TRAINING_LOAD.weeks)
+    expect(zoneMixCalls.at(-1)?.days).toEqual(TRAINING_LOAD.days)
+    // It follows the load chart in the section.
+    const load = within(section).getByTestId('load-chart')
+    expect(load.compareDocumentPosition(mix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mix).not.toHaveTextContent(/too|should|target|more easy/i)
+  })
+
+  it('says so when no week has estimated zones, rather than drawing an empty mix', async () => {
+    mockApi({
+      trainingLoad: { ...TRAINING_LOAD, weeks: TRAINING_LOAD.weeks.map((w) => ({ ...w, zone_minutes: null })) },
+    })
+    renderTrends()
+    await screen.findByTestId('load-chart')
+    const mix = within(loadSection()).getByTestId('zone-mix')
+    expect(mix).toHaveTextContent('No run has estimated heart-rate zones yet: they need a threshold estimate.')
+    expect(within(mix).queryByTestId('zone-mix-chart')).toBeNull()
+  })
+
   it('the figures use the latest complete week, not the current one', async () => {
     mockApi()
     renderTrends()
@@ -1617,6 +1660,66 @@ describe('Trends training load', () => {
     await screen.findByTestId('load-chart')
     const call = getMock.mock.calls.find(([path]) => path === '/api/training-load')
     expect(call?.[1]).toEqual({ params: { query: { runs: false } } })
+  })
+
+  it('hands the chart the logged entries of the period and says what a handful of them can show', async () => {
+    const entry = {
+      id: '2025-10-08-1',
+      date: '2025-10-08',
+      site: 'left calf',
+      status: 'injury' as const,
+      severity: 6,
+      note: 'Stopped after 3 km',
+      recorded_at: '2025-10-09T19:00:00Z',
+    }
+    mockApi({ athleteLog: { entries: [entry] } })
+    renderTrends('/?period=year_2025')
+    await screen.findByTestId('load-chart')
+    const call = getMock.mock.calls.find(([path]) => path === '/api/athlete-log')
+    expect(call?.[1]).toEqual({ params: { query: { from: '2025-01-01', to: '2025-12-31' } } })
+    expect(await within(loadSection()).findByTestId('load-log-caveat')).toHaveTextContent(
+      'A pattern across a handful of episodes is an anecdote, not a finding.',
+    )
+    expect(loadChartCalls.at(-1)?.entries).toEqual([entry])
+  })
+
+  it('leaves out an entry dated before the load chart begins, so the key never names a mark it cannot draw', async () => {
+    // The load's first week starts 2025-09-29; an injury logged months before
+    // the first loaded run has no day on the chart to be marked on.
+    const before = {
+      id: '2025-06-02-1',
+      date: '2025-06-02',
+      site: 'left calf',
+      status: 'injury' as const,
+      severity: 6,
+      note: null,
+      recorded_at: '2025-10-09T19:00:00Z',
+    }
+    const inside = { ...before, id: '2025-10-08-1', date: '2025-10-08', status: 'niggle' as const, severity: 3 }
+    mockApi({ athleteLog: { entries: [before, inside] } })
+    renderTrends()
+    await screen.findByTestId('load-chart')
+    expect(await within(loadSection()).findByTestId('load-log-caveat')).toBeInTheDocument()
+    expect(loadChartCalls.at(-1)?.entries).toEqual([inside])
+  })
+
+  it('says nothing about marks when the period holds no entry', async () => {
+    mockApi()
+    renderTrends()
+    await screen.findByTestId('load-chart')
+    expect(within(loadSection()).queryByTestId('load-log-caveat')).toBeNull()
+    expect(loadChartCalls.at(-1)?.entries).toEqual([])
+  })
+
+  it('draws the load without the entries when the log cannot be read', async () => {
+    mockApi()
+    const served = getMock.getMockImplementation()
+    getMock.mockImplementation((path: string) =>
+      path === '/api/athlete-log' ? Promise.resolve(errorResult('athlete_log.json does not validate', 503)) : served?.(path),
+    )
+    renderTrends()
+    await screen.findByTestId('load-chart')
+    expect(await within(loadSection()).findByRole('alert')).toHaveTextContent(/athlete_log.json does not validate/)
   })
 
   it('names the period when the period has no TRIMP', async () => {

@@ -11,7 +11,7 @@ import { Badge } from '../components/Badge'
 import { RangeFilter } from '../components/RangeFilter'
 import { Stat, StatGroup } from '../components/Stat'
 import type { Measure } from '../format'
-import { distanceMeasure, duration, formatLocalShort, heartRateMeasure, pace, sportLabel } from '../format'
+import { distance, distanceMeasure, duration, formatLocalShort, heartRateMeasure, pace, sportLabel } from '../format'
 import styles from './Activities.module.css'
 
 type ActivitySummary = components['schemas']['ActivitySummary']
@@ -510,6 +510,13 @@ function ActivityCard({ activity }: { activity: ActivitySummary }) {
             {sportLabel(activity.sport)}
           </span>
           {activity.sub_sport === 'treadmill' && <Badge>Treadmill</Badge>}
+          {activity.recorded_distance_m !== null && (
+            // The distance below is the course's, which the athlete gave,
+            // not the watch's; the title keeps what the watch recorded.
+            <Badge title={`Official course distance; the watch recorded ${distance(activity.recorded_distance_m)}`}>
+              Official distance
+            </Badge>
+          )}
           {prKeys.length > 0 && (
             // Which distances, not just "PR": one run in the real store
             // set a 1k, a 1mi and a 3k record at once, and "PR" alone

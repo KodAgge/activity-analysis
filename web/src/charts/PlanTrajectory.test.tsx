@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '../api/schema'
+import { calendarDayOfDate } from '../format'
 import { PlanTrajectory } from './PlanTrajectory'
 import type { PlanTrajectoryProps } from './PlanTrajectory'
 import { trajectoryLayout } from './planChartMath'
@@ -326,5 +327,27 @@ describe('PlanTrajectory', () => {
     expect(container.querySelector('[data-series]')).toBeNull()
     expect(container.querySelector('[data-mark="target"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-mark="checkpoint"]')).toHaveLength(2)
+  })
+})
+
+describe('PlanTrajectory gap to the plan', () => {
+  // The newest run, 20 February, measured 25:45 where the line expects
+  // 25:40.6 that day: 1545 less 1541.4, 4 s behind.
+  const gap = { day: calendarDayOfDate('2027-02-20'), measuredS: 1545, expectedS: 1541.43, gapS: 3.57 }
+
+  it('marks and labels the gap on the newest run day', () => {
+    const { container } = render(<PlanTrajectory {...BASE} gap={gap} />)
+    const mark = container.querySelector('[data-mark="gap"]')
+    expect(mark).not.toBeNull()
+    expect(mark).toHaveTextContent('4 s behind plan')
+    expect(screen.getByRole('img', { name: /on 20 Feb 4 s behind plan, expected 25:41/ })).toBeInTheDocument()
+  })
+
+  it('draws no mark without a gap, nor without an expected line', () => {
+    const { container, unmount } = render(<PlanTrajectory {...BASE} />)
+    expect(container.querySelector('[data-mark="gap"]')).toBeNull()
+    unmount()
+    const bare = render(<PlanTrajectory {...BASE} expected={[]} gap={gap} />)
+    expect(bare.container.querySelector('[data-mark="gap"]')).toBeNull()
   })
 })

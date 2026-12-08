@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { localCalendarDay, calendarDayOfDate } from '../format'
 import { errorResult, jsonResult } from '../testFixtures'
@@ -49,6 +49,47 @@ function runsAnswer(options: GetOptions | undefined) {
 }
 
 /**
+ * Whether every query the page drawn with `queryClient` has enabled has
+ * answered: at least one, since the route mounts the view a few ticks
+ * after `render` returns, and none fetching or not yet fetched. A query
+ * the view keeps disabled has no active observer and so does not count.
+ */
+function answered(queryClient: QueryClient): boolean {
+  const active = queryClient.getQueryCache().findAll({ type: 'active' })
+  return active.length > 0 && queryClient.isFetching() === 0 && active.every((q) => q.state.status !== 'pending')
+}
+
+/**
+ * Waits until the page drawn with `queryClient` has asked for everything it
+ * will ask for. A query that answers enables the ones that depend on it
+ * (the runs and the load wait for the plan's span, a done session's laps
+ * for its run) only once React has rendered and run its effects, so each
+ * answered reading is followed by an `act` that flushes the pending render
+ * and effects, and is trusted only if it still holds after it.
+ */
+async function settle(queryClient: QueryClient): Promise<void> {
+  for (;;) {
+    await waitFor(() => {
+      expect(answered(queryClient)).toBe(true)
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    if (answered(queryClient)) return
+  }
+}
+
+/**
+ * This test draws the whole Plan view once per version and once per
+ * session of each, 23 pages, one at a time, each removed before the next.
+ * Measured on 2026-12-06 on 16 cores: 3 to 4.5 s run alone, and 26 to 28 s
+ * in each of eight copies run at once. Before, all 23 pages stayed in the
+ * document until the last one's requests arrived, which took 8 to 17 s
+ * alone and failed all eight of the same eight copies at 80 s, past this
+ * timeout. 23 full renders on a starved worker still outlast the 20 s
+ * default, so the test keeps three times the default.
+ */
+const EVERY_PAGE_TIMEOUT_MS = 60_000
+
+/**
  * The contract the snapshot rests on: `requestContract.json`'s `requests`
  * are what `activity-analysis plan snapshot` asks the server for
  * (`tests/test_plan_snapshot.py` checks the Python side), and here the
@@ -57,7 +98,7 @@ function runsAnswer(options: GetOptions | undefined) {
  * fails here until `snapshot.py`'s `plan_requests` follows it.
  */
 describe('the requests the Plan view makes', () => {
-  it('are the ones the snapshot holds, over every version of the goal', async () => {
+  it('are the ones the snapshot holds, over every version of the goal', { timeout: EVERY_PAGE_TIMEOUT_MS }, async () => {
     const asked = new Set<string>()
     getMock.mockImplementation((path: string, options?: GetOptions) => {
       asked.add(keyOf(path, options))
@@ -88,9 +129,9 @@ describe('the requests the Plan view makes', () => {
           <RouterProvider router={createSnapshotRouter(snapshot, history)} />
         </QueryClientProvider>,
       )
+      await settle(queryClient)
+      cleanup()
     }
-    await waitFor(() => {
-      expect([...asked].sort()).toEqual([...contract.requests].sort())
-    })
+    expect([...asked].sort()).toEqual([...contract.requests].sort())
   })
 })

@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
+import { About } from '../About'
 import styles from './PlanCard.module.css'
 
 export interface PlanCardProps {
@@ -6,6 +7,12 @@ export interface PlanCardProps {
   title: string
   /** A quiet line under the title: what the block covers. */
   note?: string
+  /**
+   * The explanation behind the block that a glance does not need, folded
+   * into `About` under the card's content: how a figure is computed, what
+   * a mark means. What the block covers stays in `note`.
+   */
+  about?: string
   /**
    * Something on the title's line at its far end, such as a key or a
    * badge; it wraps under the title when the line is too narrow for both.
@@ -18,14 +25,14 @@ export interface PlanCardProps {
 
 /**
  * A titled block of the plan page on its card: the white raised surface
- * every block of the page sits on, with an `<h2>`, an optional note and an
- * optional aside on the title's line. The plan page's `Section`: other
+ * every block of the page sits on, with an `<h2>`, an optional note, an
+ * optional aside on the title's line and an optional folded explanation. The plan page's `Section`: other
  * views keep `Section`, which owns no surface.
  *
  * `PlanCard.module.css` records the Runna measurements behind the padding,
  * radius, shadow and type.
  */
-export function PlanCard({ title, note, aside, className, children }: PlanCardProps) {
+export function PlanCard({ title, note, about, aside, className, children }: PlanCardProps) {
   const heading = <h2 className={styles.title}>{title}</h2>
   return (
     <section className={className === undefined ? styles.card : `${styles.card} ${className}`}>
@@ -39,6 +46,11 @@ export function PlanCard({ title, note, aside, className, children }: PlanCardPr
       )}
       {note !== undefined && <p className={styles.note}>{note}</p>}
       {children}
+      {about !== undefined && (
+        <About className={styles.about}>
+          <p>{about}</p>
+        </About>
+      )}
     </section>
   )
 }

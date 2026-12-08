@@ -11,7 +11,8 @@ The skill is not in the wheel: an installed copy of the app has the `plan` comma
 1. **Fresh runs in.** A revision is only as current as the store; see "Fresh runs" below.
 2. **`/training-plan` in Claude Code.** The skill runs `plan context`, reads it, and starts a new goal, revises the active one, or closes one whose race has passed.
 3. **A new goal.** Claude interviews the athlete one question at a time: distance, target time, race date, surface, runs a week, which days, track access, injuries and other sports.
-4. **A revision.** Claude judges every past session against the runs around its day, records each as an outcome, and changes what the evidence supports, with a reason per change.
+   Injuries and niggles go in the athlete log, below.
+4. **A revision.** Claude first asks about niggles and how each run since the last revision felt, logs the answers, see "The athlete log" below, then judges every past session against the runs around its day, records each as an outcome, and changes what the evidence supports, with a reason per change.
 5. **Check and propose.** Claude writes a draft, runs `plan check` to see what `propose` would print, including the fitness, fatigue and form the plan is expected to reach, revises the draft until it holds, and runs `plan propose`, which checks it and stores it as the goal's proposed version.
 6. **Accept or reject.** The athlete decides in the conversation, after looking at the proposal in the Plan view, and Claude runs `plan accept` or `plan reject`.
 
@@ -81,7 +82,7 @@ A draft holds:
   A session's steps are the whole session, warm-up and cool-down included, and `repeat` is how many times a step is run, except a recovery that follows a work step of two or more repeats with the same repeats or one fewer: that recovery runs between the reps, so one fewer than the reps is run whichever way it is written.
 - `changes`, on a revision: `title`, `reason`, `session_ids` and `goal_change`.
 - `outcomes`, on a revision: `session_id`, `verdict` (`done`, `partial`, `missed`, `moved` or `replaced`), `activity_ids` and a `note`.
-- `checkpoints`: `session_id`, `description` and an optional `target_time_s`.
+- `checkpoints`: `session_id`, `description`, an optional `target_time_s`, and an optional `result_time_s`, the time the checkpoint was run in at the distance its target is for, which Claude records at the revision after its session.
 - `result`, on the version that closes a goal: `time_s`, `achieved` and a `note`.
 
 Goal and session ids match `^[a-z0-9][a-z0-9-]{0,99}$`, at most 100 characters, so an id always makes a valid file name.
@@ -144,8 +145,9 @@ The schema refuses a malformed file.
     Free prose and blocks under any other label are not read, so `Warm up with 2 km easy` or a `Before the reps:` block can still contradict the steps.
     Checks 22 to 24 skip what checks 8 and 14 freeze, sessions dated and weeks ended on or before `data_through` in a revision, since a version stored before them may state a distance its steps contradict.
     A closing version, one with a `result`, is exempt from checks 16 to 24.
+25. A checkpoint's `result_time_s` is set only when its session is dated on or before `data_through`, and, against the accepted version, every checkpoint result it had is in the draft unchanged: earlier results are kept, as outcomes are by check 13.
 
-Checks 8, 10, 13 and 14 compare against the goal's `accepted` version, and check 11's window and check 12's allowance for a removed session depend on it, so they do not apply to a goal never accepted, and a pending version is never the reference.
+Checks 8, 10, 13, 14 and the second half of 25 compare against the goal's `accepted` version, and check 11's window and check 12's allowance for a removed session depend on it, so they do not apply to a goal never accepted, and a pending version is never the reference.
 
 ## Distances
 
@@ -170,6 +172,17 @@ Its four strides covered 6% more than the rule's 0.75 of their duration at 4.5 m
 The recording came out 8% longer than the rule's distance for the session, where the distance the version stated was 12% short of it.
 About half of that 8% was GPS reading the track's reps and recoveries long, which the rule leaves alone, since a plan states the distance of the track; most of the rest was a walk after the last rep that the session did not plan.
 The warm-up and cool-down, both written by distance, came within 0.2% of their steps once the jog the description left out of the warm-up was counted.
+
+## Planned load per session
+
+A plan prices its load per week only: `planned_zone_minutes` times `provenance.trimp_per_minute`, zone by zone (`planned_trimp`).
+The Plan view's accumulated chart steps its planned load on session dates, so it shares each week's planned TRIMP over the week's running sessions in proportion to their `planned_duration_s`, the durations check 19 holds the week's zone minutes to (`planProgressMath.accumulatedLoad` and `plannedShares`).
+Where none of a week's sessions states a planned time, the share is even, and an outline week's whole planned TRIMP falls on its Sunday.
+A week whose planned TRIMP is unknown, without zone minutes or with a null TRIMP per minute in a zone it plans minutes in, adds nothing, and the chart says how many weeks do.
+
+The split is the view's assumption, not the plan's: a session of the same length but more time in zone 4 carries more TRIMP than its share, so the planned line is right at each week's end and approximate inside it.
+The chart's load view explains the assumption; `docs/reference/frontend.md` has where.
+Nothing in Python reads it.
 
 ## The CLI
 
@@ -238,6 +251,31 @@ The skill asks for this before planning when `freshness.days_since_newest_run` i
 When `freshness.days_since_resting_hr` is over 28, or a recent run has `rest_from_setting` true, it also asks for a full Garmin export (Account, Data Management, Export Your Data) to ingest, since single-run exports carry no resting heart rate and TRIMP is otherwise weighed against an older rest or the device setting.
 `ingest` recomputes after an export that brought only new resting heart rate days too.
 
+## The athlete log
+
+The athlete's niggles, injuries and resolved sites, and how hard each run felt, are kept in `data/athlete_log.json` across goals, written by `activity-analysis log`; `docs/reference/derived-layer.md`, "The athlete log", has the file and why it sits beside the canonical layer.
+The skill's check-in at each revision asks for both, one question at a time, and logs the answers; the interview reads the log for open sites before asking about injuries.
+
+| Command | Does |
+| --- | --- |
+| `log niggle --site S --severity N [--date D] [--note T]` | Logs a niggle: noticed, and running carries on. |
+| `log injury --site S --severity N [--date D] [--note T]` | Logs an injury: it changes or stops the running. |
+| `log resolved --site S [--date D] [--note T]` | Logs that a site has gone, which ends its episode; severity 0. |
+| `log effort RUN --rpe N [--note T]` | Logs how hard a run felt, 1 to 10, replacing any effort it had. `RUN` is an activity id, or a local date holding exactly one run; a date with none or several exits 1 listing that day's runs. |
+| `log effort RUN --clear` | Forgets a run's effort; it also takes the id of a run no longer stored. |
+| `log list [--since D]` | Prints the entries and the efforts oldest first, and flags an effort whose run is no longer stored. |
+| `log remove ID` | Deletes an entry logged by mistake. |
+
+Severity reads 0 none, 1-3 noticed but running unchanged, 4-6 changed or shortened a run, 7-10 cannot run.
+`--date` defaults to today, and a date after today is refused.
+A site is stored trimmed and lowercased; the skill reuses the names already logged so one site keeps one name.
+Entries are never edited, so the log is a history: a change is a new entry on the day it was noticed.
+Every command takes `--root` and `--athlete`, and every expected failure is one line on stderr and exit 1.
+`--athlete` defaults to the athlete the app shows, `athlete_log.served_athlete`: the default athlete when the stored activities or the log hold it, else the first of their athletes by id, so the commands write the log Trends and `plan context` read.
+
+`plan context` carries the entries as `athlete_log` and each recent run's effort as `rpe` and `rpe_note`, below, and Trends marks the entries on its training load chart (`docs/reference/frontend.md`, "Training load").
+Nothing in the code reads the log to judge load: the skill weighs it, and says that a pattern across a handful of episodes is an anecdote.
+
 ## The context
 
 `plan context` prints one JSON document, built by `build_context` in `src/activity_analysis/plan/context.py`.
@@ -248,15 +286,17 @@ It introduces no metric: every figure is read through the query and analysis fun
 | `generated_for` | The date every window below is measured from, `--today`. |
 | `freshness` | `newest_run_local_date`, the newest run on or before that date, and `days_since_newest_run`; `resting_hr_measured_through`, the newest day with a measured resting heart rate on or before that date, null without one, and `days_since_resting_hr`. Only a full Garmin export carries the resting series, so it ages while single-run exports keep the runs fresh. `load_measured_through`, the last loaded run's day, where the stored load series ends, null on an empty store; and `load_decay_warning`, null unless `load` holds a decayed day after it, the sentence the skill passes on: the decayed days assume no training, so fatigue is understated if a run since then has not been loaded. |
 | `profile` | `max_hr_bpm` and `zone_boundaries_bpm` from the newest `athlete_profile` row. |
-| `zones` | The threshold heart rate in force at the newest run: `lthr_bpm`, `boundaries_bpm` (the four upper edges of zones 1 to 4), `readings`, the efforts the estimate was taken from, and `trimp_per_minute`, five values for zones 1 to 5: each zone's summed TRIMP over its summed minutes across the runs of the last 84 days, counting only the minutes that carry a TRIMP, null for a zone with none. `propose` stamps it on the version. Null until three readings exist. |
+| `zones` | The threshold heart rate in force at the newest run: `lthr_bpm`, `boundaries_bpm` (the four upper edges of zones 1 to 4), `readings`, the efforts the estimate was taken from, and `trimp_per_minute`, five values for zones 1 to 5: each zone's summed TRIMP over its summed minutes across the runs of the last 84 days, HIIT sessions left out, counting only the minutes that carry a TRIMP, null for a zone with none. `propose` stamps it on the version. Null until three readings exist. |
 | `load` | The daily training load series, `local_date`, `trimp`, `ctl`, `atl`, `form`, `distance_7d_m`, the rolling seven day distance, and `decayed`, from 84 days before `generated_for` through it. It is `GET /api/training-load`'s `days` for the same dates: the stored series through the last loaded run's day, then each day after it through `generated_for` as that day decayed with no training, `decayed` true. |
-| `recent_runs` | Every run from 84 days before `generated_for` through it, oldest first: activity id, local date, distance, moving time, average speed and heart rate, `max_hr_bpm`, the run's peak heart rate, `indoor`, tags, time per zone, `decoupling_pct`, `longest_prior_30d_m`, `longest_prior_30d_ratio`, `trimp`, `rest_from_setting` and `estimated_zone_s`, seconds in the five estimated zones. `trimp` is null and `estimated_zone_s` empty for a run without heart rate. `longest_prior_30d_m` is the longest run of the 30 days before the run and `longest_prior_30d_ratio` its distance over that, from `activity_metrics`: 0 and null when those days held no run, both null when the store's history does not reach back 30 days; the skill measures every planned session and judged run against it, "The single-run step" in `SKILL.md`. `rest_from_setting` is true when the run's rest came from the device's resting setting, because no measured rest was 90 days or less old, whether or not the run had heart rate to weigh. `laps` is the run's device laps in `lap_index` order, each with `lap_index`, `trigger`, `elapsed_time_s`, `distance_m`, `avg_speed_mps`, `avg_hr_bpm` and `max_hr_bpm`, the lap's peak heart rate, and nothing positional; empty for a run without laps, as a GPX import is. The skill judges a quality session's reps by each rep lap's `max_hr_bpm` against the work step's heart-rate range, because heart rate lags the pace by a minute or more and a rep's average carries that first minute's climb and reads a hard rep as easy. |
-| `weekly` | 26 weeks of run count, distance and moving time, ending with the current week, each with `trimp` and `zone_minutes`, minutes in the five estimated zones. `trimp` is null for a week whose runs all lack heart rate, `zone_minutes` for a week whose runs all lack estimated zones (no heart rate, or before the first threshold estimate), and both are zero for a week without runs. |
+| `recent_runs` | Every run from 84 days before `generated_for` through it, oldest first: activity id, local date, distance, moving time, average speed and heart rate, `max_hr_bpm`, the run's peak heart rate, `indoor`, tags, time per zone, `decoupling_pct`, `longest_prior_30d_m`, `longest_prior_30d_ratio`, `trimp`, `rest_from_setting` and `estimated_zone_s`, seconds in the five estimated zones. `trimp` is null and `estimated_zone_s` empty for a run without heart rate. `rpe`, how hard the athlete said the run felt from 1 to 10, and `rpe_note` come from the athlete log, both null when not logged. `longest_prior_30d_m` is the longest run of the 30 days before the run and `longest_prior_30d_ratio` its distance over that, from `activity_metrics`: 0 and null when those days held no run, both null when the store's history does not reach back 30 days; the skill measures every planned session and judged run against it, "The single-run step" in `SKILL.md`. `rest_from_setting` is true when the run's rest came from the device's resting setting, because no measured rest was 90 days or less old, whether or not the run had heart rate to weigh. `laps` is the run's device laps in `lap_index` order, each with `lap_index`, `trigger`, `elapsed_time_s`, `distance_m`, `avg_speed_mps`, `avg_hr_bpm` and `max_hr_bpm`, the lap's peak heart rate, and nothing positional; empty for a run without laps, as a GPX import is. The skill judges a quality session's reps by each rep lap's `max_hr_bpm` against the work step's heart-rate range, because heart rate lags the pace by a minute or more and a rep's average carries that first minute's climb and reads a hard rep as easy. |
+| `other_sports` | Every activity of another sport over the same days as `recent_runs`, oldest first, read through the query behind `/api/activities` that the Plan calendar's other-sport cards are drawn from and filtered as the calendar filters it: no runs, and no walks, including a run `recompute` counted as a walk. Each carries `activity_id`, `local_date`, `sport`, `sub_sport` (`strength_training` for the gym), `duration_s`, the device's timer else the elapsed time, `distance_m`, null where none or zero was recorded, `avg_hr_bpm` and `max_hr_bpm`, null without heart rate, and `trimp`, the session's training load, which only a HIIT session has, since HIIT is the one other sport the load counts, so its TRIMP is in `load` and `weekly` too; null for every other sport. It carries no exercise names or categories: the watch guesses which exercises a gym session held, so duration and heart rate are its facts. Empty when the window holds no other sport. |
+| `weekly` | 26 weeks of run count, distance and moving time, ending with the current week, each with `trimp` and `zone_minutes`, minutes in the five estimated zones, both counting the week's HIIT sessions as well as its runs. `trimp` is null for a week whose runs all lack heart rate, `zone_minutes` for a week whose runs all lack estimated zones (no heart rate, or before the first threshold estimate), and both are zero for a week without runs. |
 | `predictions` | `/api/predictions`' payload, plus `recent_best_efforts`, the window's best effort at each prediction distance with its activity id and local date. |
 | `records` | The all-time record at each prediction distance, as `/api/records` serves it, plus `local_date` and `fitness_then`. |
 | `fitness_now` | `hr_vo2max_smoothed`, `best_efforts_vdot`, `vdot` and `garmin_vo2max` in force on `generated_for`. `best_efforts_vdot` is the prediction series' smoothed value, null when the series has none, and is where `expected_vdot` starts. `anchor` no longer exists: predictions are no longer converted from one effort. |
 | `trends` | `/api/trends`' payload, with points from 84 days before `generated_for` through it. |
 | `plan` | The active goal, else the newest goal with a pending version: `goal_id`, `accepted`, `pending`, and `pending_new_goal`, another goal's first version awaiting a verdict. Null when there is neither. |
+| `athlete_log` | `entries`: every niggle, injury and resolved site in the athlete log dated on or before `generated_for`, of every goal, oldest first, each as the file holds it: `id`, `date`, `site`, `status`, `severity`, `note` and `recorded_at`. Across goals because an injury written in an archived goal's `constraints.notes` left the context with that goal. |
 
 `fitness_then` and `fitness_now` hold the latest `fitness_series` row's `hr_vo2max_smoothed` and `vdot` on or before the date, `vdot` being that run's own and null when it held no eligible effort, and `garmin_vo2max`, Garmin's value on the latest day on or before it, unrounded, where the watch shows it as a whole number.
 
@@ -268,7 +308,7 @@ Measured on the real store on 2026-11-17, with `laps` added: the 42 recent runs 
 
 `/plan` opens on the active goal, else the first goal with a pending version, else the newest, and `/plan/$goalId` on one goal.
 Of that goal it shows the version `?version=N` names, else the pending one, else the accepted one, else the newest.
-It draws the goal and Claude's estimate, a pending version's changes, the assessment, the next session, a calendar of the sessions beside the runs done each day, each session done, missed or to come, a done session's run against its plan, each session as a workout profile, weekly distance planned against run, measured and expected fitness, fatigue and form, the best-effort prediction across versions, and the version history.
+It draws the goal and Claude's estimate, a pending version's changes, the assessment, the next session, a calendar of the sessions beside the runs done each day, each session done, missed or to come, a done session's run against its plan, each session as a workout profile, the sessions done and the kilometres run so far, weekly distance planned against run, distance or load accumulated over the plan, measured and expected fitness, fatigue and form, the best-effort prediction across versions with the gap to the expected line, the checkpoints against their targets, how many quality reps ran inside their target pace range week by week, and the version history.
 It is read-only: where it asks for a decision, it names `/training-plan` or `plan accept`.
 It prints as a PDF of the page, of the page with every session, or of the next week's sessions alone, and copies the next week as plain text, for taking the week along after a Sunday revision.
 `docs/reference/frontend.md`, "The views", has each section and why it is drawn as it is.
@@ -287,7 +327,9 @@ It embeds the responses for every version of that goal, so the history's links w
 A done session's detail compares its run with the plan step by step from the run's laps, so the snapshot embeds `GET /api/activities/{id}/laps` for every run a session would line up, `laps_requests`, which mirrors `planActualMath.lapsRunId`: the one run a session counts, when it has a work or recovery step.
 Besides the plan, the page carries the load the app measures from heart rate: each done session's TRIMP in its dialog, this week's TRIMP against its plan and the weekly TRIMP planned against run, the planned and run minutes in each zone group, the latest whole week's fitness, fatigue and form, and the weekly means of all three measured against the plan's expected ones, with fitness and form on race morning.
 It also carries the predicted time at the goal distance with the best-efforts band, on the estimate card and the trajectory.
+The page opens on the Plan view's phone glance card, the gap to the plan's expected line, the sessions done, the kilometres run against those planned by today and the countdown, from the same embedded responses (`docs/reference/frontend.md`).
 None of it adds a request: the load is the training load the page already embedded, and the band rides on the prediction history.
+The Quality reps card lines up the same runs' laps the session dialogs ask for, through `lapsRunId`, so it adds no request either.
 Measured on the real store on 2026-11-28: 1.41 MB, of which 0.68 MB is data, and 2.1 s to write; the same store written without the band and the load figures was 1.39 MB, so they add 25 KB, 22 KB of it data.
 
 ### Sending it to the phone through Google Drive
@@ -320,7 +362,7 @@ An `ingest --no-recompute` that stored anything writes none, since the derived l
 
 `npm run build` builds the template after the app, `web/vite.snapshot.config.ts` into `web/dist/plan-snapshot.html`, and the wheel carries it beside the app; `docs/reference/frontend.md`, "The plan snapshot", has the frontend side.
 `plan/snapshot.py` calls the FastAPI application in-process through ASGI, with no socket, for exactly the requests the Plan view will make, and replaces the template's placeholder with them.
-Which requests those are is the view's own logic, the runs over the plan's weeks and the eight before, the training load from the fitness chart's first day, the history at the goal distance and the laps of each run a done session is compared with, so `plan_requests` and `laps_requests` mirror it.
+Which requests those are is the view's own logic, the threshold, the VO2max and the efficiency trend once each, the runs over the plan's weeks and the eight before, the training load from the fitness chart's first day, the history at the goal distance and the laps of each run a done session is compared with, so `plan_requests` and `laps_requests` mirror it.
 The plan's own span is asked for every sport, since the calendar draws the other sports as small cards, and the weeks before it for running only; an activity summary carries no position or trace, so neither reaches the page.
 The laps depend on the runs, so `snapshot.py` asks for them after the runs, from the runs it collected over each version's span, `runs_only`.
 `web/src/snapshot/requestContract.json` holds both sides to one list: `tests/test_plan_snapshot.py` computes it in Python, and `planRequests.test.tsx` records what the Plan view asks for on the same goal, with each session's detail opened in turn; the contract's `runs` answer `/api/activities` on both sides.

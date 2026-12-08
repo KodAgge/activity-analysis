@@ -204,6 +204,10 @@ class Checkpoint(_Strict):
     session_id: str
     description: str
     target_time_s: float | None = Field(default=None, gt=0)
+    # The time the checkpoint was run in, at the same distance as its target,
+    # recorded by Claude once the session has a run; the Plan view's
+    # Checkpoints card shows it, and a dash until it is recorded.
+    result_time_s: float | None = Field(default=None, gt=0)
 
 
 class RaceResult(_Strict):

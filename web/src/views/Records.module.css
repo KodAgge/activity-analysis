@@ -16,32 +16,27 @@
 }
 
 /*
- * The eligibility rule, stated.
+ * The eligibility rule, stated, and folded into `About` with the season
+ * best's and the age grade's: a caption about the list above it, not a
+ * section of its own.
  *
  * It is load-bearing rather than filler: the store's fastest 400 m effort
- * is 29.7 s and the record shown is 91.1 s, and a reader who notices that
- * deserves to be told it is a GPS jump rather than a bug. So it stays -
- * but it is a caption about the list above it, not a section of its own,
- * and it gets a caption's treatment: `--text-caption` in `--ink-dim`,
- * marked off by a rule above it rather than by a box around it.
+ * is 29.7 s and the record shown is 91.1 s, and a reader who wonders why
+ * deserves to be told it is a GPS jump rather than a bug.
  *
- * The rule is full-bleed and drawn as a pseudo-element, the same way
- * `Section.module.css` and the shell's staleness strip draw theirs, and for
- * the same reason: every other line on this page - the group band's own two
- * edges included - runs edge to edge, and a footnote whose one rule stopped
- * at the gutter would be the only one that did.
+ * It is marked off by a full-bleed rule above it rather than by a box
+ * around it, drawn as a pseudo-element the way `Section.module.css` and the
+ * shell's staleness strip draw theirs: every other line on this page - the
+ * group band's own two edges included - runs edge to edge, and a footnote
+ * whose one rule stopped at the gutter would be the only one that did.
  */
-.note {
+.about {
   position: relative;
-  max-width: 44rem;
   margin: var(--space-4) 0 0;
   padding-top: var(--space-4);
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  line-height: var(--leading-body);
 }
 
-.note::before {
+.about::before {
   content: '';
   position: absolute;
   top: 0;
@@ -51,20 +46,32 @@
   background: var(--border);
 }
 
-.note strong {
-  color: var(--ink);
-  font-weight: var(--weight-medium);
-}
-
 /*
- * A second paragraph of the same footnote, the age grade's basis, under
- * the eligibility rule: one rule above the pair, not one per paragraph.
+ * The period picker, All time then each year: Progression's distance chips,
+ * composed rather than restated, so the two chip rows stay one control.
+ * `pillInput` and `pillBody` must both be composed, because Progression's
+ * checked and focus rules select one through the other.
  */
-.note + .note {
-  margin-top: var(--space-2);
-  padding-top: 0;
+.picker {
+  composes: picker from './Progression.module.css';
 }
 
-.note + .note::before {
-  content: none;
+.pickerLabel {
+  composes: pickerLabel from './Progression.module.css';
+}
+
+.pills {
+  composes: pills from './Progression.module.css';
+}
+
+.pill {
+  composes: pill from './Progression.module.css';
+}
+
+.pillInput {
+  composes: pillInput from './Progression.module.css';
+}
+
+.pillBody {
+  composes: pillBody from './Progression.module.css';
 }

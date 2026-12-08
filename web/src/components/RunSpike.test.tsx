@@ -16,9 +16,12 @@ describe('RunSpike', () => {
     expect(screen.getByText('10% longer')).toBeInTheDocument()
   })
 
-  it('keeps the caption naming the study and its limits in the open', () => {
+  it('keeps the line naming the source and its limits in the open, and folds the study behind it', () => {
     render(<RunSpike ratio={0.6} longestPriorM={10000} absentReason={null} />)
-    expect(screen.getByText(SPIKE_REFERENCE_CAPTION)).toBeVisible()
+    expect(screen.getByText(SPIKE_REFERENCE_CAPTION_COMPACT)).toBeVisible()
+    const full = screen.getByText(SPIKE_REFERENCE_CAPTION)
+    expect(full).not.toBeVisible()
+    expect(full.closest('details')).toHaveTextContent('About the dashed line')
     expect(SPIKE_REFERENCE_CAPTION).toContain('Frandsen et al. 2025')
     expect(SPIKE_REFERENCE_CAPTION).toContain('not a rule')
   })

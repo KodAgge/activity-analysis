@@ -686,6 +686,7 @@
     "/api/plans/5k-2027-03-13",
     "/api/threshold",
     "/api/fitness",
+    "/api/trends",
     "/api/activities?from=2027-02-08&limit=200&offset=0&sport=all&to=2027-03-15",
     "/api/training-load?decay=false&from=2026-11-30&to=2027-03-14",
     "/api/activities?from=2026-12-14&limit=200&offset=0&sport=running&to=2027-02-08",

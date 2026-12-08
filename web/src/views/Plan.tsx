@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { ALL_SPORTS } from '../api/activitySearch'
 import { describeApiError, isNotFoundError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -8,6 +8,7 @@ import type { PlanSearch } from '../api/planSearch'
 import { queries } from '../api/queries'
 import { Absent } from '../components/Absent'
 import chartCard from '../charts/PlanChartCard.module.css'
+import { PlanAccumulated } from '../charts/PlanAccumulated'
 import { PlanFitness } from '../charts/PlanFitness'
 import { PlanIntensity } from '../charts/PlanIntensity'
 import { PlanLeadIn } from '../charts/PlanLeadIn'
@@ -28,22 +29,28 @@ import {
   planDays,
   weeklyMix,
 } from '../charts/planShapeMath'
+import { AerobicFitness } from '../components/plan/AerobicFitness'
 import { NextSession } from '../components/plan/NextSession'
 import { PlanCard, PlanGrid, PlanSurface } from '../components/plan/PlanCard'
 import { PlanAssessment } from '../components/plan/PlanAssessment'
 import { PlanCalendar } from '../components/plan/PlanCalendar'
+import { PlanCheckpoints } from '../components/plan/PlanCheckpoints'
+import { PlanGlance } from '../components/plan/PlanGlance'
 import { PlanHeader } from '../components/plan/PlanHeader'
 import { PlanHistory } from '../components/plan/PlanHistory'
+import { PlanQuality } from '../components/plan/PlanQuality'
 import { PlanRow } from '../components/plan/PlanRow'
 import { ROW_LIST, rowClass } from '../components/plan/planRowClasses'
 import { ProposalPanel } from '../components/plan/ProposalPanel'
 import { SessionAppendix, SessionDialog, WeekAppendix } from '../components/plan/SessionDetail'
+import type { SessionOrigin } from '../components/plan/SessionDetail'
 import {
   RUNS_LOADING,
   archivedByAccepting,
   changedSessionIds,
   checkpointSessions,
   currentAndPending,
+  daysToRace,
   displayedGoal,
   expectedLine,
   isoDateOfDay,
@@ -75,6 +82,17 @@ import {
   weeklyZoneMix,
 } from '../components/plan/planLoadMath'
 import type { RunLoad } from '../components/plan/planLoadMath'
+import {
+  accumulatedDistance,
+  accumulatedLoad,
+  bestEffortsRate,
+  expectedRate,
+  planGap,
+  raceDayState,
+  sessionCounts,
+  weekSessionMarks,
+} from '../components/plan/planProgressMath'
+import type { AgainstPlan, PlanProgress } from '../components/plan/PlanHeader'
 import {
   calendarDayOfDate,
   calendarDayOfLocalDate,
@@ -111,18 +129,21 @@ export interface PlanProps {
  * revised through `activity-analysis plan` and the `/training-plan` skill,
  * and every place the page asks for a decision names the command.
  *
- * Top to bottom: the goal with the phase strip, the proposal when one is
- * shown, the calendar, every session's detail in the long PDF only, the
- * next week's sessions in the week PDF only, the next session, the
- * assessment, the eight weeks before the plan, weekly distance, the
- * weekly load, the heart-rate mix, fitness and fatigue, the VO2max
- * outlook, the intensity mix, the target paces, the trajectory, the
- * history and the other goals.
+ * Top to bottom: on a phone, the glance card (`PlanGlance`); the goal
+ * with the phase strip, the proposal when one is shown, the calendar,
+ * every session's detail in the long PDF only, the next week's sessions
+ * in the week PDF only, the next session, the assessment, the aerobic
+ * fitness card (heart rate at reference pace and decoupling), the eight
+ * weeks before the plan, weekly distance, the
+ * distance or load accumulated, the weekly load, the heart-rate mix,
+ * fitness and fatigue, the VO2max outlook, the intensity mix, the target
+ * paces, the trajectory, the checkpoints, the quality reps, the history
+ * and the other goals.
  * The calendar moved up and the overview charts came in at the
  * maintainer's ask on 2026-11-15.
- * Eight of the nine charts stand in pairs, side by side where the column
- * is wide enough for two (`CHART_PAIR_MIN`); fitness and fatigue takes the
- * full width.
+ * Eight of the ten charts stand in pairs, side by side where the column
+ * is wide enough for two (`CHART_PAIR_MIN`); the accumulated chart and
+ * fitness and fatigue take the full width.
  */
 export function Plan({ today = new Date() }: PlanProps) {
   const { goalId } = useParams({ strict: false })
@@ -299,6 +320,27 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
   const historyKnown = !historyEnabled || historyQuery.isSuccess
   const measuredNoteText = historyNote(historyQuery, historyEnabled)
   const measuredStart = measuredFrom(plan)
+  const expected = expectedLine(entry, historyKnown ? history : null)
+  const todayDay = calendarDayOfLocalDate(today)
+  const runsKnown = runsQuery.isSuccess
+  const distanceSoFar = accumulatedDistance(plan, runsKnown ? runsByDay : null, todayDay)
+  const loadSoFar = accumulatedLoad(plan, loadQuery.isSuccess ? runLoads : null, todayDay)
+  // The sessions and kilometres once the runs are in and the plan has begun.
+  const progress: PlanProgress | null =
+    distanceSoFar === null || distanceSoFar.runSoFar === null || todayDay < distanceSoFar.firstDay
+      ? null
+      : {
+          counts: sessionCounts(plan, states),
+          runM: distanceSoFar.runSoFar,
+          plannedByTodayM: distanceSoFar.plannedByToday,
+          weekMarks: weekSessionMarks(plan, states),
+        }
+  const gap = planGap(expected, history)
+  // The race's result, from the shown version or else the goal's accepted
+  // one, so a closed goal states it on any of its versions.
+  const result = plan.result ?? accepted?.result ?? null
+  const against: AgainstPlan | null =
+    gap === null ? null : { gap, planRate: expectedRate(expected, gap.day), measuredRate: bestEffortsRate(history) }
   const outlook = outlookSeries(plan, history, measuredStart)
   const fitness = fitnessSeries(plan, loadQuery.data?.weeks ?? NO_LOAD_WEEKS)
   const loadNow = latestLoad(loadQuery.data?.weeks ?? NO_LOAD_WEEKS, loadQuery.data?.measured_through ?? null)
@@ -310,6 +352,11 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
 
   return (
     <div className={styles.plan}>
+      <PlanGlance
+        gap={gap}
+        progress={progress}
+        raceDay={raceDayState(detail.status, result, daysToRace(plan.goal.race_date, today))}
+      />
       {pendingNumber !== undefined && pendingNumber !== entry.number && (
         <PlanSurface className={styles.pendingNotice}>
           <span className={styles.pendingTag}>Proposed</span>
@@ -321,12 +368,14 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
       <PlanHeader
         entry={entry}
         goalStatus={detail.status}
-        result={plan.result ?? accepted?.result ?? null}
+        result={result}
         week={week}
         today={today}
         predictedTodayS={latestBestEffortsS(history)}
         predictedTodayBand={latestBestEffortsBand(history)}
         zoneBoundaries={zoneBoundaries}
+        progress={progress}
+        against={against}
       />
       {entry.status === 'proposed' && (
         <ProposalPanel entry={entry} goalId={goalId} archives={archivedByAccepting(plans, goalId)} />
@@ -373,6 +422,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
         {...hr}
       />
       <PlanAssessment assessment={plan.assessment} />
+      <AerobicFitness today={today} />
       <PlanGrid min={CHART_PAIR_MIN}>
         <LeadIn plan={plan} today={today} />
         <PlanCard
@@ -383,11 +433,21 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
           <PlanVolume weeks={weeklyDistance(plan, runsByDay, today)} runsNote={runsNote} />
         </PlanCard>
       </PlanGrid>
+      {distanceSoFar !== null && loadSoFar !== null && (
+        <PlanAccumulated
+          distance={distanceSoFar}
+          load={loadSoFar}
+          todayDay={todayDay}
+          distanceNote={runsNote}
+          loadNote={runLoadsNote}
+        />
+      )}
       <PlanGrid min={CHART_PAIR_MIN}>
         <PlanCard
           className={chartCard.card}
           title="Weekly load"
-          note="Planned against run TRIMP. Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone."
+          note="Planned against the TRIMP of runs and HIIT sessions."
+          about="Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone."
         >
           <PlanLoad
             weeks={weeklyLoad(plan, runLoads, today)}
@@ -409,7 +469,8 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
       <PlanCard
         className={chartCard.card}
         title="Fitness and fatigue"
-        note="Weekly means of fitness (CTL), fatigue (ATL) and form, their difference, measured and as the plan's TRIMP is expected to move them. The first three figures are the latest whole week measured, per day."
+        note="Weekly means of fitness (CTL), fatigue (ATL) and form, their difference, measured and as the plan's TRIMP is expected to move them."
+        about="The first three figures are the latest whole week measured, per day."
       >
         <PlanFitness
           expected={fitness.expected}
@@ -428,7 +489,8 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
         <PlanCard
           className={chartCard.card}
           title="VO2max outlook"
-          note="Expected by Claude per week, against what was measured. VDOT is the race-time equivalent; Garmin's is the watch's own."
+          note="Expected by Claude per week, against what was measured."
+          about="VDOT is the race-time equivalent; Garmin's is the watch's own."
         >
           <PlanOutlook
             expected={outlook.expected}
@@ -471,19 +533,34 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
         <PlanCard
           className={chartCard.card}
           title="Trajectory"
-          note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target. The shaded band is where the best run of the next four weeks fell on two days in three, so a move inside it is not yet progress.`}
+          note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target.`}
+          about="The shaded band is where the best run of the next four weeks fell on two days in three, so a move inside it is not yet progress."
         >
           <PlanTrajectory
-            expected={expectedLine(entry, historyKnown ? history : null)}
+            expected={expected}
             history={history}
             targetS={plan.goal.target_time_s}
             raceDate={plan.goal.race_date}
             measuredFrom={measuredStart}
             checkpoints={checkpointSessions(plan)}
             measuredNote={measuredNoteText}
+            gap={gap}
           />
         </PlanCard>
       </PlanGrid>
+      <PlanCheckpoints
+        version={plan}
+        states={states}
+        result={result}
+        todayDay={todayDay}
+      />
+      <PlanQuality
+        version={plan}
+        states={states}
+        runs={runs}
+        runsNote={runsNote}
+        onOpenSession={sessionUrl.open}
+      />
       {/* Each full width: their rows fall into columns of their own on a
           desktop, so neither card stands short beside the other. */}
       <PlanHistory goalId={goalId} versions={detail.versions} shownNumber={entry.number} today={today} />
@@ -497,6 +574,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
           today={today}
           {...hr}
           onClose={sessionUrl.close}
+          returnFocus={sessionUrl.origin}
         />
       )}
     </div>
@@ -510,14 +588,23 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
  * was opened from rather than pushing another, so back does not then
  * reopen it. One opened from a shared link has no entry of the page's to
  * go back to, so closing it replaces the URL with one without the param.
+ * `origin` is where the last session opened here was opened from, which
+ * the dialog gives focus back to; a shared link's is the calendar.
  */
-function useSessionUrl(): { open: (id: string) => void; close: () => void } {
+function useSessionUrl(): {
+  open: (id: string, origin?: SessionOrigin) => void
+  close: () => void
+  origin: SessionOrigin
+} {
   const navigate = useNavigate()
   const router = useRouter()
   const openedHere = useRef(false)
+  const [origin, setOrigin] = useState<SessionOrigin>('calendar')
   return {
-    open: (id) => {
+    origin,
+    open: (id, from = 'calendar') => {
       openedHere.current = true
+      setOrigin(from)
       void navigate({ to: '.', search: (prev: PlanSearch) => ({ ...prev, session: id }) })
     },
     close: () => {

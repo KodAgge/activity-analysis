@@ -584,6 +584,41 @@ describe('ActivityDetail', () => {
     ).toBeInTheDocument()
   })
 
+  it("says under the header when a run's distance is its official course's, with what the watch recorded", async () => {
+    mockApi({
+      detail: detailFixture({ summary: summaryFixture({ distance_m: 10000, recorded_distance_m: 9680 }) }),
+      streams: streamsFixture(),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    expect(
+      await screen.findByText(
+        'Distance corrected to the official course of 10.00 km: the watch recorded 9.68 km, 3.2% short, ' +
+          'so every distance, pace and best effort of this run is scaled to the course.',
+      ),
+    ).toBeInTheDocument()
+    expect(statValue('Official distance')).toBe(distance(10000))
+  })
+
+  it('says a track the watch measured long was scaled down', async () => {
+    mockApi({
+      detail: detailFixture({ summary: summaryFixture({ distance_m: 5000, recorded_distance_m: 5150 }) }),
+      streams: streamsFixture(),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    expect(await screen.findByText(/the watch recorded 5\.15 km, 3\.0% long/)).toBeInTheDocument()
+  })
+
+  it('labels the distance as recorded and says nothing more for a run that was not corrected', async () => {
+    mockApi({ detail: detailFixture(), streams: streamsFixture() })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    await screen.findAllByText(formatPace(summaryFixture().avg_speed_mps))
+    expect(statValue('Distance')).toBe(distance(9234.22))
+    expect(screen.queryByText(/official course/)).toBeNull()
+  })
+
   it('says nothing about sport for an activity counted as what it was recorded as', async () => {
     mockApi({ detail: detailFixture(), streams: streamsFixture() })
     renderActivityDetailAt('6116b2e90f551a6c')

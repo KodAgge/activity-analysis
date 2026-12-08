@@ -73,12 +73,14 @@ def test_context_prints_json_with_every_section(ingested_store: Paths) -> None:
         "zones",
         "load",
         "recent_runs",
+        "other_sports",
         "weekly",
         "predictions",
         "records",
         "fitness_now",
         "trends",
         "plan",
+        "athlete_log",
     }
 
 

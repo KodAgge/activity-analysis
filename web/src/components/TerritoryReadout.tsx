@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { type GrowthSummary, SPARK_HEIGHT, SPARK_WIDTH, growthSummary, sparkPath } from '../charts/territoryGrowthMath'
 import { area, areaMeasure, metresLabel, shortLocalDate } from '../format'
 import { DESKTOP_LAYOUT_QUERY, useMediaQuery } from '../views/useMediaQuery'
+import { About } from './About'
 import { Stat, StatGroup } from './Stat'
 import styles from './TerritoryReadout.module.css'
 
@@ -130,16 +131,15 @@ export interface TerritoryRulesProps {
  */
 export function TerritoryRules({ closureMaxM, sliverRadiusM }: TerritoryRulesProps) {
   return (
-    <details className={styles.footnote}>
-      <summary className={styles.footnoteSummary}>What counts, and why</summary>
-      <p className={styles.footnoteBody}>
+    <About summary="What counts, and why" className={styles.footnote}>
+      <p>
         An outdoor run claims ground when its last position is within {metresLabel(closureMaxM)} of its first: the
         loop is closed with a straight line, and the ground it encloses is every area its track surrounds, however
         often it crosses itself. Strips narrower than {metresLabel(2 * sliverRadiusM)} are left out, so an
         out-and-back along one road claims nothing. Ground claimed twice counts once, which is why the total is less
         than the runs&apos; own areas added up. Treadmill runs have no positions and claim nothing.
       </p>
-    </details>
+    </About>
   )
 }
 

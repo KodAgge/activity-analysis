@@ -147,14 +147,22 @@ describe('changedSessionIds', () => {
 })
 
 describe('splitRuns', () => {
-  it('keeps the runs for the plan and sets every other sport aside, a walk and an unknown sport included', () => {
+  it('keeps the runs for the plan and sets every other sport aside, an unknown sport included', () => {
     const run = activitySummaryFixture({ activity_id: 'run' })
     const ride = activitySummaryFixture({ activity_id: 'ride', sport: 'cycling' })
-    const walk = activitySummaryFixture({ activity_id: 'walk', sport: 'walking', recorded_sport: 'running' })
     const unknown = activitySummaryFixture({ activity_id: 'gpx', sport: null })
-    const { runs, others } = splitRuns([ride, run, walk, unknown])
+    const { runs, others } = splitRuns([ride, run, unknown])
     expect(runs.map((a) => a.activity_id)).toEqual(['run'])
-    expect(others.map((a) => a.activity_id)).toEqual(['ride', 'walk', 'gpx'])
+    expect(others.map((a) => a.activity_id)).toEqual(['ride', 'gpx'])
+  })
+
+  it('leaves walks out of both, a run counted as a walk included', () => {
+    const run = activitySummaryFixture({ activity_id: 'run' })
+    const walk = activitySummaryFixture({ activity_id: 'walk', sport: 'walking', recorded_sport: 'walking' })
+    const slowRun = activitySummaryFixture({ activity_id: 'slow', sport: 'walking', recorded_sport: 'running' })
+    const { runs, others } = splitRuns([walk, run, slowRun])
+    expect(runs.map((a) => a.activity_id)).toEqual(['run'])
+    expect(others).toEqual([])
   })
 })
 

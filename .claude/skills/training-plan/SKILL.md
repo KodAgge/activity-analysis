@@ -50,6 +50,17 @@ Say why: TRIMP weighs every run against the resting heart rate, and without a fr
 The export takes Garmin a while, so plan meanwhile if the athlete prefers, and say the load figures are weighed against an older rest or the setting.
 When `days_since_resting_hr` is null the store has never held a measured rest, as with a Strava-only store: ask once whether the athlete has a Garmin account, and do not ask again if not.
 
+### The athlete log
+
+`athlete_log.entries` is every niggle, injury and resolved site the athlete has logged, of every goal, oldest first: `id`, `date`, `site`, `status` (`niggle`, `injury` or `resolved`), `severity` from 0 to 10 and `note`.
+A site's episode is its entries up to its `resolved` one, so a site whose newest entry is not `resolved` is still open.
+Each of `recent_runs` carries `rpe`, how hard the athlete said the run felt from 1 to 10, and `rpe_note`, both null when not logged.
+They are written with `uv run activity-analysis log`, which steps 3 and 5 run with the athlete's answers; `uv run activity-analysis log --help` lists the commands.
+
+A previous injury is the most consistent risk factor for a running injury (van der Worp et al. 2015, a systematic review), so read the log before you plan load: an open site, or a site that has come back more than once, is a reason to hold a step in load or the long run, and the reason a change cites.
+Cite entries as `/athlete_log/entries/<i>/severity` and efforts as `/recent_runs/<i>/rpe`.
+A pattern across a handful of episodes is an anecdote: say what the weeks before an episode held, not that they caused it.
+
 ### Heart-rate zones
 
 The plans steer by five heart-rate zones estimated from the athlete's own hard efforts, not by the watch's default zones, which are percentages of a configured maximum.
@@ -125,10 +136,12 @@ Ask one question at a time, and wait for each answer before the next:
 8. Anything that could close a surface during the plan, such as snow on a track or a closed gym treadmill.
    Every session that needs that surface then says how to run it without.
 9. Injuries or niggles, now or in recent months.
+   Read `athlete_log.entries` first, ask about every site still open there, and log each answer as step 5's check-in does, rather than in `constraints.notes`.
 10. Other training and sports, and on which days.
     Schedule around them, and say in a session's description what to avoid the day before it, such as a heavy leg day before a track session or in race week.
+    Read `other_sports` in the context for the gym sessions, rides and other sports of the last 84 days, and place the hard sessions around the days they usually fall on; lean on their duration and heart rate, and do not infer which exercises or muscle groups a gym session trained, since the watch only guesses them.
 
-Record the answers in `goal` and `constraints`; anything without a field of its own goes in `constraints.notes`.
+Record the answers in `goal` and `constraints`; anything without a field of its own goes in `constraints.notes`, except injuries and niggles, which go in the log.
 Give the goal an id of lowercase letters, digits and hyphens, such as `5k-2027-03-13`.
 
 ## 4. The estimate
@@ -166,6 +179,27 @@ Then give the verdict, `likely`, `possible` or `unlikely`, with your reasoning i
 
 ## 5. A revision, or closing a goal
 
+### The check-in
+
+Before judging anything, ask the athlete, one question at a time, and log each answer:
+
+1. Any niggle, pain or injury since the last revision, and for each site still open in `athlete_log.entries`, whether it has changed or gone.
+   Ask for the severity on this scale: 0 none, 1-3 noticed but running unchanged, 4-6 changed or shortened a run, 7-10 cannot run.
+   Log each answer on the day it describes, with the athlete's words as the note:
+   `uv run activity-analysis log niggle --site "left calf" --severity 3 --date 2026-12-02 --note "..."`, `log injury` for one that changed or stopped the running, and `log resolved --site "left calf"` for one that has gone.
+   Reuse the site names already in the log, so one site keeps one name.
+   A niggle that comes back after a `resolved` entry is a new episode: log it, and say so.
+2. How hard each run since the last revision felt, from 1 (very easy) to 10 (maximal), as one question listing the runs by day and what the plan asked of them; the athlete may skip any.
+   Log each with `uv run activity-analysis log effort <activity id> --rpe 7 --note "..."`.
+   A run logged again replaces its effort.
+
+When the accepted version's `constraints.notes` holds an injury or niggle the log lacks, ask the athlete for its date, site and status once, and log it.
+A mistaken entry is removed with `log remove <id>`; an entry is never edited, so a change is a new entry on the day it was noticed.
+
+Then run `plan context` again, so the entries and efforts are in the context you write from and `propose` will check your pointers against.
+
+### Judging the sessions
+
 Start from `plan.accepted`.
 Judge every session dated on or before `freshness.newest_run_local_date` that has no outcome yet, against the runs in `recent_runs` on and around its day: `done`, `partial`, `missed`, `moved` or `replaced`, with the activity ids you matched and a note.
 Read each matched run against the longest run of the 30 days before it, as "The single-run step" in step 6 says.
@@ -189,6 +223,15 @@ Cite the peaks as `/recent_runs/<i>/laps/<j>/max_hr_bpm`.
 A recovery lap's peak is the rep before it still falling, so it says nothing about the recovery.
 A run with empty `laps`, or with only laps the watch split by distance (`trigger` `distance`), has no reps to read: the note says so and judges the session from its zone time and the run's `max_hr_bpm`.
 Weigh what the athlete says about the session with the peaks, such as soreness from a gym session the day before: a session that reached its range on sore legs was hard, whatever its averages say.
+Look in `other_sports` for a session whose `local_date` is the day before the judged run, and weigh it by its duration and heart rate, never by which exercises a gym session held, since the watch only guesses them.
+Weigh the run's `rpe` the same way: a session that hit its heart-rate range at an RPE well above the effort the plan gave it, or an easy run logged at 6 or more, is a run that cost more than its numbers say, and the note says so.
+
+For every checkpoint whose session was run, set its `result_time_s`: the time it was run in, at the distance its `target_time_s` is for, in seconds.
+Read it off the matched run's `laps` between the athlete's lap presses that bracket the effort, as the outcome's note does, and give the time between those presses even where GPS reads the distance long on a track.
+For a checkpoint run on a treadmill or without presses, take the time from what the athlete reports, and say in the outcome's note where it came from.
+Until it is recorded the Plan view's Checkpoints card shows a dash for the checkpoint's time.
+Leave it unset for a missed checkpoint, and never on one dated after `freshness.newest_run_local_date`: `propose` refuses it.
+Keep the accepted version's checkpoint results unchanged, as its outcomes: `propose` refuses a version that drops or edits one.
 
 Change future sessions only where the evidence supports it, and give each change an entry in `changes` with its reason and the session ids it touches.
 When the LTHR is due to the athlete because the estimate moved, move every future session's heart-rate targets with it, as one change listing those sessions.
@@ -332,7 +375,9 @@ Feel:
 
 ### Load
 
-The plan's load is Banister's TRIMP, the heart-rate training impulse `recompute` computes for every run; `docs/reference/math/threshold-and-load.md` has how.
+The plan's load is Banister's TRIMP, the heart-rate training impulse `recompute` computes for every run and every HIIT session; `docs/reference/math/threshold-and-load.md` has how.
+The measured `load` and `weekly[*].trimp` include HIIT sessions, which is how the watch records a Hyrox race, and `other_sports[*].trimp` gives each one's share; every other sport adds nothing.
+A plan prices its running sessions only, so a week holding a HIIT session reads above its planned TRIMP by that session's: say so when you judge the week, and do not count the excess as running done over plan.
 A week's planned TRIMP is `sum(planned_zone_minutes[i] * trimp_per_minute[i])` over zones 1 to 5, with `zones.trimp_per_minute`, which `propose` stamps on the version; cite it as `/zones/trimp_per_minute`.
 
 - Give every week that has not ended `planned_zone_minutes`, outline weeks included.

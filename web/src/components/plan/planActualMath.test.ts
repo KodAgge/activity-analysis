@@ -15,12 +15,12 @@ function session(steps: Step[]): Session {
   return { id: 's', date: '2027-02-02', kind: 'intervals', title: 'S', description: '', steps } as Session
 }
 
-/** Laps of the given distances, each run at 4 m/s, numbered in order. */
-function laps(distances: number[]): Lap[] {
+/** Laps of the given distances, each run at 4 m/s, numbered in order, lapped by hand unless `triggers` says. */
+function laps(distances: number[], triggers: string[] = []): Lap[] {
   return distances.map((d, i) => ({
     lap_index: i,
     start_time_utc: '2027-02-02T07:00:00Z',
-    trigger: 'manual',
+    trigger: triggers[i] ?? 'manual',
     elapsed_time_s: d / 4,
     distance_m: d,
     avg_speed_mps: 4,
@@ -187,6 +187,122 @@ describe('alignLaps', () => {
     // A recovery past half its planned length again is not that recovery.
     const tooLong = laps([2500, 1000, 480, 1000, 480, 1000, 920, 1000, 480, 1000, 1500])
     expect(alignLaps(fiveByKm, tooLong)).toEqual({ lined: false, reason: 'no-fit' })
+  })
+
+  describe('a rep longer than the auto-lap', () => {
+    /** Three 1600 m reps with 3:00 recoveries, between a 2 km warm-up with strides and a 1.5 km cool-down. */
+    const threeBy1600 = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 4, duration_s: 20 }),
+      step('work', { repeat: 3, distance_m: 1600 }),
+      step('recovery', { repeat: 3, duration_s: 180 }),
+      step('cooldown', { distance_m: 1500 }),
+    ])
+    // Auto-lapped every kilometre, with a lap pressed at the end of each rep
+    // and recovery: the watch splits each rep into 1 km and the 0.6 km after
+    // it. At 4 m/s a 3:00 recovery is 720 m.
+    const distances = [1000, 1000, 110, 5, 1000, 610, 720, 1000, 605, 700, 1000, 600, 800, 1000, 450]
+    const auto = 'distance'
+    const triggers = [auto, auto, 'manual', 'manual', auto, 'manual', 'manual', auto, 'manual', 'manual', auto, 'manual', 'manual', auto, 'session_end']
+
+    it('takes the auto-lapped kilometre and the lap pressed at its end as one rep', () => {
+      expect(described(alignLaps(threeBy1600, laps(distances, triggers)))).toEqual([
+        'warmup 1: 0,1',
+        'strides 1: 2,3',
+        'work 1: 4,5',
+        'recovery 1: 6',
+        'work 2: 7,8',
+        'recovery 2: 9',
+        'work 3: 10,11',
+        'recovery 3: 12',
+        'cooldown 1: 13,14',
+      ])
+    })
+
+    it('does not join laps pressed by hand into one rep', () => {
+      // The same distances lapped by hand are the runner's own splits, each a step of its own.
+      expect(alignLaps(threeBy1600, laps(distances))).toEqual({ lined: false, reason: 'no-fit' })
+    })
+
+    describe('a 2 km rep with 2:00 recoveries', () => {
+      const twoBy2000 = session([
+        step('warmup', { distance_m: 2000 }),
+        step('work', { repeat: 2, distance_m: 2000 }),
+        step('recovery', { repeat: 2, duration_s: 120 }),
+        step('cooldown', { distance_m: 2000 }),
+      ])
+      const lined = ['warmup 1: 0', 'work 1: 1,2', 'recovery 1: 3', 'work 2: 4,5', 'recovery 2: 6', 'cooldown 1: 7']
+
+      it('ends on the auto-lap that completes it, leaving the pressed recovery to the recovery', () => {
+        // Nothing pressed at the rep's end: the second kilometre's auto-lap
+        // ends it, and the lap pressed after it is the 300 m, 75 s recovery.
+        const distances = [2000, 1000, 1000, 300, 1000, 1000, 300, 2000]
+        const triggers = ['manual', 'distance', 'distance', 'manual', 'distance', 'distance', 'manual', 'session_end']
+        expect(described(alignLaps(twoBy2000, laps(distances, triggers)))).toEqual(lined)
+      })
+
+      it('ends on the lap pressed at its end', () => {
+        const distances = [2000, 1000, 1000, 300, 1000, 1000, 300, 2000]
+        const triggers = ['manual', 'distance', 'manual', 'manual', 'distance', 'manual', 'manual', 'session_end']
+        expect(described(alignLaps(twoBy2000, laps(distances, triggers)))).toEqual(lined)
+      })
+    })
+
+    it.each([90, 60])(
+      'splits a 1200 m rep into its auto-lapped kilometre and the 0.2 km after it, with %i s recoveries',
+      (recoveryS) => {
+        // The kilometre alone is within 20% of 1200 m, but the 0.2 km pressed
+        // after it is the rep's end, not a recovery: at 4 m/s it lasts 50 s.
+        const threeBy1200 = session([
+          step('warmup', { distance_m: 2000 }),
+          step('work', { repeat: 3, distance_m: 1200 }),
+          step('recovery', { repeat: 3, duration_s: recoveryS }),
+          step('cooldown', { distance_m: 2000 }),
+        ])
+        const recoveryM = recoveryS * 4
+        const distances = [2000, ...[1, 2, 3].flatMap(() => [1000, 200, recoveryM]), 2000]
+        const triggers = ['manual', ...[1, 2, 3].flatMap(() => ['distance', 'manual', 'manual']), 'session_end']
+        expect(described(alignLaps(threeBy1200, laps(distances, triggers)))).toEqual([
+          'warmup 1: 0',
+          'work 1: 1,2',
+          'recovery 1: 3',
+          'work 2: 4,5',
+          'recovery 2: 6',
+          'work 3: 7,8',
+          'recovery 3: 9',
+          'cooldown 1: 10',
+        ])
+      },
+    )
+  })
+
+  it('keeps a 1 km rep on its auto-lap when a short recovery is pressed after it', () => {
+    // Five 1 km reps on a 1 km auto-lap with 45 s standing recoveries: the
+    // kilometre and the 180 m recovery after it would together fit 1 km
+    // within 20%, but a rep of 1 km never joins laps, so the last rep stays
+    // on its own kilometre and the last recovery takes the 180 m.
+    const fiveByKm = session([
+      step('warmup', { distance_m: 2000 }),
+      step('work', { repeat: 5, distance_m: 1000 }),
+      step('recovery', { repeat: 5, duration_s: 45 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    const distances = [2000, ...[1, 2, 3, 4, 5].flatMap(() => [1000, 180]), 2000]
+    const triggers = ['manual', ...[1, 2, 3, 4, 5].flatMap(() => ['distance', 'manual']), 'session_end']
+    expect(described(alignLaps(fiveByKm, laps(distances, triggers)))).toEqual([
+      'warmup 1: 0',
+      'work 1: 1',
+      'recovery 1: 2',
+      'work 2: 3',
+      'recovery 2: 4',
+      'work 3: 5',
+      'recovery 3: 6',
+      'work 4: 7',
+      'recovery 4: 8',
+      'work 5: 9',
+      'recovery 5: 10',
+      'cooldown 1: 11',
+    ])
   })
 
   it('says why when there are no laps or nothing to fix them', () => {

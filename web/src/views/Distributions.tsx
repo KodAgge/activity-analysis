@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { useId, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   applySearchChange,
   groupsFor,
@@ -30,6 +30,7 @@ import {
 import { Absent } from '../components/Absent'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { Row, RowList } from '../components/RowList'
+import { Segmented } from '../components/Segmented'
 import { formatLocalShort } from '../format'
 import styles from './Distributions.module.css'
 
@@ -353,40 +354,3 @@ function asOverlay(series: readonly HistogramSeries[]): [HistogramSeries] | [His
   return second === undefined ? [first] : [first, second]
 }
 
-interface SegmentedProps<T extends string> {
-  legend: string
-  options: readonly { value: T; label: string }[]
-  value: T
-  onChange: (value: T) => void
-  disabled?: boolean
-}
-
-/**
- * One of a few, as joined radio segments. Native radios in a `fieldset`,
- * so the group has a name, the arrow keys move within it, and `disabled`
- * on the fieldset disables every segment at once while keeping the checked
- * one visible.
- */
-function Segmented<T extends string>({ legend, options, value, onChange, disabled = false }: SegmentedProps<T>) {
-  const name = useId()
-  return (
-    <fieldset className={styles.segmented} disabled={disabled}>
-      <legend className={styles.legend}>{legend}</legend>
-      <div className={styles.segments}>
-        {options.map((option) => (
-          <label key={option.value} className={styles.segment}>
-            <input
-              className={styles.segmentInput}
-              type="radio"
-              name={name}
-              value={option.value}
-              checked={option.value === value}
-              onChange={() => onChange(option.value)}
-            />
-            <span className={styles.segmentBody}>{option.label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  )
-}

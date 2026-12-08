@@ -27,6 +27,8 @@ import {
   splitAtNulls,
 } from './progressionMath'
 import { latestBestEffortsBand, latestBestEffortsS } from '../components/plan/planMath'
+import { gapWords } from '../components/plan/planProgressMath'
+import type { PlanGap } from '../components/plan/planProgressMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
@@ -61,6 +63,12 @@ export interface PlanTrajectoryProps {
   checkpoints: PlanTrajectoryCheckpoint[]
   /** Why the measured lines are missing, while the history loads or after it failed; null once it is in. */
   measuredNote: string | null
+  /**
+   * `planProgressMath.planGap`: the newest best-efforts point against the
+   * expected line on its day, marked and labelled there, as the estimate
+   * card states it. Null draws no mark.
+   */
+  gap?: PlanGap | null
 }
 
 /**
@@ -112,6 +120,10 @@ const CHECKPOINT_LABEL_PAD_PX = 8
 const TARGET_LABEL_DY = -6
 const LADDER_LABEL_DX = 6
 const NO_EXPECTED = 'This version predates the expected prediction.'
+/** The gap's label sits this far above the higher of its two ends, and this far beside them. */
+const GAP_LABEL_DY = -8
+const GAP_LABEL_DX = 6
+const GAP_POINT_RADIUS_PX = 3
 
 /** A line's first and last value, `26:00 on 5 Feb to 25:20 on 13 Mar`, for the text alternative. */
 function span(points: { t: number; v: number }[]): string {
@@ -149,6 +161,10 @@ function span(points: { t: number; v: number }[]): string {
  * when it falls, and its label says the distance and the target, `3 km TT
  * 11:30` (`format.checkpointLabel`). See `planChartMath.trajectoryLayout`.
  *
+ * **The gap to the plan is marked on the newest run's day** (`gap`): a
+ * hollow point on the expected line, a rule from it to the measured point
+ * and the gap in words, `1 s behind plan`, the estimate card's figure.
+ *
  * Plain SVG, its viewBox the panel's measured width, as `PlanVolume`.
  */
 export function PlanTrajectory({
@@ -159,6 +175,7 @@ export function PlanTrajectory({
   measuredFrom,
   checkpoints,
   measuredNote,
+  gap = null,
 }: PlanTrajectoryProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
@@ -207,6 +224,8 @@ export function PlanTrajectory({
   const xy = (points: { t: number; v: number }[]) => points.map((p) => `${String(x(p.t))},${String(y(p.v))}`).join(' ')
 
   const latestBand = latestBestEffortsBand(history)
+  // Only inside the drawn span: a version's line can end before the newest run.
+  const gapShown = gap !== null && gap.day >= firstDay && gap.day <= lastDay && expectedPoints.length > 0 ? gap : null
 
   const flags = checkpoints.map((c) => {
     const text = checkpointLabel(c.kind, c.targetDistanceM, c.targetS)
@@ -225,6 +244,9 @@ export function PlanTrajectory({
     expectedPoints.length === 0 ? 'no expected line' : `expected ${span(expectedPoints)}`,
     ...lines.map((line) => `${line.name} ${span(line.runs.flat())}`),
     ...(latestBand === null ? [] : [`best-efforts range now ${formatPredictionBand(latestBand.low, latestBand.high)}`]),
+    ...(gapShown === null
+      ? []
+      : [`on ${dayMonthLabel(gapShown.day)} ${gapWords(gapShown.gapS).toLowerCase()}, expected ${duration(gapShown.expectedS)}`]),
     `target ${duration(targetS)} on ${dayMonthLabel(raceDay)}`,
     ...checkpoints.map((c) => {
       const base = `checkpoint ${dayMonthLabel(calendarDayOfDate(c.date))}, ${c.description}`
@@ -342,6 +364,8 @@ export function PlanTrajectory({
             />
           )}
 
+          {gapShown !== null && <GapMark gap={gapShown} x={x(gapShown.day)} y={y} middle={(plot.left + plot.right) / 2} />}
+
           {strip !== null && (
             <g>
               <line className={styles.stripRule} x1={plot.left} x2={plot.right} y1={strip.ruleY} y2={strip.ruleY} />
@@ -428,5 +452,30 @@ export function PlanTrajectory({
         )}
       </ul>
     </div>
+  )
+}
+
+/**
+ * The gap on the newest run's day: a rule from the expected line to the
+ * measured point, a hollow point where the line is, and the gap in words
+ * over the higher end, to the side away from the race's edge.
+ */
+function GapMark({ gap, x, y, middle }: { gap: PlanGap; x: number; y: (v: number) => number; middle: number }) {
+  const ye = y(gap.expectedS)
+  const ym = y(gap.measuredS)
+  const left = x > middle
+  return (
+    <g data-mark="gap">
+      <line className={styles.gapRule} x1={x} x2={x} y1={ye} y2={ym} />
+      <circle className={styles.gapPoint} cx={x} cy={ye} r={GAP_POINT_RADIUS_PX} />
+      <text
+        className={styles.gapLabel}
+        x={left ? x - GAP_LABEL_DX : x + GAP_LABEL_DX}
+        y={Math.min(ye, ym) + GAP_LABEL_DY}
+        textAnchor={left ? 'end' : 'start'}
+      >
+        {gapWords(gap.gapS)}
+      </text>
+    </g>
   )
 }

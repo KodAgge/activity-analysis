@@ -1,6 +1,6 @@
 """The stored training load, decayed from the last loaded run's day to today.
 
-``training_load`` ends on the last run's day, so that two recomputes of one
+``training_load`` ends on the last loaded day, so that two recomputes of one
 canonical store write one table. A reader asking for today's fitness and
 fatigue gets the days after it appended here, each the closed form of the
 last stored row (``analysis.load.decay_to``): arithmetic on a stored value,
@@ -30,7 +30,8 @@ from activity_analysis.api import queries
 class LoadSeries:
     """The daily and weekly rows within the requested dates, stored and decayed.
 
-    Each day carries ``decayed``, each week ``decayed_days``. ``measured_through``
+    Each day carries ``decayed``, each week ``decayed_days`` and
+    ``zone_minutes``, ``_with_zone_minutes``'s. ``measured_through``
     is the stored series' last day, null on an empty store, and ``warning`` is
     ``decay_warning`` of it when a decayed day is served and null otherwise.
     """
@@ -48,6 +49,26 @@ def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
 
 def _within(day: date, since: date | None, through: date | None) -> bool:
     return (since is None or day >= since) and (through is None or day <= through)
+
+
+def _with_zone_minutes(
+    cur: duckdb.DuckDBPyConnection, weeks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each week with its minutes in the five estimated zones, ``weekly_load``'s.
+
+    Five values, zone 1 first, summed over the runs dated in the week; zeros
+    for a week without runs and None for a week whose runs all lack estimated
+    zones. A decayed week holds no run after the last loaded one, so its
+    minutes are its stored runs' as much as a stored week's are.
+    """
+    if not weeks:
+        return weeks
+    starts = [w["week_start"] for w in weeks]
+    minutes = {
+        row["period_start"]: row["zone_minutes"]
+        for row in queries.weekly_load(cur, since=min(starts), through=max(starts))
+    }
+    return [{**w, "zone_minutes": minutes.get(w["week_start"])} for w in weeks]
 
 
 def load_series(
@@ -74,7 +95,7 @@ def load_series(
     ]
     measured_through = queries.load_measured_through(cur)
     if not decay or measured_through is None or measured_through >= today:
-        return LoadSeries(days, weeks, measured_through, None)
+        return LoadSeries(days, _with_zone_minutes(cur, weeks), measured_through, None)
 
     tail = pd.DataFrame(
         queries.load_days(cur, since=decay_tail_since(measured_through), through=None)
@@ -92,7 +113,7 @@ def load_series(
     weeks = [w for w in weeks if w["week_start"] not in replaced] + extra_weeks
     return LoadSeries(
         days=days + extra_days,
-        weeks=weeks,
+        weeks=_with_zone_minutes(cur, weeks),
         measured_through=measured_through,
         warning=decay_warning(measured_through) if extra_days or extra_weeks else None,
     )

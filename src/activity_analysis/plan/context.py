@@ -19,14 +19,18 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import duckdb
+import pandas as pd
 
 from activity_analysis.analysis.best_efforts import VDOT_DISTANCES_M
 from activity_analysis.analysis.consistency import week_end, week_start
 from activity_analysis.analysis.fitness import (
     MIN_PREDICTION_DISTANCE_M,
     PREDICTION_WINDOW_DAYS,
+    local_date,
     race_predictions,
 )
+from activity_analysis.analysis.pipeline import RUNNING_SPORT
+from activity_analysis.analysis.reclassification import WALK_SPORT
 from activity_analysis.analysis.threshold import zone_boundaries
 from activity_analysis.api import queries
 from activity_analysis.api.load_series import LoadSeries, load_series
@@ -37,6 +41,7 @@ from activity_analysis.api.models import (
     TrendPoint,
     Trends,
 )
+from activity_analysis.athlete_log import AthleteLog
 from activity_analysis.plan.models import GoalIndex
 from activity_analysis.plan.store import PlanStore
 
@@ -240,14 +245,106 @@ def _plan(store: PlanStore) -> dict[str, Any] | None:
     }
 
 
+def _with_efforts(runs: list[dict[str, Any]], log: AthleteLog) -> list[dict[str, Any]]:
+    """Each run with the RPE the athlete logged for it and its note, both null when none."""
+    for run in runs:
+        effort = log.effort_for(run["activity_id"])
+        run["rpe"] = None if effort is None else effort.rpe
+        run["rpe_note"] = None if effort is None else effort.note
+    return runs
+
+
+#: How many activities ``_other_sports`` reads per page of ``activity_page``.
+_PAGE = 500
+
+
+def _other_sports(
+    cur: duckdb.DuckDBPyConnection, since: date, through: date
+) -> list[dict[str, Any]]:
+    """Every activity of another sport from one local date through another, oldest first.
+
+    Read through ``queries.activity_page``, the reader behind ``GET
+    /api/activities`` that the Plan calendar's other-sport cards are drawn
+    from, and filtered as the calendar's ``splitRuns`` filters it: runs are
+    ``recent_runs``' and walks are left out, as the athlete asked of the
+    calendar. A run ``recompute`` counted as a walk is a walk here too.
+
+    ``duration_s`` is the card's time, the device's timer, else the elapsed
+    time. ``distance_m`` is null where the activity recorded none or zero,
+    as an indoor ride or a gym session does. ``local_date`` is
+    ``LOCAL_DATE_SQL``'s day, the one ``recent_runs`` and the window use.
+    ``trimp`` is the session's training load, which only a HIIT session has,
+    since HIIT is the one other sport the load counts; it is null for every
+    other sport, and for a HIIT session without heart rate.
+    """
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        total, page = queries.activity_page(
+            cur,
+            sport=None,
+            start=since,
+            end=through + timedelta(days=1),
+            source=None,
+            has_hr=None,
+            q=None,
+            sort="start_time_utc",
+            descending=False,
+            limit=_PAGE,
+            offset=offset,
+        )
+        rows.extend(page)
+        offset += len(page)
+        if not page or offset >= total:
+            break
+    loaded = {
+        str(activity_id): trimp
+        for activity_id, trimp in cur.execute(
+            "SELECT activity_id, trimp FROM run_load "
+            "WHERE list_contains(?::VARCHAR[], activity_id)",
+            [[row["activity_id"] for row in rows]],
+        ).fetchall()
+    }
+    out = []
+    for row in rows:
+        if row["sport"] in (RUNNING_SPORT, WALK_SPORT):
+            continue
+        distance = row["distance_m"]
+        duration = row["timer_time_s"]
+        out.append(
+            {
+                "activity_id": row["activity_id"],
+                # In UTC first: DuckDB hands the instant over in the session's
+                # timezone, and its calendar day there is not the athlete's.
+                "local_date": local_date(
+                    pd.Timestamp(row["start_time_utc"]).tz_convert("UTC"), row["utc_offset_s"]
+                ),
+                "sport": row["sport"],
+                "sub_sport": row["sub_sport"],
+                "duration_s": row["elapsed_time_s"] if duration is None else duration,
+                "distance_m": distance if distance is not None and distance > 0 else None,
+                "avg_hr_bpm": row["avg_hr_bpm"],
+                "max_hr_bpm": row["max_hr_bpm"],
+                "trimp": loaded.get(str(row["activity_id"])),
+            }
+        )
+    return out
+
+
 def build_context(
-    cur: duckdb.DuckDBPyConnection, *, today: date, store: PlanStore
+    cur: duckdb.DuckDBPyConnection, *, today: date, store: PlanStore, log: AthleteLog
 ) -> dict[str, Any]:
     """Everything Claude plans from, as of ``today``, ready for ``json.dumps``.
 
     ``today`` is a parameter rather than read from the clock so that a test
     can stand at any distance from the newest run, and so that the CLI states
     the one date every window here is measured from.
+
+    ``log`` is the athlete's own log, ``athlete_log.read``'s. Its body entries
+    go in whole and across goals, since a previous injury is the most
+    consistent risk factor for the next one and an archived goal's notes
+    would otherwise take it out of sight. Entries dated after ``today`` are
+    left out, as every other window here ends at it.
     """
     since = today - timedelta(days=RECENT_DAYS)
     first_week = week_start(today) - timedelta(weeks=WEEKLY_WEEKS - 1)
@@ -259,7 +356,8 @@ def build_context(
             "max_hr_bpm": queries.current_max_hr_bpm(cur),
             "zone_boundaries_bpm": queries.current_zone_boundaries(cur),
         },
-        "recent_runs": queries.recent_runs(cur, since=since, through=today),
+        "recent_runs": _with_efforts(queries.recent_runs(cur, since=since, through=today), log),
+        "other_sports": _other_sports(cur, since, today),
         "weekly": _weekly(cur, today=today, first_week=first_week),
         "zones": _zones(cur, today),
         "load": [{k: v for k, v in row.items() if k != "distance_m"} for row in load.days],
@@ -268,6 +366,9 @@ def build_context(
         "fitness_now": queries.fitness_on(cur, on=today),
         "trends": _trends(cur, since, today),
         "plan": _plan(store),
+        "athlete_log": {
+            "entries": [e.model_dump(mode="json") for e in log.entries if e.date <= today],
+        },
     }
     ready: dict[str, Any] = _json_ready(context)
     return ready

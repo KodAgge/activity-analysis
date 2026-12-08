@@ -100,6 +100,12 @@
   line-height: var(--leading-body);
 }
 
+/* The folded explanation, under the card's content with the gap the
+   note keeps under itself. */
+.about {
+  margin-top: var(--space-4);
+}
+
 /*
  * Cards side by side. Every card is full width by default; a block that
  * wants two or three across wraps them in `PlanGrid`, whose columns are at

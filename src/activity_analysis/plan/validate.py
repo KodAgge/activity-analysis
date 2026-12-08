@@ -374,9 +374,17 @@ def check_draft(
             )
 
     for checkpoint in draft.checkpoints:
-        if checkpoint.session_id not in current:
+        session = current.get(checkpoint.session_id)
+        if session is None:
             problems.append(
                 f"checkpoint names session {checkpoint.session_id}, which is not in the plan"
+            )
+        elif checkpoint.result_time_s is not None and (
+            data_through is None or session.date > data_through
+        ):
+            problems.append(
+                f"checkpoint {checkpoint.session_id} gives a result, but its session is dated "
+                f"{session.date}, which is not in the past of the data"
             )
     # A change may also name a session the accepted version had and the draft removes.
     removable = set(_sessions(previous)) if previous is not None else set()
@@ -429,6 +437,15 @@ def check_draft(
                 problems.append(
                     f"the outcome for session {outcome.session_id} differs from the previous "
                     "version's; earlier outcomes are kept"
+                )
+        results = {c.session_id: c.result_time_s for c in draft.checkpoints}
+        for checkpoint in previous.checkpoints:
+            if checkpoint.result_time_s is not None and (
+                results.get(checkpoint.session_id) != checkpoint.result_time_s
+            ):
+                problems.append(
+                    f"the result of checkpoint {checkpoint.session_id} in the previous version "
+                    "is missing from the draft or differs; earlier checkpoint results are kept"
                 )
         if data_through is not None:
             old_weeks = {w.start_date: w for w in previous.weeks}

@@ -172,6 +172,35 @@ The raw value reaches a new level only with three runs at it.
 
 A plan's `expected_vdot` forecasts this series, so it keeps rising through a taper while the efforts of the block before it are still entering the mean.
 
+## The rate on the Plan view
+
+The Plan view's estimate card sets two rates of the best-efforts time at the goal distance side by side, both in seconds a week and positive when faster: the rate the plan's expected line moves at from the newest run's day to the race, and the rate the series moved at over the last 28 days.
+Both are rates of this one series, since the expected line forecasts it, so they share its lag and compare.
+
+The measured rate is `planProgressMath.bestEffortsRate`.
+Take the history points with a `best_efforts_s` whose local day $x_i$ is at most 28 days before the newest one's, with $y_i$ the time in seconds.
+The least-squares slope through them is
+
+$$b = \frac{\sum_i (x_i - \bar{x})(y_i - \bar{y})}{\sum_i (x_i - \bar{x})^2},$$
+
+in seconds a day, slower positive, and the rate is $-7b$.
+With fewer than three points, or less than 14 days between the first and the newest, there is no rate.
+
+**Why a fit through every point.**
+The difference between the window's first and last points, over its days, was rejected because one run that moved the series sets it alone.
+`planProgressMath.test.ts` constructs the case: three weeks unchanged and a fourth 14 s faster give 4.7 s a week from the two ends and 4.2 from the fit.
+
+**Why 28 days.**
+The series is a 42-day mean, so over a short window its slope is mostly the step each new run adds, which grows with the days since the run before ("Per day, then stored per run"); 14 days is the shortest span the rate is given over.
+A window longer than the 42-day mean averages over changes of trend the mean has already followed and trails them further.
+28 days is four whole weeks, so a week's pattern of long and short runs enters it four times whatever weekday the newest run falls on.
+
+**What it says.**
+The series trails a steady rise by about three weeks ("The lag"), so the measured rate is how the series moved, not how fast the athlete is changing today.
+No rate needed to reach the target is given: it would set a lagged mean against a race-day time, and the expected line itself need not reach the target by race day.
+
+**Not modelled.** The fit's standard error is not shown, and a rate is given on any three points over 14 days, however scattered.
+
 ## Why there is no Riegel or Cameron model
 
 ### The models

@@ -3,13 +3,16 @@
  * side in `PlanGrid` pairs (`views/Plan.tsx`).
  *
  * Every chart card has one anatomy, Runna's chart card's: title, note,
- * stat row, plot, key. Each card spans five rows of its pair's grid and
+ * stat row, plot, key, and the folded explanation under them when the card
+ * has one. Each card spans five rows of its pair's grid, six with the
+ * explanation, and
  * takes them as a subgrid, and the chart's own parts (`data-part` on each,
  * the chart's root `display: contents`) are seated on rows of their own:
  * so across a pair the two stat rows start on one line, the two plots on
  * the next and the two keys on the last, whatever the notes' lengths.
  *
  *   1 title   2 note   3 stats   4 plot, under its status line if any   5 key
+ *   6 the `About` disclosure, only in a card that has one
  *
  * The rows have no gap of their own: the title and note keep the spacing
  * `PlanCard` gives them, and each part below sets its own space under it.
@@ -23,6 +26,12 @@
   grid-template-rows: subgrid;
   row-gap: 0;
   align-content: start;
+}
+
+/* A sixth row only where there is something to seat in it: an empty track
+   would keep the pair's gutter under every key, by the rule above. */
+.card:has(> details) {
+  grid-row: span 6;
 }
 
 .card > :global([data-chart]) {
@@ -52,6 +61,12 @@
   grid-row: 5;
   align-self: start;
   margin-top: 0;
+}
+
+/* The card's own `About`, a direct child of `PlanCard`'s section. */
+.card > details {
+  grid-row: 6;
+  align-self: start;
 }
 
 /* A chart's span on its title's line, Runna's dim date range under a chart card's title. */

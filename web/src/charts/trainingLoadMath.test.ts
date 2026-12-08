@@ -25,6 +25,7 @@ function week(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWeek {
     form_mean: -10,
     distance_m: 30000,
     decayed_days: 0,
+    zone_minutes: null,
     ...overrides,
   }
 }

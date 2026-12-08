@@ -531,6 +531,7 @@ def test_the_instant_is_serialised_as_utc_whatever_the_server_timezone_is():
         sub_sport=None,
         name=None,
         distance_m=None,
+        recorded_distance_m=None,
         elapsed_time_s=None,
         timer_time_s=None,
         moving_time_s=None,

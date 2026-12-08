@@ -36,6 +36,7 @@ from tests.test_pipeline_threshold import (
     _activity,
     _stream,
     write_resting,
+    write_session,
     write_store,
 )
 
@@ -240,6 +241,39 @@ def test_trimp_per_minute_leaves_out_the_minutes_without_trimp(tmp_path: Path) -
     assert rates[0] == pytest.approx(loads["b1"]["trimp"] / (GRID_S / 60.0))
 
 
+def test_a_hiit_session_is_in_the_load_but_not_the_price_of_a_zone(tmp_path: Path) -> None:
+    """A HIIT session's zone minutes join its week's mix, not the plan's rates.
+
+    h1, at 160 bpm in zone 2, sits between a3 and b1. The weekly mix is what
+    the athlete did, so it holds h1's minutes; the TRIMP a minute in a zone
+    costs prices a plan's runs, so it reads runs alone.
+    """
+    paths = Paths(root=tmp_path)
+    write_store(paths)
+    write_session(paths, "h1", 3, "hiit", 160.0)
+    assert recompute(paths).errors == []
+    cur = connect(paths).cursor()
+    loads = {r["activity_id"]: r for r in queries.run_loads(cur, since=None, through=None)}
+    assert loads["h1"]["trimp"] > 0
+    assert loads["h1"]["zone_seconds"][1] == pytest.approx(GRID_S)
+
+    week = queries.weekly_load(cur, since=date(2026, 6, 1), through=date(2026, 6, 1))[0]
+    assert sum(week["zone_minutes"]) == pytest.approx(3 * GRID_S / 60.0)
+    # a3's first ten minutes are in zone 2 too.
+    assert week["zone_minutes"][1] == pytest.approx(
+        (GRID_S + loads["a3"]["zone_seconds"][1]) / 60.0
+    )
+
+    # The same store without h1 prices every zone the same.
+    plain = Paths(root=tmp_path / "plain")
+    write_store(plain)
+    assert recompute(plain).errors == []
+    span = {"since": date(2026, 6, 1), "through": date(2026, 6, 7)}
+    rates = queries.trimp_per_minute_by_zone(cur, **span)
+    assert rates == queries.trimp_per_minute_by_zone(connect(plain).cursor(), **span)
+    assert rates[1] is not None
+
+
 def test_openapi_lists_the_two_endpoints(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
     assert "/api/threshold" in paths
@@ -286,6 +320,7 @@ def test_training_load_serves_weeks(client: TestClient) -> None:
         "form_mean",
         "distance_m",
         "decayed_days",
+        "zone_minutes",
     }
     assert week["days"] == 6
     assert week["trimp"] == pytest.approx(sum(d["trimp"] for d in body["days"]))
@@ -410,6 +445,34 @@ def test_training_load_decays_the_last_day_through_today(paths: Paths) -> None:
     assert (weeks["2026-06-08"]["days"], weeks["2026-06-08"]["decayed_days"]) == (7, 7)
     assert (weeks["2026-06-15"]["days"], weeks["2026-06-15"]["decayed_days"]) == (3, 3)
     assert weeks["2026-06-08"]["atl_mean"] == pytest.approx(sum(d["atl"] for d in decayed[:7]) / 7)
+
+
+def test_training_load_weeks_carry_weekly_loads_zone_minutes(paths: Paths) -> None:
+    """Each served week's zone minutes are ``weekly_load``'s, stored and decayed alike.
+
+    The week of 1 June holds a3 and b1, the two runs with estimated zones.
+    d1, the only run of the week of 8 June, has no heart rate, so that week's
+    mix is unknown rather than zero; the week of 15 June is decayed and holds
+    no run, a rest week of zeros.
+    """
+    start = T0 + pd.Timedelta(days=10)
+    frame = pd.DataFrame([_activity("d1", start, 3.0)])
+    upsert_activities(paths, frame.astype(empty_frame(ACTIVITY_SCHEMA).dtypes.to_dict()))
+    write_streams(paths, "d1", _stream("d1", start, 3.0, None))
+    assert recompute(paths).errors == []
+
+    with _client_on(paths, date(2026, 6, 17)) as client:
+        body = client.get("/api/training-load", params={"runs": "false"}).json()
+    weeks = {w["week_start"]: w for w in body["weeks"]}
+    assert list(weeks) == ["2026-06-01", "2026-06-08", "2026-06-15"]
+    stored = queries.weekly_load(
+        connect(paths).cursor(), since=date(2026, 6, 1), through=date(2026, 6, 1)
+    )[0]["zone_minutes"]
+    assert weeks["2026-06-01"]["zone_minutes"] == pytest.approx(stored)
+    assert sum(weeks["2026-06-01"]["zone_minutes"]) == pytest.approx(2 * GRID_S / 60.0)
+    assert weeks["2026-06-08"]["zone_minutes"] is None
+    assert weeks["2026-06-15"]["decayed_days"] == 3
+    assert weeks["2026-06-15"]["zone_minutes"] == [0.0] * 5
 
 
 def test_training_load_without_decay_ends_at_the_last_run(paths: Paths) -> None:

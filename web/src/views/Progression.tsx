@@ -7,6 +7,7 @@ import { queries } from '../api/queries'
 import { ProgressionMark, ProgressionScatter } from '../charts/ProgressionScatter'
 import { MIN_PREDICTION_DISTANCE_M, PREDICTION_BAND_ALPHA, PREDICTION_COLOR_VAR } from '../charts/progressionMath'
 import { Absent } from '../components/Absent'
+import { About } from '../components/About'
 import { Section } from '../components/Section'
 import { ageGradeBasis } from '../components/ageGradeCopy'
 import {
@@ -362,9 +363,8 @@ export function Progression() {
            * which way is an improvement - is not in here. It is the
            * section's own note, above the panel, and on the axis itself.
            */}
-          <details className={styles.footnote}>
-            <summary className={styles.footnoteSummary}>What counts, and why</summary>
-            <p className={styles.footnoteBody}>
+          <About summary="What counts, and why" className={styles.footnote}>
+            <p>
               A record dot is an effort that was the best at the time it was run. An ineligible one - a
               treadmill run, or one across a jump in the recorded distance that the watch&apos;s measured
               speed does not confirm to within 1% - can never set a record, and never becomes the time a
@@ -372,12 +372,12 @@ export function Progression() {
               Hover a point for the run behind it.
             </p>
             {athleteQuery.isSuccess && (
-              <p className={styles.footnoteBody}>
+              <p>
                 {ageGradeBasis(athleteQuery.data)} A dashed line is the time that grades a band&apos;s
                 percentage; the chart draws every band your efforts cross and the next one above your best.
               </p>
             )}
-          </details>
+          </About>
         </Section>
       </>
     )

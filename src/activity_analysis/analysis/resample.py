@@ -218,3 +218,20 @@ def resample_to_1hz(streams: pd.DataFrame) -> pd.DataFrame:
     start_time = pd.Timestamp(frame["timestamp_utc"].iloc[0])
     result["timestamp_utc"] = start_time + pd.to_timedelta(grid, unit="s")
     return result[GRID_COLUMNS]
+
+
+def resample_heart_rate(streams: pd.DataFrame) -> pd.DataFrame:
+    """The 1 Hz grid of a session without an odometer, for its heart rate alone.
+
+    A Garmin HIIT session records distance 0 throughout because the watch
+    keeps no odometer in that mode, so 0 says nothing about whether the
+    athlete moved. Read as an observation, it would make every gap over
+    ``PAUSE_MIN_GAP_S`` a stop and null the heart rate across it. The
+    distance is therefore dropped before the gaps are classified: a gap is
+    then never a stop, a gap of up to ``PAUSE_UNCONDITIONAL_GAP_S`` is
+    ordinary smart recording and interpolates, and a longer one is an outage
+    with no heart rate. Only ``t_s``, ``hr_bpm`` and ``paused`` are kept,
+    which is what the load reads.
+    """
+    grid = resample_to_1hz(streams.assign(distance_m=np.nan))
+    return grid[["t_s", "hr_bpm", "paused"]]

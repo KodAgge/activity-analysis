@@ -202,6 +202,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/records/seasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Season Bests
+         * @description The best eligible effort at each distance in each local calendar year.
+         *
+         *     All-time records thin out as an athlete improves, while the year's best
+         *     still moves: this is the ladder ``GET /api/records`` serves, taken once
+         *     per year. Eligibility is the same rule, so a year holds a distance only
+         *     once an eligible effort at it falls in that year, and a year or a
+         *     distance with none is absent rather than present and null.
+         *
+         *     Ordered by distance, shortest first, then by year, most recent first.
+         */
+        get: operations["season_bests_api_records_seasons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/athlete": {
         parameters: {
             query?: never;
@@ -500,6 +528,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/athlete-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Athlete Log Entries
+         * @description Body entries within inclusive local dates, both optional. 503 naming an unreadable file.
+         */
+        get: operations["athlete_log_entries_api_athlete_log_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -620,6 +668,8 @@ export interface components {
             name: string | null;
             /** Distance M */
             distance_m: number | null;
+            /** Recorded Distance M */
+            recorded_distance_m: number | null;
             /** Elapsed Time S */
             elapsed_time_s: number | null;
             /** Timer Time S */
@@ -746,6 +796,17 @@ export interface components {
             birth_date_source: string | null;
         };
         /**
+         * AthleteLogOut
+         * @description The athlete's body entries dated in the window, oldest first, as ``log`` stored them.
+         *
+         *     The efforts are not served: no view shows them yet, and ``plan context``
+         *     carries each recent run's.
+         */
+        AthleteLogOut: {
+            /** Entries */
+            entries: components["schemas"]["BodyEntry"][];
+        };
+        /**
          * Basemap
          * @description The fetched map areas. Empty when ``activity-analysis tiles`` never ran.
          */
@@ -808,6 +869,35 @@ export interface components {
             /** Ineligible Reason */
             ineligible_reason: string | null;
         };
+        /**
+         * BodyEntry
+         * @description One observation of one body site on one local date.
+         */
+        BodyEntry: {
+            /** Id */
+            id: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Site */
+            site: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "niggle" | "injury" | "resolved";
+            /** Severity */
+            severity: number;
+            /** Note */
+            note?: string | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+        };
         /** ChangeEntry */
         ChangeEntry: {
             /** Title */
@@ -833,6 +923,8 @@ export interface components {
             description: string;
             /** Target Time S */
             target_time_s?: number | null;
+            /** Result Time S */
+            result_time_s?: number | null;
         };
         /** Citation */
         Citation: {
@@ -1292,6 +1384,8 @@ export interface components {
             distance_m: number;
             /** Decayed Days */
             decayed_days: number;
+            /** Zone Minutes */
+            zone_minutes: number[] | null;
         };
         /** Outcome */
         Outcome: {
@@ -1783,7 +1877,7 @@ export interface components {
         };
         /**
          * RunLoad
-         * @description One run's load, estimated zone time and heart rate histogram.
+         * @description One run's or HIIT session's load, estimated zone time and heart rate histogram.
          */
         RunLoad: {
             /** Activity Id */
@@ -1811,6 +1905,48 @@ export interface components {
             hr_bpm: number[];
             /** Hr Seconds */
             hr_seconds: number[];
+        };
+        /**
+         * SeasonBest
+         * @description The best eligible effort at one distance within one calendar year.
+         */
+        SeasonBest: {
+            /** Year */
+            year: number;
+            /** Distance Key */
+            distance_key: string;
+            /** Distance M */
+            distance_m: number;
+            /** Elapsed Time S */
+            elapsed_time_s: number;
+            /** Avg Hr Bpm */
+            avg_hr_bpm: number | null;
+            /** Effort Count */
+            effort_count: number;
+            /** Is Record */
+            is_record: boolean;
+            /** Activity Id */
+            activity_id: string;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /** Utc Offset S */
+            utc_offset_s: number | null;
+            /** Name */
+            name: string | null;
+            age_grade: components["schemas"]["AgeGrade"] | null;
+        };
+        /**
+         * SeasonBests
+         * @description Every year's best at every distance it holds an eligible effort at.
+         *
+         *     Ordered by distance, shortest first, then by year, most recent first.
+         */
+        SeasonBests: {
+            /** Items */
+            items: components["schemas"]["SeasonBest"][];
         };
         /** Session */
         Session: {
@@ -2136,7 +2272,7 @@ export interface components {
         };
         /**
          * TrainingLoad
-         * @description Daily and weekly load and the runs behind it, within the requested local dates.
+         * @description Daily and weekly load and the runs and HIIT sessions behind it, within local dates.
          */
         TrainingLoad: {
             /** Measured Through */
@@ -2581,6 +2717,26 @@ export interface operations {
             };
         };
     };
+    season_bests_api_records_seasons_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonBests"];
+                };
+            };
+        };
+    };
     athlete_api_athlete_get: {
         parameters: {
             query?: never;
@@ -2931,6 +3087,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    athlete_log_entries_api_athlete_log_get: {
+        parameters: {
+            query?: {
+                /** @description Inclusive lower bound, a local calendar date. */
+                from?: string | null;
+                /** @description Inclusive upper bound, a local calendar date. */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AthleteLogOut"];
                 };
             };
             /** @description Validation Error */

@@ -29,6 +29,16 @@ import {
 } from './planMath'
 import type { PlanDetail, PlanVersionEntry, RaceResult, WeekEntry } from './planMath'
 import { weekLoad } from './planLoadMath'
+import {
+  RATE_WINDOW_DAYS,
+  gapWords,
+  kilometres,
+  measuredMoveWords,
+  raceDayState,
+  rateWords,
+  sessionDetailWords,
+} from './planProgressMath'
+import type { PlanGap, SessionCounts, SessionMark } from './planProgressMath'
 import type { WeekLoadFigures } from './planLoadMath'
 import { weekStartLabel, weekText } from './weekText'
 import styles from './PlanHeader.module.css'
@@ -61,6 +71,41 @@ export interface PlanHeaderProps {
   predictedTodayBand?: { low: number; high: number } | null
   /** The zone boundaries in bpm the copied week labels its heart rate targets with, as the session dialog does. */
   zoneBoundaries?: readonly number[] | null
+  /**
+   * The plan card's sessions and kilometres so far, from the runs: null
+   * while they load or failed, or before the plan begins, when the card
+   * shows the weeks and the countdown alone.
+   */
+  progress?: PlanProgress | null
+  /**
+   * The best-efforts prediction against the plan's expected line, for the
+   * estimate card: null without an expected line or a measured point on it.
+   */
+  against?: AgainstPlan | null
+}
+
+/** What the plan card counts beside the weeks: `planProgressMath.sessionCounts` and the kilometres. */
+export interface PlanProgress {
+  counts: SessionCounts
+  /** Every run's distance from the plan's first Monday through today. */
+  runM: number
+  /** The planned distance of every day through today. */
+  plannedByTodayM: number
+  /**
+   * `planProgressMath.weekSessionMarks`: each detailed week's running
+   * sessions, which split the strip's dash for that week into one segment
+   * per session.
+   */
+  weekMarks: ReadonlyMap<number, readonly SessionMark[]>
+}
+
+/** `planProgressMath.planGap` with the two rates the card sets side by side, each in s a week faster. */
+export interface AgainstPlan {
+  gap: PlanGap
+  /** The expected line's rate from the gap's day to the race. */
+  planRate: number | null
+  /** The best-efforts series' rate over the last `RATE_WINDOW_DAYS`. */
+  measuredRate: number | null
 }
 
 const DAYS_PER_WEEK = 7
@@ -71,12 +116,17 @@ const DAYS_PER_WEEK = 7
  * estimated race time, and the actions.
  *
  * - **The plan card** holds the page's `<h1>`, the race's facts each
- *   behind an icon, the phase strip (`PlanPhases`, one dash per week) and
- *   under it the weeks completed against the countdown, Runna's
- *   `Weeks completed` and `Distance` pair: four layers, as Runna's card.
+ *   behind an icon, the phase strip (`PlanPhases`, one dash per week,
+ *   split into one segment per session once the runs are in) and under
+ *   it the weeks completed against the countdown, Runna's `Weeks
+ *   completed` and `Distance` pair: four layers, as Runna's card. Once
+ *   the runs are in, the sessions done and the kilometres run so far
+ *   join the pair (`progress`).
  * - **The estimate card** sets Claude's estimate beside today's best-effort
- *   prediction with its measured band under it, and at its foot who made
- *   it and from which runs: the version's provenance.
+ *   prediction with its measured band under it, then the prediction
+ *   against the plan's expected line on the newest run's day with the
+ *   plan's rate beside the measured one (`against`), and at its foot who
+ *   made it and from which runs: the version's provenance.
  * - **The action card** is the PDF and week buttons as Runna's round icon
  *   buttons, each with its name under it, in two pairs: the plan's PDFs
  *   under `PDF`, the next week's under its name. It is left off the paper.
@@ -116,6 +166,8 @@ export function PlanHeader({
   predictedTodayS,
   predictedTodayBand = null,
   zoneBoundaries = null,
+  progress = null,
+  against = null,
 }: PlanHeaderProps) {
   const { goal, provenance } = entry.plan
   const title = goalTitle(goal.distance_m, goal.target_time_s)
@@ -135,15 +187,16 @@ export function PlanHeader({
     { icon: 'surface', text: surfaceLabel(goal.surface) },
     { icon: 'pace', text: `Target pace ${pace(goal.distance_m / goal.target_time_s)}` },
   ]
+  const raceDay = raceDayState(goalStatus, result, days)
   const countdown =
-    goalStatus === 'archived'
+    raceDay.kind === 'archived'
       ? { label: 'Goal', value: 'Archived' }
-      : result === null && days > 0
-        ? { label: 'Race day', value: `${dayCount(days)} to go` }
-        : result === null && days === 0
+      : raceDay.kind === 'toGo'
+        ? { label: 'Race day', value: `${dayCount(raceDay.days)} to go` }
+        : raceDay.kind === 'today'
           ? { label: 'Race day', value: 'Today' }
           : null
-  const asksForResult = result === null && goalStatus === 'active' && days < 0
+  const asksForResult = raceDay.kind === 'askResult'
 
   const span = planDays(entry.plan)
   const bands = phaseBands(entry.plan.weeks)
@@ -180,18 +233,20 @@ export function PlanHeader({
                 progressDay={todayDay}
                 checkpoints={checkpointSessions(entry.plan)}
                 raceDate={goal.race_date}
+                weekMarks={progress === null ? null : progress.weekMarks}
               />
             </div>
           )}
-          <dl className={styles.counts}>
+          <dl className={progress === null ? styles.counts : `${styles.counts} ${styles.countsFour}`}>
             {weekStarts.length > 0 && (
-              <div className={styles.count}>
+              <div className={`${styles.count} ${styles.countWeeks}`}>
                 <dt className={styles.label}>Weeks completed</dt>
                 <dd className={styles.value}>
                   {weeksDone}/{weekStarts.length}
                 </dd>
               </div>
             )}
+            {progress !== null && <ProgressCounts progress={progress} />}
             {countdown !== null && (
               <div className={`${styles.count} ${styles.countEnd}`}>
                 <dt className={styles.label}>{countdown.label}</dt>
@@ -217,6 +272,7 @@ export function PlanHeader({
               )}
             </div>
           </dl>
+          {against !== null && <AgainstLine against={against} todayDay={todayDay} />}
           <p className={styles.provenance}>
             {/* Two sentences, which a desktop sets on a line each rather
                 than breaking the second anywhere. */}
@@ -370,6 +426,73 @@ function WeekActions({
           <span aria-live="polite">{COPY_LABEL[copy]}</span>
         </ActionButton>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The sessions decided so far and the kilometres run, beside the weeks
+ * completed: `7 of 8` sessions done with the partial and missed ones
+ * under it, and the distance run over the distance planned through today.
+ * A count of none due is left out, since `0 of 0` says nothing.
+ */
+function ProgressCounts({ progress }: { progress: PlanProgress }) {
+  const { counts, runM, plannedByTodayM } = progress
+  const detail = sessionDetailWords(counts)
+  return (
+    <>
+      {counts.due > 0 && (
+        <div className={`${styles.count} ${styles.countSessions}`}>
+          <dt className={styles.label}>Sessions done</dt>
+          <dd className={styles.value}>
+            {counts.done} of {counts.due}
+          </dd>
+          {detail !== null && <dd className={styles.band}>{detail}</dd>}
+        </div>
+      )}
+      <div className={`${styles.count} ${styles.countDistance}`}>
+        <dt className={styles.label}>Run so far</dt>
+        <dd className={styles.value}>
+          {kilometres(runM)} <span className={styles.unit}>km</span>
+        </dd>
+        <dd className={styles.band}>of {kilometres(plannedByTodayM)} km planned by today</dd>
+      </div>
+    </>
+  )
+}
+
+/**
+ * Where the best-efforts prediction stands against the plan's expected
+ * line, under a hairline in the estimate card: the gap on the newest run's
+ * day, the two times it is between, and the rate the plan expects from
+ * there to the race beside the rate the series moved at. Both rates are
+ * the one series', so they compare; a rate to reach the target is not
+ * given, since the series averages over 42 days and trails a breakthrough,
+ * and even the expected line need not reach the target by race day.
+ */
+function AgainstLine({ against, todayDay }: { against: AgainstPlan; todayDay: number }) {
+  const { gap, planRate, measuredRate } = against
+  const sentences: string[] = []
+  if (planRate !== null) {
+    const r = Math.round(planRate)
+    sentences.push(
+      r === 0
+        ? 'The plan expects the prediction to hold level from here to the race.'
+        : r > 0
+          ? `The plan expects ${rateWords(planRate)} from here to the race.`
+          : `The plan expects it to slow ${rateWords(planRate)} from here to the race.`,
+    )
+  }
+  if (measuredRate !== null) sentences.push(`Best efforts ${measuredMoveWords(measuredRate)} over the last ${String(RATE_WINDOW_DAYS / 7)} weeks.`)
+  return (
+    <div className={styles.against} data-testid="against-plan">
+      <p className={styles.label}>Against the plan&apos;s expected line</p>
+      <p className={styles.value}>{gapWords(gap.gapS)}</p>
+      <p className={styles.band}>
+        Expected {duration(gap.expectedS)} on {dayMonthNear(gap.day, todayDay)}, the day of the newest run; measured{' '}
+        {duration(gap.measuredS)}
+      </p>
+      {sentences.length > 0 && <p className={styles.rates}>{sentences.join(' ')}</p>}
     </div>
   )
 }

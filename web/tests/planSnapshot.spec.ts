@@ -52,7 +52,26 @@ test('the snapshot draws the plan from a file and asks nothing of the network', 
   // Every request the view made was in the snapshot, so no chart says one failed.
   await expect(page.getByText(/could not be loaded|does not hold/)).toHaveCount(0)
   // The phone's layout: the calendar is the list, not the grid.
-  await expect(page.getByRole('row').filter({ has: page.getByRole('rowheader') })).toHaveCount(0)
+  const calendar = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Calendar' }) })
+  await expect(calendar.getByRole('row').filter({ has: page.getByRole('rowheader') })).toHaveCount(0)
+  // The phone's glance card at the top, the plan card's counts, the
+  // checkpoints, and the accumulated card's switch, which is the page's own
+  // state and works from the file.
+  const glance = page.getByRole('region', { name: 'Progress at a glance' })
+  await expect(glance.getByText('Sessions done')).toBeVisible()
+  await expect(glance.getByText('Run so far')).toBeVisible()
+  await expect(glance.getByText('Race day')).toBeVisible()
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) })
+  await expect(header.getByText('Sessions done')).toBeVisible()
+  // The aerobic fitness card, from the embedded /api/trends.
+  const aerobic = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Aerobic fitness' }) })
+  await expect(aerobic.getByText('Now', { exact: true })).toBeVisible()
+  await expect(aerobic.getByText('Long-run decoupling')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'Checkpoints' })).toBeVisible()
+  const accumulated = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Accumulated' }) })
+  await accumulated.getByText('Load', { exact: true }).click()
+  await expect(accumulated.getByTestId('accumulated-load')).toBeVisible()
+  await expect(accumulated.getByTestId('accumulated-distance')).toBeHidden()
   expect(outside).toEqual([])
   expect(errors).toEqual([])
 })

@@ -106,6 +106,64 @@
   text-align: right;
 }
 
+/* With the sessions and kilometres, four counts: two to a line on a phone,
+   the weeks over the sessions on the left and the countdown over the
+   kilometres on the right. */
+.countsFour {
+  display: grid;
+  grid-template-areas:
+    'weeks end'
+    'sessions distance';
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4) var(--space-4);
+}
+
+.countsFour .countWeeks {
+  grid-area: weeks;
+}
+
+.countsFour .countEnd {
+  grid-area: end;
+}
+
+.countsFour .countSessions {
+  grid-area: sessions;
+}
+
+.countsFour .countDistance {
+  grid-area: distance;
+}
+
+/* A unit after a count's figure, as the chart cards' stat rows set it. */
+.unit {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+}
+
+/* The estimate against the plan's expected line, under a hairline of its
+   own between the two estimates and the provenance. */
+.against {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-3);
+  border-top: var(--hairline);
+}
+
+.against p {
+  margin: 0;
+}
+
+.against .rates {
+  margin-top: var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
 /* Runna's dim label over a bold value. */
 .label {
   color: var(--ink-dim);
@@ -317,6 +375,22 @@
   .counts {
     align-self: start;
     gap: var(--space-10);
+  }
+
+  /* On a desktop the four stand in one row beside the goal, the countdown
+     last at the row's end. */
+  .countsFour {
+    display: flex;
+    gap: var(--space-8);
+  }
+
+  .countsFour .count {
+    max-width: 11rem;
+  }
+
+  .countsFour .countEnd {
+    order: 1;
+    max-width: none;
   }
 
   /* A step larger, as the strip's dashes are, in a half twice a phone's

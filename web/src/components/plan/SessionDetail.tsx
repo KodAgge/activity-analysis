@@ -566,7 +566,12 @@ function MatchedRun({ id, runsByDay }: { id: string; runsByDay: Map<number, Acti
 export interface SessionDialogProps extends Omit<SessionDetailProps, 'headingLevel' | 'titleId'> {
   /** The dialog has closed, by Escape, its close button or a click outside the sheet. */
   onClose: () => void
+  /** Whose button for the session focus goes back to as it closes, the calendar's or the Quality reps card's. */
+  returnFocus: SessionOrigin
 }
+
+/** Where a session's dialog was opened from: the calendar, or the Quality reps card's row. */
+export type SessionOrigin = 'calendar' | 'quality'
 
 /**
  * A session's detail over the page: a native modal `<dialog>`, so the
@@ -579,11 +584,13 @@ export interface SessionDialogProps extends Omit<SessionDetailProps, 'headingLev
  * Mounted only while a session is open, and opened as it mounts. Every way
  * it closes goes through the element's own `close` event, which calls
  * `onClose` once; the view then drops `?session=` and unmounts it, and
- * focus goes back to the session's button in the calendar, the one that
- * opened it, or the one a shared link names. The browser's back button
- * removes it without a `close` event, so it is unmounted all the same.
+ * focus goes back to the session's button in the Quality reps card when
+ * `returnFocus` says it was opened there, else to its button in the
+ * calendar, which a shared link's session goes back to as well. The
+ * browser's back button removes it without a `close` event, so it is
+ * unmounted all the same.
  */
-export function SessionDialog({ onClose, ...detail }: SessionDialogProps) {
+export function SessionDialog({ onClose, returnFocus, ...detail }: SessionDialogProps) {
   // A done session is compared with the runs it counts: those of its day,
   // else the one run that did it a day early or late, or those Claude's
   // verdict names, wherever the loaded runs hold them.
@@ -603,8 +610,8 @@ export function SessionDialog({ onClose, ...detail }: SessionDialogProps) {
       // sheet and rings it. Close is where a keyboard wants to start.
       closeRef.current?.focus()
     }
-    return () => focusSessionButton(id)
-  }, [id])
+    return () => focusSessionButton(id, returnFocus)
+  }, [id, returnFocus])
 
   return (
     <dialog
@@ -659,10 +666,15 @@ if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', () => (keyboardLast = false), true)
 }
 
-/** Focuses the calendar's button for a session, if the calendar draws one. */
-function focusSessionButton(id: string): void {
-  const buttons = Array.from(document.querySelectorAll<HTMLElement>('[data-session-id]'))
-  buttons.find((b) => b.dataset.sessionId === id)?.focus()
+/**
+ * Focuses a session's button in the Quality reps card for `quality`, if
+ * the card draws one, else its button in the calendar, if that draws one.
+ */
+function focusSessionButton(id: string, from: SessionOrigin): void {
+  const find = (attribute: string) =>
+    Array.from(document.querySelectorAll<HTMLElement>(`[${attribute}]`)).find((b) => b.getAttribute(attribute) === id)
+  const button = (from === 'quality' ? find('data-quality-session-id') : undefined) ?? find('data-session-id')
+  button?.focus()
 }
 
 export interface SessionAppendixProps extends Pick<SessionDetailProps, 'zoneBoundaries' | 'runLoads'> {

@@ -7,6 +7,7 @@ import {
   sexGroupLabel,
 } from '../format'
 import { ATHLETE_COMMAND } from './ageGradeCopy'
+import { About } from './About'
 import { latestPlacements } from './vo2maxPopulationsMath'
 import styles from './Vo2maxPopulations.module.css'
 
@@ -21,8 +22,9 @@ type Athlete = components['schemas']['Athlete']
  * of percentile points for one reading, and the disagreement is the finding:
  * who was tested and how decides where a number lands, more than the number
  * does. So the block leads with the spread, lists every population with its
- * test, and says why they differ, in the open rather than folded, because it
- * is what makes the percentiles beside it honest.
+ * test, and says in the open to read the spread rather than any one line,
+ * because that is what makes the percentiles beside it honest; why they
+ * differ is evidence for it, and folds into `About`.
  *
  * Garmin's own rating on the watch comes from the Cooper Institute's table,
  * which, like the FRIEND registry's, is not openly licensed, so neither is
@@ -75,14 +77,17 @@ export function Vo2maxPopulations({ fitness, athlete }: { fitness: Fitness; athl
           </li>
         ))}
       </ul>
-      <p className={styles.note}>
-        They disagree because they tested different people in different ways. HUNT 3 measured oxygen
-        uptake directly, running on a treadmill to exhaustion, in volunteers, who are likely fitter than
-        the people who declined. The Swedish norms estimate it from a gentle cycle test in employees at
-        workplace health checks, and most people who are not cyclists reach a higher VO2max running than
-        cycling, which flatters a runner against them. Garmin&apos;s number is an estimate as well, off by
-        several percent for one person. So read the spread, not any one line, and no line here is a rank.
-      </p>
+      <p className={styles.note}>Read the spread, not any one line, and no line here is a rank.</p>
+      <About summary="Why they disagree">
+        <p>
+          They disagree because they tested different people in different ways. HUNT 3 measured oxygen
+          uptake directly, running on a treadmill to exhaustion, in volunteers, who are likely fitter than
+          the people who declined. The Swedish norms estimate it from a gentle cycle test in employees at
+          workplace health checks, and most people who are not cyclists reach a higher VO2max running than
+          cycling, which flatters a runner against them. Garmin&apos;s number is an estimate as well, off by
+          several percent for one person.
+        </p>
+      </About>
     </div>
   )
 }

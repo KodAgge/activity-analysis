@@ -8,10 +8,16 @@ The versioning captures configuration changes, not physiology. These are
 settings the athlete typed into Garmin Connect, so a new interval appears only
 when they edited one. An interval that has stood for a year means nobody
 touched the setting, and nothing downstream should read anything into it.
+
+One value is inferred rather than copied: an interval whose recorded maximum
+heart rate is missing takes it from the top of its zone boundaries, when the
+zones are percentages of the maximum and another interval records that same
+zone set with a maximum equal to its top. See ``infer_missing_max_hr``.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pandas as pd
@@ -27,6 +33,12 @@ PROFILE_COLUMNS = [
     "hr_zone_boundaries",
     "hr_calc_type",
 ]
+
+#: FIT ``hr_calc_type`` values under which the top zone boundary is the
+#: maximum heart rate by construction: the zones are percentages of maximum
+#: heart rate, the top one 100%. Heart rate reserve zones would end at the
+#: maximum too, but no real file has shown them, so they stay unfilled.
+MAX_HR_BOUNDARY_CALC_TYPES = frozenset({"percent_max_hr"})
 
 _VALUE_COLUMNS = [
     "weight_kg",
@@ -102,8 +114,84 @@ def version_profile(observations: pd.DataFrame) -> pd.DataFrame:
             rows.append(row)
 
     result = pd.DataFrame(rows, columns=PROFILE_COLUMNS)
+    result = infer_missing_max_hr(result)
     result["effective_from"] = pd.to_datetime(result["effective_from"], utc=True)
     result["effective_to"] = pd.to_datetime(result["effective_to"], utc=True)
+    return result
+
+
+def _complete_boundaries(value: Any) -> list[float] | None:
+    """The boundaries as floats, or None unless every one is a usable bpm.
+
+    Usable means present, finite, positive and strictly increasing, which is
+    what a zone set the device actually applied looks like.
+    """
+    if value is None or not (isinstance(value, (list, tuple)) or hasattr(value, "tolist")):
+        return None
+    boundaries: list[float] = []
+    for entry in value:
+        if entry is None:
+            return None
+        number = float(entry)
+        if not math.isfinite(number) or number <= 0.0:
+            return None
+        boundaries.append(number)
+    if not boundaries:
+        return None
+    if any(lower >= upper for lower, upper in zip(boundaries, boundaries[1:], strict=False)):
+        return None
+    return boundaries
+
+
+def _missing(value: Any) -> bool:
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
+def infer_missing_max_hr(profile: pd.DataFrame) -> pd.DataFrame:
+    """Fill a null ``max_hr_bpm`` from the top of the interval's zone boundaries.
+
+    The boundaries are the zones the device applied to the run, and under
+    ``percent_max_hr`` they are percentages of the maximum, the top one 100%,
+    so the top one is the maximum itself. On the real store the top boundary
+    equals the recorded maximum in every running observation carrying both.
+
+    The zone set must also be confirmed: another interval of the same athlete
+    carries exactly these boundaries with a recorded maximum equal to the top
+    one. A set nothing confirms may be a stale default that sat below the
+    athlete's maximum, and on the real store the one such set did.
+
+    Nothing else is inferred. An interval with a recorded maximum keeps it,
+    even where the top boundary disagrees, and one whose boundaries are missing,
+    unusable or unconfirmed, or whose zones are custom or a percentage of
+    threshold heart rate, keeps its null: there the top boundary is a choice,
+    not the maximum. Heart rate reserve zones keep their null too, until a real
+    file shows them.
+    """
+    result = profile.copy()
+    rows = [
+        (
+            row["athlete_id"],
+            row["max_hr_bpm"],
+            _complete_boundaries(row["hr_zone_boundaries"]),
+            row["hr_calc_type"],
+        )
+        for _, row in result.iterrows()
+    ]
+    confirmed = {
+        (athlete_id, tuple(boundaries))
+        for athlete_id, value, boundaries, _ in rows
+        if boundaries is not None and not _missing(value) and float(value) == boundaries[-1]
+    }
+    values: list[Any] = []
+    for athlete_id, value, boundaries, calc_type in rows:
+        fill = (
+            _missing(value)
+            and boundaries is not None
+            and calc_type in MAX_HR_BOUNDARY_CALC_TYPES
+            and (athlete_id, tuple(boundaries)) in confirmed
+        )
+        values.append(boundaries[-1] if fill and boundaries is not None else value)
+    result["max_hr_bpm"] = pd.Series(values, index=result.index, dtype="float64")
     return result
 
 

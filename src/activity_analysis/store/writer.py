@@ -20,6 +20,7 @@ from activity_analysis.models import (
     ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
     DEVICE_VO2MAX_SCHEMA,
+    DISTANCE_CORRECTION_SCHEMA,
     FITNESS_SERIES_SCHEMA,
     GRID_SCHEMA,
     HR_HISTOGRAM_SCHEMA,
@@ -348,6 +349,14 @@ def write_sport_reclassifications(paths: Paths, frame: pd.DataFrame) -> None:
 
 def read_sport_reclassifications(paths: Paths) -> pd.DataFrame:
     return _read(paths.sport_reclassifications_parquet, SPORT_RECLASSIFICATION_SCHEMA)
+
+
+def write_distance_corrections(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.distance_corrections_parquet, DISTANCE_CORRECTION_SCHEMA, frame)
+
+
+def read_distance_corrections(paths: Paths) -> pd.DataFrame:
+    return _read(paths.distance_corrections_parquet, DISTANCE_CORRECTION_SCHEMA)
 
 
 def write_threshold_readings(paths: Paths, frame: pd.DataFrame) -> None:

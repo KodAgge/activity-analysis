@@ -57,7 +57,8 @@ test('the plan prints without navigation and with the whole calendar', async ({ 
   await expect(page.getByRole('navigation')).toBeHidden()
   await expect(page.getByRole('group', { name: 'Print or save as PDF' })).toBeHidden()
   // The grid, never the phone list, with all five weeks.
-  const rows = page.getByRole('row').filter({ has: page.getByRole('rowheader') })
+  const calendar = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Calendar' }) })
+  const rows = calendar.getByRole('row').filter({ has: page.getByRole('rowheader') })
   await expect(rows).toHaveCount(5)
   for (let i = 0; i < 5; i++) await expect(rows.nth(i)).toBeVisible()
 
@@ -295,6 +296,32 @@ test('the assessment shows its verdict, keeps it closed on screen, and the long 
   await expect(why).not.toHaveAttribute('open')
   await expect(reasoning).toBeVisible()
   await expect(stand).toBeVisible()
+})
+
+test("a card's folded explanation opens by tap and by keyboard, and only the long PDF prints it", async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.goto('/plan')
+  const card = page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Weekly load' }) })
+  const about = card.locator('details')
+  const summary = about.locator('summary')
+  const method = card.getByText("Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone.")
+  await expect(card.getByText('Planned against the TRIMP of runs and HIIT sessions.')).toBeVisible()
+  await expect(summary).toHaveText(/What this measures/)
+  await expect(method).toBeHidden()
+
+  await summary.click()
+  await expect(method).toBeVisible()
+  await summary.focus()
+  await page.keyboard.press('Enter')
+  await expect(method).toBeHidden()
+
+  await printFromButton(page, 'As shown')
+  await expect(method).toBeHidden()
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  await page.emulateMedia({ media: 'screen' })
+  await printFromButton(page, 'With every session')
+  await expect(about).not.toHaveAttribute('open')
+  await expect(method).toBeVisible()
 })
 
 test('the phase strip, the intensity mix and the target paces draw the plan', async ({ page }) => {
@@ -663,3 +690,182 @@ test('a run whose laps line up is compared step by step, each with a verdict', a
   await expect(table.locator('tr[data-role="warmup"]')).toContainText('2 laps')
   await expect(table.locator('tr[data-role="cooldown"]')).toHaveCount(1)
 })
+
+test("the quality reps card counts each week's reps in range, and opens a session's detail, at both widths", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Quality reps' }) })
+  const intervals = card.locator('[data-session-quality="2026-08-25-intervals"]')
+
+  // As planned, six reps do not line up with the fixture run's laps: the
+  // session is not judged, never counted as missed.
+  await page.goto('/plan')
+  await expect(intervals).toContainText('Not judged: its laps do not line up with the planned reps.')
+  await expect(intervals.locator('[data-verdict]')).toHaveCount(0)
+
+  // Planned as five, the run lines up and its reps are judged as the
+  // session's detail judges them.
+  await page.route(/\/api\/plans\/[^/?]+$/, async (route) => {
+    const response = await route.fetch()
+    const detail = (await response.json()) as {
+      versions: { plan: { weeks: { sessions: { id: string; steps: { role: string; repeat: number }[] }[] }[] } }[]
+    }
+    for (const version of detail.versions) {
+      for (const session of version.plan.weeks.flatMap((w) => w.sessions)) {
+        if (session.id !== '2026-08-25-intervals') continue
+        for (const step of session.steps) if (step.role === 'work' || step.role === 'recovery') step.repeat = 5
+      }
+    }
+    await route.fulfill({ response, json: detail })
+  })
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/plan')
+    // Reps at 4:12, 4:27, 4:26, 4:28 and 4:33/km against 4:23-4:38.
+    const chips = intervals.locator('[data-verdict]')
+    await expect(chips).toHaveCount(5)
+    expect(await chips.evaluateAll((els) => els.map((e) => e.getAttribute('data-verdict')))).toEqual([
+      'fast',
+      'in',
+      'in',
+      'in',
+      'in',
+    ])
+    await expect(card.locator('[data-week]').filter({ has: page.locator('[data-session-quality="2026-08-25-intervals"]') })).toContainText(/\d+ of \d+ reps? in range/)
+    const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(scroll, `the page scrolls sideways at ${String(width)} px`).toBeLessThanOrEqual(0)
+  }
+  await intervals.getByRole('button').click()
+  const actual = page.getByRole('dialog', { name: 'Intervals' }).getByTestId('plan-vs-actual')
+  await expect(actual.getByText(/^Reps: 4 of 5 on pace, 1 fast by 11 s\/km$/)).toBeVisible()
+})
+
+test('the plan card counts the sessions and kilometres, and splits the strip by session, at both widths', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/plan')
+    const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) })
+    // The fixture runs end on 28 August: the first week's two sessions
+    // have runs, and so do the second week's first two.
+    await expect(header.getByText('Sessions done')).toBeVisible()
+    await expect(header.getByText('Run so far')).toBeVisible()
+    await expect(header.getByText(/^of [\d.]+ km planned by today$/)).toBeVisible()
+    await expect(header.locator('[data-session="done"]').first()).toBeVisible()
+    // The four counts sit apart, none over another.
+    const counts = await header.locator('dl').first().evaluate((list) =>
+      [...list.children].map((c) => {
+        const r = c.getBoundingClientRect()
+        return { text: c.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      }),
+    )
+    expect(counts).toHaveLength(4)
+    for (const [i, a] of counts.entries()) {
+      for (const b of counts.slice(i + 1)) {
+        const overlap = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+        expect(overlap, `at ${String(width)} px, "${a.text}" overlaps "${b.text}"`).toBe(false)
+      }
+    }
+    const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(scroll, `the page scrolls sideways at ${String(width)} px`).toBeLessThanOrEqual(0)
+  }
+})
+
+test("the phone's glance card opens the page with the header's counts, and stays off a desktop and paper", async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/plan')
+  const glance = page.getByRole('region', { name: 'Progress at a glance' })
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) })
+  await expect(glance.getByText('Sessions done')).toBeVisible()
+  // The very top of the page, above the header, with the header's figures.
+  const [glanceBox, headerBox] = await Promise.all([glance.boundingBox(), header.boundingBox()])
+  expect(glanceBox !== null && headerBox !== null && glanceBox.y + glanceBox.height <= headerBox.y).toBe(true)
+  for (const label of ['Race day', 'Sessions done', 'Run so far']) {
+    const inHeader = await header.getByText(label, { exact: true }).locator('xpath=..').locator('dd').first().textContent()
+    await expect(glance.getByText(label, { exact: true }).locator('xpath=..').locator('dd').first()).toHaveText(
+      (inHeader ?? '').replace(/\s+/g, ' ').trim(),
+    )
+  }
+  const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(scroll, 'the page scrolls sideways at 390 px').toBeLessThanOrEqual(0)
+
+  await page.emulateMedia({ media: 'print' })
+  await expect(glance).toHaveCount(0)
+  await page.emulateMedia({ media: 'screen' })
+  await expect(glance).toBeVisible()
+
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(glance).toHaveCount(0)
+  await expect(header.getByText('Sessions done')).toBeVisible()
+})
+
+test('the aerobic fitness card states heart rate at reference pace from the trend, on a phone and a desktop', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/plan')
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Aerobic fitness' }) })
+  await expect(card.getByText('Now', { exact: true })).toBeVisible()
+  // The newest run's smoothed value, as /api/trends serves it.
+  const trends = (await (await page.request.get('/api/trends')).json()) as {
+    items: { hr_at_median_smoothed_bpm: number | null }[]
+  }
+  const newest = trends.items.map((p) => p.hr_at_median_smoothed_bpm).filter((v) => v !== null).at(-1)
+  expect(newest, 'the e2e store has a run with heart rate at reference pace').toBeDefined()
+  await expect(card.getByText('Now', { exact: true }).locator('xpath=..').locator('dd').first()).toHaveText(
+    `${String(Math.round(newest ?? 0))} bpm`,
+  )
+  for (const label of ['4 weeks ago', '12 weeks ago', 'Long-run decoupling']) {
+    await expect(card.getByText(label, { exact: true })).toBeVisible()
+  }
+  // Its three heart rates stand in one row at a phone's width.
+  const tops = await card.locator('[data-aerobic^="now"], [data-aerobic^="weeks-"]').evaluateAll((items) =>
+    items.map((item) => Math.round(item.getBoundingClientRect().top)),
+  )
+  expect(new Set(tops).size).toBe(1)
+  const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(scroll, 'the page scrolls sideways at 390 px').toBeLessThanOrEqual(0)
+
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(card.getByText('Now', { exact: true })).toBeVisible()
+})
+
+test('the accumulated card swaps distance for load in place, and prints distance', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 390, height: 900 })
+  await page.goto('/plan')
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Accumulated' }) })
+  const distance = card.getByTestId('accumulated-distance')
+  const load = card.getByTestId('accumulated-load')
+  await expect(distance).toBeVisible()
+  await expect(load).toBeHidden()
+  await expect(distance.locator('[data-series="run"]')).toBeAttached()
+
+  await card.getByText('Load', { exact: true }).click()
+  await expect(load).toBeVisible()
+  await expect(distance).toBeHidden()
+  await expect(load).toContainText('shared over its sessions by their planned time')
+
+  await page.emulateMedia({ media: 'print' })
+  await expect(distance).toBeVisible()
+  await expect(load).toBeHidden()
+  await expect(card.getByRole('group', { name: 'Accumulate' })).toBeHidden()
+})
+
+test('the checkpoints card lists the time trial to come and the race last', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 390, height: 900 })
+  await page.goto('/plan')
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Checkpoints' }) })
+  const rows = card.getByRole('row').filter({ has: page.getByRole('rowheader') })
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText('5 km time trial')
+  await expect(rows.nth(0)).toContainText('25:20')
+  await expect(rows.nth(0)).toContainText('In 5 days')
+  await expect(rows.nth(1)).toContainText('Race, 5 km')
+  await expect(rows.nth(1)).toContainText('In 22 days')
+  const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(scroll).toBeLessThanOrEqual(0)
+})
+

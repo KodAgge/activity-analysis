@@ -64,8 +64,9 @@ Each part exists because of a specific way the reading would otherwise be wrong.
   The fallen-through reading comes from a slightly slower effort of the same run.
 
 The tag and the effort rule read the device's maximum heart rate, a setting rather than a measurement, but only to decide which runs and efforts were hard; the reading itself is the measured heart rate.
-A run from before the device recorded a maximum has no effort tag and so gives no reading.
-On the real store that is the first 91 of its 351 runs, so the estimate starts only once three all-out readings exist after the device began recording one.
+A run with no maximum in its profile interval has no effort tag and so gives no reading.
+Before `ANALYSIS_VERSION` 22 that was every run from before the device recorded a maximum, the first 91 of the real store's 351 runs, so the estimate started only once three all-out readings existed after the device began recording one.
+Since then a missing maximum is taken from the top zone boundary when a recorded maximum confirms the zone set, as "The two profile tables" in `docs/reference/derived-layer.md` describes; on the real store, measured on 2026-12-05, 8 of 359 runs still lack one, those of the six oldest profile intervals.
 
 ## Why intensity comes from the tag
 
@@ -293,6 +294,8 @@ At 10% the estimate at the newest run rests on three or four readings, it covers
 
 Over the whole history, 228 of the 351 runs carry an estimate.
 The 123 without are the earliest: 91 from before the device recorded a maximum heart rate, which the tag needs, and 32 from before three readings existed after it did.
+Re-measured on 2026-12-05 at `ANALYSIS_VERSION` 22, with the missing maximum taken from the top zone boundary where a recorded maximum confirms the zone set: 325 of 359 runs carry an estimate, from 43 readings rather than 26.
+The estimate at the newest run is unchanged.
 
 ## Five zones
 
@@ -306,7 +309,7 @@ applied by the same `zones.zone_time` the device zones use, so a sample exactly 
 `zone_index` 0 is zone 1.
 
 The device's zones stay what `zone_time.parquet` holds and the activity page draws, because `tests/test_zones.py` asserts that table against the device's own `time_in_zone` totals, the one place in the project where a derived metric has ground truth on real data.
-The estimated zones go to a table of their own, `zone_time_estimated.parquet`, and to the plans.
+The estimated zones go to a table of their own, `zone_time_estimated.parquet`, and to the plans and the Trends view's weekly heart-rate mix.
 
 Over the last 26 weeks of the real store the device's zones put 14% of the running time in zones 1 and 2 and 79% in zones 3 and 4.
 The estimated zones put the same seconds 50% in zones 1 and 2, 44% in zones 3 and 4 and 6% in zone 5.
@@ -377,9 +380,36 @@ The five values sum to the run's TRIMP.
 A zone's summed TRIMP over its summed minutes, across runs, is what a minute in that zone has cost this athlete, which is how a plan turns its planned minutes per zone into a planned TRIMP without guessing a heart rate for each zone.
 Only a run with an estimate and heart rate has zone rows, so the per-zone TRIMP covers fewer runs than the run TRIMP does.
 
+## Load from HIIT
+
+A HIIT session counts towards the load as a run does, since `ANALYSIS_VERSION` 24, and every other sport stays out (`LOAD_ONLY_SPORTS` in `analysis/pipeline.py`).
+The watch records a Hyrox race in HIIT mode, and a Hyrox is eight 1 km runs between eight stations: leaving it out reads a race week as a light one.
+In HIIT mode the watch records heart rate but no GPS, distance or laps, so the running inside the session cannot be separated from the stations and the whole session is weighed on its heart rate.
+
+**Why HIIT and no other sport.**
+TRIMP is a heart-rate measure, so any sport with heart rate would give a number.
+Over the real store's last 365 days, counting every other sport with heart rate would add 60% to running's TRIMP, and a round of golf, at its length and low heart rate, would weigh three quarters of a median run.
+A training plan plans and prices runs alone (`plan-projection.md`), so load from those sports would sit in the measured fitness and never in the plan's expected fitness.
+HIIT is conditioning work by design, it is rare enough on the real store, 3 sessions in all, to leave the history's load as it was, and the newest session, a Hyrox, is in running's heart rate range.
+Strength sessions stay out too: their load is on the muscles, which heart rate measures poorly.
+
+**What a session gets.**
+A `run_load` row, weighed on the threshold estimate, rest and max in force at its start as a run is; estimated zone rows and a heart-rate histogram; and its TRIMP in the daily series on its local day.
+It adds no distance: `distance_m` follows running, which is what it is kept for, and a HIIT session's distance is not running distance even when the watch records one.
+It gives no threshold reading, and its peak is not one of the peaks the maximum is read from, since both are defined on runs.
+It gets no 1 Hz grid in `streams_1hz`, no `activity_metrics` row and none of the per-run analyses.
+The TRIMP per minute in each zone that a plan's weeks are priced with reads runs alone, for the reason above; a session's zone minutes still count in its week's zone mix, which is what the athlete did.
+
+**No odometer, so no stops.**
+A HIIT session records distance 0 throughout.
+The grid's stop rule reads a gap over 15 s with an implied speed under 0.5 m/s as standing still, so a 0 read as an observation would make every such gap a stop and drop its heart rate.
+Nothing says the athlete stopped, so the session's distance is dropped before its gaps are classified (`resample.resample_heart_rate`): a gap up to 120 s then interpolates like ordinary smart recording, and a longer one is an outage with no heart rate.
+On the real Hyrox session the stop rule would have paused 1.6% of its seconds.
+`test_a_hiit_session_counts_towards_the_load` in `tests/test_pipeline_threshold.py` samples a session every 20 s and holds its TRIMP to all 2401 seconds' worth.
+
 ## The daily series
 
-The day's TRIMP is the sum of its runs' TRIMP, on the local calendar day the run started, $\lfloor t_\text{utc} + \Delta_\text{utc} \rfloor_\text{date}$ as `queries.LOCAL_DATE_SQL` has it, with an unknown offset read as zero.
+The day's TRIMP is the sum of its runs' and HIIT sessions' TRIMP, on the local calendar day the run started, $\lfloor t_\text{utc} + \Delta_\text{utc} \rfloor_\text{date}$ as `queries.LOCAL_DATE_SQL` has it, with an unknown offset read as zero.
 Two runs on one day add; a day without a run is a 0, and so is a day whose only run has no heart rate.
 
 Fitness, `ctl`, and fatigue, `atl`, are exponentially weighted moving averages of it,
@@ -399,8 +429,8 @@ Beside them, `distance_m` is the day's summed canonical run distance and `distan
 TRIMP measures the heart and not the legs: a fit heart can absorb a jump in distance that the tendons cannot, so the distance is followed on its own.
 It counts every run, a treadmill's session total included, and a run without heart rate too, which adds distance but no TRIMP.
 
-The series runs from the first run's day to the last run's day.
-It does not run on to today, because a stored series that ran to the day `recompute` ran on would make two recomputes of one canonical store write two tables; zeros after the last run are not stored.
+The series runs from the first loaded day, a run's or a HIIT session's, to the last loaded day.
+It does not run on to today, because a stored series that ran to the day `recompute` ran on would make two recomputes of one canonical store write two tables; zeros after the last loaded day are not stored.
 
 ## Decayed to today
 
@@ -700,7 +730,7 @@ The sawtooth figures are quantiles of `atl` and `form` over the last 16 weeks of
 - **A high misreading.**
   The lock-on guard looks only below the window's median.
   An optical sensor that locks onto the cadence reads high instead, and no such window was seen in the all-out runs; the median of the readings is the defence.
-- **Load from other sports.** The derived layer covers running only, and cycling at the same heart rate would score the same TRIMP as running.
+- **Load from other sports.** Only running and HIIT count, as "Load from HIIT" above says; strength sessions, rides, walks and the rest add nothing, and cycling at the same heart rate would score the same TRIMP as running.
 - **Sex.** TRIMP's constants are Morton's for men; the pair for women is documented above, not offered as a setting.
 - **The day's own resting heart rate.** Rest is a 28-day median, so a run the morning after a night of fever is weighed on the athlete's usual rest, not that night's.
 - **Separate gains for fitness and fatigue.** Banister's full model fits a gain to each and predicts performance as their weighted difference; form here is the plain difference, with no performance fitted to it.

@@ -1,4 +1,4 @@
-"""Personal records, one per distance.
+"""Personal records, one per distance, and season bests, one per distance and year.
 
 Separate from the activity browser because it answers a different question.
 The browser answers "what did I do"; this answers "what am I actually capable
@@ -23,7 +23,7 @@ from fastapi import APIRouter
 
 from activity_analysis.api import queries
 from activity_analysis.api.deps import CursorDep
-from activity_analysis.api.models import Record, Records
+from activity_analysis.api.models import Record, Records, SeasonBest, SeasonBests
 
 router = APIRouter(tags=["records"])
 
@@ -45,3 +45,18 @@ def records(cur: CursorDep) -> Records:
     covered them, and each appears the day one does.
     """
     return Records(items=[Record.model_validate(row) for row in queries.records(cur)])
+
+
+@router.get("/api/records/seasons")
+def season_bests(cur: CursorDep) -> SeasonBests:
+    """The best eligible effort at each distance in each local calendar year.
+
+    All-time records thin out as an athlete improves, while the year's best
+    still moves: this is the ladder ``GET /api/records`` serves, taken once
+    per year. Eligibility is the same rule, so a year holds a distance only
+    once an eligible effort at it falls in that year, and a year or a
+    distance with none is absent rather than present and null.
+
+    Ordered by distance, shortest first, then by year, most recent first.
+    """
+    return SeasonBests(items=[SeasonBest.model_validate(row) for row in queries.season_bests(cur)])

@@ -118,6 +118,7 @@ SUMMARY_COLUMNS = (
     "sub_sport",
     "name",
     "distance_m",
+    "recorded_distance_m",
     "elapsed_time_s",
     "timer_time_s",
     "ascent_m",
@@ -533,6 +534,84 @@ def records(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
               ON g.activity_id = r.activity_id AND g.distance_key = r.distance_key
             WHERE r.rn = 1
             ORDER BY r.distance_m
+            """
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return rows
+
+
+def season_bests(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    """The best eligible effort at each distance in each calendar year.
+
+    ``records`` partitioned by year as well as by distance, and nothing else:
+    the same ``_EFFORT_ELIGIBLE_SQL``, the same tie-break on
+    ``activity_id``, the same nested ``age_grade``. A season best can only be
+    set by an effort that could have been a record, so an ineligible effort
+    is neither a year's best nor counted in its ``effort_count``.
+
+    The year is the run's **local** calendar year, ``LOCAL_DATE_SQL``, the
+    wall clock the watch was set to: a run at 00:30 on 1 January in UTC+1
+    started on the last day of the previous year in UTC, and it belongs to
+    the year the athlete ran it in. A GPX-sourced run, which records no
+    offset, falls back to UTC as everywhere else that date is read.
+
+    ``is_record`` says the season best is also the all-time record, the row
+    ``records`` serves at that distance, decided here by ranking the same
+    eligible set over all years with the same order, so the two cannot
+    disagree about which effort holds the record.
+
+    Ordered by distance, then by year with the most recent first, so a
+    client that shows one year reads its rows in ladder order.
+    """
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            f"""
+            WITH eligible AS (
+                SELECT be.distance_key,
+                       be.distance_m,
+                       be.elapsed_time_s,
+                       be.activity_id,
+                       be.avg_hr_bpm,
+                       year({LOCAL_DATE_SQL}) AS year
+                FROM best_efforts be
+                JOIN activity_metrics m ON m.activity_id = be.activity_id
+                JOIN activities a ON a.activity_id = be.activity_id
+                WHERE {_EFFORT_ELIGIBLE_SQL}
+                  AND be.elapsed_time_s IS NOT NULL
+            ),
+            ranked AS (
+                SELECT e.*,
+                       row_number() OVER (
+                           PARTITION BY e.distance_key, e.year
+                           ORDER BY e.elapsed_time_s, e.activity_id
+                       ) AS rn,
+                       row_number() OVER (
+                           PARTITION BY e.distance_key
+                           ORDER BY e.elapsed_time_s, e.activity_id
+                       ) AS all_time_rn,
+                       count(*) OVER (PARTITION BY e.distance_key, e.year) AS effort_count
+                FROM eligible e
+            )
+            SELECT r.year,
+                   r.distance_key,
+                   r.distance_m,
+                   r.elapsed_time_s,
+                   r.avg_hr_bpm,
+                   r.effort_count,
+                   r.all_time_rn = 1 AS is_record,
+                   r.activity_id,
+                   a.start_time_utc,
+                   a.utc_offset_s,
+                   a.name,
+                   {_AGE_GRADE_SQL} AS age_grade
+            FROM ranked r
+            JOIN activities a ON a.activity_id = r.activity_id
+            LEFT JOIN age_grades g
+              ON g.activity_id = r.activity_id AND g.distance_key = r.distance_key
+            WHERE r.rn = 1
+            ORDER BY r.distance_m, r.year DESC
             """
         )
         .to_arrow_table()
@@ -1474,8 +1553,9 @@ def trimp_per_minute_by_zone(
     Five values, zone 1 first: each zone's summed stored ``trimp`` over the
     summed minutes of the rows that carry one, None for a zone with no such
     minutes. A run whose rest is at or above its max has zone seconds but no
-    TRIMP, and counting its minutes would dilute the rate. A sum over stored
-    rows.
+    TRIMP, and counting its minutes would dilute the rate. Runs alone: the
+    rate prices a plan's runs, and a HIIT session's zone rows are in the
+    table for the weekly mix, not for that. A sum over stored rows.
     """
     rows = cur.execute(
         f"""
@@ -1486,6 +1566,7 @@ def trimp_per_minute_by_zone(
                    {LOCAL_DATE_SQL} AS local_date
             FROM zone_time_estimated z
             JOIN activities a ON a.activity_id = z.activity_id
+            WHERE a.{RUNNING}
         )
         WHERE local_date >= ?::DATE AND local_date <= ?::DATE
         GROUP BY zone_index

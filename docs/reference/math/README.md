@@ -65,8 +65,10 @@ These are the stages it passes through, in order.
 | 20 | Measure each run against the longest run of the 30 days before it | built | [single-run-spike.md](single-run-spike.md) |
 | 21 | Grade each eligible best effort against the standard for the athlete's sex and age | built | [age-grading.md](age-grading.md) |
 | 22 | Place Garmin's VO2max in published populations of the athlete's sex and age | built | [vo2max-percentiles.md](vo2max-percentiles.md) |
+| 23 | Scale a run to the official distance the athlete gave | built | [best-efforts.md](best-efforts.md#correcting-a-run-to-its-official-distance) |
 
 Stage 17 runs between stages 5 and 6: it needs the grid's moving time, and an activity it counts as a walk reaches none of the stages after it. It is numbered last because it was added last, and the numbers above are cited elsewhere.
+Stage 23 runs between stages 5 and 17, for the same reason: every stage after resampling, the walk rule included, reads the corrected run.
 
 Stages 10 and 19 are not part of the derived pipeline.
 Stage 10 is computed at read time by the API, from the local dates of the stored runs, because it depends on today's date and so has no fixed answer to store.
@@ -150,7 +152,7 @@ On the real history the heart-rate estimate sits at about 1.6 times VDOT, and th
 Race times come from two series in VDOT, inverted to a time at any distance: one from the mean of the three best runs in the last 90 days, with a band measured from its own error against the best run of the following four weeks, and one calibrated from the smoothed heart-rate estimate, which needs no maximal effort, carries the residual band of its calibration, and reads what typical training supports.
 Each is a daily value averaged over 42 days, which on the real history moves neither by more than 0.17 VDOT units in a day, and each run's row stores the value on its day, which is what the charts draw over time.
 
-[predictions.md](predictions.md) derives the two series, measures them against the best run of the following four weeks and measures how far they lag a rise and a fall, records why Riegel, Cameron and a critical-speed fit were removed, measures why the ordinary-run prediction sits slower than the best efforts after a breakthrough run, and traces the error that propagates from an undetected jump in the recorded distance into a predicted race time.
+[predictions.md](predictions.md) derives the two series, measures them against the best run of the following four weeks and measures how far they lag a rise and a fall, records why Riegel, Cameron and a critical-speed fit were removed, measures why the ordinary-run prediction sits slower than the best efforts after a breakthrough run, traces the error that propagates from an undetected jump in the recorded distance into a predicted race time, and fits the four-week rate the Plan view sets against the plan's.
 
 ### 9. Adjust speed for gradient
 
@@ -249,6 +251,13 @@ Each of Garmin's daily readings, as a percentile of three openly licensed popula
 Written into `device_vo2max_percentiles`; no tier is applied.
 
 [vo2max-percentiles.md](vo2max-percentiles.md) gives the populations and their transcription, the two readings, a worked example, the spread measured on the real store and why the populations disagree.
+
+### 23. Scale a run to the official distance the athlete gave
+
+A race the watch measured short or long is given its official distance with `activity-analysis correct distance`, and `recompute` multiplies the run's grid distance and speed, its device speeds and its laps by official over the grid's distance, and gives the activity the official distance, before any other stage reads them.
+Each corrected run gets a row in `distance_corrections`, and the `activities` and `laps` views serve the course's numbers.
+
+[best-efforts.md](best-efforts.md#correcting-a-run-to-its-official-distance) derives that the corrected effort at a distance is the recorded run's effort at that distance over the factor, why the factor is taken on the grid rather than the session distance, and the error a uniform factor leaves when the watch's error is not spread evenly.
 
 ## Conventions for documents in this directory
 

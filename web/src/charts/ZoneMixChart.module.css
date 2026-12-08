@@ -1,0 +1,95 @@
+/*
+ * See `ZoneMixChart.tsx`. The key and the readout are the training load
+ * chart's shapes, so the two charts of the section read as one pair.
+ */
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* A band's swatch: a small bar in the band's zone colour. */
+.swatch {
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 1px;
+}
+
+/* A definite height imposed from outside, which the canvas is built at; see `UPlot.tsx`. */
+.chart {
+  position: relative;
+  width: 100%;
+  height: var(--chart-zone-mix-height);
+}
+
+/* The load chart's readout. */
+.readout {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: var(--space-2) var(--space-3);
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.readoutWhen {
+  margin: 0 0 var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.readoutRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.readoutValue {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
+}
+
+/* An unknown week's line, wrapped so it does not run off a phone. */
+.readoutNote {
+  margin: 0;
+  max-width: 14rem;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: normal;
+}

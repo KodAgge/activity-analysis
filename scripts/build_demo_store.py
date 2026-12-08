@@ -41,6 +41,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from activity_analysis import athlete_log
 from activity_analysis.analysis.consistency import week_start
 from activity_analysis.analysis.fitness import vdot
 from activity_analysis.analysis.pipeline import RecomputeResult, recompute
@@ -254,6 +255,8 @@ class Summary:
     device_vo2max_days: int = 0
     plan_goal: str | None = None
     plan_versions: int = 0
+    log_entries: int = 0
+    log_efforts: int = 0
     recompute: RecomputeResult | None = None
     seconds: dict[str, float] = field(default_factory=dict)
 
@@ -1235,6 +1238,65 @@ def demo_plan_draft(
     )
 
 
+#: The demo's body entries: days before ``--end``, site, status and severity.
+#: One calf episode, a niggle that became an injury and resolved, and one knee
+#: niggle still open at ``--end``, so Trends has marks of every status.
+DEMO_LOG_ENTRIES: tuple[tuple[int, str, athlete_log.EntryStatus, int, str], ...] = (
+    (63, "left calf", "niggle", 2, "Tight on the morning after the long run"),
+    (57, "left calf", "niggle", 4, "Tight from the first kilometre"),
+    (54, "left calf", "injury", 6, "Stopped the easy run after 3 km"),
+    (41, "left calf", "resolved", 0, "Nothing on the last three runs"),
+    (10, "right knee", "niggle", 2, "Aware of it on the downhills"),
+)
+
+#: How many days before ``--end`` the demo's logged efforts reach back.
+DEMO_EFFORT_DAYS = 14
+
+
+def _demo_rpe(run: dict[str, Any]) -> int:
+    """A scripted RPE: hard for a hard session, moderate for a long run, else easy."""
+    if {"intervals", "all_out"} & set(run["tags"]):
+        return 8
+    if run["distance_m"] >= LONG_RUN_FROM_M:
+        return 5
+    return 3
+
+
+def write_demo_log(paths: Paths, end: date) -> athlete_log.AthleteLog:
+    """The demo athlete's log: ``DEMO_LOG_ENTRIES`` and an RPE for each run of the last two weeks.
+
+    Written before the plan, so the plan's context carries it as a real
+    revision's would. Every timestamp is fixed, so the same ``--end`` writes
+    the same file.
+    """
+    log = athlete_log.AthleteLog()
+    for days_before, site, status, severity, note in DEMO_LOG_ENTRIES:
+        on = end - timedelta(days=days_before)
+        log, _ = athlete_log.add_entry(
+            log,
+            on=on,
+            site=site,
+            status=status,
+            severity=severity,
+            note=note,
+            now=datetime.combine(on, datetime.min.time(), UTC) + timedelta(hours=20),
+        )
+    with connect(paths) as con:
+        runs = build_context(con, today=end, store=PlanStore(paths), log=log)["recent_runs"]
+    for run in runs:
+        on = date.fromisoformat(run["local_date"])
+        if (end - on).days < DEMO_EFFORT_DAYS:
+            log, _ = athlete_log.set_effort(
+                log,
+                activity_id=run["activity_id"],
+                rpe=_demo_rpe(run),
+                note=None,
+                now=datetime.combine(on, datetime.min.time(), UTC) + timedelta(hours=22),
+            )
+    athlete_log.write(paths, DEMO_ATHLETE_ID, log)
+    return log
+
+
 def write_demo_plan(paths: Paths, end: date) -> PlanVersion:
     """A 10 km plan, proposed and accepted before its first week, revised and accepted at ``end``.
 
@@ -1242,22 +1304,23 @@ def write_demo_plan(paths: Paths, end: date) -> PlanVersion:
     and ``plan accept`` would take them.
     """
     store = PlanStore(paths)
+    log = athlete_log.served(paths)
     start = week_start(end) - timedelta(weeks=PLAN_WEEKS_BEFORE)
     first_day = start - timedelta(days=1)
     with connect(paths) as con:
         runs = [
             r
-            for r in build_context(con, today=end, store=store)["recent_runs"]
+            for r in build_context(con, today=end, store=store, log=log)["recent_runs"]
             if start <= date.fromisoformat(r["local_date"]) <= end
         ]
-        before = build_context(con, today=first_day, store=store)
+        before = build_context(con, today=first_day, store=store, log=log)
     facts = _plan_facts(before, DEMO_DISTANCE_M)
     first = demo_plan_draft(facts, end=end, runs=runs, long_extra_m=0.0)
     store.propose(first, before, now=datetime.combine(first_day, datetime.min.time(), UTC))
     store.accept(DEMO_GOAL_ID)
 
     with connect(paths) as con:
-        now_context = build_context(con, today=end, store=store)
+        now_context = build_context(con, today=end, store=store, log=log)
     # The outlook restarts from the series at ``end``, as a revision's must.
     outlook = replace(
         facts,
@@ -1392,6 +1455,12 @@ def build(root: Path, *, end: date, weeks: int) -> Summary:
         summary.seconds["device vo2max"] = time.perf_counter() - clock
 
         clock = time.perf_counter()
+        log = write_demo_log(paths, end)
+        summary.log_entries = len(log.entries)
+        summary.log_efforts = len(log.efforts)
+        summary.seconds["log"] = time.perf_counter() - clock
+
+        clock = time.perf_counter()
         plan = write_demo_plan(paths, end)
         summary.plan_goal = plan.goal.goal_id
         summary.plan_versions = plan.provenance.number
@@ -1430,6 +1499,7 @@ def print_summary(summary: Summary, paths: Paths) -> None:
         f"intervals, {rc.reclassified} reclassified"
     )
     print(f"  device VO2max: {summary.device_vo2max_days} days")
+    print(f"  log: {summary.log_entries} body entries, {summary.log_efforts} run efforts")
     print(f"  plan: {summary.plan_goal}, {summary.plan_versions} versions, the last accepted")
     print("  " + ", ".join(f"{step} {s:.1f} s" for step, s in summary.seconds.items()))
 

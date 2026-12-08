@@ -4,6 +4,7 @@ import { calendarDayOfDate, checkpointLabel, dayMonthLabel } from '../format'
 import type { CheckpointSession } from '../components/plan/planMath'
 import { ProgressDashes } from '../components/plan/ProgressDashes'
 import type { DashState } from '../components/plan/ProgressDashes'
+import type { SessionMark } from '../components/plan/planProgressMath'
 import type { PhaseBand } from './planShapeMath'
 import { usePanelWidth } from './usePanelWidth'
 import styles from './PlanPhases.module.css'
@@ -24,6 +25,14 @@ export interface PlanPhasesProps {
    * Defaults to `today`, and with neither every week is still to come.
    */
   progressDay?: number | null
+  /**
+   * Each detailed week's running sessions as marks, keyed by the week's
+   * Monday (`planProgressMath.weekSessionMarks`): the week's dash is then
+   * split into one segment per session. Null while the runs are not known,
+   * when every week is drawn whole as done, current or to come, since a
+   * strip drawn without its runs would read every past session as not run.
+   */
+  weekMarks?: ReadonlyMap<number, readonly SessionMark[]> | null
 }
 
 const DAYS_PER_WEEK = 7
@@ -64,7 +73,7 @@ const LABEL_PAD_PX = 8
  * of the plan's days, of the row's width less the gaps between phases,
  * plus the gaps before it.
  */
-export function PlanPhases({ bands, span, today, checkpoints, raceDate, progressDay }: PlanPhasesProps) {
+export function PlanPhases({ bands, span, today, checkpoints, raceDate, progressDay, weekMarks = null }: PlanPhasesProps) {
   const [start, end] = span
   const total = Math.max(1, end - start)
   const raceDay = calendarDayOfDate(raceDate)
@@ -195,6 +204,22 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
     return { key: c.sessionId, day, text: checkpointLabel(c.kind, c.targetDistanceM, c.targetS) }
   })
 
+  const sessionWords: string[] = []
+  if (weekMarks !== null) {
+    let n = 0
+    for (const b of bands) {
+      for (let d = b.startDay; d < b.endDay; d += DAYS_PER_WEEK) {
+        n += 1
+        const marks = weekMarks.get(d)
+        if (marks === undefined || marks.every((m) => m === 'todo')) continue
+        const count = (m: SessionMark) => marks.filter((x) => x === m).length
+        const parts = [`${String(count('done'))} of ${String(marks.length)} sessions done`]
+        if (count('partial') > 0) parts.push(`${String(count('partial'))} partial`)
+        if (count('missed') > 0) parts.push(`${String(count('missed'))} missed`)
+        sessionWords.push(`week ${String(n)}, ${parts.join(', ')}`)
+      }
+    }
+  }
   const described = [
     ...bands.map((b) => {
       const weeks = b.firstWeek === b.lastWeek ? `week ${String(b.firstWeek)}` : `weeks ${String(b.firstWeek)} to ${String(b.lastWeek)}`
@@ -203,6 +228,7 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
     ...checkpoints.map(
       (c) => `checkpoint ${dayMonthLabel(calendarDayOfDate(c.date))}, ${checkpointLabel(c.kind, c.targetDistanceM, c.targetS)}`,
     ),
+    ...sessionWords,
     `race ${dayMonthLabel(raceDay)}`,
     ...(today !== null ? [`today ${dayMonthLabel(today)}`] : []),
     ...(before && progress !== null ? [`today ${dayMonthLabel(progress)}, before the plan begins`] : []),
@@ -233,7 +259,11 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
                       {b.phase}
                     </span>
                   )}
-                  <ProgressDashes items={weeks} label={b.phase} className={styles.dashes} />
+                  {weekMarks === null ? (
+                    <ProgressDashes items={weeks} label={b.phase} className={styles.dashes} />
+                  ) : (
+                    <SessionWeeks band={b} weeks={weeks} marks={weekMarks} />
+                  )}
                 </div>
               )
             })}
@@ -275,6 +305,41 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
           ))}
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * A phase's weeks with each written week split into its sessions: done in
+ * ink, partial hatched in ink, missed as an outline and to come in the
+ * dashes' light rule, so the strip says how much of each week was run.
+ * A week with no running session, an outline week, is drawn whole as
+ * `ProgressDashes` draws it. Hidden from a screen reader: the strip's own
+ * label states each week's counts.
+ */
+function SessionWeeks({
+  band,
+  weeks,
+  marks,
+}: {
+  band: PhaseBand
+  weeks: readonly DashState[]
+  marks: ReadonlyMap<number, readonly SessionMark[]>
+}) {
+  return (
+    <div className={styles.weeks} aria-hidden="true">
+      {weeks.map((state, i) => {
+        const own = marks.get(band.startDay + i * DAYS_PER_WEEK)
+        return (
+          <span key={i} className={styles.week} data-state={state}>
+            {own === undefined ? (
+              <span className={styles.segment} data-week={state} />
+            ) : (
+              own.map((mark, j) => <span key={j} className={styles.segment} data-session={mark} />)
+            )}
+          </span>
+        )
+      })}
     </div>
   )
 }

@@ -18,6 +18,8 @@ from typing import Annotated, Any, NoReturn
 import typer
 from pydantic import ValidationError
 
+from activity_analysis import athlete_log
+from activity_analysis.athlete_log import AthleteLogError
 from activity_analysis.cli_options import RootOption, paths_from
 from activity_analysis.plan.context import build_context
 from activity_analysis.plan.models import GoalIndex, PlanDraft, PlanVersion, VersionStatus
@@ -50,7 +52,7 @@ def _fail(message: str) -> NoReturn:
 def _errors() -> Iterator[None]:
     try:
         yield
-    except (PlanStoreError, ValidationError) as error:
+    except (PlanStoreError, AthleteLogError, ValidationError) as error:
         _fail(str(error))
 
 
@@ -94,7 +96,12 @@ def context(root: RootOption = None, today: TodayOption = None) -> None:
     """Print the facts a plan is written from, as JSON."""
     paths = paths_from(root)
     with _errors(), connect(paths) as con:
-        built = build_context(con, today=_today(today), store=PlanStore(paths))
+        built = build_context(
+            con,
+            today=_today(today),
+            store=PlanStore(paths),
+            log=athlete_log.served(paths),
+        )
     typer.echo(json.dumps(built, indent=2))
 
 
@@ -120,7 +127,7 @@ def _prepare(
     draft = _read_draft(file)
     store = PlanStore(paths)
     with connect(paths) as con:
-        built = build_context(con, today=day, store=store)
+        built = build_context(con, today=day, store=store, log=athlete_log.served(paths))
     return store, store.prepare(draft, built, now=datetime.now(UTC)), built
 
 

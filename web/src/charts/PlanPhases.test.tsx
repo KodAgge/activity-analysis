@@ -55,6 +55,28 @@ describe('PlanPhases', () => {
     expect(states).toEqual(['done', 'current', 'todo'])
   })
 
+  it('splits a week into one segment per session once the marks are in, and says so', () => {
+    const marks = new Map([
+      [day('2026-03-02'), ['done', 'partial', 'done'] as const],
+      [day('2026-03-09'), ['missed', 'todo'] as const],
+    ])
+    const { container } = render(
+      <PlanPhases
+        bands={BANDS}
+        span={SPAN}
+        today={day('2026-03-10')}
+        checkpoints={[]}
+        raceDate="2026-03-21"
+        weekMarks={marks}
+      />,
+    )
+    const weeks = Array.from(container.querySelectorAll('[data-state]'))
+    expect(weeks.map((w) => w.getAttribute('data-state'))).toEqual(['done', 'current', 'todo'])
+    const segments = weeks.map((w) => Array.from(w.children).map((c) => c.getAttribute('data-session') ?? c.getAttribute('data-week')))
+    expect(segments).toEqual([['done', 'partial', 'done'], ['missed', 'todo'], ['todo']])
+    expect(screen.getByRole('img', { name: /week 1, 2 of 3 sessions done, 1 partial; week 2, 0 of 2 sessions done, 1 missed/ })).toBeInTheDocument()
+  })
+
   it('counts every week done once the plan is over, though today is off the strip', () => {
     const { container } = render(
       <PlanPhases

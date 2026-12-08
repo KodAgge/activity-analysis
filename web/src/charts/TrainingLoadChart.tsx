@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import type { components } from '../api/schema'
 import { calendarDayOfDate, dayCount, dayMonthLabel, distance, formLabel, loadLabel, perDayAsWeekly } from '../format'
+import { entriesOn, entryLabel, entryMarks, STATUS_LABEL, statusesPresent, type BodyEntry, type EntryStatus } from './athleteLogMarks'
 import { fillBarPath } from './barPath'
 import { cssPixelRatio } from './canvasPixels'
 import { cssVar } from './cssVar'
@@ -38,6 +39,11 @@ export interface TrainingLoadChartProps {
    * training. Null on an empty store.
    */
   measuredThrough: string | null
+  /**
+   * The athlete's body entries in the period, `GET /api/athlete-log`'s.
+   * Each day holding one is marked, so the weeks before it can be read.
+   */
+  entries?: readonly BodyEntry[]
 }
 
 /**
@@ -149,6 +155,23 @@ const DECAYED_SERIES = [
   { label: 'Form, no run loaded', slot: 5, scale: 'form' },
 ] as const
 
+/**
+ * A body entry's mark: a rule through the plot on its day and a disc at the
+ * top, in ink rather than a series colour so it reads as an annotation of
+ * the load rather than a sixth series. The status sets the tone and the
+ * disc's fill, so the three read apart without colour: an injury is solid
+ * ink, a niggle a ring in the dim ink, a resolved entry a ring in the
+ * rules' own tone, the dimmest, since it closes an episode.
+ */
+const MARK_TONE: Record<EntryStatus, string> = {
+  injury: '--ink',
+  niggle: '--ink-dim',
+  resolved: '--chart-rule',
+}
+const MARK_FILLED: Record<EntryStatus, boolean> = { injury: true, niggle: false, resolved: false }
+const MARK_RADIUS_PX = 3.5
+const MARK_LINE_WIDTH_PX = 1
+
 /** The readout's heading: the week, `so far` while it holds today, and its days when it is otherwise short. */
 function readoutHeading(reading: LoadReading & { week: LoadWeek }): string {
   const heading = bucketHeading('week', reading.week.week_start)
@@ -205,7 +228,14 @@ interface HoverState {
  * chart's box, for the reason `UPlot.tsx` documents: nothing may add
  * layout height to the box its resize observer watches.
  */
-export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrough }: TrainingLoadChartProps) {
+export function TrainingLoadChart({
+  days,
+  weeks,
+  ariaLabel,
+  today,
+  measuredThrough,
+  entries = [],
+}: TrainingLoadChartProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
   const readoutRef = useRef<HTMLDivElement | null>(null)
   const [readoutWidthPx, setReadoutWidthPx] = useState(0)
@@ -214,6 +244,8 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrou
   const scales = useMemo(() => loadScales(plot), [plot])
   const xRange = useMemo(() => loadXRange(days, weeks), [days, weeks])
   const decayFrom = useMemo(() => decayStart(measuredThrough, days, weeks), [measuredThrough, days, weeks])
+  const marks = useMemo(() => entryMarks(entries), [entries])
+  const markedStatuses = useMemo(() => statusesPresent(entries), [entries])
   const data = useMemo<uPlot.AlignedData>(
     () =>
       [
@@ -239,6 +271,10 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrou
     // A surface token, the tone `ZoneBar` and `RowList` fill with: quieter
     // than the chart's rules, so it shades the days rather than framing them.
     const decayBand = cssVar('--grid')
+    const page = cssVar('--page')
+    const markTone = Object.fromEntries(
+      Object.entries(MARK_TONE).map(([status, token]) => [status, cssVar(token)]),
+    ) as Record<EntryStatus, string>
     const { load, distance: distanceScale, form } = scales
 
     const line = (i: number, scale: string): uPlot.Series => {
@@ -387,6 +423,26 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrou
             const ruleWidth = RULE_WIDTH_PX * ratio
             ctx.fillStyle = grid
             ctx.fillRect(u.bbox.left, Math.round(baselineY - ruleWidth / 2), u.bbox.width, ruleWidth)
+
+            // The body entries: a rule through both panels on the day and a
+            // disc at the top, under the lines, which stay readable across it.
+            const radius = MARK_RADIUS_PX * ratio
+            const discY = u.bbox.top + radius + ratio
+            ctx.lineWidth = MARK_LINE_WIDTH_PX * ratio
+            for (const mark of marks) {
+              const x = Math.round(u.valToPos(mark.x, 'x', true)) + 0.5 * ratio
+              const tone = markTone[mark.status]
+              ctx.strokeStyle = tone
+              ctx.beginPath()
+              ctx.moveTo(x, discY + radius)
+              ctx.lineTo(x, u.bbox.top + u.bbox.height)
+              ctx.stroke()
+              ctx.beginPath()
+              ctx.arc(x, discY, radius, 0, 2 * Math.PI)
+              ctx.fillStyle = MARK_FILLED[mark.status] ? tone : page
+              ctx.fill()
+              ctx.stroke()
+            }
             ctx.restore()
 
             // The form panel: its rungs as rules, zero in the dim ink so the
@@ -427,10 +483,11 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrou
         ],
       },
     }
-  }, [scales, xRange, decayFrom])
+  }, [scales, xRange, decayFrom, marks])
 
   const hoveredX = hover === null ? undefined : plot.x[hover.index]
   const reading = hoveredX === undefined ? undefined : readingAt(days, weeks, hoveredX, today)
+  const hoveredEntries = reading?.day === undefined ? [] : entriesOn(entries, reading.day.local_date)
 
   useLayoutEffect(() => {
     const element = readoutRef.current
@@ -465,6 +522,12 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrou
             No run loaded, assumes no training
           </li>
         )}
+        {markedStatuses.map((status) => (
+          <li key={status} className={styles.legendItem} data-testid={`load-mark-key-${status}`}>
+            <span aria-hidden="true" className={`${styles.swatchMark} ${styles[`mark_${status}`] ?? ''}`} />
+            {STATUS_LABEL[status]} logged
+          </li>
+        ))}
       </ul>
       <div className={styles.chart} role="img" aria-label={ariaLabel}>
         <UPlot data={data} options={options} />
@@ -510,6 +573,14 @@ export function TrainingLoadChart({ days, weeks, ariaLabel, today, measuredThrou
                   Assumes no training after {dayMonthLabel(calendarDayOfDate(measuredThrough))}
                 </p>
               )}
+            {hoveredEntries.map((entry) => (
+              <div key={entry.id} className={styles.readoutEntry} data-testid="load-readout-entry">
+                <p className={styles.readoutEntryLabel}>{entryLabel(entry)}</p>
+                {entry.note !== null && entry.note !== undefined && (
+                  <p className={styles.readoutEntryNote}>{entry.note}</p>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>

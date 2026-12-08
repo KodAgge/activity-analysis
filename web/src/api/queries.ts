@@ -86,6 +86,15 @@ export const queries = {
       },
     }),
 
+  seasonBests: () =>
+    queryOptions({
+      queryKey: ['/api/records/seasons'],
+      queryFn: async () => {
+        const result = await api.GET('/api/records/seasons')
+        return dataOrThrow(result)
+      },
+    }),
+
   athlete: () =>
     queryOptions({
       queryKey: ['/api/athlete'],
@@ -281,6 +290,16 @@ export const queries = {
       queryKey: ['/api/training-load', range.from ?? null, range.to ?? null, range.runs ?? true, range.decay ?? true],
       queryFn: async () => {
         const result = await api.GET('/api/training-load', { params: { query: range } })
+        return dataOrThrow(result)
+      },
+    }),
+
+  /** The athlete's body entries within inclusive local dates, both optional; read from the file on every request. */
+  athleteLog: (range: { from?: string; to?: string } = {}) =>
+    queryOptions({
+      queryKey: ['/api/athlete-log', range.from ?? null, range.to ?? null],
+      queryFn: async () => {
+        const result = await api.GET('/api/athlete-log', { params: { query: range } })
         return dataOrThrow(result)
       },
     }),

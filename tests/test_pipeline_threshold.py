@@ -431,3 +431,142 @@ def test_a_failing_threshold_pass_leaves_the_tables_empty_and_reports_it(
         read_training_load_weekly(store),
     ):
         assert table.empty
+
+
+def write_session(
+    paths: Paths,
+    activity_id: str,
+    day: float,
+    sport: str,
+    hr: float,
+    *,
+    every_s: float = 1.0,
+    peak: float | None = None,
+    speed: float = 0.0,
+) -> None:
+    """A session of another sport, heart rate sampled every ``every_s`` seconds.
+
+    Distance is 0 throughout by default, as a Garmin HIIT or strength session
+    records it: the watch keeps no odometer in those modes. ``peak`` puts a
+    half minute at that heart rate where the hard runs have theirs.
+    """
+    start = T0 + pd.Timedelta(days=day)
+    t = np.arange(0.0, DURATION_S + 1, every_s)
+    heart = np.full(len(t), hr)
+    if peak is not None:
+        heart[(t >= PEAK_FROM_S) & (t < PEAK_TO_S)] = peak
+    nan = np.full(len(t), np.nan)
+    stream = pd.DataFrame(
+        {
+            "activity_id": activity_id,
+            "t_s": t,
+            "timestamp_utc": start + pd.to_timedelta(t, unit="s"),
+            "lat_deg": nan,
+            "lon_deg": nan,
+            "altitude_m": nan,
+            "distance_m": speed * t,
+            "speed_mps": np.full(len(t), speed),
+            "hr_bpm": heart,
+            "cadence_spm": nan,
+            "power_w": nan,
+            "temperature_c": nan,
+            "moving": True,
+        }
+    )
+    write_streams(paths, activity_id, stream)
+    row = _activity(activity_id, start, speed)
+    row["sport"] = sport
+    upsert_activities(
+        paths, pd.DataFrame([row]).astype(empty_frame(ACTIVITY_SCHEMA).dtypes.to_dict())
+    )
+
+
+def _weight(hr: float, rest: float, max_bpm: float) -> float:
+    """TRIMP of one second at ``hr``, written out rather than read from trimp.py."""
+    x = (hr - rest) / (max_bpm - rest)
+    return float(x * 0.64 * np.exp(1.92 * x) / 60.0)
+
+
+#: h1's local day: the rest day between a3 and b1.
+HIIT_DAY = (T0 + OFFSET + pd.Timedelta(days=3)).date()
+
+
+def test_a_hiit_session_counts_towards_the_load(store: Paths) -> None:
+    """A HIIT session is weighed like a run on the heart rate it recorded.
+
+    Sampled every 20 s with no odometer, every gap is over the 15 s a stop
+    needs, and a running grid would read each one as standing still. Nothing
+    says it was: the distance of a session without an odometer is not an
+    observation, so the gaps interpolate and all 2401 seconds count.
+    """
+    write_resting(store, 45.0)
+    write_session(store, "h1", 3, "hiit", 160.0, every_s=20.0)
+    assert recompute(store).errors == []
+
+    loads = read_run_load(store).set_index("activity_id")
+    hiit = loads.loc["h1"]
+    # On the rest and max in force on its date: three runs' peaks of 191.
+    assert hiit["rest_bpm"] == 45.0
+    assert hiit["max_bpm"] == pytest.approx(PEAK_HR)
+    assert hiit["lthr_bpm"] == 180.0
+    assert hiit["trimp"] == pytest.approx(GRID_S * _weight(160.0, 45.0, PEAK_HR))
+
+    days = read_training_load(store)
+    by_day = days.set_index(pd.to_datetime(days["local_date"]).dt.date)
+    assert by_day.loc[HIIT_DAY, "trimp"] == pytest.approx(hiit["trimp"])
+    assert by_day.loc[HIIT_DAY, "distance_m"] == 0.0
+
+    zones = read_zone_time_estimated(store)
+    hiit_zones = zones[zones["activity_id"] == "h1"].set_index("zone_index")
+    # 160 is in zone 2, from 153 up to 162.
+    assert hiit_zones.loc[1, "seconds_s"] == pytest.approx(GRID_S)
+    assert hiit_zones["trimp"].sum() == pytest.approx(hiit["trimp"])
+    histogram = read_hr_histogram(store)
+    assert histogram.loc[histogram["activity_id"] == "h1", "seconds_s"].sum() == pytest.approx(
+        GRID_S
+    )
+
+
+def test_a_hiit_session_is_not_a_run(store: Paths) -> None:
+    """It has a load and nothing else: no grid, no metrics, no reading."""
+    write_session(store, "h1", 3, "hiit", 185.0)
+    result = recompute(store)
+    assert result.errors == []
+    assert result.activities == len(RUNS)
+    assert "h1" not in set(read_threshold_readings(store)["activity_id"])
+    assert read_derived_stream(store, "h1").empty
+
+
+def test_a_hiit_sessions_distance_is_not_running_distance(store: Paths) -> None:
+    """The daily distance is there for the legs, and follows running only."""
+    write_session(store, "h1", 3, "hiit", 160.0, speed=1.0)
+    assert recompute(store).errors == []
+    days = read_training_load(store)
+    by_day = days.set_index(pd.to_datetime(days["local_date"]).dt.date)
+    assert by_day.loc[HIIT_DAY, "distance_m"] == 0.0
+    assert by_day.loc[HIIT_DAY, "trimp"] > 0.0
+
+
+def test_a_hiit_sessions_peak_does_not_set_the_maximum(store: Paths) -> None:
+    """The maximum stays the median of the three highest run peaks.
+
+    Two sessions peaking at 199 would make the median of the three highest
+    199 if they counted; b1, the day after, keeps the runs' 191.
+    """
+    write_session(store, "h1", 3, "hiit", 160.0, peak=199.0)
+    write_session(store, "h2", 3.1, "hiit", 160.0, peak=199.0)
+    assert recompute(store).errors == []
+    loads = read_run_load(store).set_index("activity_id")
+    assert loads.loc["h2", "peak_hr_10s_bpm"] == pytest.approx(199.0)
+    assert loads.loc["b1", "max_bpm"] == pytest.approx(PEAK_HR)
+    assert loads.loc["h2", "max_bpm"] == pytest.approx(PEAK_HR)
+
+
+@pytest.mark.parametrize("sport", ["training", "cycling", "walking", "golf"])
+def test_other_sports_do_not_count_towards_the_load(store: Paths, sport: str) -> None:
+    write_session(store, "x1", 3, sport, 160.0)
+    assert recompute(store).errors == []
+    assert "x1" not in set(read_run_load(store)["activity_id"])
+    days = read_training_load(store)
+    by_day = days.set_index(pd.to_datetime(days["local_date"]).dt.date)
+    assert by_day.loc[HIIT_DAY, "trimp"] == 0.0

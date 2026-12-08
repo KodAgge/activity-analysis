@@ -18,6 +18,7 @@ import { RouteHero } from '../components/RouteHero'
 import { Splits } from '../components/Splits'
 import { Stat, StatGroup } from '../components/Stat'
 import { ReclassificationNote } from '../components/ReclassificationNote'
+import { DistanceCorrectionNote } from '../components/DistanceCorrectionNote'
 import { RecordNote } from '../components/RecordNote'
 import { Tag } from '../components/Tag'
 import { MomentProvider } from '../moment/MomentProvider'
@@ -551,6 +552,9 @@ export function ActivityDetail() {
             {/* Why this activity is missing from every running analysis, if it is. */}
             <ReclassificationNote reclassification={detail.reclassification} />
 
+            {/* Why the distance is not the watch's, if the athlete corrected it to the course. */}
+            <DistanceCorrectionNote summary={summary} />
+
             {/* Why a fast effort here is missing from the records ladder, if one is. */}
             <RecordNote efforts={derived?.best_efforts ?? []} />
 
@@ -566,7 +570,11 @@ export function ActivityDetail() {
               * run for.
               */}
             <StatGroup>
-              <Stat label="Distance" share="third" value={distanceMeasure(summary.distance_m)} />
+              <Stat
+                label={summary.recorded_distance_m === null ? 'Distance' : 'Official distance'}
+                share="third"
+                value={distanceMeasure(summary.distance_m)}
+              />
               <Stat label="Pace" share="third" value={pace(summary.avg_speed_mps)} />
               <Stat label="Moving time" share="third" value={duration(summary.moving_time_s)} />
               <Stat label="Heart rate" share="third" value={heartRateMeasure(summary.avg_hr_bpm)} />

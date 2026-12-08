@@ -147,7 +147,7 @@ Measured on 2026-08-31 over the 223 of 307 runs that carry any heart rate: the l
 
 The reason strings say **recorded seconds** rather than "the run" wherever the denominator is the recorded seconds, because those are not the same number and the All out reason used to claim the larger one.
 
-So `classify_effort` declines in three cases, always with a reason string naming which input was missing rather than guessing: no heart rate at all and no qualifying reps, heart rate covering less than `MIN_HR_COVERAGE` of the run, or heart rate present but no maximum HR recorded in the athlete profile interval covering the activity.
+So `classify_effort` declines in three cases, always with a reason string naming which input was missing rather than guessing: no heart rate at all and no qualifying reps, heart rate covering less than `MIN_HR_COVERAGE` of the run, or heart rate present but no maximum HR in the athlete profile interval covering the activity, recorded or taken from its top zone boundary.
 `test_no_heart_rate_and_no_reps_is_unclassified_with_a_stated_reason`, `test_a_short_burst_of_heart_rate_does_not_classify_the_run` and `test_no_max_heart_rate_is_unclassified_with_a_stated_reason` are these cases.
 
 ## The history flags
@@ -301,8 +301,10 @@ The other figures over the same 307 runs, for the same reason:
 | Long run rows | 43, unchanged by the eligibility rule |
 | Flag pass runtime | 0.017 s prepared once, against 5.12 s rebuilt per activity |
 
-The two runs with heart rate but no maximum fall in a profile interval whose own `max_hr_bpm` is null, as `docs/reference/derived-layer.md` records, not a fault in this rule.
-Inferring the missing maximum, say from the top zone boundary, is not done, because it would write an inferred value into the time-versioned profile every zone distribution and normalised trend reads.
+The two runs with heart rate but no maximum fell in a profile interval whose own `max_hr_bpm` is null, not a fault in this rule.
+Since `ANALYSIS_VERSION` 22 such an interval takes its maximum from its top zone boundary when its zones are percentages of the maximum and a recorded maximum confirms the zone set; "The two profile tables" in `docs/reference/derived-layer.md` has the rule and when it does not apply.
+Re-measured on 2026-12-05 over the real store's 359 runs, all of which then carry heart rate, 351 carry an effort tag; the fill tagged 82 runs that had none, 70 of them All out, 9 Steady and 3 Easy, and changed no existing tag.
+The 8 without are the runs of the six oldest profile intervals, whose zone set no recorded maximum confirms.
 
 ## Deliberately not modelled
 

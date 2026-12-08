@@ -9,6 +9,7 @@ import {
 } from '../../format'
 import { breakAtGaps, splitAtNulls } from '../../charts/progressionMath'
 import { latestCompleteWeek } from '../../charts/trainingLoadMath'
+import { zoneBands, type ZoneBands } from '../../charts/zoneMixMath'
 import type { PlanVersion, PredictionHistoryPoint } from './planMath'
 
 /**
@@ -66,13 +67,10 @@ export function plannedLoadNote(plan: PlanVersion): string | null {
   return null
 }
 
-type Triple = [number, number, number]
+type Triple = ZoneBands
 
-/** Minutes in zones 1-2, 3 and 4-5. */
-function mix(minutes: readonly number[]): Triple {
-  const at = (i: number): number => minutes[i] ?? 0
-  return [at(0) + at(1), at(2), at(3) + at(4)]
-}
+/** Minutes in zones 1-2, 3 and 4-5, the grouping the Trends view's mix shares. */
+const mix = zoneBands
 
 interface WeekRuns {
   start: string
@@ -102,8 +100,8 @@ function filedByWeek(plan: PlanVersion, runs: RunLoad[], today: Date): WeekRuns[
 }
 
 /**
- * Planned against run TRIMP per plan week, as Python's `weekly_load` has
- * it. `planned` is null for a week without zone minutes, in a version
+ * Planned against the TRIMP of runs and HIIT sessions per plan week, as
+ * Python's `weekly_load` has it. `planned` is null for a week without zone minutes, in a version
  * without the `trimp_per_minute` stamp, or with minutes in a zone the stamp
  * has no value for. `run` is null for a week that has not begun by `today`,
  * and for a begun week whose runs all lack heart rate, which is unknown

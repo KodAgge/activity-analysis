@@ -161,16 +161,23 @@ export function changedSessionIds(accepted: PlanVersion | null, pending: PlanVer
   return changed
 }
 
+/** The sport a walk is served as, a run `recompute` counted as a walk included. */
+const WALKING = 'walking'
+
 /**
  * The activities of a plan's span split into its runs and everything else,
- * the gym, a ride, tennis or a walk. Only the runs count toward a session,
- * a week's distance or its load; the rest are drawn small on their day so
- * the calendar shows what else was done.
+ * the gym, a ride or tennis. Only the runs count toward a session, a week's
+ * distance or its load; the rest are drawn small on their day so the
+ * calendar shows what else was done. Walks are left out of both, as the
+ * athlete asked.
  */
 export function splitRuns(activities: ActivitySummary[]): { runs: ActivitySummary[]; others: ActivitySummary[] } {
   const runs: ActivitySummary[] = []
   const others: ActivitySummary[] = []
-  for (const a of activities) (a.sport === DEFAULT_SPORT ? runs : others).push(a)
+  for (const a of activities) {
+    if (a.sport === WALKING) continue
+    ;(a.sport === DEFAULT_SPORT ? runs : others).push(a)
+  }
   return { runs, others }
 }
 

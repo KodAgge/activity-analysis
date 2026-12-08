@@ -162,7 +162,8 @@
 }
 
 @media (hover: hover) {
-  .session:hover {
+  .session:where(:not(.withNote)):hover,
+  .session:where(:has(> .open:hover)):hover {
     background: color-mix(in srgb, var(--kind) 20%, var(--raised));
   }
 }
@@ -217,7 +218,8 @@
 }
 
 @media (hover: hover) {
-  .session.done:hover {
+  .session.done:where(:not(.withNote)):hover,
+  .session.done:where(:has(> .open:hover)):hover {
     background: color-mix(in srgb, var(--kind-ink) 88%, var(--raised));
   }
 }
@@ -332,9 +334,73 @@
   font-weight: var(--weight-bold);
 }
 
+/*
+ * A judged block on a phone with a note: the card is a box around the
+ * block's button and a closed disclosure under it, "Note", which is
+ * `PlanAssessment`'s, chevron, hairline and print rule alike. The button
+ * gives up the card's look to the box, so the two read as one card; the
+ * box rings and lightens only for the button, which is what opens the
+ * session, not for the disclosure.
+ */
+.withNote {
+  cursor: auto;
+}
+
+.open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--half-step);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.open:focus-visible {
+  outline: none;
+}
+
+.withNote:has(> .open:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.withNote.done:has(> .open:focus-visible) {
+  outline-color: var(--kind-ink);
+}
+
+.noteBox {
+  composes: why from './PlanAssessment.module.css';
+
+  margin-top: var(--space-1);
+  font-size: var(--text-label);
+}
+
+.noteSummary {
+  composes: summary from './PlanAssessment.module.css';
+}
+
+/* On the done block's dark fill the disclosure takes the block's light
+   text, as its other secondary text does. */
+.done .noteBox {
+  --ink: var(--raised);
+  --ink-dim: color-mix(in srgb, var(--raised) 86%, var(--kind-ink));
+  --hairline: 1px solid color-mix(in srgb, var(--raised) 35%, var(--kind-ink));
+  --accent: var(--raised);
+}
+
 .note {
-  flex-basis: 100%;
+  margin: 0;
+  padding: var(--space-2) 0 var(--space-1);
   color: var(--kind-tint-dim);
+  line-height: var(--leading-body);
 }
 
 .changedNote {

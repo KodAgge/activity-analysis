@@ -22,6 +22,7 @@ from activity_analysis.api.live import LiveStore
 from activity_analysis.api.routers import (
     activities,
     athlete,
+    athlete_log,
     basemap,
     distributions,
     fitness,
@@ -88,6 +89,7 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
     app.include_router(territory.router)
     app.include_router(basemap.router)
     app.include_router(plans.router)
+    app.include_router(athlete_log.router)
 
     @app.exception_handler(duckdb.Error)
     async def stale_store(request: Request, exc: Exception) -> JSONResponse:

@@ -21,7 +21,7 @@ beforeEach(() => {
 })
 
 function week(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWeek {
-  return { week_start: weekStart, days: 7, trimp: 300, ctl_mean: 40, atl_mean: 50, form_mean: -10, distance_m: 30000, decayed_days: 0, ...overrides }
+  return { week_start: weekStart, days: 7, trimp: 300, ctl_mean: 40, atl_mean: 50, form_mean: -10, distance_m: 30000, decayed_days: 0, zone_minutes: null, ...overrides }
 }
 
 function daysOf(monday: string, distance7d: number): LoadDay[] {
@@ -103,6 +103,7 @@ function drawn(): { fills: Fill[]; strokes: Stroke[]; texts: string[]; rects: Re
       ys.push(y)
     },
     arcTo: () => {},
+    arc: () => {},
     closePath: () => {},
     fill: () => fills.push({ xs, ys, fillStyle: ctx.fillStyle }),
     fillRect: (x: number, _y: number, width: number) => rects.push({ x, width, fillStyle: ctx.fillStyle }),
@@ -321,6 +322,89 @@ describe('TrainingLoadChart', () => {
       render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough="2026-11-15" />)
       expect(drawn().rects.filter((r) => r.fillStyle === '--grid')).toHaveLength(0)
       expect(screen.queryByText('No run loaded, assumes no training')).toBeNull()
+    })
+  })
+
+  describe('body entries', () => {
+    type BodyEntry = components['schemas']['BodyEntry']
+    const entry = (date: string, status: BodyEntry['status'], site: string, note: string | null = null): BodyEntry => ({
+      id: `${date}-1`,
+      date,
+      site,
+      status,
+      severity: status === 'resolved' ? 0 : 5,
+      note,
+      recorded_at: '2026-11-20T19:00:00Z',
+    })
+    const ENTRIES = [
+      entry('2026-10-28', 'niggle', 'left calf', 'Tight from the first kilometre'),
+      { ...entry('2026-11-04', 'injury', 'left calf'), id: '2026-11-04-1' },
+      { ...entry('2026-11-04', 'niggle', 'right knee'), id: '2026-11-04-2' },
+      entry('2026-11-12', 'resolved', 'left calf'),
+    ]
+
+    function renderWithEntries() {
+      render(
+        <TrainingLoadChart
+          days={DAYS}
+          weeks={WEEKS}
+          ariaLabel="Training load"
+          today={TODAY}
+          measuredThrough={null}
+          entries={ENTRIES}
+        />,
+      )
+    }
+
+    it('rules each day holding an entry in the tone of its most severe status', () => {
+      renderWithEntries()
+      const rules = drawn().strokes.filter(
+        (s) => s.points.length === 2 && s.points[0]?.[0] === s.points[1]?.[0] && s.strokeStyle !== '--chart-rule',
+      )
+      const start = calendarDayOfDate('2026-10-26')
+      const at = (date: string) => Math.round(calendarDayOfDate(date) - start + 0.5) + 0.5
+      expect(rules.map((r) => [r.points[0]?.[0], r.strokeStyle])).toEqual([
+        [at('2026-10-28'), '--ink-dim'],
+        [at('2026-11-04'), '--ink'],
+      ])
+      const resolved = drawn().strokes.filter((s) => s.points.length === 2 && s.points[0]?.[0] === at('2026-11-12'))
+      expect(resolved.map((r) => r.strokeStyle)).toEqual(['--chart-rule'])
+    })
+
+    it('keys the statuses the entries hold, most severe first', () => {
+      renderWithEntries()
+      const legend = screen.getByRole('list', { name: 'Training load legend' })
+      const items = within(legend).getAllByRole('listitem').map((li) => li.textContent)
+      expect(items.slice(5)).toEqual(['Injury logged', 'Niggle logged', 'Resolved logged'])
+    })
+
+    it('lists the hovered day’s entries in the readout, with their notes', () => {
+      renderWithEntries()
+      const hook = lastInstance().opts.hooks?.setCursor?.[0]
+      if (typeof hook !== 'function') throw new Error('no setCursor hook')
+      const xs = lastInstance().data[0] as number[]
+      const indexOf = (date: string) => xs.indexOf(calendarDayOfDate(date) + 0.5)
+      act(() => {
+        hook({ cursor: { idx: indexOf('2026-11-04'), left: 10 }, over: { offsetLeft: 0 }, width: 600 } as unknown as uPlot)
+      })
+      expect(screen.getAllByTestId('load-readout-entry').map((e) => e.textContent)).toEqual([
+        'Left calf, injury 5/10',
+        'Right knee, niggle 5/10',
+      ])
+      act(() => {
+        hook({ cursor: { idx: indexOf('2026-10-28'), left: 10 }, over: { offsetLeft: 0 }, width: 600 } as unknown as uPlot)
+      })
+      expect(screen.getByTestId('load-readout-entry')).toHaveTextContent('Left calf, niggle 5/10Tight from the first kilometre')
+      act(() => {
+        hook({ cursor: { idx: indexOf('2026-10-29'), left: 10 }, over: { offsetLeft: 0 }, width: 600 } as unknown as uPlot)
+      })
+      expect(screen.queryByTestId('load-readout-entry')).toBeNull()
+    })
+
+    it('draws no mark and keys nothing without entries', () => {
+      render(<TrainingLoadChart days={DAYS} weeks={WEEKS} ariaLabel="Training load" today={TODAY} measuredThrough={null} />)
+      expect(screen.queryByText('Injury logged')).toBeNull()
+      expect(drawn().strokes.filter((s) => s.strokeStyle === '--ink')).toHaveLength(0)
     })
   })
 })

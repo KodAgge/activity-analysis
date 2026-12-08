@@ -125,14 +125,6 @@
   composes: footnote from '../views/Progression.module.css';
 }
 
-.footnoteSummary {
-  composes: footnoteSummary from '../views/Progression.module.css';
-}
-
-.footnoteBody {
-  composes: footnoteBody from '../views/Progression.module.css';
-}
-
 /* In the readout's own column the disclosure follows the counts at the
    column's gap, not the Progression chart's extra margin. */
 .readout > .footnote {

@@ -47,6 +47,7 @@ Its first `recompute` keeps it as the previous generation, and the one after pru
 
 Only running activities are processed: 307 of the 1944 ingested.
 Best efforts and the efficiency fits that come later are running metrics, so other sports stay canonical-only until there is a reason.
+The one exception is a HIIT session, which gets the training load's rows and nothing else; see `run_load.parquet` below.
 A run slower than 9:00/km is counted as a walk and gets nothing past its own judgement; see "Sport reclassification" below.
 
 ## The gap rule: stops and outages
@@ -130,6 +131,37 @@ On the store of 2026-10-06 that is 10 of 345 runs, eight of them treadmill sessi
 Canonical keeps the recorded sport.
 The DuckDB `activities` view serves the counted one as `sport`, with the recorded one as `recorded_sport`; see "DuckDB" below.
 `athlete_profile` is still versioned from the recorded sport, since an activity started on the running profile carries that profile's settings.
+
+## Distance corrections, `distance_corrections.parquet`
+
+`data/corrections.json` holds the official distances the athlete gave with `activity-analysis correct distance RUN --km K`, `ANALYSIS_VERSION` 23:
+
+```json
+{"official_distances": {"<activity_id>": {"distance_m": 10000.0, "recorded_at": "2026-12-05T10:12:00Z"}}}
+```
+
+Keyed by activity id alone, since a content-derived id already names one athlete's run; the pydantic models in `src/activity_analysis/corrections.py` are its one definition.
+**It sits beside the canonical layer, not in it**, by the decision the athlete log made for athlete-entered data on 2026-12-04 ("The athlete log" below): `data/raw/` cannot rebuild it, so a reset of `data/canonical/` must not take it.
+Unlike the log it changes what `recompute` computes, so `recompute` reads it and `derived_is_behind` lists it.
+Clearing the last correction keeps the file, holding `{"official_distances": {}}`, so its time still moves.
+`ingest`, `ingest --force` and `pull` never write it, and reconciliation keeps a run's id across them, so a correction stays attached; `correct list` flags one naming a run no longer stored.
+
+`recompute` scales a corrected run right after resampling it, before anything reads it: the grid's `distance_m`, measured from its first reading, and `speed_mps` by `scale`, its last odometer value set to the official distance exactly, the activity's distance to the official one, and its device speeds and laps by `scale`.
+Every derived table then holds the course's numbers: best efforts, metrics, tags, efficiency, fitness, load, routes, territory and age grades.
+`docs/reference/math/best-efforts.md`, "Correcting a run to its official distance", derives what that does to an effort and why the factor is taken on the grid.
+A correction more than 20% from the grid's distance, or on a run with no distance or no stream data, is not applied; the run is computed as recorded and reported in `RecomputeResult.errors`.
+A file that does not validate is reported the same way and corrects nothing.
+One row per run the correction was applied to:
+
+| Column | Meaning |
+| --- | --- |
+| `official_distance_m` | The distance the athlete gave, which the run now measures |
+| `recorded_distance_m` | The canonical session distance, what the device reported |
+| `grid_distance_m` | The distance the grid's odometer covers, its end less its start, before the correction |
+| `scale` | `official_distance_m / grid_distance_m` |
+
+Canonical keeps what the device recorded.
+The DuckDB `activities` view serves the official distance as `distance_m`, the device's average and maximum speeds multiplied by `scale`, and the device's distance as `recorded_distance_m`, the grid's when the session carries none, so it is null exactly on a run not corrected; the `laps` view multiplies each lap's distance and average speed by `scale`; see "DuckDB" below.
 
 ## Best efforts, `best_efforts.parquet`
 
@@ -225,8 +257,31 @@ The versioning captures configuration changes, not physiology.
 A profile that has stood for a year means nobody touched the setting, not that body mass held steady.
 
 **Nothing is extrapolated backwards.**
-The 84 earliest runs carry no profile messages, so `profile_at` returns None for them and they get no zone rows.
-They also carry no heart rate at all, so there is nothing to attribute to a maximum and nothing to backfill.
+On the real store as measured in 2026-08, the 84 earliest runs carried no profile messages, so `profile_at` returned None for them and they got no zone rows.
+They also carried no heart rate at all, so there was nothing to attribute to a maximum and nothing to backfill.
+The store measured on 2026-12-05 has runs with heart rate in profile intervals that recorded no maximum, which the fill below covers where a recorded maximum confirms the zone set.
+
+**A missing maximum is taken from the top zone boundary** (`ANALYSIS_VERSION` 22).
+The maximum is read from FIT `zones_target`, the boundaries from the `time_in_zone` messages, and a file can carry the boundaries while its `zones_target` has no `max_heart_rate`.
+When an interval's `max_hr_bpm` is null, its `hr_zone_boundaries` are usable and confirmed, and its `hr_calc_type` is `percent_max_hr`, `version_profile` sets `max_hr_bpm` to the top boundary; `analysis.profile.infer_missing_max_hr` holds the rule.
+The interval's other values, and where it starts and ends, are what the device recorded, since the intervals are cut before the fill.
+Usable means every boundary present, finite, positive and strictly increasing.
+Confirmed means another interval of the same athlete carries exactly the same boundaries with a recorded maximum equal to the top one.
+
+The inference is valid because of how that calculation type builds its zones.
+Under `percent_max_hr` the boundaries are percentages of the maximum, the top one 100%, as `docs/reference/math/zones.md` shows for the fixtures, so the top boundary is the maximum the device applied rather than an estimate of it.
+On the real store, measured on 2026-12-04, the top boundary equals the recorded maximum in every one of the 269 running observations that carry both, and the Garmin export's `heartRateZones.json` gives today's setting the same top boundary as its `maxHeartRateUsed`.
+It is not valid for `percent_lthr` or `custom` zones, or an unnamed type, where the top boundary is wherever the athlete or a threshold put it, so those intervals keep their null.
+`percent_hrr` zones would also end at 100% of the maximum, but no fixture or real file carries them, so they keep their null until a real file shows them.
+A recorded maximum is never replaced, even where the top boundary disagrees with it.
+
+The confirmation is needed because a zone set can be a stale default rather than a maximum the athlete set.
+The real store's six oldest running intervals carry a zone set whose top is below the later recorded maximum, no interval with a recorded maximum carries that set, and half their runs, 4 of 8, reached a 10 s peak above its top.
+That top sat below the athlete's maximum of the time, and taking it would have read those runs as harder than they were, so those six intervals stay unfilled.
+
+What the fill recovers is the setting, not the athlete's true maximum, which is the same caveat every recorded maximum carries.
+On the real store, measured on 2026-12-05, 11 of 18 running intervals had no recorded maximum.
+The fill takes it for the 5 whose zone set a recorded maximum confirms, covering 83 of 359 runs, and 6 of 18 intervals have no maximum after it.
 
 The boundaries the device supplies are a default rather than the law.
 Athlete-configurable zones and maximum heart rate are not built yet.
@@ -265,6 +320,22 @@ The file is ledgered by content hash with `source` `garmin_export` and `status` 
 
 `data/athlete.json` is the athlete's own setting, written by `activity-analysis athlete`: a JSON object keyed by athlete id holding `sex` and `birth_date` where set.
 It sits beside the canonical layer rather than in it, since nothing ingested writes it.
+
+### The athlete log
+
+`data/athlete_log.json` is what the athlete reported, written by `activity-analysis log`, usually from the training plan's weekly check-in (`docs/reference/plans.md`, "The athlete log").
+It is a JSON object keyed by athlete id, as `athlete.json` is, each value holding two lists, with `src/activity_analysis/athlete_log.py`'s pydantic models as their one definition:
+
+- `entries`: one observation of one body site on one local date: `id`, `<date>-<n>`; `date`; `site`, trimmed and lowercased so one site keeps one name; `status`, `niggle`, `injury` or `resolved`; `severity`, a whole number from 0 to 10, 0 on a `resolved` entry; `note`; and `recorded_at` in UTC. An episode is a site's entries up to its `resolved` one; nothing groups them.
+- `efforts`: one per activity at most: `activity_id`, `rpe`, how hard the run felt from 1 to 10, `note` and `recorded_at`. Logging a run again replaces its effort.
+
+**It sits beside the canonical layer, not in it**, decided by the maintainer on 2026-12-04.
+Every canonical table can be read again from the files under `data/raw/`, which `ingest --force` does after an upgrade, and an athlete's report cannot, so a reset of `data/canonical/` must not take it.
+No `ingest`, `pull` or `recompute` writes it, and `recompute` does not read it, so it needs no `ANALYSIS_VERSION` or `INGEST_VERSION` bump, `derived_is_behind` does not list it, and an entry shows in the plan context and on Trends without a rebuild.
+`plan context` and `GET /api/athlete-log` read the file directly, as the plan files are read.
+A run's id is content-derived and reconciliation keeps it across `ingest --force` and a later export of the same run, so an effort stays attached; should one ever name a run no longer stored, `log list` flags it.
+
+No device or export supplies perceived effort to merge with it, measured on the real store on 2026-12-04: none of the FIT `session` messages, across every year of the export and the Personal API pulls, define the `workout_rpe` or `workout_feel` field, and Strava's `activities.csv` has its Perceived Exertion column empty on every row.
 
 `recompute` resolves each athlete's sex and birth date, the setting first, then the export's profile, then, for sex only, the latest FIT observation naming one, and writes three tables:
 
@@ -327,6 +398,8 @@ On the real history this is one extra `pr` row per distance key, eight in all.
 
 A run with no `effort` row was not classified, and the `reason` on the classifier's null result says which absence stopped it: no recorded reps and no heart rate, or heart rate present but no maximum heart rate in the athlete profile for that activity.
 Measured over the real history on 2026-08-30, 86 of 307 running activities carry no `effort` tag: 84 of them have no heart rate at all, the same 84 that carry no zone rows, and two more fall in the few days after the athlete profile's first observation, where a `user_profile` message exists but its own `max_hr_bpm` is null.
+Since `ANALYSIS_VERSION` 22 a missing maximum is taken from the top zone boundary when a recorded maximum confirms the zone set, as "The two profile tables" above describes.
+On the real store, measured on 2026-12-05, 351 of its 359 runs then carry an `effort` tag; the 8 without are the runs of the six intervals the fill leaves null, which have heart rate but no maximum.
 
 The rules themselves, the reasoning behind each threshold, and the rejected alternatives are in `docs/reference/math/tags.md`.
 This file only describes the table's shape.
@@ -409,9 +482,10 @@ A failure in the pass is reported under `"threshold"` in `RecomputeResult.errors
 They give none when, after the leading seconds more than 20 bpm under the window's median heart rate are cut as a sensor locking on late, fewer than 900 s remain, or fewer than 90% of the remaining unpaused seconds carry a heart rate within 20 bpm of that median, or, since `ANALYSIS_VERSION` 21, the least-squares line through those seconds falls faster than 0.5 bpm per minute, as a window ending in a cool-down does.
 A hard effort whose window falls this way does not fall through to the run's next effort: the run gives no reading, since a slower effort's window can lie wholly in the same cool-down.
 `final_hr_bpm` is the mean over the remaining seconds within 20 bpm of the median, and `hr_coverage` the share of the remaining seconds that are.
-A run with no effort tag, which is every run from before the device recorded a maximum heart rate, gives no reading.
+A run with no effort tag, which before `ANALYSIS_VERSION` 22 was every run from before the device recorded a maximum heart rate, gives no reading.
 
-`run_load.parquet` holds one row per run with a grid.
+`run_load.parquet` holds one row per run with a grid, and since `ANALYSIS_VERSION` 24 one per HIIT session with a stream, the one other sport the load counts; `math/threshold-and-load.md` under "Load from HIIT" says why and what a session gets.
+A session is weighed as a run is, but gives no reading, its peak sets no `max_bpm`, and it has no grid in `streams_1hz`: its heart rate is resampled in memory with its distance dropped, so that no gap reads as a stop.
 `lthr_bpm` is the threshold estimate in force at the run's start, the median of the readings in the trailing 365 days, and `reading_ids` the runs that median rests on; both are null and empty before three readings exist.
 `trimp` is the run's Banister TRIMP, weighed on `rest_bpm` and `max_bpm`, the resting and maximum heart rate in force on its date.
 `rest_bpm` is the median of the canonical `resting_hr` days in the 28 days up to and including the run's local date, and `max_bpm` the median of the three highest `peak_hr_10s_bpm` in the trailing 540 days, the run's own included.
@@ -432,10 +506,10 @@ Only a run with both an estimate and heart rate has rows.
 `hr_histogram.parquet` holds a run's seconds at each whole bpm, paused and heart-rate-less seconds excluded as in `zone_time`, for every run with heart rate whether or not an estimate exists.
 A ceiling written under any threshold is answered from it by a sum, without reading the grids again.
 
-`training_load.parquet` holds one row per local calendar day, local as `queries.LOCAL_DATE_SQL` has it, from the first run's day to the last's.
-`trimp` is the day's summed run TRIMP, 0 on a day without a run or whose runs have none, and `ctl` and `atl` its exponentially weighted means with time constants of 42 and 7 days; `form` is `ctl - atl`.
-`distance_m` is the day's summed canonical run distance, a treadmill's session total included, and `distance_7d_m` its sum over the 7 days ending that day; a run without heart rate counts here though not in `trimp`.
-The series ends at the last run's day, not today, so that two recomputes of one store write one table; the API and the plan context append the days since, decayed with no training and flagged, as `docs/reference/math/threshold-and-load.md` under "Decayed to today" has it.
+`training_load.parquet` holds one row per local calendar day, local as `queries.LOCAL_DATE_SQL` has it, from the first `run_load` row's day to the last's, a run's or a HIIT session's.
+`trimp` is the day's summed run and HIIT TRIMP, 0 on a day without either or whose sessions have none, and `ctl` and `atl` its exponentially weighted means with time constants of 42 and 7 days; `form` is `ctl - atl`.
+`distance_m` is the day's summed canonical run distance, a treadmill's session total included and a HIIT session's never, and `distance_7d_m` its sum over the 7 days ending that day; a run without heart rate counts here though not in `trimp`.
+The series ends at the last such day, not today, so that two recomputes of one store write one table; the API and the plan context append the days since, decayed with no training and flagged, as `docs/reference/math/threshold-and-load.md` under "Decayed to today" has it.
 The ratio of `atl` to `ctl` is deliberately not stored.
 
 `training_load_weekly.parquet` holds one row per Monday-started week of the daily series.
@@ -583,9 +657,10 @@ The bundled table is `src/activity_analysis/data/places.parquet`, 170 911 places
 
 ## DuckDB
 
-`store/db.py` exposes a view over both layers for each table a consumer queries: `activities`, `canonical_activities`, `sport_reclassifications`, `laps`, `device_vo2max`, `resting_hr`, `streams`, `streams_1hz`, `best_efforts`, `zone_time`, `activity_metrics`, `athlete_profile`, `activity_tags`, `activity_efficiency`, `athlete_fit`, `fitness_series`, `routes`, `route_runs`, `territory_claims`, `territory_regions`, `territory_parts`, `threshold_readings`, `run_load`, `zone_time_estimated`, `hr_histogram`, `training_load`, `training_load_weekly`.
+`store/db.py` exposes a view over both layers for each table a consumer queries: `activities`, `canonical_activities`, `sport_reclassifications`, `distance_corrections`, `laps`, `canonical_laps`, `device_vo2max`, `resting_hr`, `streams`, `streams_1hz`, `best_efforts`, `zone_time`, `activity_metrics`, `athlete_profile`, `activity_tags`, `activity_efficiency`, `athlete_fit`, `fitness_series`, `routes`, `route_runs`, `territory_claims`, `territory_regions`, `territory_parts`, `threshold_readings`, `run_load`, `zone_time_estimated`, `hr_histogram`, `training_load`, `training_load_weekly`.
 `activities` is `canonical_activities` with `sport` replaced by the sport the activity is counted as and the recorded one added as `recorded_sport`, so every query that filters on `sport` leaves a reclassified walk out without knowing the rule.
-`canonical_activities` is the stored table unadjusted.
+It also serves a corrected run at its official distance, with the device's speeds scaled and the device's distance as `recorded_distance_m`, and `laps` serves that run's laps scaled, so every query reads the course without knowing a correction exists.
+`canonical_activities` and `canonical_laps` are the stored tables unadjusted.
 `profile_observations` deliberately has none: it is the raw input `athlete_profile` is collapsed from, so it is read by the rebuild rather than queried.
 Views exist even when nothing has been computed, so callers query unconditionally rather than branching on whether files exist.
 None is that case today: the efficiency pass fills `activity_efficiency` and `athlete_fit`, the fitness pass fills `fitness_series`, and the threshold pass fills its six tables.

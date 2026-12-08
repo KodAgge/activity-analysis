@@ -121,6 +121,14 @@ Giving the demo a third reading means rescheduling its races, which changes ever
 
 `web/scripts/readme-screenshots.mjs plan` fixes the browser's clock to version 2's `data_through`, since the Plan view reads today's date for its current week.
 
+## The athlete log
+
+`write_demo_log` writes the demo athlete's `data/athlete_log.json` before the plan, so the plan's context carries it as a real revision's would.
+`DEMO_LOG_ENTRIES` places five body entries by days before `--end`: a left calf niggle 63 and 57 days before, an injury there 54 days before and its `resolved` entry 41 days before, and a right knee niggle 10 days before that is still open at `--end`, so Trends marks every status.
+Each run of the last 14 days gets an RPE: 8 for a run tagged intervals or all out, 5 for a run of 14 km or more, else 3.
+Every `recorded_at` is fixed from the entry's or the run's day, so the same `--end` writes the same file.
+The log is stored under the demo athlete id, `demo`, which the app shows and the `log` commands write by default, by `athlete_log.served_athlete`'s rule in `docs/reference/plans.md`, "The athlete log".
+
 ## The 12 hour ultra
 
 One synthetic run lasts about 12 hours, for checking chart, map and replay performance at ultra length.

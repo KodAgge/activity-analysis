@@ -377,37 +377,11 @@
 
 /*
  * The footnote: the three facts about this chart that a reader cannot get
- * from looking at it, folded away. See the call site for why it is folded
- * rather than shortened, and `components/AppShell.module.css` for the
- * disclosure this copies - same dim caption summary, same underline
- * carrying the affordance, same suppressed marker in both spellings so the
- * default triangle cannot knock the line off the gutter.
+ * from looking at it, folded into `components/About`. See the call site
+ * for why it is folded rather than shortened; this places it under the key.
  */
 .footnote {
   margin: var(--space-4) 0 0;
-  max-width: 44rem;
-}
-
-.footnoteSummary {
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-body);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  cursor: pointer;
-  list-style: none;
-}
-
-.footnoteSummary::-webkit-details-marker {
-  display: none;
-}
-
-.footnoteBody {
-  margin: var(--space-2) 0 0;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  line-height: var(--leading-body);
 }
 
 .status {

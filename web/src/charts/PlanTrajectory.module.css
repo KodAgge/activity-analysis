@@ -53,7 +53,8 @@
  * so one that lands on a rule, the target or a line still reads.
  */
 .targetLabel,
-.checkpointLabel {
+.checkpointLabel,
+.gapLabel {
   paint-order: stroke;
   stroke: var(--plan-surface, var(--page));
   stroke-width: 3px;
@@ -134,4 +135,26 @@
 /* The best-efforts band: a fill only, under the lines. */
 .band {
   stroke: none;
+}
+
+/* The gap to the plan on the newest run's day: a rule between the two
+   lines, a hollow point on the expected one and the gap in words, all in
+   ink, as the target and its label. */
+.gapRule {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.gapPoint {
+  fill: var(--plan-surface, var(--page));
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.gapLabel {
+  fill: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
 }

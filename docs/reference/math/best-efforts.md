@@ -245,6 +245,65 @@ The kilometres were run, and the activity view of a treadmill session should sho
 And a filter here would be one consumer's rule applied to all of them: the records rule is "exclude", the activity view's rule is "show", and the derived layer's job is to make both possible.
 `docs/reference/math/tags.md` measures what the records rule is worth: excluding ineligible efforts on both sides of the comparison surfaced eleven genuine records that footpod efforts had been hiding.
 
+## Correcting a run to its official distance
+
+A watch measures a course by GPS, and over a race the error is a few percent.
+One race in the real store was recorded 3.2% short of its official course, so every effort taken from it was about 3% slow, a distance record and the best-effort prediction's anchor among them.
+A track is often measured long, which is the same error in the other direction.
+The athlete gives the course's official distance with `activity-analysis correct distance RUN --km K`, stored in `data/corrections.json` (`docs/reference/derived-layer.md`, "Distance corrections").
+Implemented in `src/activity_analysis/analysis/official_distance.py`, tested in `tests/test_official_distance.py` on synthetic runs and in `tests/test_cli_correct.py` on the fixtures.
+
+### What the correction does
+
+Let $O$ be the official distance, and $D_0$ and $D_n$ the grid's odometer at its start and its end.
+`recompute` multiplies the grid's distance and speed by one factor
+
+$$s = \frac{O}{D_n - D_0}$$
+
+right after resampling, before any pass reads the grid, so $D'(t) = s\,(D(t) - D_0)$ and $v'(t) = s\,v(t)$.
+The corrected odometer starts at 0 and ends at $O$.
+Under the definition at the top,
+
+$$E'(L) = \min \{\, b - a : s\,(D(b) - D(a)) \ge L \,\} = E(L / s),$$
+
+so the corrected effort at $L$ is the recorded run's fastest window over $L / s$, and its pace is $s$ times the recorded window's.
+On the 2026-08-28 fixture, corrected from its recorded 7456.06 m to 7600 m, $s = 1.0193$, and the 5 km goes from 1967.85 s to 1930.65 s, which is the recorded grid's effort at $5000 / s$ m to floating point.
+
+The activity's distance becomes $O$, and the device's average and maximum speeds and every lap's distance and speed are multiplied by $s$, so the moving pace, the laps and every whole-history pass read the course.
+`distance_corrections.parquet` records $O$, the device's distance, $D_n - D_0$ and $s$; the `activities` and `laps` views apply the stored $s$, so the API scales nothing `recompute` did not store.
+Positions, heart rate, cadence, altitude and time are left as recorded.
+
+### Why the factor is taken on the grid
+
+The canonical session distance and the grid's odometer agree to a few metres on an outdoor run, and do not always agree exactly.
+A factor $O / D_\text{session}$ would leave the grid ending at $O \cdot D_n / D_\text{session}$, which for a 5 km race corrected to 5000 m can be 4998 m: a grid that holds no 5 km effort at all.
+Taken on the grid, the corrected grid ends at $O$.
+
+The grid does not always start at 0 m either: the device's first record already carries a couple of metres of odometer in three of the five fixture runs.
+An effort is a difference of two readings, so a grid running from $D_0$ to $O$ covers $O - D_0$ and holds no effort at $O$.
+Taking the factor over $D_n - D_0$ and measuring the corrected odometer from $D_0$ makes it cover exactly $O$.
+On the 2026-08-23 fixture, recorded as 10432.24 m from a first reading of 2.1 m, the factor over $D_n$ alone left a grid covering 9997.9 m and dropped the run's 10 km effort.
+
+Floating point can still leave $(D_n - D_0) \cdot s$ a hair short, $4850 \cdot (5000 / 4850) = 4999.999999999999$, so the grid's final value is set to $O$ itself.
+
+### Rejected alternatives
+
+- **Scaling the distance alone.** The speed-agreement check above compares the speed channel's distance with the odometer's over every flagged window; scaling one would make them disagree by the correction on every corrected run.
+- **Rewriting the canonical layer.** Clearing a correction would then need a re-ingestion, and the canonical layer would no longer hold what the device recorded.
+- **Correcting at read time.** A correction applied by the API would leave the stored best efforts, records and predictions at the recorded distance.
+
+### The bound
+
+A correction more than 20% from the recorded distance is refused, by the command against the recorded distance and by `recompute` against $D_n - D_0$, which reports the run and computes it as recorded.
+GPS error over a race is a few percent; a factor of 1.61 is miles given as kilometres.
+
+### The error that survives
+
+One factor assumes the watch's error is spread evenly along the course.
+GPS error accumulated over a race is; one bad stretch, such as a tunnel or a building's multipath, is not, and the windows away from it are then scaled by the whole run's error.
+An effort over the whole race is exact under any distribution of the error, since its endpoints are the race's.
+Correcting part of a run, such as a race recorded together with its warm-up, is not modelled: the official distance applies to the whole activity.
+
 ## The distance table
 
 `STANDARD_DISTANCES_M` holds twenty-two targets in ascending order, which is the order the records ladder renders in and the order two endpoints sort their items by, so the order is part of the contract rather than an accident of how the dict was typed.

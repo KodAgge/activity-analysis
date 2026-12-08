@@ -626,6 +626,28 @@ TERRITORY_PART_SCHEMA = pa.schema(
 )
 
 
+#: One row per run whose distance ``recompute`` corrected to the official
+#: distance the athlete gave; see ``analysis.official_distance``. Every
+#: distance and speed stored for the run is the corrected one, and this row
+#: keeps what the device recorded.
+DISTANCE_CORRECTION_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        #: The athlete's official distance, which the run now measures.
+        ("official_distance_m", pa.float64()),
+        #: The canonical session distance, what the device reported.
+        ("recorded_distance_m", pa.float64()),
+        #: The distance the 1 Hz grid's odometer covers, its end less its
+        #: start, before the correction.
+        ("grid_distance_m", pa.float64()),
+        #: ``official_distance_m / grid_distance_m``: every distance and speed
+        #: of the run is multiplied by it.
+        ("scale", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+
 #: One row per activity recorded as a run and counted as a walk; see
 #: ``analysis.reclassification``. Such an activity has no row in any other
 #: derived table.

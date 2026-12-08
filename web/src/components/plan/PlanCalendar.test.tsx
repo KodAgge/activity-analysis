@@ -643,6 +643,62 @@ describe('PlanCalendar', () => {
     expect(opened).toEqual(['w1-long'])
   })
 
+  it("on a phone a judged session's note is behind a closed disclosure under its verdict word", async () => {
+    const opened: string[] = []
+    const note = 'All six on pace. The last two rose past the ceiling.'
+    renderCalendar({
+      version: version([{ session_id: 'w1-int', verdict: 'partial', activity_ids: [], note }]),
+      onOpenSession: (id) => opened.push(id),
+    })
+
+    const button = await screen.findByRole('button', { name: /^Tuesday 17 November, Intervals: 6 × 800 m/ })
+    // The verdict's word stays on the block; the note is not in it.
+    expect(within(button).getByText('Partial')).toBeInTheDocument()
+    expect(button).not.toHaveTextContent('All six on pace')
+    const disclosure = button.nextElementSibling
+    if (!(disclosure instanceof HTMLDetailsElement)) throw new Error('no disclosure under the block')
+    expect(disclosure.open).toBe(false)
+    const summary = within(disclosure).getByText('Note')
+    expect(summary.tagName).toBe('SUMMARY')
+    expect(disclosure).toHaveTextContent(note)
+    // The box around the two draws the card, so it carries the block's state.
+    expect(disclosure.parentElement?.className).toMatch(/judged/)
+
+    // Opening the note opens it in place, and not the session's detail.
+    fireEvent.click(summary)
+    expect(disclosure.open).toBe(true)
+    expect(opened).toEqual([])
+    fireEvent.click(summary)
+    expect(disclosure.open).toBe(false)
+    // The block itself still opens the detail.
+    fireEvent.click(button)
+    expect(opened).toEqual(['w1-int'])
+  })
+
+  it('in the grid and for a verdict with no note there is no disclosure', async () => {
+    for (const layout of [atDesktopWidth, () => {}]) {
+      layout()
+      const { unmount } = renderCalendar({
+        version: version([
+          { session_id: 'w1-int', verdict: 'done', activity_ids: [], note: 'All six on pace.' },
+          { session_id: 'w1-long', verdict: 'missed', activity_ids: [], note: '' },
+        ]),
+      })
+      await screen.findByRole('button', { name: /^Tuesday 17 November/ })
+      const disclosures = document.querySelectorAll('details')
+      if (layout === atDesktopWidth) {
+        // On a desktop the note is the verdict's tooltip, and no more.
+        expect(disclosures).toHaveLength(0)
+        expect(screen.getByTitle('All six on pace.')).toBeInTheDocument()
+      } else {
+        expect(disclosures).toHaveLength(1)
+        expect(disclosures[0]?.previousElementSibling).toHaveAttribute('data-session-id', 'w1-int')
+      }
+      unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("a session's button still carries its verdict and its change for a screen reader", async () => {
     atDesktopWidth()
     renderCalendar({

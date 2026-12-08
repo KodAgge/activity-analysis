@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { distance } from '../format'
 import { Absent } from './Absent'
+import { About } from './About'
 import {
   labelSide,
   NO_PRIOR_RUN_SENTENCE,
@@ -24,10 +25,12 @@ export interface RunSpikeProps {
 }
 
 /**
- * The reference line's caption. It stays in the open, never in a
- * disclosure, because it is what keeps the line a published reference
- * rather than a verdict: docs/reference/frontend.md, "What may not fold
- * into a disclosure".
+ * The reference line's full caption, with the study behind it. The
+ * activity page folds it into `About` under the scale and keeps
+ * `SPIKE_REFERENCE_CAPTION_COMPACT` in the open: the short line is what
+ * keeps the dashed line a published reference rather than a verdict, so by
+ * docs/reference/frontend.md's rule it may not fold, and the cohort behind
+ * it is evidence, which does.
  */
 export const SPIKE_REFERENCE_CAPTION =
   `Dashed line: ${String(spikePercent(SPIKE_REFERENCE_RATIO))}% longer. In a cohort of 5205 runners, ` +
@@ -35,9 +38,9 @@ export const SPIKE_REFERENCE_CAPTION =
   'An association in an observational study, not a rule.'
 
 /**
- * The compact form's one-line caption. The Overview has no room for the
- * full caption, but a dashed line with no source would read as a limit, so
- * the line still names where it comes from and what kind of finding it is.
+ * The one-line caption both forms show in the open. A dashed line with no
+ * source would read as a limit, so the line names where it comes from and
+ * what kind of finding it is.
  */
 export const SPIKE_REFERENCE_CAPTION_COMPACT =
   `Dashed line: a published reference from an observational study (${SPIKE_REFERENCE_SOURCE}), not a rule.`
@@ -105,7 +108,12 @@ export function RunSpike({ ratio, longestPriorM, absentReason, compact = false }
           {longestLabel}
         </span>
       </div>
-      <p className={styles.caption}>{compact ? SPIKE_REFERENCE_CAPTION_COMPACT : SPIKE_REFERENCE_CAPTION}</p>
+      <p className={styles.caption}>{SPIKE_REFERENCE_CAPTION_COMPACT}</p>
+      {!compact && (
+        <About summary="About the dashed line">
+          <p>{SPIKE_REFERENCE_CAPTION}</p>
+        </About>
+      )}
     </div>
   )
 }

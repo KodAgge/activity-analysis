@@ -1,0 +1,125 @@
+/*
+ * The Checkpoints card, `PlanCheckpoints.tsx`: a table whose rows read as
+ * the history's rows do, a bold line over a quiet one, then the target
+ * and the time run, and the state in a pill at the far end.
+ */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: var(--space-3) 0;
+  vertical-align: middle;
+  text-align: left;
+}
+
+.table thead th {
+  padding-top: 0;
+  padding-bottom: var(--space-2);
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+.table tbody tr + tr > * {
+  border-top: 1px solid var(--border);
+}
+
+.name {
+  width: 100%;
+  font-weight: inherit;
+}
+
+.title {
+  display: block;
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.detail {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+/* The two times, right-aligned under their headings. */
+.table .figure {
+  padding-left: var(--space-4);
+  text-align: right;
+  white-space: nowrap;
+  /* Proportional, as the plan's other lone times: tabular figures space
+     out the colon, `11 : 30`. */
+  font-variant-numeric: proportional-nums;
+}
+
+.table .state {
+  padding-left: var(--space-4);
+  text-align: right;
+}
+
+/* `PlanRow.module.css`'s pill: one size for every look, a transparent
+   border where it draws none. */
+.pill {
+  display: inline-block;
+  padding: calc(var(--space-1) - 1px) calc(var(--space-2) - 1px);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+/* Inside the target: the one solid mark. */
+.inside {
+  background: var(--ink);
+  color: var(--raised);
+}
+
+/* Outside it: the ink outline, open where inside is filled. */
+.outside {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* Still to come, today or later: an outline in the quiet ink. */
+.ahead {
+  border-color: var(--ink-dim);
+  color: var(--ink-dim);
+}
+
+/* Not run: a broken outline. */
+.missed {
+  border: 1px dashed var(--ink-dim);
+  color: var(--ink-dim);
+}
+
+/* Run with no time to set against the target, or not known yet: a quiet fill. */
+.quiet {
+  background: var(--panel);
+  color: var(--ink-dim);
+}
+
+/* Read out, not shown: the name and margin columns are plain from their cells. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media print {
+  .table {
+    print-color-adjust: exact;
+  }
+}

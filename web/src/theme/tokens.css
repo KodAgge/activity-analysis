@@ -390,6 +390,10 @@
      `web/tests/phase4.spec.ts` checks in a browser that it fills the box. */
   --chart-load-height: 18rem;
 
+  /* The Trends heart-rate mix under it: one panel of weekly stacks, about
+     the load chart's bar band, on the same date axis. */
+  --chart-zone-mix-height: 11rem;
+
   /* The progression scatter, which is taller again and for a different
      reason: it is not a series but a cloud, and the band it has to separate
      its points in is brutally uneven. Measured on the real 5 km history -

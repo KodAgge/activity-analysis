@@ -317,6 +317,19 @@ describe('Activities', () => {
     expect(await screen.findByText('Treadmill')).toBeInTheDocument()
   })
 
+  it("marks a run corrected to its course's official distance, and no other", async () => {
+    const race = activitySummaryFixture({ activity_id: 'race', distance_m: 10000, recorded_distance_m: 9680 })
+    const easy = activitySummaryFixture({ activity_id: 'easy' })
+    mockApi({ activities: pageFixture([race, easy]) })
+
+    renderActivitiesAt('/activities')
+
+    await findFeed()
+    const badge = await screen.findByText('Official distance')
+    expect(badge).toHaveAttribute('title', 'Official course distance; the watch recorded 9.68 km')
+    expect(screen.getAllByText('Official distance')).toHaveLength(1)
+  })
+
   it('renders a null channel as the no-value glyph, never a zero', async () => {
     // The shape of a real run recorded with no speed at all,
     // so max_speed_mps is null right alongside avg_speed_mps - the same

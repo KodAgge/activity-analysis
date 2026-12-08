@@ -8,6 +8,7 @@ import type { components } from '../api/schema'
 import { ProgressionMark, ProgressionScatter } from '../charts/ProgressionScatter'
 import { hasRoute } from '../charts/routeMath'
 import { Absent } from '../components/Absent'
+import { About } from '../components/About'
 import { BackControl } from '../components/BackControl'
 import { RouteHero } from '../components/RouteHero'
 import { Section } from '../components/Section'
@@ -225,9 +226,8 @@ function RouteBody({ detail }: { detail: RouteDetailResponse }) {
             Show ineligible runs
           </label>
         </div>
-        <details className={styles.footnote}>
-          <summary className={styles.footnoteSummary}>What counts, and why</summary>
-          <p className={styles.footnoteBody}>
+        <About summary="What counts, and why" className={styles.footnote}>
+          <p>
             Pace is the run&apos;s elapsed time over its recorded distance, pauses included. A record is a
             run faster than every eligible run before it on this route, the first eligible run included. An
             ineligible run - one recorded as GPX, one with a jump in the recorded distance that the
@@ -236,7 +236,7 @@ function RouteBody({ detail }: { detail: RouteDetailResponse }) {
             a later run has to beat; its readout gives the reason. Forward and Reverse are relative to the first run on the
             route, and a route that doubles back on itself marks every run Forward.
           </p>
-        </details>
+        </About>
       </Section>
     </div>
   )

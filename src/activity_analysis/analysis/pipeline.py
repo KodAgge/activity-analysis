@@ -8,7 +8,7 @@ rather than a loud one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Any
 
@@ -30,6 +30,14 @@ from activity_analysis.analysis.fitness import fitness_rows
 from activity_analysis.analysis.fitness import local_date as _local_date
 from activity_analysis.analysis.load import daily_series, hr_histogram, weekly_series
 from activity_analysis.analysis.metrics import activity_metrics
+from activity_analysis.analysis.official_distance import (
+    Correction,
+    correct_activities,
+    correct_activity,
+    correction_for,
+    scale_grid,
+    scale_laps,
+)
 from activity_analysis.analysis.profile import (
     observations_for_sport,
     profile_at,
@@ -40,7 +48,7 @@ from activity_analysis.analysis.reclassification import (
     WALK_THRESHOLD_MPS,
     is_walk,
 )
-from activity_analysis.analysis.resample import resample_to_1hz
+from activity_analysis.analysis.resample import resample_heart_rate, resample_to_1hz
 from activity_analysis.analysis.rest_days import days_since_previous_run
 from activity_analysis.analysis.routes import (
     RunInput,
@@ -61,6 +69,8 @@ from activity_analysis.config import (
     CorruptGenerationPointer,
     Paths,
 )
+from activity_analysis.corrections import CorrectionsError
+from activity_analysis.corrections import read as read_corrections
 from activity_analysis.models import (
     ACTIVITY_EFFICIENCY_SCHEMA,
     ACTIVITY_METRICS_SCHEMA,
@@ -69,6 +79,7 @@ from activity_analysis.models import (
     ATHLETE_FIT_SCHEMA,
     ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
+    DISTANCE_CORRECTION_SCHEMA,
     FITNESS_SERIES_SCHEMA,
     HR_HISTOGRAM_SCHEMA,
     ROUTE_RUN_SCHEMA,
@@ -108,6 +119,7 @@ from activity_analysis.store.writer import (
     write_best_efforts,
     write_derived_stream,
     write_device_vo2max_percentiles,
+    write_distance_corrections,
     write_fitness_series,
     write_hr_histogram,
     write_route_runs,
@@ -126,6 +138,13 @@ from activity_analysis.store.writer import (
 
 #: The derived layer is a running application. Other sports stay canonical.
 RUNNING_SPORT = "running"
+
+#: Sports whose sessions count towards the training load and nothing else.
+#: HIIT is conditioning work by design, and it is how the watch records a
+#: Hyrox race, which is mostly running. The other sports stay out: TRIMP
+#: would count a round of golf or a walk as load a running plan never plans.
+#: See "Load from HIIT" in docs/reference/math/threshold-and-load.md.
+LOAD_ONLY_SPORTS = frozenset({"hiit"})
 
 
 @dataclass
@@ -148,6 +167,8 @@ class RecomputeResult:
     territory_area_m2: float = 0.0
     #: Runs counted as walks, which got nothing else from the rebuild.
     reclassified: int = 0
+    #: Runs scaled to the official distance the athlete gave.
+    distance_corrections: int = 0
     #: Efforts given an age grade, and Garmin VO2max readings placed in a
     #: population, one count per population.
     age_grades: int = 0
@@ -257,6 +278,26 @@ def _setting(settings: pd.Series | None, column: str) -> float | None:
     return None if value is None or pd.isna(value) else float(value)
 
 
+def _session_grids(
+    paths: Paths, sessions: pd.DataFrame, result: RecomputeResult
+) -> dict[str, pd.DataFrame]:
+    """The heart-rate grid of every load-only session that has a stream.
+
+    Held in memory rather than written to ``streams_1hz``, which holds runs
+    alone: an activity there is an activity in ``activity_metrics``. One
+    session that cannot be read is reported and left out, as a run is.
+    """
+    grids: dict[str, pd.DataFrame] = {}
+    for activity_id in sessions["activity_id"].astype(str):
+        try:
+            streams = read_streams(paths, activity_id)
+            if not streams.empty:
+                grids[activity_id] = resample_heart_rate(streams)
+        except Exception as exc:  # noqa: BLE001 - one bad session must not abort the rebuild
+            result.errors.append((activity_id, f"{type(exc).__name__}: {exc}"))
+    return grids
+
+
 def _threshold_tables(
     paths: Paths,
     runs: pd.DataFrame,
@@ -266,8 +307,16 @@ def _threshold_tables(
     all_out: set[str],
     profile: pd.DataFrame,
     resting: pd.DataFrame,
+    sessions: pd.DataFrame,
+    session_grids: dict[str, pd.DataFrame],
 ) -> ThresholdTables:
     """Readings over the whole history, then each run's estimate, zones and TRIMP.
+
+    ``sessions`` are the load-only sessions, HIIT, with their heart-rate grids
+    in ``session_grids``. Each is weighed as a run is, on the estimate, rest
+    and max in force at its start, and adds its TRIMP but no distance to the
+    daily series. It gives no reading and its peak sets no maximum, both of
+    which are read from runs alone.
 
     Each run is judged against the estimate, the resting heart rate and the
     maximum in force at its own start, so a run from three years ago is
@@ -308,14 +357,27 @@ def _threshold_tables(
     peaks["start_time_utc"] = pd.to_datetime(peaks["start_time_utc"], utc=True)
     peaks_by_athlete = dict(tuple(peaks.groupby("athlete_id")))
     resting_by_athlete = dict(tuple(resting.groupby(resting["athlete_id"].astype(str))))
+    peak_by_run = dict(
+        zip(ordered["activity_id"].astype(str), peaks["peak_hr_10s_bpm"], strict=True)
+    )
+
+    loaded = ordered
+    with_grid = sessions[sessions["activity_id"].astype(str).isin(session_grids)]
+    if not with_grid.empty:
+        loaded = pd.concat([ordered, with_grid], ignore_index=True).sort_values(
+            "start_time_utc", kind="stable"
+        )
+        grids.update(session_grids)
 
     load_rows: list[dict[str, Any]] = []
     zone_frames: list[pd.DataFrame] = []
     histogram_frames: list[pd.DataFrame] = []
-    for (_, activity), peak in zip(ordered.iterrows(), peaks["peak_hr_10s_bpm"], strict=True):
+    for _, activity in loaded.iterrows():
         activity_id = str(activity["activity_id"])
         athlete_id = str(activity["athlete_id"])
         grid = grids[activity_id]
+        is_run = activity_id in peak_by_run
+        peak = peak_by_run[activity_id] if is_run else peak_hr(grid)
         start = pd.Timestamp(activity["start_time_utc"])
         local_date = _local_date(start, activity["utc_offset_s"])
         settings = profile_at(profile, athlete_id, start)
@@ -324,7 +386,7 @@ def _threshold_tables(
         rest = (
             rest_measured.bpm if rest_measured is not None else _setting(settings, "resting_hr_bpm")
         )
-        max_measured = max_at(peaks_by_athlete[athlete_id], start)
+        max_measured = max_at(peaks_by_athlete.get(athlete_id, peaks.iloc[:0]), start)
         max_bpm = max_measured if max_measured is not None else _setting(settings, "max_hr_bpm")
         # No reserve to divide by when rest is not below max.
         reserve = (
@@ -352,7 +414,8 @@ def _threshold_tables(
                 "activity_id": activity_id,
                 "start_time_utc": start,
                 "local_date": local_date,
-                "distance_m": activity["distance_m"],
+                # The daily distance is running distance, there for the legs.
+                "distance_m": activity["distance_m"] if is_run else 0.0,
                 "lthr_bpm": lthr,
                 "reading_ids": reading_ids,
                 "trimp": trimp,
@@ -407,7 +470,8 @@ def derived_is_behind(paths: Paths) -> bool:
     not been recomputed. The resting series counts because every run's TRIMP
     is weighed against it. Garmin's VO2max history, the export's athlete
     details and the athlete's own settings count because the age grades and
-    the VO2max percentiles are read from them.
+    the VO2max percentiles are read from them, and the athlete's corrections
+    because a run's official distance scales everything taken from it.
 
     A store written before generations has no pointer, and its
     ``territory_parts``, which that recompute wrote last, stands in for it. A
@@ -433,6 +497,7 @@ def derived_is_behind(paths: Paths) -> bool:
             paths.device_vo2max_parquet,
             paths.athlete_details_parquet,
             paths.athlete_settings,
+            paths.corrections,
         )
         if source.is_file()
     )
@@ -457,6 +522,7 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
 
     activities = read_activities(paths)
     runs = activities[activities["sport"] == RUNNING_SPORT]
+    sessions = activities[activities["sport"].isin(LOAD_ONLY_SPORTS)]
 
     # Scoped to running because zone settings are per sport in FIT. See
     # observations_for_sport for what happens when they are not scoped.
@@ -468,6 +534,18 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
 
     laps_all = read_laps(paths)
     tag_rows: list[dict[str, Any]] = []
+
+    # The official distances the athlete gave, by activity id. An unreadable
+    # file is reported and corrects nothing, rather than failing the rebuild.
+    try:
+        official = {
+            activity_id: entry.distance_m
+            for activity_id, entry in read_corrections(paths).official_distances.items()
+        }
+    except CorrectionsError as exc:
+        result.errors.append(("corrections", str(exc)))
+        official = {}
+    correction_rows: list[Correction] = []
 
     effort_frames: list[pd.DataFrame] = []
     zone_frames: list[pd.DataFrame] = []
@@ -486,10 +564,29 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
             streams = read_streams(paths, activity_id)
             if streams.empty:
                 result.skipped_no_streams += 1
+                if activity_id in official:
+                    result.errors.append(
+                        (activity_id, "official distance not applied: the run has no stream data")
+                    )
                 continue
 
             grid = resample_to_1hz(streams)
             grid.insert(0, "activity_id", activity_id)
+
+            # Before anything reads the grid or the activity, so that every
+            # distance and speed below is the course's. A correction that
+            # cannot apply leaves the run as recorded and says why.
+            correction: Correction | None = None
+            if activity_id in official:
+                try:
+                    correction = correction_for(activity, grid, official[activity_id])
+                except CorrectionsError as exc:
+                    result.errors.append((activity_id, f"official distance not applied: {exc}"))
+                else:
+                    grid = scale_grid(grid, correction)
+                    activity = correct_activity(
+                        activity, correction.official_distance_m, correction.scale
+                    )
 
             # First, because it decides whether this is a run at all. A walk
             # recorded on the running profile gets its row here and nothing
@@ -507,6 +604,8 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
                         "analysis_version": ANALYSIS_VERSION,
                     }
                 )
+                if correction is not None:
+                    correction_rows.append(correction)
                 continue
 
             measured = speed_is_measured(streams)
@@ -550,6 +649,8 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
             activity_laps = laps_all[laps_all["activity_id"] == activity_id].sort_values(
                 "lap_index"
             )
+            if correction is not None:
+                activity_laps = scale_laps(activity_laps, correction.scale)
             max_hr = None if settings is None else settings.get("max_hr_bpm")
             effort = classify_effort(activity_laps, grid, avg_moving_pace, max_hr)
 
@@ -559,6 +660,8 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
             write_derived_stream(paths, activity_id, grid)
             written.add(activity_id)
             result.activities += 1
+            if correction is not None:
+                correction_rows.append(correction)
             if not efforts.empty:
                 effort_frames.append(efforts)
             if not zones.empty:
@@ -610,6 +713,14 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     # not judged and so is still a run.
     walks = {str(row["activity_id"]) for row in reclassification_rows}
     runs = runs[~runs["activity_id"].astype(str).isin(walks)]
+    # Every whole-history pass below reads a corrected run at its official
+    # distance, as the loop above did.
+    corrections_all = (
+        pd.DataFrame([{**asdict(c), "analysis_version": ANALYSIS_VERSION} for c in correction_rows])
+        if correction_rows
+        else empty_frame(DISTANCE_CORRECTION_SCHEMA)
+    )
+    runs = correct_activities(runs, corrections_all)
     reclassifications_all = (
         pd.DataFrame(reclassification_rows)
         if reclassification_rows
@@ -768,6 +879,8 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
             all_out,
             profile,
             read_resting_hr(paths),
+            sessions,
+            _session_grids(paths, sessions, result),
         )
     except Exception as exc:  # noqa: BLE001 - the tables still have to be written
         result.errors.append(("threshold", f"{type(exc).__name__}: {exc}"))
@@ -886,6 +999,7 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
         percentiles_all = empty_frame(VO2MAX_PERCENTILE_SCHEMA)
 
     write_sport_reclassifications(paths, reclassifications_all)
+    write_distance_corrections(paths, corrections_all)
     write_best_efforts(paths, efforts_all)
     write_zone_time(paths, zones_all)
     write_activity_metrics(paths, metrics_all)
@@ -919,6 +1033,7 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     result.age_grades = len(age_grades_all)
     result.vo2max_percentiles = len(percentiles_all)
     result.reclassified = len(reclassifications_all)
+    result.distance_corrections = len(corrections_all)
     result.best_efforts = len(efforts_all)
     result.efficiency_rows = len(efficiency_frame)
     result.zone_rows = len(zones_all)

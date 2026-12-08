@@ -1,0 +1,136 @@
+/*
+ * The accumulated card, `PlanAccumulated.tsx`. A card of its own, full
+ * width, so it carries no pair's subgrid: its parts stack in the card as
+ * `PlanVolume.module.css`'s do.
+ */
+.views {
+  /* The progress dashes' two tones, as weekly distance's bars take them. */
+  --accumulated-planned: color-mix(in srgb, var(--chart-rule) 50%, var(--border));
+  --accumulated-run: var(--ink);
+}
+
+/* The switch's chosen segment in ink: on this page the accent red is the
+   intervals' colour. */
+.switch {
+  --segmented-accent: var(--ink);
+}
+
+/* One view shows at a time; the switch on the title's line picks it. */
+.views[data-view='distance'] .load,
+.views[data-view='load'] .distance {
+  display: none;
+}
+
+/* On paper distance shows, whichever view is chosen, and the switch is left off. */
+@media print {
+  .views[data-view] .distance {
+    display: block;
+  }
+
+  .views[data-view] .load,
+  .switch {
+    display: none;
+  }
+}
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* `PlanVolume.module.css`'s `.note`. */
+.note {
+  margin: 0;
+  color: var(--ink-dim);
+}
+
+.panel {
+  width: 100%;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rule {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.axisLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-label);
+  /* Proportional: tabular figures space out the comma and the period. */
+  font-variant-numeric: proportional-nums;
+}
+
+.line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.planned {
+  stroke: var(--accumulated-planned);
+}
+
+.run {
+  stroke: var(--accumulated-run);
+}
+
+/* Where the run line ends: a dotted rule, quieter than either line. */
+.today {
+  stroke: var(--ink-dim);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.todayLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-label);
+}
+
+/* `PlanVolume.module.css`'s key. */
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
+.key li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.swatch {
+  display: block;
+  width: 16px;
+  height: 2px;
+}
+
+.swatchPlanned {
+  background: var(--accumulated-planned);
+}
+
+.swatchRun {
+  background: var(--accumulated-run);
+}
+
+/* `print-color-adjust`, so the grey line and its swatch print. */
+@media print {
+  .views {
+    print-color-adjust: exact;
+  }
+}

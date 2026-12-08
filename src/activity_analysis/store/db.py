@@ -40,6 +40,7 @@ from activity_analysis.models import (
     ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
     DEVICE_VO2MAX_SCHEMA,
+    DISTANCE_CORRECTION_SCHEMA,
     FITNESS_SERIES_SCHEMA,
     GRID_SCHEMA,
     HR_HISTOGRAM_SCHEMA,
@@ -76,7 +77,7 @@ def read_grid(paths: Paths, activity_id: str) -> pa.Table | None:
     in ``docs/reference/api.md`` for the measurements.
 
     ``None`` when the activity has no grid, which is every sport but running:
-    the derived layer covers running only.
+    ``streams_1hz`` holds runs alone.
 
     Projected through ``GRID_SCHEMA`` so that reading one file keeps the
     tolerance the ``streams_1hz`` view gets from ``union_by_name``: a grid
@@ -236,7 +237,7 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
 
     for name, path, schema in (
         ("canonical_activities", paths.activities_parquet, ACTIVITY_SCHEMA),
-        ("laps", paths.laps_parquet, LAP_SCHEMA),
+        ("canonical_laps", paths.laps_parquet, LAP_SCHEMA),
         ("device_vo2max", paths.device_vo2max_parquet, DEVICE_VO2MAX_SCHEMA),
         ("resting_hr", paths.resting_hr_parquet, RESTING_HR_SCHEMA),
         ("best_efforts", paths.best_efforts_parquet, BEST_EFFORT_SCHEMA),
@@ -256,6 +257,11 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
             "sport_reclassifications",
             paths.sport_reclassifications_parquet,
             SPORT_RECLASSIFICATION_SCHEMA,
+        ),
+        (
+            "distance_corrections",
+            paths.distance_corrections_parquet,
+            DISTANCE_CORRECTION_SCHEMA,
         ),
         ("threshold_readings", paths.threshold_readings_parquet, THRESHOLD_READING_SCHEMA),
         ("run_load", paths.run_load_parquet, RUN_LOAD_SCHEMA),
@@ -299,12 +305,34 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
     # the stored table unadjusted; nothing in the code reads it, and it is
     # there for ad hoc queries such as the reproduction SQL in
     # docs/reference/math/reclassification.md.
+    #
+    # The same holds for a run the athlete gave an official distance: every
+    # consumer reads the course's distance and the device's speeds scaled by
+    # the factor `recompute` stored, as every derived table already does, and
+    # `recorded_distance_m` keeps the device's distance, its odometer's when
+    # the session carries none, so it is null exactly on a run that was not
+    # corrected. See docs/reference/math/best-efforts.md, "Correcting
+    # a run to its official distance". `canonical_laps` is the laps likewise.
     con.execute(
         "CREATE OR REPLACE VIEW activities AS "
-        "SELECT a.* REPLACE (coalesce(r.sport, a.sport) AS sport), "
-        "a.sport AS recorded_sport "
+        "SELECT a.* REPLACE ("
+        "coalesce(r.sport, a.sport) AS sport, "
+        "coalesce(c.official_distance_m, a.distance_m) AS distance_m, "
+        "a.avg_speed_mps * coalesce(c.scale, 1.0) AS avg_speed_mps, "
+        "a.max_speed_mps * coalesce(c.scale, 1.0) AS max_speed_mps), "
+        "a.sport AS recorded_sport, "
+        "coalesce(c.recorded_distance_m, c.grid_distance_m) AS recorded_distance_m "
         "FROM canonical_activities a "
-        "LEFT JOIN sport_reclassifications r USING (activity_id)"
+        "LEFT JOIN sport_reclassifications r USING (activity_id) "
+        "LEFT JOIN distance_corrections c USING (activity_id)"
+    )
+    con.execute(
+        "CREATE OR REPLACE VIEW laps AS "
+        "SELECT l.* REPLACE ("
+        "l.distance_m * coalesce(c.scale, 1.0) AS distance_m, "
+        "l.avg_speed_mps * coalesce(c.scale, 1.0) AS avg_speed_mps) "
+        "FROM canonical_laps l "
+        "LEFT JOIN distance_corrections c USING (activity_id)"
     )
 
     # One Parquet file per activity, so the view is a glob rather than a list.

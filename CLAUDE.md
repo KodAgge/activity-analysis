@@ -15,6 +15,7 @@ The training plan is built as of 2026-11-14: the `/training-plan` skill writes a
 Plans steer by heart rate and plan in TRIMP as of 2026-11-15, at `ANALYSIS_VERSION` 15: `ingest` reads the daily resting heart rate from a Garmin export, `recompute` estimates the threshold heart rate from all-out efforts and weighs every run in Banister's TRIMP, and every plan week not yet ended carries planned zone minutes and an expected VO2max; the Trends view draws the weekly training load with fitness, fatigue and form.
 Plans carry the fitness, fatigue and form their planned load is expected to reach as of 2026-11-16: `plan propose` stamps them, `plan check` prints them for a draft without storing it, and the Plan view draws them against the measured weekly means.
 Predicted race times are drawn over time as of 2026-11-16, at `ANALYSIS_VERSION` 16: `recompute` stores a best-efforts and an ordinary-runs prediction VDOT on each `fitness_series` row, smoothed over 42 days, which replace the Riegel and Cameron models; `GET /api/predictions/history` serves them as times, and Trends, Progression and the Plan trajectory draw them.
+A HIIT session, which is how the watch records a Hyrox race, counts towards the training load as of 2026-12-08, at `ANALYSIS_VERSION` 24: it gets a `run_load` row and adds TRIMP but no distance; every other sport still adds nothing.
 Measurements these documents attribute to "the real store" were taken on the maintainer's own Strava and Garmin Connect exports, ingested as of 2026-10-06: 2903 activities, 2901 of them from the Garmin files.
 345 are recorded as runs and 335 count as runs, resampled to 871939 rows at 1 Hz.
 
@@ -90,10 +91,10 @@ data/derived/      CURRENT, naming the published <generation>/, which holds
                    activity_efficiency.parquet, athlete_fit.parquet, fitness_series.parquet,
                    routes.parquet, route_runs.parquet, territory_claims.parquet,
                    territory_regions.parquet, territory_parts.parquet,
-                   sport_reclassifications.parquet, threshold_readings.parquet,
-                   run_load.parquet, zone_time_estimated.parquet, hr_histogram.parquet,
-                   training_load.parquet, training_load_weekly.parquet, athlete.parquet,
-                   age_grades.parquet, device_vo2max_percentiles.parquet
+                   sport_reclassifications.parquet, distance_corrections.parquet,
+                   threshold_readings.parquet, run_load.parquet, zone_time_estimated.parquet,
+                   hr_histogram.parquet, training_load.parquet, training_load_weekly.parquet,
+                   athlete.parquet, age_grades.parquet, device_vo2max_percentiles.parquet
    -> store/db.py  DuckDB views over both layers
    -> api/         FastAPI, JSON
    -> web/         React + TypeScript

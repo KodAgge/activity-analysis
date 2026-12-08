@@ -15,6 +15,8 @@ import type { components } from './api/schema'
 type ActivitySummary = components['schemas']['ActivitySummary']
 type Health = components['schemas']['Health']
 type Lap = components['schemas']['Lap']
+type TrendPoint = components['schemas']['TrendPoint']
+type Trends = components['schemas']['Trends']
 
 /** What the mocked `api.GET` resolves to. */
 export type ApiGetResult = Awaited<ReturnType<typeof api.GET>>
@@ -65,6 +67,7 @@ export function activitySummaryFixture(overrides: Partial<ActivitySummary> = {})
     sub_sport: 'generic',
     name: 'Run',
     distance_m: 7456.06,
+    recorded_distance_m: null,
     elapsed_time_s: 2931.205,
     timer_time_s: 2931.205,
     moving_time_s: 2931.0,
@@ -198,4 +201,49 @@ export function lastInstance(): MockUPlot {
   const instance = uPlotInstances.at(-1)
   if (instance === undefined) throw new Error('uPlot was never constructed')
   return instance
+}
+
+/**
+ * An `/api/trends` row for a run on `date` at 07:00 UTC, an hour east,
+ * with every reference value null but those `overrides` set, so a test
+ * states only the series it reads.
+ */
+export function bareTrendPoint(date: string, overrides: Partial<TrendPoint> = {}): TrendPoint {
+  return {
+    activity_id: date,
+    start_time_utc: `${date}T07:00:00Z`,
+    utc_offset_s: 3600,
+    effort_tag: 'easy',
+    hr_at_slow_bpm: null,
+    hr_at_median_bpm: null,
+    hr_at_fast_bpm: null,
+    cadence_at_slow_spm: null,
+    cadence_at_median_spm: null,
+    cadence_at_fast_spm: null,
+    hr_at_slow_smoothed_bpm: null,
+    hr_at_median_smoothed_bpm: null,
+    hr_at_fast_smoothed_bpm: null,
+    cadence_at_slow_smoothed_spm: null,
+    cadence_at_median_smoothed_spm: null,
+    cadence_at_fast_smoothed_spm: null,
+    hr_slope_shrunk_bpm_per_mps: null,
+    hr_slope_weight: null,
+    cadence_slope_shrunk_spm_per_mps: null,
+    cadence_slope_weight: null,
+    decoupling_pct: null,
+    is_aerobic_long_run: false,
+    decoupling_smoothed_pct: null,
+    fit_seconds: 1800,
+    ...overrides,
+  }
+}
+
+/** An `/api/trends` body over `items`, the median reference pace `medianMps`, the others and the slopes null. */
+export function trendsResult(items: TrendPoint[], medianMps: number | null = null): Trends {
+  return {
+    references: { slow_mps: null, median_mps: medianMps, fast_mps: null },
+    hr_slope_shared_bpm_per_mps: null,
+    cadence_slope_shared_spm_per_mps: null,
+    items,
+  }
 }

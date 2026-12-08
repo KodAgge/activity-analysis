@@ -92,12 +92,13 @@ Ingestion and `recompute` stay in the CLI.
 | `GET /api/activities/{id}/streams` | the 1 Hz grid, column-major |
 | `GET /api/overview` | weekly and monthly volume, zone totals, streak, consistency, and the current week's biggest single-run step |
 | `GET /api/records` | the best eligible effort at each extracted distance, with its age grade |
+| `GET /api/records/seasons` | the best eligible effort at each extracted distance in each local calendar year, and whether it is also the all-time record |
 | `GET /api/athlete` | the sex the derived layer graded by, whether a birth date is known, and where each came from |
 | `GET /api/trends` | heart rate and cadence at each of three reference paces raw and smoothed, the shrunk slope and its weight, decoupling raw and smoothed, per activity |
 | `GET /api/distributions` | every running activity, one row each, with every value the Distributions view buckets |
 | `GET /api/fitness` | the smoothed VO2max series, both methods, with the raw per-activity points, Garmin's own VO2max by day, and where each day sits in the bundled populations |
 | `GET /api/threshold` | the estimated lactate threshold heart rate now, with its zone edges |
-| `GET /api/training-load` | the daily and weekly TRIMP with fitness (`ctl`), fatigue (`atl`) and form, and each run's TRIMP, the rest and maximum heart rate it used, estimated zone seconds and heart rate histogram, within local dates |
+| `GET /api/training-load` | the daily and weekly TRIMP with fitness (`ctl`), fatigue (`atl`) and form, each week's minutes in the estimated zones, and each run's and HIIT session's TRIMP, the rest and maximum heart rate it used, estimated zone seconds and heart rate histogram, within local dates |
 | `GET /api/predictions` | today's predicted time at each distance from the best-efforts series and from the ordinary-runs series, each with its band, or an explicit insufficient-data state |
 | `GET /api/predictions/history` | both predicted times and both bands at one distance after every run, oldest first |
 | `GET /api/progression/{distance_key}` | every effort at one distance with its eligibility and record status; 404 for a key the extractor does not know and for a distance with no efforts |
@@ -109,6 +110,7 @@ Ingestion and `recompute` stay in the CLI.
 | `GET /api/basemap/assets/{path}` | one glyph range or sprite file the map style needs |
 | `GET /api/plans` | every training plan goal, newest first: its status, distance, target time and race date, and its accepted and pending version numbers |
 | `GET /api/plans/{goal_id}` | one goal with every version, oldest first, each with its status and the whole plan; 404 for an unknown goal |
+| `GET /api/athlete-log` | the athlete's logged niggles, injuries and resolved sites, oldest first, within local dates |
 
 ### `GET /api/activities`
 
@@ -160,6 +162,9 @@ The block is explicitly null rather than omitted so the frontend can say what is
 `summary.sport` is the sport the activity is counted as, which every list, filter and count in the API uses, and `summary.recorded_sport` is what the device wrote.
 They differ only for a run `recompute` counted as a walk; see `docs/reference/derived-layer.md`, "Sport reclassification".
 
+`summary.distance_m` is the official distance the athlete gave a run with `activity-analysis correct distance`, and `summary.recorded_distance_m` what its device recorded; `recorded_distance_m` is null on every run not corrected, which is how a client tells the two apart.
+`avg_speed_mps`, `max_speed_mps`, the laps, the streams and every derived block are the course's too, since `recompute` scaled the run before computing any of them and the `activities` and `laps` views serve the factor it stored; see `docs/reference/derived-layer.md`, "Distance corrections".
+
 `summary.pr_distance_keys` names the distances this activity holds a record at, ordered by the distance itself rather than by the key's spelling - `10k` sorts before `1k` alphabetically and after it in metres, and a badge built from it reads wrong either way round if the order is a coincidence.
 It is an empty list, never null, for the 275 of 307 real runs that hold none: "this run set no records" is a fact, and a null would make the client guess.
 Read from the `pr` tags rather than re-derived, for the reasons under `GET /api/records`.
@@ -203,8 +208,9 @@ Structured data belongs in the other fields.
 A run that could not be classified serves `tags` as an empty list, never null.
 Null stays reserved for the whole `derived` block being absent, which already has its own meaning and its own `derived_absent_reason`.
 See `docs/reference/math/tags.md` for the rules themselves.
-Measured over the real store: 9 of 307 runs classify as Intervals, and 86 carry no effort tag.
-84 of those have no recorded heart rate at all, and two more have heart rate and a complete zone distribution but no maximum HR in the athlete profile interval covering them, a gap not handled yet.
+Measured over the real store on 2026-08-30: 9 of 307 runs classified as Intervals, and 86 carried no effort tag.
+84 of those had no recorded heart rate at all, and two more had heart rate and a complete zone distribution but no maximum HR in the athlete profile interval covering them.
+Since `ANALYSIS_VERSION` 22 such an interval takes its maximum from its top zone boundary when a recorded maximum confirms its zone set, as "The two profile tables" in `docs/reference/derived-layer.md` describes.
 
 `derived.decoupling` is the run's aerobic decoupling, `decoupling_pct`, with the mean speed and heart rate of each of the two halves it compares, `first_half_speed_mps`, `second_half_speed_mps`, `first_half_hr_bpm` and `second_half_hr_bpm`, which reproduce the percentage.
 It also carries `is_aerobic_long_run` and `outside_population_reason`, which is null on a run in the population the 5% line is read over and otherwise says why this run's number is not a durability reading.
@@ -337,6 +343,21 @@ No age is served beside it, but the grade implies one: `standard_s`, or `grade` 
 It is null at a distance the bundled 2025 road table does not cover, nine of the twenty-two, and for every record while the athlete's sex or birth date is unknown.
 `docs/reference/math/age-grading.md` derives it.
 
+### `GET /api/records/seasons`
+
+The ladder of `GET /api/records`, taken once per calendar year: one row per year and distance that holds an eligible effort, ordered by distance ascending and then by year, most recent first.
+All-time records thin out as the athlete improves, while a year's best still moves; on the real store the runs carrying a record tag fell from 20 in one year to 8 two years later.
+A year or a distance with no eligible effort is absent, as on `/api/records`.
+
+Every column means what it means on `/api/records`, and the query, `queries.season_bests`, is that query partitioned by year as well as by distance: the same `_EFFORT_ELIGIBLE_SQL`, the same tie-break on `activity_id` and the same nested `age_grade`.
+`effort_count` counts the year's eligible efforts, so a distance's counts summed over its years equal its `effort_count` on `/api/records`.
+
+`year` is the run's local calendar year, from `queries.LOCAL_DATE_SQL`: a run at 00:30 on 1 January at UTC+1 started on 31 December in UTC and is filed under the new year.
+A GPX-sourced run records no offset and falls back to UTC, as every local date in this API does.
+
+`is_record` is true on the one row per distance that is also the all-time record.
+It ranks the same eligible set over all years with the same order as `/api/records`, so the two name the same effort; `tests/test_api_records.py` asserts it, ties included.
+
 ### `GET /api/athlete`
 
 The derived `athlete` row: `sex`, `sex_source`, `has_birth_date` and `birth_date_source`, the sources being `setting`, `garmin_export` or `fit`.
@@ -435,9 +456,13 @@ The estimate and its readings are derived in `docs/reference/math/threshold-and-
 ### `GET /api/training-load`
 
 `from` and `to` are both optional and inclusive local calendar dates, unlike `/api/activities`, whose `to` is exclusive.
-`days` is the stored `training_load` series, one row per local day from the first run's day to the last's, rest days as zero: `trimp`, `ctl`, `atl`, `form` (`ctl - atl`), `distance_m`, `distance_7d_m` and `decayed`, false on every stored day.
+`days` is the stored `training_load` series, one row per local day from the first run's or HIIT session's day to the last's, rest days as zero: `trimp`, `ctl`, `atl`, `form` (`ctl - atl`), `distance_m`, `distance_7d_m` and `decayed`, false on every stored day.
 `weeks` is the stored `training_load_weekly` series, one row per Monday-started week whose `week_start` is within the same inclusive dates: `week_start`, `days`, `trimp`, `ctl_mean`, `atl_mean`, `form_mean`, `distance_m` and `decayed_days`, 0 on every stored week.
 A range that starts after a week's Monday therefore drops that week though some of its days are in range.
+`runs` holds every `run_load` row in range, which includes HIIT sessions, the one other sport the load counts; a session's id is an activity of sport `hiit`.
+Each week also carries `zone_minutes`, the minutes of the runs and HIIT sessions dated in it in the five estimated zones, zone 1 first, summed from the stored `zone_time_estimated` by `queries.weekly_load`, the sum the training plan's context reads (`api/load_series.py`).
+It is five zeros for a week without runs, a decayed week included, and null for a week whose runs all lack estimated zones, because none recorded heart rate or all came before the first threshold estimate: unknown, not a rest week.
+Like the week's other columns it sums the whole week, not only the days inside the range.
 
 `measured_through` is the stored series' last day, the last loaded run's, null on an empty store.
 With `decay`, true by default, the days after it through the server's local today are appended with `decayed` true, under the exception "The training load decayed to today" above states: no TRIMP or distance, `ctl` and `atl` decayed from the last stored day, `distance_7d_m` falling as the stored runs leave its seven days.
@@ -624,6 +649,18 @@ Withdrawn and rejected versions are served too; the view decides which to draw.
 **404 for an id that does not match the goal id pattern, checked before any path is built from it, and 404 for a directory without `index.json`.**
 A file that is missing, unreadable or does not validate is 503 naming it, as for the list.
 The context file each version was written from, `v<NNN>.context.json`, which its citations point into, is not served by either route.
+
+### `GET /api/athlete-log`
+
+The body entries `activity-analysis log` wrote to `data/athlete_log.json`, which Trends marks on its training load chart; `docs/reference/derived-layer.md`, "The athlete log", has the file.
+**This router computes nothing, and it reads the file on every request, never through DuckDB**, like the plans, so an entry shows from the next request after it was logged, with no recompute and no restart.
+It is read-only: logging stays in the CLI.
+
+`entries` holds the entries dated from `from` through `to`, both inclusive local dates and both optional, oldest first, each as `src/activity_analysis/athlete_log.py`'s `BodyEntry` stores it: `id`, `date`, `site`, `status` (`niggle`, `injury` or `resolved`), `severity` from 0 to 10, `note` or null, and `recorded_at` in UTC.
+The log is `athlete_log.served_athlete`'s, the athlete every `log` command writes by default; `docs/reference/plans.md`, "The athlete log", has the rule.
+An empty list when nothing is logged and the file does not exist.
+The runs' perceived efforts in the same file are not served, since no view shows them; `plan context` carries each recent run's.
+A file that is unreadable or does not validate is 503 naming it, as an unreadable plan is.
 
 ## Connection model
 

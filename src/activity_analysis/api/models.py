@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
+from activity_analysis.athlete_log import BodyEntry
 from activity_analysis.plan.models import GoalStatus, PlanVersion, VersionStatus
 
 
@@ -70,7 +71,16 @@ class ActivitySummary(BaseModel):
     recorded_sport: str | None
     sub_sport: str | None
     name: str | None
+    #: The official distance the athlete gave for a corrected run, which every
+    #: distance, speed and best effort of the run is scaled to; what the device
+    #: recorded otherwise.
     distance_m: float | None
+    #: What the device recorded, for a run the athlete corrected to an
+    #: official distance with ``activity-analysis correct distance``; null
+    #: for every run that was not corrected. See
+    #: docs/reference/math/best-efforts.md, "Correcting a run to its official
+    #: distance".
+    recorded_distance_m: float | None
     elapsed_time_s: float | None
     #: The device's own timer, which stops under its auto-pause setting.
     timer_time_s: float | None
@@ -192,6 +202,39 @@ class Records(BaseModel):
     """Every distance the history holds an eligible effort at, shortest first."""
 
     items: list[Record]
+
+
+class SeasonBest(BaseModel):
+    """The best eligible effort at one distance within one calendar year."""
+
+    #: The run's local calendar year, in the wall clock the watch was set to;
+    #: UTC for a GPX-sourced run, which records no offset.
+    year: int
+    #: As ``Record.distance_key``.
+    distance_key: str
+    distance_m: float
+    #: Elapsed, spanning pauses, as ``Record.elapsed_time_s``.
+    elapsed_time_s: float
+    avg_hr_bpm: float | None
+    #: How many eligible efforts at this distance the year holds.
+    effort_count: int
+    #: Whether this is also the all-time record, the effort
+    #: ``GET /api/records`` serves at this distance.
+    is_record: bool
+    activity_id: str
+    start_time_utc: UtcInstant
+    utc_offset_s: int | None
+    name: str | None
+    age_grade: AgeGrade | None
+
+
+class SeasonBests(BaseModel):
+    """Every year's best at every distance it holds an eligible effort at.
+
+    Ordered by distance, shortest first, then by year, most recent first.
+    """
+
+    items: list[SeasonBest]
 
 
 class ActivityPage(BaseModel):
@@ -872,10 +915,14 @@ class LoadWeek(BaseModel):
     #: How many of ``days`` are decayed days, which assume no training; 0 for
     #: a week the stored series holds whole.
     decayed_days: int
+    #: Minutes in estimated zones 1 to 5 over the runs dated in the week,
+    #: zeros for a week without runs, null for a week whose runs all lack
+    #: estimated zones: no heart rate, or before the first threshold estimate.
+    zone_minutes: list[float] | None
 
 
 class RunLoad(BaseModel):
-    """One run's load, estimated zone time and heart rate histogram."""
+    """One run's or HIIT session's load, estimated zone time and heart rate histogram."""
 
     activity_id: str
     local_date: date
@@ -900,7 +947,7 @@ class RunLoad(BaseModel):
 
 
 class TrainingLoad(BaseModel):
-    """Daily and weekly load and the runs behind it, within the requested local dates."""
+    """Daily and weekly load and the runs and HIIT sessions behind it, within local dates."""
 
     #: The last loaded run's day, where the stored series ends; null on an
     #: empty store. The days after it through today are served ``decayed``.
@@ -1294,3 +1341,13 @@ class PlanDetail(BaseModel):
     goal_id: str
     status: GoalStatus
     versions: list[PlanVersionEntry]
+
+
+class AthleteLogOut(BaseModel):
+    """The athlete's body entries dated in the window, oldest first, as ``log`` stored them.
+
+    The efforts are not served: no view shows them yet, and ``plan context``
+    carries each recent run's.
+    """
+
+    entries: list[BodyEntry]

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { NO_VALUE } from '../../format'
+import { NO_VALUE, calendarDayOfDate } from '../../format'
 import { PlanHeader } from './PlanHeader'
+import type { AgainstPlan, PlanProgress } from './PlanHeader'
 import type { PlanVersionEntry, Session, WeekEntry } from './planMath'
 import { weekText } from './weekText'
 
@@ -166,5 +167,66 @@ describe('PlanHeader estimate card', () => {
     renderHeader(week)
     const card = screen.getByRole('heading', { level: 2, name: 'Estimated 5 km time' }).closest('section')
     expect(card).toHaveTextContent('Version 1 · Accepted. Written by Claude on 23 August from runs through 23 August.')
+  })
+})
+
+describe('PlanHeader progress', () => {
+  function renderProgress(progress: PlanProgress | null, against: AgainstPlan | null = null) {
+    return render(
+      <PlanHeader
+        entry={entry}
+        goalStatus="active"
+        result={null}
+        week={null}
+        today={TODAY}
+        predictedTodayS={1490}
+        progress={progress}
+        against={against}
+      />,
+    )
+  }
+
+  const progress: PlanProgress = {
+    counts: { done: 7, partial: 1, missed: 0, due: 8 },
+    runM: 42_300,
+    plannedByTodayM: 40_500,
+    weekMarks: new Map([[calendarDayOfDate('2026-08-24'), ['done', 'partial', 'missed', 'todo'] as const]]),
+  }
+
+  it('counts the sessions done with partial and missed apart, and the kilometres run against planned', () => {
+    renderProgress(progress)
+    const sessions = screen.getByText('Sessions done').parentElement
+    expect(sessions).toHaveTextContent('7 of 8')
+    expect(sessions).toHaveTextContent('1 partial, none missed')
+    const run = screen.getByText('Run so far').parentElement
+    expect(run).toHaveTextContent('42.3 km')
+    expect(run).toHaveTextContent('of 40.5 km planned by today')
+  })
+
+  it('splits the strip into a segment per session, each drawn by its state', () => {
+    const { container } = renderProgress(progress)
+    const segments = Array.from(container.querySelectorAll('[data-session]')).map((s) => s.getAttribute('data-session'))
+    expect(segments).toEqual(['done', 'partial', 'missed', 'todo'])
+  })
+
+  it('shows the weeks alone, as dashes, before the runs are in', () => {
+    const { container } = renderProgress(null)
+    expect(screen.queryByText('Sessions done')).toBeNull()
+    expect(screen.queryByText('Run so far')).toBeNull()
+    expect(container.querySelector('[data-session]')).toBeNull()
+  })
+
+  it('states the gap to the expected line on the newest run day and the two rates', () => {
+    renderProgress(null, {
+      gap: { day: calendarDayOfDate('2026-08-22'), measuredS: 1490, expectedS: 1486.2, gapS: 3.8 },
+      planRate: 8.4,
+      measuredRate: 3.2,
+    })
+    const line = screen.getByTestId('against-plan')
+    expect(line).toHaveTextContent('4 s behind plan')
+    expect(line).toHaveTextContent('Expected 24:46 on 22 August, the day of the newest run; measured 24:50')
+    expect(line).toHaveTextContent('The plan expects 8 s a week from here to the race.')
+    expect(line).toHaveTextContent('Best efforts improved 3 s a week over the last 4 weeks.')
+    expect(line).not.toHaveTextContent(/needs/)
   })
 })

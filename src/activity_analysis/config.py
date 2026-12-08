@@ -81,7 +81,17 @@ INGEST_VERSION = 3
 #: (`device_vo2max_percentiles`).
 #: 21 rejects a threshold reading whose heart rate falls through its window,
 #: such as a hard block followed by a cool-down, and with it the run's reading.
-ANALYSIS_VERSION = 21
+#: 22 fills an athlete_profile interval's missing `max_hr_bpm` from the top of
+#: its zone boundaries when the zones are percentages of the maximum and a
+#: recorded maximum confirms that zone set, so a run in that interval gets an
+#: effort tag and everything else that reads the maximum.
+#: 23 scales a run the athlete gave an official distance to that distance:
+#: its grid's distance and speed, its activity's distance and its laps, so
+#: every best effort, metric and record reads the course, and records each
+#: correction in `distance_corrections`.
+#: 24 counts a HIIT session towards the training load: it gets a `run_load`
+#: row, estimated zones and a histogram, and its TRIMP joins the daily series.
+ANALYSIS_VERSION = 24
 
 
 #: The file under ``data/derived/`` naming the generation readers are served.
@@ -234,6 +244,24 @@ class Paths:
         return self.data / "athlete.json"
 
     @property
+    def athlete_log(self) -> Path:
+        """The athlete's niggles, injuries and run efforts, written by ``activity-analysis log``.
+
+        Beside the canonical layer, as ``athlete_settings`` is: nothing in
+        ``data/raw/`` can rebuild it. See ``athlete_log.py``.
+        """
+        return self.data / "athlete_log.json"
+
+    @property
+    def corrections(self) -> Path:
+        """The athlete's corrections, such as a race's official distance, written by ``correct``.
+
+        Beside the canonical layer, as ``athlete_settings`` is: nothing in
+        ``data/raw/`` can rebuild it. ``recompute`` reads it. See ``corrections.py``.
+        """
+        return self.data / "corrections.json"
+
+    @property
     def derived_streams_dir(self) -> Path:
         return self.derived / "streams_1hz"
 
@@ -292,6 +320,10 @@ class Paths:
     @property
     def sport_reclassifications_parquet(self) -> Path:
         return self.derived / "sport_reclassifications.parquet"
+
+    @property
+    def distance_corrections_parquet(self) -> Path:
+        return self.derived / "distance_corrections.parquet"
 
     @property
     def threshold_readings_parquet(self) -> Path:

@@ -315,46 +315,12 @@
  * reads it as broken.
  *
  * It is one click away rather than five full-measure lines above the
- * section title. The same affordance `About` and `AppShell`'s staleness
- * strip use, and the summary is the group's own state, so the words that
- * say what the control is doing cost no line of their own.
+ * section title, in `components/About` as every explanation is. Its
+ * summary is the link and nothing else: it used to carry the group's state
+ * in words, `All 4 efforts shown`, which a filled chip now says on its own.
  */
 .filterAbout {
   margin-top: var(--space-2);
-}
-
-/*
- * The summary is the link and nothing else. It used to carry the group's
- * state in words - `All 4 efforts shown` - which was the right answer while
- * the chips said nothing, and is redundant now that a filled chip says
- * "included" on its own. A control that states in a sentence what its own
- * marks already say is asking to be read twice.
- */
-.filterSummary {
-  display: inline-block;
-  color: var(--ink-dim);
-  font-weight: var(--weight-medium);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  font-size: var(--text-caption);
-  line-height: var(--leading-body);
-  cursor: pointer;
-  /* Both spellings: Safari still ships the pseudo-element, everything else
-     reads `list-style`. Left alone, the default triangle knocks the line
-     off the gutter every other line on the screen starts at. */
-  list-style: none;
-}
-
-.filterSummary::-webkit-details-marker {
-  display: none;
-}
-
-.filterNote {
-  margin: var(--space-2) 0 0;
-  max-width: 44rem;
-  color: var(--ink-dim);
-  font-size: var(--text-small);
-  line-height: var(--leading-body);
 }
 
 /* ------------------------------------------------------------------
@@ -404,7 +370,6 @@
    document belongs in a code comment. `docs/reference/math/predictions.md`
    is still rendered there because `Trends.test.tsx` asserts the section
    carries it, and that file may not be edited. */
-.aboutBody .mono,
 .finding .mono {
   font-size: 0.92em;
 }
@@ -445,62 +410,6 @@
   color: var(--ink-dim);
   font-size: var(--text-caption);
   line-height: var(--leading-body);
-}
-
-/* ------------------------------------------------------------------
-   The "what this measures" disclosure
-   ------------------------------------------------------------------
-   The same affordance `components/AppShell.tsx` gives the staleness strip,
-   so a reader who has met one has met both: marker off, summary at caption
-   size in dim ink, the affordance carried by an underline rather than by a
-   colour. Contrast is a budget and chrome does not get to spend it.
-
-   What may *not* fold in here is anything that makes the number beside it
-   honest: the two caveats, the decoupling population's figures, the cadence
-   slope's dated measurement and the filter's own scope all stay in the
-   open. What folds is the teaching. */
-.about {
-  color: var(--ink-dim);
-}
-
-.aboutSummary {
-  display: inline-block;
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-body);
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-  cursor: pointer;
-  /* Both spellings: Safari still ships the pseudo-element, everything else
-     reads `list-style`. Left alone, the default triangle knocks the line
-     off the page gutter every other line on the screen starts at. */
-  list-style: none;
-}
-
-.aboutSummary::-webkit-details-marker {
-  display: none;
-}
-
-.aboutBody {
-  margin-top: var(--space-2);
-  max-width: 44rem;
-  font-size: var(--text-small);
-  line-height: var(--leading-body);
-}
-
-.aboutBody p {
-  margin: 0;
-}
-
-.aboutBody strong {
-  color: var(--ink);
-  font-weight: var(--weight-bold);
-}
-
-.aboutBody p + p,
-.aboutBody p + dl {
-  margin-top: var(--space-3);
 }
 
 /*
@@ -705,4 +614,33 @@
 
 .pickerLabel {
   composes: pickerLabel from './Progression.module.css';
+}
+
+/*
+ * The heart-rate mix under the training load chart: a second chart of the
+ * section, introduced by the caption band's sub-heading the VO2max
+ * section's populations take, and a line in the section note's grey.
+ */
+.subsection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.subheading {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.subnote {
+  margin: 0;
+  max-width: 44rem;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-body);
 }

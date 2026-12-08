@@ -1,0 +1,85 @@
+/*
+ * The aerobic fitness card: heart rate at the median reference pace now
+ * and 4 and 12 weeks before in one row of three, then the long runs'
+ * decoupling under a hairline. Each figure is the glance card's: a dim
+ * label over a bold value at `--text-stat`, with dim captions under it.
+ * Three to a row fits a phone's 390 px: the widest value, `Not yet`, is
+ * under a third of the card's 326 px of text.
+ */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.heartRate {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.decoupling {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: var(--hairline);
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.label {
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.value {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-stat);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.unit {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+}
+
+.detail {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-tight);
+}
+
+/* Loading, failed, or no run to read. */
+.state {
+  margin: 0;
+  color: var(--ink-dim);
+}
+
+/* On a desktop the card's width would leave the decoupling alone on a
+   line, so it stands as a fourth column, set off by a hairline on its
+   left rather than over it. */
+@media (min-width: 60rem) {
+  .body {
+    display: grid;
+    grid-template-columns: 3fr 1fr;
+    gap: var(--space-6);
+  }
+
+  .decoupling {
+    padding-top: 0;
+    padding-left: var(--space-6);
+    border-top: none;
+    border-left: var(--hairline);
+  }
+}

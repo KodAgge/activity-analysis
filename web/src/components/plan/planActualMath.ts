@@ -33,6 +33,34 @@ export const LAP_TOLERANCE = 0.2
 export const RECOVERY_TOLERANCE = 0.5
 
 /**
+ * The lap triggers a watch's auto-lap writes, by distance or by time. A rep
+ * longer than the auto-lap is split by it: a 1600 m rep under a 1 km
+ * auto-lap is recorded as the kilometre and the 0.6 km to the lap pressed
+ * at its end. A lap ended by any other trigger, a press or the session's
+ * end, closes the stretch it is in.
+ */
+const AUTO_LAP_TRIGGERS: ReadonlySet<string> = new Set(['distance', 'time'])
+
+/**
+ * The longest planned distance a rep is held to one lap at, in metres: a
+ * watch's 1 km auto-lap splits only a rep longer than this, so only such a
+ * rep spans laps: through the first one the auto-lap did not end, or the
+ * auto-lap that brings the span to `AUTO_LAP_REACH` of the planned distance,
+ * whichever comes first. A rep of 1 km or less, or one planned by
+ * duration, takes one lap.
+ */
+const AUTO_LAP_M = 1000
+
+/**
+ * How much of a rep's planned distance its auto-lapped kilometres must add
+ * up to for the auto-lap to end it, as a fraction: a 2 km rep with nothing
+ * pressed at its end is its two kilometres, not those and the recovery
+ * pressed after them. 1% under allows an auto-lap recorded a hair short of
+ * 1000 m.
+ */
+const AUTO_LAP_REACH = 0.99
+
+/**
  * More alignments than this and the search stops and calls the run
  * ambiguous: only a run of many laps against a plan with little to fix
  * them gets near it, and such a run does not line up in one way anyway.
@@ -43,14 +71,18 @@ const MAX_ALIGNMENTS = 2000
  * One planned stretch the laps are lined up against: one rep of a step,
  * or a whole step for a warm-up, a cool-down or a set of strides.
  *
- * - `lap`: exactly one lap, within `LAP_TOLERANCE` of the step's length,
- *   or `RECOVERY_TOLERANCE` for a recovery.
+ * - `lap`: one lap within `LAP_TOLERANCE` of the step's length, or
+ *   `RECOVERY_TOLERANCE` for a recovery. A step planned longer than
+ *   `AUTO_LAP_M` instead takes its first lap and every lap after it
+ *   through the first one not ended by the auto-lap (`AUTO_LAP_TRIGGERS`)
+ *   or the auto-lap that brings them to `AUTO_LAP_REACH` of its distance,
+ *   together within the same tolerance, and no other span.
  *   Every rep of a work or recovery step: the stretches a runner laps.
  * - `block`: one lap or more, of any length. A warm-up, a cool-down or any
  *   other step, which an auto-lap splits into kilometres.
  * - `optional`: no lap or more, of any length. Strides, whose pickups
  *   and walks a runner rarely laps one by one.
- * - `maybeLap`: no lap, or one lap as a `lap` slot takes it. The last
+ * - `maybeLap`: no lap, or the laps a `lap` slot takes. The last
  *   recovery of a set, which the profile drops since the next step
  *   follows, and which a runner may run into the cool-down without a lap.
  */
@@ -138,11 +170,11 @@ function plannedAndActual(step: Step, laps: Lap[]): { planned: number; actual: n
 }
 
 /**
- * Whether one lap is the length a `lap` slot's step plans: within
+ * Whether laps together are the length a `lap` slot's step plans: within
  * `RECOVERY_TOLERANCE` for a recovery, `LAP_TOLERANCE` for any other step.
  */
-function fits(step: Step, lap: Lap): boolean {
-  const pair = plannedAndActual(step, [lap])
+function fits(step: Step, laps: Lap[]): boolean {
+  const pair = plannedAndActual(step, laps)
   if (pair === null) return false
   const tolerance = step.role === 'recovery' ? RECOVERY_TOLERANCE : LAP_TOLERANCE
   return Math.abs(pair.actual - pair.planned) <= tolerance * pair.planned
@@ -166,14 +198,16 @@ function blockCost(step: Step, laps: Lap[]): number {
  * Lines a run's laps up against a session's steps, or says why it cannot.
  *
  * Every lap belongs to one slot, in order: each rep of a work or recovery
- * step one lap of its length, a warm-up, a cool-down and any other step one
- * lap or more, strides and a set's last recovery none or more (`Slot`).
- * The run lines up when the laps fit, and every way they fit puts the
- * work and recovery reps on the same laps: the blocks may then split in
- * more than one way, and the split whose blocks come nearest their
- * planned lengths is taken. A run whose reps could sit on different laps,
- * a lone 1 km rep in a run auto-lapped every kilometre, is ambiguous, and
- * saying so beats guessing which lap was the rep.
+ * step one lap of its length, or, for a step longer than `AUTO_LAP_M`,
+ * the laps the auto-lap split it into, through the lap pressed at its end
+ * or the auto-lap that completes its distance, a warm-up, a cool-down and
+ * any other step one lap or more, strides and a set's last recovery none or
+ * more (`Slot`). The run lines up when the laps fit, and every way they fit
+ * puts the work and recovery reps on the same laps, each on as many: the
+ * blocks may then split in more than one way, and the split whose blocks
+ * come nearest their planned lengths is taken. A run whose reps could sit
+ * on different laps, a lone 1 km rep in a run auto-lapped every kilometre,
+ * is ambiguous, and saying so beats guessing which lap was the rep.
  *
  * A session with no work or recovery rep to fix the laps lines nothing up,
  * since its blocks could split anywhere.
@@ -191,6 +225,17 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
   for (let si = slots.length - 1; si >= 0; si--) {
     const kind = slots[si]?.kind
     needAfter[si] = (needAfter[si + 1] ?? 0) + (kind === 'optional' || kind === 'maybeLap' ? 0 : 1)
+  }
+  // The laps from `li` through the first one the auto-lap did not end, or
+  // the auto-lap that brings them to `AUTO_LAP_REACH` of `planned` metres.
+  const autoLapSpan = (li: number, planned: number): number => {
+    let n = 1
+    let covered = ordered[li]?.distance_m ?? 0
+    while (AUTO_LAP_TRIGGERS.has(ordered[li + n - 1]?.trigger ?? '') && covered < AUTO_LAP_REACH * planned) {
+      covered += ordered[li + n]?.distance_m ?? 0
+      n++
+    }
+    return n
   }
   const found: number[][] = []
   let overflow = false
@@ -214,10 +259,10 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
         search(si + 1, li)
         counts.pop()
       }
-      const lap = ordered[li]
-      if (room < 1 || lap === undefined || !fits(step, lap)) return
-      counts.push(1)
-      search(si + 1, li + 1)
+      const n = step.distance_m != null && step.distance_m > AUTO_LAP_M ? autoLapSpan(li, step.distance_m) : 1
+      if (n > room || !fits(step, ordered.slice(li, li + n))) return
+      counts.push(n)
+      search(si + 1, li + n)
       counts.pop()
       return
     }
@@ -244,7 +289,7 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
   const repKey = (c: number[]): string => {
     const starts = startsOf(c)
     return slots
-      .map((s, i) => (s.kind === 'lap' ? String(starts[i]) : ''))
+      .map((s, i) => (s.kind === 'lap' ? `${String(starts[i])}+${String(c[i])}` : ''))
       .filter((k) => k !== '')
       .join(',')
   }

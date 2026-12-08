@@ -464,7 +464,7 @@ class TestPersonalRecordKeyOrdering:
             CREATE TABLE activities (
                 activity_id VARCHAR, start_time_utc TIMESTAMPTZ, utc_offset_s INTEGER,
                 sport VARCHAR, recorded_sport VARCHAR, sub_sport VARCHAR, name VARCHAR,
-                distance_m DOUBLE,
+                distance_m DOUBLE, recorded_distance_m DOUBLE,
                 elapsed_time_s DOUBLE, timer_time_s DOUBLE, ascent_m DOUBLE,
                 descent_m DOUBLE, avg_speed_mps DOUBLE, max_speed_mps DOUBLE,
                 avg_hr_bpm DOUBLE, max_hr_bpm DOUBLE, avg_cadence_spm DOUBLE,
@@ -481,7 +481,7 @@ class TestPersonalRecordKeyOrdering:
             );
             INSERT INTO activities VALUES
                 ('run-1', '2026-01-01 10:00:00+00', 3600, 'running', 'running', NULL, 'Run',
-                 10000.0, 3600.0, 3600.0, 50.0, 50.0, 2.8, 3.5, 150.0, 180.0, 160.0,
+                 10000.0, NULL, 3600.0, 3600.0, 50.0, 50.0, 2.8, 3.5, 150.0, 180.0, 160.0,
                  500.0, 'garmin_fit');
             INSERT INTO activity_metrics VALUES ('run-1', 3500.0, 2.857);
             """
@@ -610,3 +610,153 @@ class TestPersonalRecordKeyOrdering:
         )
         assert duplicates is not None and duplicates[0] == 0
         assert self._keys(con) == ["5k"]
+
+
+# --- Season bests: the same ladder, once per local calendar year. ---
+
+
+def _season_bests(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, int], dict[str, object]]:
+    return {(row["distance_key"], row["year"]): row for row in queries.season_bests(con.cursor())}
+
+
+def test_each_year_has_its_own_best_and_count(store: duckdb.DuckDBPyConnection):
+    _activity(store, "y24-slow", indoor=False, started="2024-03-01 10:00:00+00")
+    _activity(store, "y24-fast", indoor=False, started="2024-09-01 10:00:00+00")
+    _activity(store, "y25-slow", indoor=False, started="2025-05-01 10:00:00+00")
+    _activity(store, "y25-fast", indoor=False, started="2025-06-01 10:00:00+00")
+    _effort(store, "y24-slow", "5k", 1500.0)
+    _effort(store, "y24-fast", "5k", 1450.0)
+    _effort(store, "y25-slow", "5k", 1420.0)
+    _effort(store, "y25-fast", "5k", 1400.0)
+
+    bests = _season_bests(store)
+    assert set(bests) == {("5k", 2024), ("5k", 2025)}
+    assert bests[("5k", 2024)]["activity_id"] == "y24-fast"
+    assert bests[("5k", 2024)]["elapsed_time_s"] == 1450.0
+    assert bests[("5k", 2024)]["effort_count"] == 2
+    assert bests[("5k", 2025)]["activity_id"] == "y25-fast"
+    assert bests[("5k", 2025)]["effort_count"] == 2
+
+
+def test_a_slower_year_keeps_its_own_best_and_only_the_fastest_is_the_record(
+    store: duckdb.DuckDBPyConnection,
+):
+    """The case an all-time view hides: a year whose best is slower than the year before."""
+    _activity(store, "y22", indoor=False, started="2022-06-01 10:00:00+00")
+    _activity(store, "y23", indoor=False, started="2023-06-01 10:00:00+00")
+    _effort(store, "y22", "1mi", 450.0, metres=1609.344)
+    _effort(store, "y23", "1mi", 480.0, metres=1609.344)
+
+    bests = _season_bests(store)
+    assert bests[("1mi", 2023)]["elapsed_time_s"] == 480.0
+    assert bests[("1mi", 2022)]["is_record"] is True
+    assert bests[("1mi", 2023)]["is_record"] is False
+
+
+def test_the_year_is_the_runs_local_year_not_the_utc_one(store: duckdb.DuckDBPyConnection):
+    # 23:30 UTC on 31 December is 00:30 on 1 January at UTC+1.
+    store.execute(
+        "INSERT INTO activities VALUES "
+        "('new-year', '2025-12-31 23:30:00+00'::TIMESTAMPTZ, 3600, 'Run')"
+    )
+    store.execute("INSERT INTO activity_metrics VALUES ('new-year', FALSE)")
+    _effort(store, "new-year", "5k", 1400.0)
+
+    assert set(_season_bests(store)) == {("5k", 2026)}
+
+
+def test_an_ineligible_effort_is_neither_a_season_best_nor_counted(
+    store: duckdb.DuckDBPyConnection,
+):
+    _activity(store, "outdoor", indoor=False, started="2025-03-01 10:00:00+00")
+    _activity(store, "jump", indoor=False, started="2025-04-01 10:00:00+00")
+    _activity(store, "treadmill", indoor=True, started="2025-05-01 10:00:00+00")
+    _activity(store, "unknown", indoor=None, started="2025-06-01 10:00:00+00")
+    _activity(store, "treadmill-only-year", indoor=True, started="2024-05-01 10:00:00+00")
+    _effort(store, "outdoor", "5k", 1500.0)
+    _effort(store, "jump", "5k", 1000.0, jump=True)
+    _effort(store, "treadmill", "5k", 1100.0)
+    _effort(store, "unknown", "5k", 1200.0)
+    _effort(store, "treadmill-only-year", "5k", 1300.0)
+
+    bests = _season_bests(store)
+    # A year whose every effort is ineligible is absent, not present and null.
+    assert set(bests) == {("5k", 2025)}
+    assert bests[("5k", 2025)]["activity_id"] == "outdoor"
+    assert bests[("5k", 2025)]["effort_count"] == 1
+    assert bests[("5k", 2025)]["is_record"] is True
+
+
+def test_season_bests_are_ordered_by_distance_then_latest_year_first(
+    store: duckdb.DuckDBPyConnection,
+):
+    _activity(store, "a", indoor=False, started="2024-06-01 10:00:00+00")
+    _activity(store, "b", indoor=False, started="2025-06-01 10:00:00+00")
+    for activity_id in ("a", "b"):
+        _effort(store, activity_id, "5k", 1400.0)
+        _effort(store, activity_id, "1k", 250.0, metres=1000.0)
+
+    order = [(row["distance_key"], row["year"]) for row in queries.season_bests(store.cursor())]
+    assert order == [("1k", 2025), ("1k", 2024), ("5k", 2025), ("5k", 2024)]
+
+
+def test_the_season_best_marked_as_the_record_is_the_record(store: duckdb.DuckDBPyConnection):
+    """``is_record`` and ``records`` rank the same eligible set and must agree, ties included."""
+    _activity(store, "a", indoor=False, started="2024-06-01 10:00:00+00")
+    _activity(store, "b", indoor=False, started="2025-06-01 10:00:00+00")
+    _activity(store, "c", indoor=False, started="2025-07-01 10:00:00+00")
+    _activity(store, "fast-treadmill", indoor=True, started="2025-08-01 10:00:00+00")
+    _effort(store, "a", "5k", 1400.0)
+    _effort(store, "b", "5k", 1400.0)
+    _effort(store, "c", "1k", 250.0, metres=1000.0)
+    _effort(store, "a", "1k", 260.0, metres=1000.0)
+    _effort(store, "fast-treadmill", "5k", 1000.0)
+
+    flagged = {
+        row["distance_key"]: row["activity_id"]
+        for row in queries.season_bests(store.cursor())
+        if row["is_record"]
+    }
+    records = queries.records(store.cursor())
+    assert flagged == {row["distance_key"]: row["activity_id"] for row in records}
+
+
+def test_the_season_best_carries_its_stored_age_grade(store: duckdb.DuckDBPyConnection):
+    _activity(store, "a", indoor=False, started="2025-06-01 10:00:00+00")
+    _effort(store, "a", "5k", 1400.0)
+    store.execute(
+        "INSERT INTO age_grades VALUES ('a', '5k', 'male', 29, 1.0, 769.0, 769.0, 0.5493)"
+    )
+    (best,) = queries.season_bests(store.cursor())
+    assert best["age_grade"] == {"grade": 0.5493, "sex": "male", "standard_s": 769.0}
+
+
+def test_the_endpoint_serves_the_season_bests_of_the_ingested_store(api_client: TestClient):
+    seasons = api_client.get("/api/records/seasons").json()["items"]
+    records = api_client.get("/api/records").json()["items"]
+    if not records:
+        pytest.skip("the ingested fixture store holds no eligible best efforts")
+
+    for best in seasons:
+        assert isinstance(best["year"], int)
+        assert best["elapsed_time_s"] > 0
+        assert best["effort_count"] >= 1
+        assert best["start_time_utc"].endswith("Z")
+
+    # Every distance with a record has a season best that is that record,
+    # and no season best anywhere is faster than its distance's record.
+    by_key = {record["distance_key"]: record for record in records}
+    flagged = {best["distance_key"]: best for best in seasons if best["is_record"]}
+    assert set(flagged) == set(by_key)
+    for key, record in by_key.items():
+        assert flagged[key]["activity_id"] == record["activity_id"]
+        assert flagged[key]["elapsed_time_s"] == record["elapsed_time_s"]
+    for best in seasons:
+        assert best["elapsed_time_s"] >= by_key[best["distance_key"]]["elapsed_time_s"]
+
+    # The efforts counted per year add up to the efforts counted all time.
+    for key, record in by_key.items():
+        assert (
+            sum(b["effort_count"] for b in seasons if b["distance_key"] == key)
+            == record["effort_count"]
+        )

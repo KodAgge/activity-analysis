@@ -8,7 +8,7 @@ distance rides beside them, because TRIMP measures the heart and not the
 legs. The weekly series means the daily values over each week, which removes
 the sawtooth a few runs a week cut into ``atl`` and ``form``.
 
-The stored series ends at the last run's day. ``decay_to`` carries it on to
+The stored series ends at the last loaded day. ``decay_to`` carries it on to
 a given day with no training, as the closed form of the last day's values,
 for the API and the plan context to append; every day it gives assumes no
 training, so it understates fatigue when a run since has not been loaded.
