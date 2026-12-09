@@ -792,8 +792,9 @@ export function Trends() {
   // One point per run, on the run's own wall clock through the offset the
   // history carries. Each model's band edges are its served low and high
   // times, which the chart fills between; a model's edges are left out when
-  // no point in the window carries both, as the best-efforts edges are on a
-  // history too short to measure its band, so no empty band is keyed.
+  // no point in the window carries both, as none carries the best-efforts
+  // edges until a year of days has been scored around race-like efforts, so
+  // no empty band is keyed.
   const historySeries = useMemo<TrendSeries[]>(() => {
     const t = (point: PredictionHistoryPoint) => localCalendarTime(point.start_time_utc, point.utc_offset_s)
     const points = (historyQuery.data?.points ?? []).filter((point) => inWindow(Math.floor(t(point)), dayRange))
@@ -1291,8 +1292,10 @@ export function Trends() {
                       {fromEfforts === undefined ? NO_VALUE : duration(fromEfforts.predicted_time_s)}
                     </span>
                     {/* The measured band, where the best run of the next
-                        four weeks fell on two days in three; absent on a
-                        history too short to measure it. */}
+                        four weeks that held a race-like effort fell on two
+                        days in three; absent until a year of days has been
+                        scored around race-like efforts, runs that gave a
+                        threshold reading. */}
                     {fromEfforts !== undefined && fromEfforts.low_s !== null && fromEfforts.high_s !== null && (
                       <span className={styles.modelDetail}>
                         <span className={styles.modelRow}>
@@ -1477,8 +1480,9 @@ export function Trends() {
               best effort of at least a kilometre, smoothed over 42 days and converted to a time at the
               distance. Three runs rather than one, so a single 5 km and 10 km from the same run cannot fill
               the mean. Its band is where the best run of the following four weeks fell against it on two
-              days in three over the whole history, so it is drawn once the history holds a year of such
-              days. It is wider on the slow side, because some four-week stretches hold no hard run.
+              days in three, over the four-week stretches that held a race-like effort, so it is drawn once
+              the history holds a year of such days. It sits mostly on the fast side, because the mean trails
+              a rise.
             </dd>
           </div>
           <div>

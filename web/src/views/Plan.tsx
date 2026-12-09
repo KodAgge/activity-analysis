@@ -534,7 +534,7 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
           className={chartCard.card}
           title="Trajectory"
           note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target.`}
-          about="The shaded band is where the best run of the next four weeks fell on two days in three, so a move inside it is not yet progress."
+          about="The shaded band is where the best run of the next four weeks fell on two days in three, over the weeks that held a race-like effort, so a move inside it is not yet progress."
         >
           <PlanTrajectory
             expected={expected}

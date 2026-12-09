@@ -976,7 +976,8 @@ class RaceModel(BaseModel):
     #: ordinary-run prediction always carries its band, one residual SD
     #: either side. The best-efforts one carries the band its error against
     #: the best run of the next four weeks spans, the 16th to 84th
-    #: percentile, once the history scores a year of days, and none before.
+    #: percentile, once a year of days has been scored around race-like
+    #: efforts, runs that gave a threshold reading, and none before.
     source: str
 
     @model_validator(mode="after")
@@ -1004,8 +1005,8 @@ class PredictionHistoryPoint(BaseModel):
 
     Either model may be null on its own, as on ``FitnessPoint``. The
     ordinary-run band is present whenever its prediction is; the
-    best-efforts band is null on every point of a history too short to
-    measure one, as ``RaceModel.source`` says.
+    best-efforts band is null on every point until a year of days has been
+    scored around race-like efforts, as ``RaceModel.source`` says.
     """
 
     activity_id: str

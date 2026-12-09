@@ -80,6 +80,7 @@ def test_recompute_counts_each_run_then_names_the_history_steps(
     assert progress.stages == [
         "comparing runs across the history",
         "estimating threshold heart rate and load",
+        "estimating fitness and race predictions",
         "finding recurring routes",
         "mapping territory",
         "grading against age and sex",

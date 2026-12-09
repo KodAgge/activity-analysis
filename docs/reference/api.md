@@ -495,11 +495,11 @@ Each `Prediction` carries a list of `RaceModel`, each named by `model`, with `so
 
 | model | how |
 | --- | --- |
-| `best_efforts` | `best_efforts_vdot`: the mean VDOT of the three best runs in the 90 days up to each day, averaged over 42 days, with `low_s` and `high_s` once the history is long enough |
+| `best_efforts` | `best_efforts_vdot`: the mean VDOT of the three best runs in the 90 days up to each day, averaged over 42 days, with `low_s` and `high_s` once a year of days has been scored around race-like efforts |
 | `ordinary_runs` | `ordinary_runs_vdot`: the calibrated smoothed heart-rate VO2max, averaged over 42 days, with `low_s` and `high_s` |
 
-`best_efforts` carries its measured band: the times at the stored band edges, where the best run of the following four weeks fell against the series on two days in three over the history.
-Both are null until the history scores a year of days, and the response model accepts a best-efforts prediction without them.
+`best_efforts` carries its measured band: the times at the stored band edges, where the best run of the following four weeks fell against the series on two days in three, over the four-week stretches that held a race-like effort.
+Both are null until a year of days has been scored around race-like efforts, runs that gave a threshold reading, so a history without such efforts never has them, and the response model accepts a best-efforts prediction without them.
 **The ordinary-run prediction always carries `low_s` and `high_s`**; the response model refuses one without them, because a prediction from runs that were never races is about 5% wide on a 5 km and is misleading without its band.
 Where a recent eligible best effort exists, the best-efforts prediction is the better one; the ordinary-runs one reads what typical training supports, so after a breakthrough effort it sits slower by design.
 
@@ -520,7 +520,7 @@ It is any distance in that range, not only one of `VDOT_DISTANCES_M`, because a 
 The response is `distance_m` and `points`, oldest first, one per `fitness_series` row with either VDOT, `queries.prediction_vdot_history`.
 Each point has `activity_id`, `start_time_utc`, `utc_offset_s`, `best_efforts_vdot`, `best_efforts_s`, `best_efforts_low_s`, `best_efforts_high_s`, `ordinary_runs_s`, `ordinary_runs_low_s` and `ordinary_runs_high_s`.
 Either model may be null on its own.
-The ordinary-runs band is null exactly when `ordinary_runs_s` is; the best-efforts band is null where `best_efforts_s` is, and on every point of a history too short to measure it.
+The ordinary-runs band is null exactly when `ordinary_runs_s` is; the best-efforts band is null where `best_efforts_s` is, and on every point of a history that has not yet scored a year of days around race-like efforts, runs that gave a threshold reading.
 `utc_offset_s` is the run's own, joined from `activities`, so a view dates each point on the athlete's local day, as "The contract" above requires.
 `best_efforts_vdot` is served beside its time for the Plan view's VDOT outlook, which draws the same series in VDOT.
 

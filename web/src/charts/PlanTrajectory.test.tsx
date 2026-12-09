@@ -152,7 +152,7 @@ describe('PlanTrajectory', () => {
     )
   })
 
-  it('draws no band and states none on a history too short to measure one', () => {
+  it('draws no band and states none before a year of days is scored around race-like efforts', () => {
     const { container } = draw()
     expect(container.querySelector('[data-series="best_efforts_band"]')).toBeNull()
     expect(screen.queryByText('Best efforts range')).toBeNull()

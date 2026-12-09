@@ -828,38 +828,12 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     except Exception as exc:  # noqa: BLE001 - the tables still have to be written
         result.errors.append(("efficiency", f"{type(exc).__name__}: {exc}"))
 
-    # The fitness pass. Whole-history like the tag flags above, and inside the
-    # same containment: every grid is already on disk, so a failure here must
-    # still leave every table rewritten, with this one empty rather than
-    # stale. The grids are read back from the derived layer rather than kept
-    # from the loop, so that this block depends on nothing above it except
-    # what the loop wrote.
-    fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
-    try:
-        grids: dict[str, tuple[Any, Any]] = {}
-        for activity_id in runs["activity_id"].astype(str):
-            if activity_id not in written:
-                continue
-            grid = read_derived_stream(paths, activity_id)
-            grids[activity_id] = (
-                grid["speed_mps"].to_numpy(dtype=float),
-                grid["hr_bpm"].to_numpy(dtype=float),
-            )
-        max_hr_by_activity = _max_hr_by_activity(runs, written, profile)
-        fitness_all = fitness_rows(runs, efforts_all, grids, max_hr_by_activity, not_known_outdoors)
-        if fitness_all.empty:
-            fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
-        else:
-            fitness_all["analysis_version"] = ANALYSIS_VERSION
-    except Exception as exc:  # noqa: BLE001 - the tables still have to be written
-        result.errors.append(("fitness", f"{type(exc).__name__}: {exc}"))
-        fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
-
     progress.stage("estimating threshold heart rate and load")
-    # The threshold and load pass. Whole-history like the fitness pass, since
-    # a run's estimate and maximum rest on the runs before it, and contained
-    # the same way: a failure leaves all six tables written empty rather than
-    # stale.
+    # The threshold and load pass. Whole-history, since a run's estimate and
+    # maximum rest on the runs before it, and contained: a failure leaves all
+    # six tables written empty rather than stale. It reads nothing the fitness
+    # pass writes, and runs before it because the fitness pass scores the
+    # best-efforts band around the runs that gave a threshold reading.
     # Outdoor only for the readings, by the rule the records use, because a
     # treadmill's speed would distort which of a run's efforts is its hardest.
     # Only a run the loop above tagged all out gives a reading at all, and
@@ -885,6 +859,44 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     except Exception as exc:  # noqa: BLE001 - the tables still have to be written
         result.errors.append(("threshold", f"{type(exc).__name__}: {exc}"))
         threshold = ThresholdTables.empty()
+
+    progress.stage("estimating fitness and race predictions")
+    # The fitness pass. Whole-history like the tag flags above, and inside the
+    # same containment: every grid is already on disk, so a failure here must
+    # still leave every table rewritten, with this one empty rather than
+    # stale. The grids are read back from the derived layer rather than kept
+    # from the loop, so that this block depends on nothing above it except
+    # what the loop wrote and the threshold readings: the runs that gave one
+    # are the race-like efforts the best-efforts band is scored around, so a
+    # failed threshold pass leaves the band unmeasured, not scored on every
+    # four weeks.
+    fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
+    try:
+        grids: dict[str, tuple[Any, Any]] = {}
+        for activity_id in runs["activity_id"].astype(str):
+            if activity_id not in written:
+                continue
+            grid = read_derived_stream(paths, activity_id)
+            grids[activity_id] = (
+                grid["speed_mps"].to_numpy(dtype=float),
+                grid["hr_bpm"].to_numpy(dtype=float),
+            )
+        max_hr_by_activity = _max_hr_by_activity(runs, written, profile)
+        fitness_all = fitness_rows(
+            runs,
+            efforts_all,
+            grids,
+            max_hr_by_activity,
+            not_known_outdoors,
+            set(threshold.readings["activity_id"].astype(str)),
+        )
+        if fitness_all.empty:
+            fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
+        else:
+            fitness_all["analysis_version"] = ANALYSIS_VERSION
+    except Exception as exc:  # noqa: BLE001 - the tables still have to be written
+        result.errors.append(("fitness", f"{type(exc).__name__}: {exc}"))
+        fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
 
     progress.stage("finding recurring routes")
     # Routes need every run's grid and the whole history's efforts, so they

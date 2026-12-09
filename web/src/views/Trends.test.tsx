@@ -1057,7 +1057,7 @@ describe('Trends race predictions', () => {
     expect(call.series[5]?.points.map((p) => p.v)).toEqual([1620])
   })
 
-  it('keys no best-efforts band on a history too short to measure one', async () => {
+  it('keys no best-efforts band before a year of days is scored around race-like efforts', async () => {
     mockApi({
       predictions: TWO_DISTANCES,
       history: [historyPoint({ best_efforts_low_s: null, best_efforts_high_s: null })],

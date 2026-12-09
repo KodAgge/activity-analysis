@@ -1566,8 +1566,8 @@ export interface components {
          *
          *     Either model may be null on its own, as on ``FitnessPoint``. The
          *     ordinary-run band is present whenever its prediction is; the
-         *     best-efforts band is null on every point of a history too short to
-         *     measure one, as ``RaceModel.source`` says.
+         *     best-efforts band is null on every point until a year of days has been
+         *     scored around race-like efforts, as ``RaceModel.source`` says.
          */
         PredictionHistoryPoint: {
             /** Activity Id */

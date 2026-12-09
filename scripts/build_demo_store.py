@@ -170,10 +170,13 @@ HR_SOFT_CAP_GAIN = 0.4
 HR_CEILING_BPM = 203.0
 
 #: When the races and the ultra fall, in weeks before ``--end``. Each one
-#: outside ``--weeks`` is dropped.
+#: outside ``--weeks`` is dropped. A 10 km race every five to thirteen weeks
+#: from the first with heart rate, eighteen across the injury, because each
+#: gives a threshold reading and the best-efforts band is scored only over the
+#: four weeks before one.
 RACE_WEEKS_BEFORE = {
     "race_5k": (3, 30, 61, 96, 132),
-    "race_10k": (6, 44, 81, 116),
+    "race_10k": (6, 11, 24, 29, 35, 41, 47, 56, 74, 80, 86, 91, 101, 110, 116, 121, 126, 137),
     "race_half": (13, 52, 105),
 }
 ULTRA_WEEKS_BEFORE = 18

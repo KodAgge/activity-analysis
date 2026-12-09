@@ -313,43 +313,50 @@ BAND_HORIZON_DAYS = 28
 #: one standard deviation either side for a normal error, so the band covers
 #: the share the ordinary-run band's one residual SD does and the two bands
 #: drawn side by side say the same thing, about two days in three. Quantiles
-#: rather than a standard deviation, because the error is not symmetric: on
-#: the real store the best run of the next four weeks fell 4.28 VDOT units
-#: below the series at the 16th percentile and 2.88 above it at the 84th, the
-#: horizons that held only easy running pulling the low tail out.
+#: rather than a standard deviation, because the error is not symmetric.
 #: predictions.md, "The band on the best-efforts series", has the measurement.
 BAND_QUANTILES = (0.16, 0.84)
 
 #: The fewest scored days a band is drawn from. The quantiles settle slowly,
 #: since neighbouring days share most of their window and their horizon: on
 #: the real store the 16th percentile measured over the first 180 scored days
-#: was 1.70 units narrower than over the whole history. A year of days also
+#: was 1.44 units narrower than over the whole history. A year of days also
 #: holds a summer and a winter. Below it no band is stored and none is drawn.
 MIN_BAND_SCORED_DAYS = 365
 
 
-def best_efforts_band(series: np.ndarray, day_best: np.ndarray) -> tuple[float, float] | None:
+def best_efforts_band(
+    series: np.ndarray, day_best: np.ndarray, race_like: np.ndarray
+) -> tuple[float, float] | None:
     """The band's offsets from the best-efforts series, in VDOT units, or None.
 
     ``series`` is ``best_efforts_vdot`` on every calendar day of the history
     and ``day_best`` the highest eligible run VDOT of at least
     ``MIN_PREDICTION_DISTANCE_M`` on each of the same days, NaN on a day
-    without one. A day is scored when it has a series value and a run in the
-    ``BAND_HORIZON_DAYS`` after it, and only when that whole horizon lies
-    inside the history: the newest four weeks cannot have seen their best run
-    yet. Returns the ``BAND_QUANTILES`` of the scored errors, each the best
-    run ahead less the series, so a negative low offset is a horizon whose best
-    run fell below the prediction. None below ``MIN_BAND_SCORED_DAYS``.
+    without one. ``race_like`` marks the days that held a race-like effort,
+    a run that gave a threshold reading. A day is scored when it has a series
+    value and a race-like effort in the ``BAND_HORIZON_DAYS`` after it, and
+    only when that whole horizon lies inside the history: the newest four
+    weeks cannot have seen their best run yet. Returns the ``BAND_QUANTILES``
+    of the scored errors, each the best run ahead, race-like or not, less the
+    series, so a negative low offset is a horizon whose best run fell below
+    the prediction. None below ``MIN_BAND_SCORED_DAYS``.
+
+    Only horizons with a race-like effort, because the band is read as what
+    the athlete would run when trying: four weeks of easy running have a best
+    run far below that, and scoring them drew the slow edge out to a time no
+    race would show.
 
     One pair per history rather than one per number of runs in the window:
-    measured on the real store, the error's size does not depend on how many
-    runs fed the window (a rank correlation of 0.07).
+    measured on the real store, the error's size barely rises with how many
+    runs fed the window (a rank correlation of 0.17).
     """
     count = day_best.size - BAND_HORIZON_DAYS
     if count <= 0:
         return None
     ahead = np.lib.stride_tricks.sliding_window_view(day_best[1:], BAND_HORIZON_DAYS)
-    seen = np.isfinite(ahead).any(axis=1)
+    raced = np.lib.stride_tricks.sliding_window_view(race_like[1:], BAND_HORIZON_DAYS).any(axis=1)
+    seen = np.isfinite(ahead).any(axis=1) & raced
     future = np.where(seen, np.where(np.isfinite(ahead), ahead, -np.inf).max(axis=1), np.nan)
     error = future - series[:count]
     scored = error[np.isfinite(error)]
@@ -359,19 +366,23 @@ def best_efforts_band(series: np.ndarray, day_best: np.ndarray) -> tuple[float, 
     return float(low), float(high)
 
 
-def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFrame:
+def _prediction_vdots(
+    rows: pd.DataFrame, run_vdot_1k: pd.Series, race_like: pd.Series
+) -> pd.DataFrame:
     """The two smoothed prediction VDOTs on each row's local day, and the band.
 
     ``rows`` carries ``local_date`` and ``hr_vo2max_smoothed``; ``run_vdot_1k``
     is each row's highest VDOT over its eligible efforts of at least
-    ``MIN_PREDICTION_DISTANCE_M``, NaN where it has none. Both series are
+    ``MIN_PREDICTION_DISTANCE_M``, NaN where it has none, and ``race_like``
+    whether the row's run gave a threshold reading, which the band is scored
+    around. Both series are
     computed per calendar day over ``PREDICTION_WINDOW_DAYS``, then averaged
     over ``SMOOTHING_WINDOW_DAYS`` days, so a day with no run still weighs in
     and a run's value is not counted again for each run that shares its week.
     ``best_efforts_low_vdot`` and ``best_efforts_high_vdot`` are the
     best-efforts value plus each offset of ``best_efforts_band``, measured
-    over the same days, NaN on every row when the history is too short for
-    one. The result is aligned to ``rows``' index.
+    over the same days, NaN on every row until a year of days has been
+    scored around race-like efforts. The result is aligned to ``rows``' index.
     """
     dates = pd.to_datetime(rows["local_date"])
     days = pd.date_range(dates.min(), dates.max(), freq="D")
@@ -380,6 +391,9 @@ def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFram
     best_raw = np.full(len(days), np.nan)
     ordinary_raw = np.full(len(days), np.nan)
     day_best = np.full(len(days), np.nan)
+    raced = np.zeros(len(days), dtype=bool)
+    raced_dates = dates[race_like.to_numpy(dtype=bool)]
+    raced[(raced_dates - days[0]).dt.days.to_numpy()] = True
     for index, day in enumerate(days):
         inside = (
             (dates > day - pd.Timedelta(days=PREDICTION_WINDOW_DAYS)) & (dates <= day)
@@ -397,7 +411,7 @@ def _prediction_vdots(rows: pd.DataFrame, run_vdot_1k: pd.Series) -> pd.DataFram
             )
     when = pd.Series(days)
     best = trailing_mean(when, pd.Series(best_raw), window_days=SMOOTHING_WINDOW_DAYS).to_numpy()
-    band = best_efforts_band(best, day_best)
+    band = best_efforts_band(best, day_best, raced)
     low, high = (np.nan, np.nan) if band is None else band
     per_day = pd.DataFrame(
         {
@@ -438,6 +452,7 @@ def fitness_rows(
     grids: dict[str, tuple[np.ndarray, np.ndarray]],
     max_hr_by_activity: dict[str, float],
     excluded_activity_ids: set[str],
+    race_like_ids: set[str],
 ) -> pd.DataFrame:
     """One row per activity that produced at least one VO2max estimate.
 
@@ -449,8 +464,10 @@ def fitness_rows(
     not-known-outdoors activities, and they are excluded from *both*
     estimates: their best efforts cannot count toward VDOT, and no heart-rate
     estimate is computed for them, so such an activity contributes no row.
-    The caller supplies all three because this module reads no store, the
-    same arrangement ``analysis.tags`` uses.
+    ``race_like_ids`` are the runs that gave a threshold reading
+    (``threshold.run_readings``), the race-like efforts the best-efforts band
+    is scored around. The caller supplies all four because this module reads
+    no store, the same arrangement ``analysis.tags`` uses.
 
     The exclusion holds on the heart-rate side for the same reason
     ``analysis.efficiency`` excludes indoor runs: a treadmill speed comes
@@ -523,6 +540,7 @@ def fitness_rows(
                 "vdot_distance_key": best_key,
                 "qualifying_segments": qualifying_segments(speed, hr, max_hr),
                 "run_vdot_1k": best_1k,
+                "race_like": activity_id in race_like_ids,
                 "local_date": local_date(activity["start_time_utc"], activity.get("utc_offset_s")),
             }
         )
@@ -532,10 +550,10 @@ def fitness_rows(
     frame = frame.sort_values("start_time_utc", kind="stable").reset_index(drop=True)
     frame["hr_vo2max_smoothed"] = smooth_series(frame["start_time_utc"], frame["hr_vo2max"])
     frame["vdot_smoothed"] = smooth_series(frame["start_time_utc"], frame["vdot"])
-    frame[list(PREDICTION_COLUMNS)] = _prediction_vdots(frame, frame["run_vdot_1k"])[
-        list(PREDICTION_COLUMNS)
-    ]
-    return frame.drop(columns=["run_vdot_1k", "local_date"])
+    frame[list(PREDICTION_COLUMNS)] = _prediction_vdots(
+        frame, frame["run_vdot_1k"], frame["race_like"]
+    )[list(PREDICTION_COLUMNS)]
+    return frame.drop(columns=["run_vdot_1k", "race_like", "local_date"])
 
 
 #: How far back "recent" reaches for a race prediction, measured from the

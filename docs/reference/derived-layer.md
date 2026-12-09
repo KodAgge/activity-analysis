@@ -467,6 +467,7 @@ The first averages over 42 days the daily mean VDOT of the three best runs in th
 Both are computed per calendar day in memory, so a day without a run still counts in the 42-day mean, and no daily table is written.
 Either is null where no day of its 42 has a raw value, which for the first means no run with an eligible effort of 1 km or more in the 90 days before any of them.
 `best_efforts_low_vdot` and `best_efforts_high_vdot`, since `ANALYSIS_VERSION` 19, are `best_efforts_vdot` plus the 16th and the 84th percentile of its error against the best run of the following 28 days, measured over the whole history, so the two offsets are the same on every row.
+Since `ANALYSIS_VERSION` 25 a day is scored only when its 28 days hold a run that gave a `threshold_readings` row, a race-like effort, so the band is read off the threshold pass and empty when that pass is.
 They are null on every row when fewer than 365 days could be scored, and wherever `best_efforts_vdot` is null.
 No time is stored: the API inverts them at the distance asked for.
 `docs/reference/math/predictions.md` derives both series, measures their lag, and measures and chooses the band.
@@ -474,7 +475,7 @@ No time is stored: the API inverts them at the distance asked for.
 ## Threshold heart rate and load
 
 Six tables written by the threshold and load pass, a whole-history pass because a run's estimate and maximum heart rate rest on the runs before it.
-It reads nothing the fitness pass writes: its inputs are the whole history's best efforts, the set of runs not known to be outdoors, the runs the per-run loop tagged `all_out`, the running `athlete_profile`, the canonical `resting_hr` and the grids that loop wrote, and it sits after the fitness pass only to keep the whole-history passes together.
+It reads nothing the fitness pass writes: its inputs are the whole history's best efforts, the set of runs not known to be outdoors, the runs the per-run loop tagged `all_out`, the running `athlete_profile`, the canonical `resting_hr` and the grids that loop wrote, and it runs before the fitness pass, which scores the best-efforts band around the runs that gave a reading.
 `docs/reference/math/threshold-and-load.md` derives the estimate, the zones, TRIMP and the daily and weekly series, and records the measurement behind the constants.
 A failure in the pass is reported under `"threshold"` in `RecomputeResult.errors` and leaves all six written with no rows.
 

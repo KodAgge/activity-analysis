@@ -22,8 +22,8 @@ Only the five fixtures' `ingested_at` and the ledger's timestamps differ between
 The default `--end` is today, so two builds on different days differ; pass `--end` for anything that has to be rebuilt, such as the README screenshots.
 With `--end` today, the last synthetic run can be stamped later in the day than the build ran.
 
-Measured on 2026-10-16 with `--end 2026-10-16`: 179 s wall time and 1.4 GB peak memory, of which `recompute` took 167 s.
-Most of that is the project's own territory, best-effort and route passes, which scale with the number of runs and their total length: this store has 572 runs and 681 moving hours, where the real store of 2026-10-06 counts 335 runs.
+Measured on 2026-12-09 with `--end 2026-10-16`: 159 s wall time and 1.4 GB peak memory, of which `recompute` took 138 s.
+Most of that is the project's own territory, best-effort and route passes, which scale with the number of runs and their total length: this store has 582 runs and 663 moving hours, where the real store of 2026-10-06 counts 335 runs.
 `tests/test_demo_store.py` builds four weeks twice in about 9 s.
 
 ## The README screenshots
@@ -72,16 +72,16 @@ The constants are at the top of the script.
 
 | Kind | Built from | Count |
 | --- | --- | --- |
-| Easy | One of the 08-21, 08-28 or 08-26 loops | 246 |
+| Easy | One of the 08-21, 08-28 or 08-26 loops | 253 |
 | Medium | The 08-23 loop, 10.4 km | 112 |
-| Intervals | The 08-25 session, with its laps | 71 |
-| Long | Two to four joined loops, 13.9 to 30.7 km, lengthening with fitness and in the ten weeks before the ultra | 125 |
+| Intervals | The 08-25 session, with its laps | 73 |
+| Long | Two to four joined loops, 13.9 to 30.7 km, lengthening with fitness and in the ten weeks before the ultra | 112 |
 | 5 km race | The 08-21 loop at race pace, cut at 5.03 km | 5 |
-| 10 km race | The 08-23 loop at race pace, cut at 10.03 km | 4 |
+| 10 km race | The 08-23 loop at race pace, cut at 10.03 km | 18 |
 | Half marathon | The 08-23 loop twice, then the 08-21 loop, cut at 21.15 km | 3 |
 | Ultra | Eleven joined loops; see below | 1 |
 
-Counts are for `--end 2026-10-16`: 567 synthetic runs plus the five fixtures, 2023-10-24 to 2026-10-16, 6115 km.
+Counts are for `--end 2026-10-16`: 577 synthetic runs plus the five fixtures, 2023-10-24 to 2026-10-13, 5995 km.
 
 Weeks hold 3, 4 or 5 runs, with a long run at the weekend and intervals on a Tuesday or Thursday in most weeks of four or more.
 Starts are mornings, lunches and evenings on weekdays and mornings or afternoons at weekends, with `utc_offset_s` from Europe/Stockholm, so it changes with daylight saving time.
@@ -91,7 +91,11 @@ The two fixture weeks, starting 2026-08-17 and 2026-08-24, hold the fixtures and
 The first 18 weeks of a history of a year or more record no heart rate and no profile messages, as on a watch bought partway through, so the Trends page's heart rate chart starts later than its cadence chart.
 The resting heart rate setting changes once, from 70 to 67 bpm, 50 weeks before `--end`, so `athlete_profile` has two intervals.
 
-Races fall 3, 30, 61, 96 and 132 weeks before `--end` for the 5 km, 6, 44, 81 and 116 for the 10 km, and 13, 52 and 105 for the half marathon, so each kind has an effort inside the 90-day prediction window.
+Races fall 3, 30, 61, 96 and 132 weeks before `--end` for the 5 km, 13, 52 and 105 for the half marathon, and for the 10 km every five to thirteen weeks from 137 weeks before, the first week with heart rate, to 6, apart from the 18 between 74 and 56 across the injury, so each kind has an effort inside the 90-day prediction window.
+The 10 km races are that frequent because each takes 40 to 50 minutes all out and so gives a threshold reading, and the best-efforts band is scored only over the four weeks before such a run: on the 2026-10-16 build 20 runs give a reading, 18 of the 10 km races and two of the half marathons, and the band is stored.
+On that build both its edges lie above the series, by 1.05 and 3.68 VDOT units, so the band sits wholly on the faster side of the prediction.
+With the four 10 km races the schedule had before, the history held five readings, far short of the year of scored days the band needs.
+A week holding a race has no long run, and the history holds 13 fewer long runs than it did with four 10 km races.
 Their heart rate swings 0.6 times the fixture's around its median, because a race sits near threshold from the first kilometre.
 
 ## The training plan
@@ -114,10 +118,11 @@ The estimate is the best-efforts 10 km prediction, and the target 2.5% under it,
 The prediction's VDOT is not that value: the context's predictions are the store's newest, which for version 1's context lie after its day, and on a short history they sat further from its series value than the check allows.
 Both versions take their paces and estimate from version 1's context, since a revision that changed a past session's paces would be refused.
 
-**The plan has no heart-rate zones.**
-The threshold estimate needs three all-out readings in 365 days, and the demo's history has two: the 10 km races 6 and 44 weeks before `--end`, its 5 km races being shorter than the 30 minutes a reading needs.
-So the easy ceiling is 78% of the profile's maximum, `EASY_CEILING_OF_MAX`, the versions carry no zone boundaries or TRIMP per minute, and the Plan view draws no planned TRIMP and no expected fitness and fatigue.
-Giving the demo a third reading means rescheduling its races, which changes every run after the first moved one, and with it every figure on this page.
+**The plan has heart-rate zones.**
+The threshold estimate needs three all-out readings in 365 days, and on the 2026-10-16 build both versions' contexts hold nine, from the 10 km races and two half marathons of the 365 days before.
+So the easy ceiling is the top of zone 2, 170 bpm on that build, both versions carry zone boundaries and TRIMP per minute, and the Plan view draws planned TRIMP and the expected fitness, fatigue and form.
+`EASY_CEILING_OF_MAX`, 78% of the profile's maximum, is the ceiling only on a history too short to hold three readings, such as `--weeks 4`.
+Moving the races changes every run after the first moved one, and with it every figure on this page.
 
 `web/scripts/readme-screenshots.mjs plan` fixes the browser's clock to version 2's `data_through`, since the Plan view reads today's date for its current week.
 
@@ -137,11 +142,11 @@ The project has no cap on grid size, and real runs longer than 12 hours are expe
 It falls on the Saturday 18 weeks before `--end`, starting between 05:00 and 05:30 local.
 It is eleven loops from the 08-21, 08-23 and 08-28 start, in the order 23, 21, 28 three times and then 23 and 21, slowing from 0.93 to 0.77 of the fixtures' speed, with stops of 5, 8, 12 and 6 minutes at four of the joins.
 
-With `--end 2026-10-16` it is activity `9a416f63b5bb9bee`, on 2026-06-13: 89.9 km, 42 677 s elapsed, 1918 s stopped, a moving pace of 7:34/km.
-Its 1 Hz grid has 42 678 rows, and `GET /api/activities/9a416f63b5bb9bee/streams` serves 5.8 MB of JSON in 0.1 to 0.2 s.
+With `--end 2026-10-16` it is activity `912f0a76789b42bb`, on 2026-06-13: 89.9 km, 42 643 s elapsed, 1934 s stopped, a moving pace of 7:33/km.
+Its 1 Hz grid has 42 644 rows, and `GET /api/activities/912f0a76789b42bb/streams` serves 5.8 MB of JSON in 0.1 to 0.2 s.
 Every budget `web/scripts/measure-moment.mjs` checks passes on it, recorded under "Replay" in `docs/reference/frontend.md`.
 It carries the store's only 35 km and marathon efforts, and is in no route, since nothing else follows its trace.
-The six 30.7 km long runs of the ten weeks before it reach 30 km too, and two of them have trusted efforts there; the other four contain the 2026-08-21 loop's jump, described under "Traps".
+The three 30.7 km long runs of the ten weeks before it reach 30 km too, but all three contain the 2026-08-21 loop's jump, described under "Traps", so none has a trusted effort there.
 The id changes with `--end`; the build summary prints it.
 
 ## What it shows on the views
@@ -151,13 +156,13 @@ Measured on the 2026-10-16 build.
 | View | What it has |
 | --- | --- |
 | Overview | 156 weekly buckets; a current streak of 53 weeks; 52 of the last 52 weeks with a run |
-| Trends | 500 runs in the efficiency fit; heart rate at the median reference pace, smoothed, falls from 164.6 bpm in 2024-03 to 153.5 bpm in 2026-10, and cadence there rises from 160.1 to 163.3 spm; 57 of the 500 carry no heart rate |
-| Fitness | 572 points; Garmin's line on 504 days, from 48.6 to 53.1 |
-| Records | All 22 distances; 5 km in 21:26, 10 km in 44:38, half marathon in 1:45:49 |
-| Progression | 5 km: 527 efforts, 500 eligible, 5 records |
-| Predictions | Both series at every distance from 1 km up |
-| Routes | 12, from 5 to 117 runs each, every one with a record; the five 5 km races form their own route |
-| Territory | One region of 7 parts, 4.53 km², claimed by 563 runs |
+| Trends | 508 runs in the efficiency fit; heart rate at the median reference pace, smoothed, falls from a mean of 159.9 bpm in 2024-03 to 153.8 bpm in 2026-10, and cadence there rises from 159.8 to 163.5 spm; 57 of the 508 carry no heart rate |
+| Fitness | 582 points; Garmin's line on 514 days, from 51.0 to 53.1 |
+| Records | All 22 distances; 5 km in 21:31, 10 km in 43:41, half marathon in 1:39:51 |
+| Progression | 5 km: 529 efforts, 498 eligible, 8 records |
+| Predictions | Both series at every distance from 1 km up, the best-efforts one with its band |
+| Routes | 12, from 3 to 131 runs each; the five 5 km races form their own route, and it and the three 30.7 km long runs' route have no record, since every run on them crosses the 2026-08-21 loop's jump |
+| Territory | One region of 7 parts, 4.53 km², claimed by 559 runs |
 
 The figures above are a property of the script's constants and seed.
 They are not evidence about any metric: correctness is tested against synthetic fixtures with known analytic answers, as `docs/reference/test-fixtures.md` says.
@@ -170,5 +175,5 @@ A run re-timed from it keeps that second past 12.5 m/s on the 1 Hz grid only for
 That is the records rule acting on real data, so the script leaves it in.
 
 **`scripts/privacy_scan.py` cannot clear a store.**
-It reads every pair of adjacent int32s in a binary file as a position, and over the 2026-10-16 build's 201 MB of Parquet that gives 147 hits per MB against 100 per MB on random bytes, plus three-byte literal matches inside compressed pages.
+It reads every pair of adjacent int32s in a binary file as a position, and over the 201 MB of Parquet of a 2026-10-16 build from before the 10 km races were added, that gives 147 hits per MB against 100 per MB on random bytes, plus three-byte literal matches inside compressed pages.
 Every API response the views read, scanned as text, comes back clean, and the store was checked by reading what it holds: none of its 3 014 695 stream positions or 490 territory vertices lies within a denylisted place, and none of its 572 activity ids or 9343 string values matches a literal or pattern rule.

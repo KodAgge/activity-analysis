@@ -91,7 +91,10 @@ INGEST_VERSION = 3
 #: correction in `distance_corrections`.
 #: 24 counts a HIIT session towards the training load: it gets a `run_load`
 #: row, estimated zones and a histogram, and its TRIMP joins the daily series.
-ANALYSIS_VERSION = 24
+#: 25 scores the best-efforts band only on the days whose four weeks held a
+#: run that gave a threshold reading, so four weeks of easy running no longer
+#: draw out its slow edge.
+ANALYSIS_VERSION = 25
 
 
 #: The file under ``data/derived/`` naming the generation readers are served.

@@ -230,6 +230,7 @@ def test_vdot_ignores_an_effort_at_a_distance_outside_the_model_set() -> None:
         grids={},
         max_hr_by_activity={},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert len(frame) == 1
     assert frame.loc[0, "vdot_distance_key"] == "5k"
@@ -245,6 +246,7 @@ def test_fitness_rows_take_the_best_vdot_among_an_activity_s_efforts() -> None:
         grids={},
         max_hr_by_activity={},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert len(frame) == 1
     assert frame.loc[0, "vdot_distance_key"] == "5k"
@@ -266,6 +268,7 @@ def test_a_treadmill_effort_never_produces_a_vdot() -> None:
         grids={},
         max_hr_by_activity={},
         excluded_activity_ids={"treadmill"},
+        race_like_ids=set(),
     )
     assert list(frame["activity_id"]) == ["outdoor"]
 
@@ -283,6 +286,7 @@ def test_a_treadmill_run_never_produces_a_heart_rate_estimate() -> None:
         grids={"treadmill": (speed, hr), "outdoor": (speed, hr)},
         max_hr_by_activity={"treadmill": 200.0, "outdoor": 200.0},
         excluded_activity_ids={"treadmill"},
+        race_like_ids=set(),
     )
     assert list(frame["activity_id"]) == ["outdoor"]
     assert frame.loc[0, "qualifying_segments"] == 40
@@ -302,6 +306,7 @@ def test_a_jumped_or_unverified_effort_never_produces_a_vdot() -> None:
         grids={},
         max_hr_by_activity={},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert list(frame["activity_id"]) == ["clean"]
 
@@ -318,6 +323,7 @@ def test_a_jump_the_measured_speed_confirms_produces_a_vdot() -> None:
         grids={},
         max_hr_by_activity={},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert list(frame["activity_id"]) == ["confirmed"]
 
@@ -331,6 +337,7 @@ def test_fitness_rows_carry_the_heart_rate_estimate_and_its_segment_count() -> N
         grids={"steady": (speed, hr)},
         max_hr_by_activity={"steady": 200.0},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert len(frame) == 1
     assert abs(frame.loc[0, "hr_vo2max"] - hr_vo2max(speed, hr, 200.0)) < 1e-9
@@ -355,6 +362,7 @@ def test_fitness_rows_are_sorted_by_time_and_smoothed_in_that_order() -> None:
         },
         max_hr_by_activity={"later": 200.0, "earlier": 200.0},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert list(frame["activity_id"]) == ["earlier", "later"]
     assert frame.loc[1, "hr_vo2max_smoothed"] == pytest.approx(frame["hr_vo2max"].mean())
@@ -367,6 +375,7 @@ def test_an_activity_with_nothing_to_say_produces_no_row() -> None:
         grids={"silent": (np.full(30 * 40, 3.0), np.full(30 * 40, 120.0))},
         max_hr_by_activity={"silent": 200.0},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert frame.empty
 
@@ -454,7 +463,12 @@ def _timed_runs(days_and_vdots: list[tuple[int, float]], offset_s: int = 0):
 
 
 def _series(activities: pd.DataFrame, efforts: pd.DataFrame) -> pd.DataFrame:
-    return fitness_rows(activities, efforts, {}, {}, set())
+    return fitness_rows(activities, efforts, {}, {}, set(), set())
+
+
+def _no_race(rows: int) -> pd.Series:
+    """A ``race_like`` column with no race-like run, for a test of the series alone."""
+    return pd.Series([False] * rows)
 
 
 def test_best_efforts_vdot_averages_the_three_best_runs_in_90_days() -> None:
@@ -498,7 +512,7 @@ def test_smoothing_is_over_days_not_runs() -> None:
             "hr_vo2max_smoothed": [np.nan] * 3,
         }
     )
-    out = _prediction_vdots(rows, pd.Series([40.0, 46.0, np.nan]))
+    out = _prediction_vdots(rows, pd.Series([40.0, 46.0, np.nan]), _no_race(3))
     assert out["best_efforts_vdot"].iloc[2] == pytest.approx(41.5, abs=1e-9)
 
 
@@ -519,7 +533,7 @@ def test_ordinary_runs_vdot_is_the_calibrated_estimate_smoothed_over_days() -> N
             "hr_vo2max_smoothed": [50.0, 60.0, 60.0],
         }
     )
-    out = _prediction_vdots(rows, pd.Series([np.nan] * 3))
+    out = _prediction_vdots(rows, pd.Series([np.nan] * 3), _no_race(3))
     expected = ORDINARY_RUN_CALIBRATION_SLOPE * 55.0 + ORDINARY_RUN_CALIBRATION_INTERCEPT
     assert out["ordinary_runs_vdot"].iloc[2] == pytest.approx(expected, abs=1e-9)
 
@@ -538,7 +552,7 @@ def test_ordinary_runs_ignore_a_heart_rate_estimate_older_than_the_window() -> N
             "hr_vo2max_smoothed": [50.0, np.nan, np.nan],
         }
     )
-    out = _prediction_vdots(rows, pd.Series([np.nan] * 3))
+    out = _prediction_vdots(rows, pd.Series([np.nan] * 3), _no_race(3))
     calibrated = ORDINARY_RUN_CALIBRATION_SLOPE * 50.0 + ORDINARY_RUN_CALIBRATION_INTERCEPT
     assert out["ordinary_runs_vdot"].iloc[1] == pytest.approx(calibrated, abs=1e-9)
     assert math.isnan(out["ordinary_runs_vdot"].iloc[2])
@@ -573,6 +587,7 @@ def test_no_eligible_effort_leaves_best_efforts_vdot_null_and_ordinary_set() -> 
         grids={"a1": (np.full(30 * 40, 3.0), np.full(30 * 40, 160.0))},
         max_hr_by_activity={"a1": 200.0},
         excluded_activity_ids=set(),
+        race_like_ids=set(),
     )
     assert math.isnan(frame["best_efforts_vdot"].iloc[0])
     assert math.isfinite(frame["ordinary_runs_vdot"].iloc[0])
@@ -590,7 +605,7 @@ def _every_second_day(before: float, after: float) -> pd.DataFrame:
         }
     )
     run_vdot = np.where(offsets % 2 == 0, np.where(offsets >= 0, after, before), np.nan)
-    return _prediction_vdots(rows, pd.Series(run_vdot)).set_axis(offsets)
+    return _prediction_vdots(rows, pd.Series(run_vdot), _no_race(len(offsets))).set_axis(offsets)
 
 
 def test_a_held_rise_is_in_full_45_days_after_it() -> None:
@@ -613,25 +628,52 @@ def test_a_held_fall_waits_for_the_best_runs_to_leave_the_window() -> None:
     assert series[129] == pytest.approx(40.0, abs=1e-9)
 
 
+def _every_day(days: int) -> np.ndarray:
+    return np.ones(days, dtype=bool)
+
+
 def test_the_band_scores_each_day_against_the_best_run_of_the_next_four_weeks() -> None:
-    """A run every day at VDOT i on day i, so the best run in the 28 days
-    after day i is day i + 28's. With the series at i + c on day i, each
-    day's error is 28 - c, and the band is the quantiles of those errors."""
+    """A race-like run every day at VDOT i on day i, so the best run in the
+    28 days after day i is day i + 28's. With the series at i + c on day i,
+    each day's error is 28 - c, and the band is the quantiles of those errors."""
     days = 500
     scored = days - BAND_HORIZON_DAYS
     offsets = np.arange(scored) % 10
     series = np.arange(days, dtype=float)
     series[:scored] += offsets
-    band = best_efforts_band(series, np.arange(days, dtype=float))
+    band = best_efforts_band(series, np.arange(days, dtype=float), _every_day(days))
     assert band == pytest.approx(np.quantile(BAND_HORIZON_DAYS - offsets, BAND_QUANTILES))
+
+
+def _easy_weeks_and_races(days: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The series at 40 every day, an easy run at 36 every day and a race at
+    42 every 40th day, so 28 days in 40 have a race in their four weeks, whose
+    error is +2, and the other 12 only easy runs, whose error is -4."""
+    races = np.arange(days) % 40 == 0
+    return np.full(days, 40.0), np.where(races, 42.0, 36.0), races
+
+
+def test_the_band_is_scored_only_on_four_weeks_that_held_a_race_like_run() -> None:
+    """The 12 days in 40 with only easy running ahead, 30% of the days, are
+    left out, so both edges are the +2 of the days with a race ahead. Scored
+    on every four weeks, those days would put the slow edge at -4."""
+    series, day_best, races = _easy_weeks_and_races(800)
+    assert best_efforts_band(series, day_best, races) == pytest.approx((2.0, 2.0))
+    assert best_efforts_band(series, day_best, _every_day(800)) == pytest.approx((-4.0, 2.0))
+
+
+def test_a_history_with_no_race_like_run_has_no_band() -> None:
+    series, day_best, races = _easy_weeks_and_races(800)
+    assert best_efforts_band(series, day_best, np.zeros_like(races)) is None
 
 
 def test_a_band_needs_a_year_of_days_whose_four_weeks_have_passed() -> None:
     """The newest 28 days cannot have seen their best run yet, so they are not
     scored, and below a year of scored days there is no band."""
     series = np.full(MIN_BAND_SCORED_DAYS + BAND_HORIZON_DAYS, 40.0)
-    assert best_efforts_band(series, series.copy()) == (0.0, 0.0)
-    assert best_efforts_band(series[:-1], series[:-1].copy()) is None
+    raced = _every_day(series.size)
+    assert best_efforts_band(series, series.copy(), raced) == (0.0, 0.0)
+    assert best_efforts_band(series[:-1], series[:-1].copy(), raced[:-1]) is None
 
 
 def test_a_day_with_no_run_ahead_or_no_prediction_is_not_scored() -> None:
@@ -641,9 +683,10 @@ def test_a_day_with_no_run_ahead_or_no_prediction_is_not_scored() -> None:
     day_best = np.where(np.arange(days) % 2 == 0, 41.0, np.nan)
     series = np.full(days, 40.0)
     series[:10] = np.nan
-    assert best_efforts_band(series, day_best) == (1.0, 1.0)
+    raced = np.isfinite(day_best)
+    assert best_efforts_band(series, day_best, raced) == (1.0, 1.0)
     day_best[: days // 2] = np.nan
-    assert best_efforts_band(series, day_best) is None
+    assert best_efforts_band(series, day_best, np.isfinite(day_best)) is None
 
 
 def test_the_stored_band_is_the_series_plus_its_offsets() -> None:
@@ -660,16 +703,35 @@ def test_the_stored_band_is_the_series_plus_its_offsets() -> None:
         }
     )
     run_vdot = pd.Series(np.where(np.arange(days) % 60 == 0, 46.0, 40.0))
-    out = _prediction_vdots(rows, run_vdot)
-    band = best_efforts_band(out["best_efforts_vdot"].to_numpy(), run_vdot.to_numpy())
+    raced = pd.Series(_every_day(days))
+    out = _prediction_vdots(rows, run_vdot, raced)
+    band = best_efforts_band(
+        out["best_efforts_vdot"].to_numpy(), run_vdot.to_numpy(), raced.to_numpy()
+    )
     assert band is not None
     low, high = band
     assert low < high
     assert np.allclose(out["best_efforts_low_vdot"] - out["best_efforts_vdot"], low)
     assert np.allclose(out["best_efforts_high_vdot"] - out["best_efforts_vdot"], high)
-    short = _prediction_vdots(rows.iloc[:200], run_vdot.iloc[:200])
+    short = _prediction_vdots(rows.iloc[:200], run_vdot.iloc[:200], raced.iloc[:200])
     assert short["best_efforts_low_vdot"].isna().all()
     assert short["best_efforts_high_vdot"].isna().all()
+
+
+def test_fitness_rows_score_the_band_around_the_race_like_runs_it_is_given() -> None:
+    """A run every day, at 42 every 40th day and 36 otherwise. Named as
+    race-like, the 40th-day runs make a band; with none named there is none,
+    as on a history whose threshold pass gave no reading."""
+    days = 800
+    activities, efforts = _timed_runs(
+        [(day, 42.0 if day % 40 == 0 else 36.0) for day in range(days)]
+    )
+    races = {f"r{day}" for day in range(0, days, 40)}
+    raced = fitness_rows(activities, efforts, {}, {}, set(), races)
+    assert raced["best_efforts_low_vdot"].notna().all()
+    assert raced["best_efforts_high_vdot"].notna().all()
+    unraced = _series(activities, efforts)
+    assert unraced["best_efforts_low_vdot"].isna().all()
 
 
 def test_the_band_in_seconds_needs_both_edges_and_puts_the_high_vdot_first() -> None:

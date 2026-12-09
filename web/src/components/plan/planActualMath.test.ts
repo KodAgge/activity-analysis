@@ -276,6 +276,81 @@ describe('alignLaps', () => {
     )
   })
 
+  describe('a step planned by time and longer than the auto-lap', () => {
+    // A 20 min threshold at 4 m/s is 4.8 km: the 1 km auto-lap splits it
+    // into four kilometres and the 0.8 km to the lap pressed at its end.
+    const threshold = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 2, duration_s: 20 }),
+      step('work', { duration_s: 1200, speed: { low_mps: 3.9, high_mps: 4.1 } }),
+      step('cooldown', { distance_m: 2500 }),
+    ])
+    const auto = 'distance'
+
+    it('takes the auto-lapped kilometres and the lap pressed at its end as the step', () => {
+      const distances = [1000, 1000, 300, 1000, 1000, 1000, 1000, 800, 1000, 1000, 500]
+      const triggers = [auto, auto, 'manual', auto, auto, auto, auto, 'manual', auto, auto, 'session_end']
+      expect(described(alignLaps(threshold, laps(distances, triggers)))).toEqual([
+        'warmup 1: 0,1',
+        'strides 1: 2',
+        'work 1: 3,4,5,6,7',
+        'cooldown 1: 8,9,10',
+      ])
+    })
+
+    it('ends on the auto-lap that brings it to its planned time when nothing is pressed', () => {
+      // Started from the first lap, four 5 min kilometres make its 20 min,
+      // and the cool-down's kilometres after them are not taken into it.
+      const fromTheStart = session([threshold.steps[2] as Step, step('cooldown', { distance_m: 2500 })])
+      const triggers = [auto, auto, auto, auto, auto, auto, 'session_end']
+      const run = laps([1000, 1000, 1000, 1000, 1000, 1000, 500], triggers).map((l, i) =>
+        i <= 3 ? { ...l, elapsed_time_s: 300 } : l,
+      )
+      expect(described(alignLaps(fromTheStart, run))).toEqual(['work 1: 0,1,2,3', 'cooldown 1: 4,5,6'])
+    })
+
+    it('cannot tell where it starts when no lap around it is pressed', () => {
+      // After a warm-up of auto-lapped kilometres, starting a lap later also
+      // makes 20 min within 20%, so the laps fit in two ways.
+      const triggers = [auto, auto, 'manual', auto, auto, auto, auto, auto, auto, auto, 'session_end']
+      const run = laps([1000, 1000, 300, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 500], triggers).map((l, i) =>
+        i >= 3 && i <= 6 ? { ...l, elapsed_time_s: 300 } : l,
+      )
+      expect(alignLaps(threshold, run)).toEqual({ lined: false, reason: 'ambiguous' })
+    })
+  })
+
+  describe('the lap the watch writes when it is stopped', () => {
+    // A long run by heart rate with its last 3 km steady, and nothing after
+    // it to take the few metres run before the watch was stopped.
+    const longWithSteady = session([
+      step('work', { distance_m: 13000 }),
+      step('work', { distance_m: 3000, speed: { low_mps: 3.1, high_mps: 3.25 } }),
+    ])
+    const kilometres = Array.from({ length: 16 }, () => 1000)
+    const triggers = [...kilometres.map(() => 'distance'), 'session_end']
+
+    it('joins the step before it when it lasts a minute or less', () => {
+      // 44 m at 4 m/s is 11 s.
+      const result = alignLaps(longWithSteady, laps([...kilometres, 44], triggers))
+      expect(described(result)).toEqual([
+        'work 1: 0,1,2,3,4,5,6,7,8,9,10,11,12',
+        'work 1: 13,14,15,16',
+      ])
+    })
+
+    it('is not joined when it lasts over a minute', () => {
+      // 300 m at 4 m/s is 75 s: a stretch of running, not the stop.
+      expect(alignLaps(longWithSteady, laps([...kilometres, 300], triggers))).toEqual({ lined: false, reason: 'no-fit' })
+    })
+
+    it('stays a lap of its own when the plan has a step to take it', () => {
+      const withCooldown = session([...longWithSteady.steps, step('cooldown', { distance_m: 1000 })])
+      const result = alignLaps(withCooldown, laps([...kilometres, 44], triggers))
+      expect(described(result)).toContain('cooldown 1: 16')
+    })
+  })
+
   it('keeps a 1 km rep on its auto-lap when a short recovery is pressed after it', () => {
     // Five 1 km reps on a 1 km auto-lap with 45 s standing recoveries: the
     // kilometre and the 180 m recovery after it would together fit 1 km

@@ -579,7 +579,7 @@ export function latestBestEffortsS(history: PredictionHistoryPoint[]): number | 
 /**
  * The band around `latestBestEffortsS`, from the same point: its fast and
  * slow edges in seconds, or null when that point has no prediction or the
- * history was too short to measure a band.
+ * history had not yet scored a year of days around race-like efforts.
  */
 export function latestBestEffortsBand(history: PredictionHistoryPoint[]): { low: number; high: number } | null {
   const last = history.at(-1)

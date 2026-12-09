@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import { interleaves } from '../../charts/sessionProfileMath'
+import { interleaves, stepSpeed } from '../../charts/sessionProfileMath'
 import { sessionDistance } from './planDistance'
 import type { ActivitySummary, Session } from './planMath'
 
@@ -45,20 +45,32 @@ const AUTO_LAP_TRIGGERS: ReadonlySet<string> = new Set(['distance', 'time'])
  * The longest planned distance a rep is held to one lap at, in metres: a
  * watch's 1 km auto-lap splits only a rep longer than this, so only such a
  * rep spans laps: through the first one the auto-lap did not end, or the
- * auto-lap that brings the span to `AUTO_LAP_REACH` of the planned distance,
- * whichever comes first. A rep of 1 km or less, or one planned by
- * duration, takes one lap.
+ * auto-lap that brings the span to `AUTO_LAP_REACH` of the planned length,
+ * whichever comes first. A rep planned by duration is held to the distance
+ * its duration covers at the speed the plan draws it at (`stepSpeed`), so a
+ * 20 min threshold spans laps and a 3 min recovery does not. A rep of 1 km
+ * or less takes one lap.
  */
 const AUTO_LAP_M = 1000
 
 /**
- * How much of a rep's planned distance its auto-lapped kilometres must add
- * up to for the auto-lap to end it, as a fraction: a 2 km rep with nothing
- * pressed at its end is its two kilometres, not those and the recovery
- * pressed after them. 1% under allows an auto-lap recorded a hair short of
- * 1000 m.
+ * How much of a rep's planned length its auto-lapped kilometres must add up
+ * to for the auto-lap to end it, as a fraction, in the unit the rep is
+ * planned in: a 2 km rep with nothing pressed at its end is its two
+ * kilometres, not those and the recovery pressed after them, and a 20 min
+ * rep is the auto-laps that make up its 20 minutes. 1% under allows an
+ * auto-lap recorded a hair short of 1000 m.
  */
 const AUTO_LAP_REACH = 0.99
+
+/**
+ * The longest final lap, in seconds, that is the stop of the watch rather
+ * than running: a lap ended by `session_end` this short joins the step
+ * before it when the run lines up no other way. Stopping the watch a few
+ * seconds after the last auto-lap writes such a lap, and a plan with no
+ * cool-down has no step to take it.
+ */
+const SESSION_END_TAIL_S = 60
 
 /**
  * More alignments than this and the search stops and calls the run
@@ -226,13 +238,21 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
     const kind = slots[si]?.kind
     needAfter[si] = (needAfter[si + 1] ?? 0) + (kind === 'optional' || kind === 'maybeLap' ? 0 : 1)
   }
-  // The laps from `li` through the first one the auto-lap did not end, or
-  // the auto-lap that brings them to `AUTO_LAP_REACH` of `planned` metres.
-  const autoLapSpan = (li: number, planned: number): number => {
+  // How many laps a `lap` slot's step takes from `li`: one, or for a step
+  // longer than the auto-lap, the laps from `li` through the first one the
+  // auto-lap did not end, or the auto-lap that brings them to
+  // `AUTO_LAP_REACH` of the step's planned distance or duration.
+  const lapsFor = (step: Step, li: number): number => {
+    const byDistance = step.distance_m != null
+    const planned = byDistance ? step.distance_m : step.duration_s
+    if (planned == null) return 1
+    const metres = byDistance ? planned : planned * stepSpeed(session, step, null)
+    if (metres <= AUTO_LAP_M) return 1
+    const length = (lap: Lap | undefined): number => (byDistance ? lap?.distance_m : lap?.elapsed_time_s) ?? 0
     let n = 1
-    let covered = ordered[li]?.distance_m ?? 0
+    let covered = length(ordered[li])
     while (AUTO_LAP_TRIGGERS.has(ordered[li + n - 1]?.trigger ?? '') && covered < AUTO_LAP_REACH * planned) {
-      covered += ordered[li + n]?.distance_m ?? 0
+      covered += length(ordered[li + n])
       n++
     }
     return n
@@ -259,7 +279,7 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
         search(si + 1, li)
         counts.pop()
       }
-      const n = step.distance_m != null && step.distance_m > AUTO_LAP_M ? autoLapSpan(li, step.distance_m) : 1
+      const n = lapsFor(step, li)
       if (n > room || !fits(step, ordered.slice(li, li + n))) return
       counts.push(n)
       search(si + 1, li + n)
@@ -275,7 +295,7 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
   }
   search(0, 0)
   if (overflow) return { lined: false, reason: 'ambiguous' }
-  if (found.length === 0) return { lined: false, reason: 'no-fit' }
+  if (found.length === 0) return withStopLap(session, ordered)
 
   const startsOf = (c: number[]): number[] => {
     const starts: number[] = []
@@ -330,6 +350,26 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
   let best = first
   for (const c of found) if (cost(c) < cost(best)) best = c
   return { lined: true, steps: stepsOf(best) }
+}
+
+/**
+ * The alignment of a run no lap count fits, when its final lap is the stop
+ * of the watch (`SESSION_END_TAIL_S`): the run without that lap, lined up,
+ * with the lap joined to the last step's laps. Otherwise no fit.
+ */
+function withStopLap(session: Session, ordered: Lap[]): Alignment {
+  const stop = ordered.at(-1)
+  const isStop =
+    ordered.length > 1 &&
+    stop?.trigger === 'session_end' &&
+    stop.elapsed_time_s != null &&
+    stop.elapsed_time_s <= SESSION_END_TAIL_S
+  if (stop === undefined || !isStop) return { lined: false, reason: 'no-fit' }
+  const before = alignLaps(session, ordered.slice(0, -1))
+  if (!before.lined) return before.reason === 'ambiguous' ? before : { lined: false, reason: 'no-fit' }
+  const last = before.steps.at(-1)
+  if (last === undefined) return { lined: false, reason: 'no-fit' }
+  return { lined: true, steps: [...before.steps.slice(0, -1), { ...last, laps: [...last.laps, stop] }] }
 }
 
 /** A step's pace against its range: inside it, faster than its fast end, or slower than its slow end. */

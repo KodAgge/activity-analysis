@@ -95,7 +95,8 @@ const MEASURED_LINES = [
 ] as const
 /**
  * The best-efforts band, in its line's colour at `PREDICTION_BAND_ALPHA`:
- * where the best run of the following four weeks fell on two days in three.
+ * where the best run of the following four weeks fell on two days in three,
+ * over the four-week stretches that held a race-like effort.
  * The ordinary-runs line, fainter, carries none here, as before.
  */
 const BAND_COLOR = `var(${PREDICTION_COLOR_VAR.best_efforts})`
