@@ -879,6 +879,32 @@ def last_activity_local_date(cur: duckdb.DuckDBPyConnection, *, through: date) -
     return None if row is None else row[0]
 
 
+#: The calendar periods a dense series is bucketed into, and the step from one to the next.
+_PERIOD_STEPS = {"week": "1 WEEK", "month": "1 MONTH", "year": "1 YEAR"}
+
+
+def _dense_periods_sql(period: str) -> str:
+    """The ``span`` and ``periods`` CTEs of a dense series, over a ``runs`` CTE.
+
+    ``runs`` must carry a ``period_start`` column. ``periods`` then holds every
+    period from the first run's through the later of the period holding the
+    one ``?`` parameter, today, and the last period a run falls in; see
+    ``volume_by_period`` for why both bounds exist. Shared, so that every
+    period series of the overview starts and ends on the same period.
+    """
+    step = _PERIOD_STEPS[period]
+    return (
+        f"span AS ("
+        f"  SELECT min(period_start) AS lo,"
+        f"         greatest(max(period_start),"
+        f"                  date_trunc('{period}', ?::DATE)::DATE) AS hi FROM runs"
+        f"), periods AS ("
+        f"  SELECT unnest(generate_series(lo, hi, INTERVAL {step}))::DATE AS period_start"
+        f"  FROM span"
+        f")"
+    )
+
+
 def volume_by_period(
     cur: duckdb.DuckDBPyConnection, period: str, *, through: date, today: date
 ) -> list[dict[str, Any]]:
@@ -922,9 +948,8 @@ def volume_by_period(
     ``generate_series`` over a NULL bound produces nothing, which is the
     empty series an empty store should have.
     """
-    if period not in {"week", "month"}:
+    if period not in _PERIOD_STEPS:
         raise ValueError(f"not a period: {period!r}")
-    step = "1 WEEK" if period == "week" else "1 MONTH"
     rows: list[dict[str, Any]] = (
         cur.execute(
             f"WITH runs AS ("
@@ -932,14 +957,7 @@ def volume_by_period(
             f"         a.activity_id, a.distance_m, m.moving_time_s"
             f"  FROM activities a LEFT JOIN activity_metrics m USING (activity_id)"
             f"  WHERE {RUNNING} AND {THROUGH}"
-            f"), span AS ("
-            f"  SELECT min(period_start) AS lo,"
-            f"         greatest(max(period_start),"
-            f"                  date_trunc('{period}', ?::DATE)::DATE) AS hi FROM runs"
-            f"), periods AS ("
-            f"  SELECT unnest(generate_series(lo, hi, INTERVAL {step}))::DATE AS period_start"
-            f"  FROM span"
-            f") "
+            f"), {_dense_periods_sql(period)} "
             f"SELECT p.period_start, "
             f"count(r.activity_id) AS runs, "
             f"coalesce(sum(r.distance_m), 0.0) AS distance_m, "
@@ -954,19 +972,77 @@ def volume_by_period(
     return rows
 
 
-def zone_totals(cur: duckdb.DuckDBPyConnection, *, through: date) -> list[dict[str, Any]]:
-    """Seconds per zone index, over the same window as everything else here.
+def zone_time_by_period(
+    cur: duckdb.DuckDBPyConnection, period: str, *, through: date, today: date
+) -> list[dict[str, Any]]:
+    """Seconds in each heart rate zone per calendar period, as a dense series.
 
-    ``zone_time`` carries no date of its own, so the bound arrives through the
-    activity the rows belong to. Without the join this would be the one field
-    of the overview that still counted a run stamped in the future.
+    The stored ``zone_time`` rows grouped by the local period their run falls
+    in, which is a query over a stored metric rather than a metric computed
+    on read. The periods are ``volume_by_period``'s, from the first run's
+    period to the one holding ``today``, so a period with no run is a row of
+    zeros rather than a gap. Each row carries every zone index the window
+    holds, ascending and zeros included, so a client can stack the zones
+    position by position.
+
+    **The band above the last configured boundary is left out.** It is the
+    only zone with no upper edge, ``high_bpm`` null, and with the device's
+    boundaries ending at the configured maximum it is time above the
+    athlete's own maximum heart rate. It is not a training zone, and the
+    overview's zone chart leaves it out by the maintainer's choice of
+    2026-12-09; the seconds stay in ``zone_time`` and in each activity's own
+    zones. Zone 0,
+    open-ended at the bottom, has an upper edge and stays.
+
+    ``zone_time`` carries no date of its own, so the window and the period
+    arrive through the run each row belongs to. Without that join this would
+    be the one series of the overview that still counted a run stamped in the
+    future.
+
+    ``runs`` counts every run in the period, and ``runs_with_zone_time`` the
+    ones with at least one second in a served zone: a run with no heart rate
+    or no zone settings has no zone rows, or only zeros, and a period of such
+    runs would otherwise read as a period off.
+
+    Empty when no run in the window has a zone row, an empty store included.
     """
+    if period not in _PERIOD_STEPS:
+        raise ValueError(f"not a period: {period!r}")
     rows: list[dict[str, Any]] = (
         cur.execute(
-            f"SELECT zone_index, sum(seconds_s) AS seconds_s "
-            f"FROM zone_time z JOIN activities a USING (activity_id) "
-            f"WHERE {RUNNING} AND {THROUGH} GROUP BY 1 ORDER BY 1",
-            [through],
+            f"WITH runs AS ("
+            f"  SELECT date_trunc('{period}', {LOCAL_DATE_SQL})::DATE AS period_start,"
+            f"         a.activity_id"
+            f"  FROM activities a WHERE {RUNNING} AND {THROUGH}"
+            f"), {_dense_periods_sql(period)}, "
+            f"served AS ("
+            f"  SELECT r.period_start, r.activity_id, z.zone_index, z.seconds_s"
+            f"  FROM runs r JOIN zone_time z USING (activity_id)"
+            f"  WHERE z.high_bpm IS NOT NULL"
+            f"), zones AS ("
+            f"  SELECT DISTINCT zone_index FROM served"
+            f"), seconds AS ("
+            f"  SELECT period_start, zone_index, sum(seconds_s) AS seconds_s"
+            f"  FROM served GROUP BY 1, 2"
+            f"), per_run AS ("
+            f"  SELECT activity_id, sum(seconds_s) AS seconds_s FROM served GROUP BY 1"
+            f"), counts AS ("
+            f"  SELECT r.period_start, count(*) AS runs,"
+            f"         count(*) FILTER (WHERE pr.seconds_s > 0) AS runs_with_zone_time"
+            f"  FROM runs r LEFT JOIN per_run pr USING (activity_id) GROUP BY 1"
+            f") "
+            f"SELECT p.period_start,"
+            f"       coalesce(c.runs, 0) AS runs,"
+            f"       coalesce(c.runs_with_zone_time, 0) AS runs_with_zone_time,"
+            f"       list({{'zone_index': zs.zone_index,"
+            f"              'seconds_s': coalesce(s.seconds_s, 0.0)}}"
+            f"            ORDER BY zs.zone_index) AS zones "
+            f"FROM periods p CROSS JOIN zones zs "
+            f"LEFT JOIN seconds s"
+            f"  ON s.period_start = p.period_start AND s.zone_index = zs.zone_index "
+            f"LEFT JOIN counts c ON c.period_start = p.period_start "
+            f"GROUP BY 1, 2, 3 ORDER BY 1",
+            [through, today],
         )
         .to_arrow_table()
         .to_pylist()
@@ -1088,6 +1164,32 @@ def latest_device_percentiles(cur: duckdb.DuckDBPyConnection) -> dict[str, Any] 
             for row in rows
         ],
     }
+
+
+def device_percentile_days(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    """Every Garmin reading's placements, one entry per day, oldest first.
+
+    A projection of the derived ``device_vo2max_percentiles`` table, grouped
+    by day: each day's ``items`` are its rows, ordered by ``population_id``.
+    A day no population covers has no rows and so no entry. Neither the sex
+    nor the age is served: the band each row was read in is enough to show
+    a step, and ``/api/fitness``, which the plan snapshot embeds, does not
+    carry this history (see ``latest_device_percentiles``).
+    """
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            "SELECT calendar_date, population_id, band_from_age, band_to_age, percentile, beyond "
+            "FROM device_vo2max_percentiles ORDER BY calendar_date, population_id"
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    days: list[dict[str, Any]] = []
+    for row in rows:
+        if not days or days[-1]["calendar_date"] != row["calendar_date"]:
+            days.append({"calendar_date": row["calendar_date"], "items": []})
+        days[-1]["items"].append({key: row[key] for key in row if key != "calendar_date"})
+    return days
 
 
 def progression(cur: duckdb.DuckDBPyConnection, distance_key: str) -> list[dict[str, Any]]:

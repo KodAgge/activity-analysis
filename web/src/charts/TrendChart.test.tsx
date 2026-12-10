@@ -787,6 +787,20 @@ describe('TrendChart hover on series with their own instants', () => {
     expect(screen.getByTestId('trend-readout')).toHaveTextContent('148 bpm')
   })
 
+  it("reads a point's own readout text where it carries one, and the formatter's elsewhere", () => {
+    renderChart([
+      { label: 'per run', points: [{ t: 20000, v: 150, readout: 'at the bound' }, { t: 20002, v: 152 }] },
+      { label: 'held', holdsLastForReadout: true, points: [{ t: 20001, v: 148, readout: 'held text' }] },
+    ])
+    moveCursorTo(0, 100)
+    expect(screen.getByTestId('trend-readout')).toHaveTextContent('at the bound')
+    expect(screen.getByTestId('trend-readout')).not.toHaveTextContent('150 bpm')
+    moveCursorTo(2, 300)
+    const held = screen.getByTestId('trend-readout')
+    expect(held).toHaveTextContent('152 bpm')
+    expect(held).toHaveTextContent('held text')
+  })
+
   it('reads a held series as missing before its first value, and a per-run series as missing between its runs', () => {
     renderChart(perRunAndHeld)
     moveCursorTo(0, 100)

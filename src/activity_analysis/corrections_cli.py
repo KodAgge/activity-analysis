@@ -1,9 +1,11 @@
 """The ``correct`` commands: the athlete's corrections to what a device recorded.
 
 ``correct distance`` sets or clears a run's official distance, which
-``recompute`` scales the run's distances and speeds to, and ``correct list``
-prints what is set. A change rebuilds the derived layer, as ``athlete`` does.
-Every expected failure leaves as one message on stderr and exit code 1. See
+``recompute`` scales the run's distances and speeds to, ``correct race``
+marks or unmarks a run as a race, which the best-efforts band is scored
+around, and ``correct list`` prints what is set. A change rebuilds the
+derived layer, as ``athlete`` does. Every expected failure leaves as one
+message on stderr and exit code 1. See
 ``corrections.py`` for the file they write.
 """
 
@@ -33,7 +35,10 @@ from activity_analysis.config import Paths
 from activity_analysis.corrections import Corrections, CorrectionsError
 
 correct_app = typer.Typer(
-    help="Correct what a device recorded, such as a race's distance to its official course.",
+    help=(
+        "Correct what a device recorded, such as a race's distance to its official course, "
+        "and say which runs were races."
+    ),
     no_args_is_help=True,
 )
 
@@ -132,11 +137,111 @@ def distance(
         _recompute(paths)
 
 
-@correct_app.command("list")
-def list_command(root: RootOption = None) -> None:
-    """Print every run's official distance, with what its device recorded."""
+@correct_app.command()
+def race(
+    run: Annotated[str, typer.Argument(help=RUN_ARGUMENT_HELP)],
+    clear: Annotated[bool, typer.Option(help="Unmark the run, so it is not a race.")] = False,
+    root: RootOption = None,
+    recompute: RecomputeOption = True,
+) -> None:
+    """Mark a run as a race or a time trial: an all-out effort, whatever its length.
+
+    The best-efforts band around a predicted race time is scored over the
+    four weeks that held such an effort. A run with an official distance is
+    a race already, and needs no mark.
+    """
     paths = paths_from(root)
     stored = _read(paths)
+    if clear:
+        target = run
+        if DATE_ARGUMENT.fullmatch(run):
+            target = resolve_run(paths, served_athlete(paths), run)["activity_id"]
+        if target not in stored.races and target in stored.official_distances:
+            fail(
+                f"{target} is not marked a race; it counts as one through its official "
+                f"distance, which correct distance {target} --clear removes"
+            )
+        try:
+            updated = stored.without_race(target)
+        except CorrectionsError as error:
+            fail(str(error))
+        corrections.write(paths, updated)
+        typer.echo(f"{target} is no longer marked a race")
+        if target in stored.official_distances:
+            typer.echo(
+                f"{target} still counts as a race through its official distance, "
+                f"which correct distance {target} --clear removes"
+            )
+    else:
+        found = resolve_run(paths, served_athlete(paths), run)
+        if found["recorded_sport"] != RUNNING_SPORT:
+            fail(
+                f"{found['activity_id']} was recorded as {found['recorded_sport']}; "
+                "only a run can be marked a race"
+            )
+        already = None
+        if found["activity_id"] in stored.races:
+            already = "is already marked a race"
+        elif found["activity_id"] in stored.official_distances:
+            already = "already counts as a race through its official distance"
+        if already is not None:
+            typer.echo(f"{describe_run(found)} {already}")
+            if recompute and derived_is_behind(paths):
+                _recompute(paths)
+            return
+        corrections.write(
+            paths,
+            stored.with_race(found["activity_id"], now=datetime.now(UTC).replace(microsecond=0)),
+        )
+        typer.echo(f"{describe_run(found)}: marked a race")
+    if recompute:
+        _recompute(paths)
+
+
+@correct_app.command("list")
+def list_command(root: RootOption = None) -> None:
+    """Print every run's official distance, with what its device recorded, and every race.
+
+    The races include the runs that count as one through an official distance.
+    """
+    paths = paths_from(root)
+    stored = _read(paths)
+    _print_distances(paths, stored)
+    _print_races(paths, stored)
+
+
+def _print_races(paths: Paths, stored: Corrections) -> None:
+    ids = sorted(stored.race_ids())
+    if not ids:
+        typer.echo("races: none marked")
+        return
+    runs = {
+        r["activity_id"]: r
+        for r in find_runs(
+            paths, served_athlete(paths), where="list_contains(?, activity_id)", params=[ids]
+        )
+    }
+    shown = sorted(
+        (
+            f"{found['local_date']} {found['local_start']}",
+            f"  {describe_run(found)}"
+            + ("" if activity_id in stored.races else " (official distance)"),
+        )
+        for activity_id, found in runs.items()
+    )
+    typer.echo("races:" if shown else "races: none marked")
+    for _, line in shown:
+        typer.echo(line)
+    missing = [activity_id for activity_id in stored.races if activity_id not in runs]
+    if missing:
+        typer.echo(
+            "races naming a run no longer in the store (unmark each with correct race ID --clear):"
+        )
+        for activity_id in missing:
+            typer.echo(f"  {activity_id}")
+
+
+def _print_distances(paths: Paths, stored: Corrections) -> None:
     ids = list(stored.official_distances)
     if not ids:
         typer.echo("official distances: none")

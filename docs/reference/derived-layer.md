@@ -134,16 +134,19 @@ The DuckDB `activities` view serves the counted one as `sport`, with the recorde
 
 ## Distance corrections, `distance_corrections.parquet`
 
-`data/corrections.json` holds the official distances the athlete gave with `activity-analysis correct distance RUN --km K`, `ANALYSIS_VERSION` 23:
+`data/corrections.json` holds the official distances the athlete gave with `activity-analysis correct distance RUN --km K`, `ANALYSIS_VERSION` 23, and since `ANALYSIS_VERSION` 27 the runs they marked races with `activity-analysis correct race RUN`:
 
 ```json
-{"official_distances": {"<activity_id>": {"distance_m": 10000.0, "recorded_at": "2026-12-05T10:12:00Z"}}}
+{"official_distances": {"<activity_id>": {"distance_m": 10000.0, "recorded_at": "2026-12-05T10:12:00Z"}},
+ "races": {"<activity_id>": {"recorded_at": "2026-12-09T21:40:00Z"}}}
 ```
+
+A race scores the best-efforts band around it, beside the runs that gave a threshold reading, and a run with an official distance is a race without a mark; `math/predictions.md`, "Which days are scored", has why and what it changed.
 
 Keyed by activity id alone, since a content-derived id already names one athlete's run; the pydantic models in `src/activity_analysis/corrections.py` are its one definition.
 **It sits beside the canonical layer, not in it**, by the decision the athlete log made for athlete-entered data on 2026-12-04 ("The athlete log" below): `data/raw/` cannot rebuild it, so a reset of `data/canonical/` must not take it.
 Unlike the log it changes what `recompute` computes, so `recompute` reads it and `derived_is_behind` lists it.
-Clearing the last correction keeps the file, holding `{"official_distances": {}}`, so its time still moves.
+Clearing the last correction keeps the file, holding `{"official_distances": {}, "races": {}}`, so its time still moves.
 `ingest`, `ingest --force` and `pull` never write it, and reconciliation keeps a run's id across them, so a correction stays attached; `correct list` flags one naming a run no longer stored.
 
 `recompute` scales a corrected run right after resampling it, before anything reads it: the grid's `distance_m`, measured from its first reading, and `speed_mps` by `scale`, its last odometer value set to the official distance exactly, the activity's distance to the official one, and its device speeds and laps by `scale`.
@@ -266,7 +269,8 @@ The maximum is read from FIT `zones_target`, the boundaries from the `time_in_zo
 When an interval's `max_hr_bpm` is null, its `hr_zone_boundaries` are usable and confirmed, and its `hr_calc_type` is `percent_max_hr`, `version_profile` sets `max_hr_bpm` to the top boundary; `analysis.profile.infer_missing_max_hr` holds the rule.
 The interval's other values, and where it starts and ends, are what the device recorded, since the intervals are cut before the fill.
 Usable means every boundary present, finite, positive and strictly increasing.
-Confirmed means another interval of the same athlete carries exactly the same boundaries with a recorded maximum equal to the top one.
+Confirmed means another running interval of the same athlete carries exactly the same boundaries under `percent_max_hr` with a recorded maximum equal to the top one.
+An athlete none of whose running observations records a maximum at all has nothing to confirm from, so for that athlete alone an observation of any other sport confirms by the same rule (`ANALYSIS_VERSION` 26).
 
 The inference is valid because of how that calculation type builds its zones.
 Under `percent_max_hr` the boundaries are percentages of the maximum, the top one 100%, as `docs/reference/math/zones.md` shows for the fixtures, so the top boundary is the maximum the device applied rather than an estimate of it.
@@ -276,8 +280,15 @@ It is not valid for `percent_lthr` or `custom` zones, or an unnamed type, where 
 A recorded maximum is never replaced, even where the top boundary disagrees with it.
 
 The confirmation is needed because a zone set can be a stale default rather than a maximum the athlete set.
-The real store's six oldest running intervals carry a zone set whose top is below the later recorded maximum, no interval with a recorded maximum carries that set, and half their runs, 4 of 8, reached a 10 s peak above its top.
+The real store's six oldest running intervals carry a zone set whose top is below the later recorded maximum, no running interval with a recorded maximum carries that set, and half their runs, 4 of 8, reached a 10 s peak above its top.
 That top sat below the athlete's maximum of the time, and taking it would have read those runs as harder than they were, so those six intervals stay unfilled.
+Walking and training files of the same period do record that set with a maximum equal to its top, which is why another sport confirms only for an athlete whose running files never record a maximum: this athlete's later running files do, so the running-only confirmation stands and the store is unchanged by `ANALYSIS_VERSION` 26.
+
+**Another sport confirms for a watch that never writes the maximum into a running file** (`ANALYSIS_VERSION` 26).
+One athlete's export, measured on 2026-12-06, came from two watches that wrote no maximum into any of their running files, while every walking, training, HIIT and gym file recorded one over exactly the running zone set, equal to its top.
+With nothing in the running files to confirm from, none of that athlete's running intervals had a maximum, so no run had an effort tag and the store had no threshold estimate.
+The other sports' observations confirm a zone set and nothing else: they cut no interval and lend no value, since the zone settings are per sport, and a set they confirm must match the running set boundary for boundary.
+`version_profile` takes them as `confirming`, and `pipeline` passes every sport's observations.
 
 What the fill recovers is the setting, not the athlete's true maximum, which is the same caveat every recorded maximum carries.
 On the real store, measured on 2026-12-05, 11 of 18 running intervals had no recorded maximum.
@@ -341,7 +352,7 @@ No device or export supplies perceived effort to merge with it, measured on the 
 
 - `athlete.parquet`: `athlete_id`, `sex`, `sex_source`, `has_birth_date` and `birth_date_source`, the sources being `setting`, `garmin_export` or `fit`. The birth date itself is not here.
 - `age_grades.parquet`: one row per eligible best effort at a distance the bundled 2025 road table covers, while sex and birth date are known: `activity_id`, `distance_key`, `sex`, `age_years` on the effort's local day, `age_factor`, `open_standard_s`, `age_standard_s` and `age_grade`, a fraction. Eligibility is the records rule under "Best efforts" above.
-- `device_vo2max_percentiles.parquet`: one row per `device_vo2max` day and bundled population whose bands cover the athlete's age that day: `athlete_id`, `calendar_date`, `population_id`, `sex`, `age_years`, `band_from_age`, `band_to_age` (null for an open band), `percentile` and `beyond`, `below` or `above` when the reading is past what the population's table resolves. The API serves the latest day's rows alone, since the day `age_years` steps is the birthday and the plan snapshot embeds `/api/fitness`.
+- `device_vo2max_percentiles.parquet`: one row per `device_vo2max` day and bundled population whose bands cover the athlete's age that day: `athlete_id`, `calendar_date`, `population_id`, `sex`, `age_years`, `band_from_age`, `band_to_age` (null for an open band), `percentile` and `beyond`, `below` or `above` when the reading is past what the population's table resolves. `/api/fitness` serves the latest day's rows alone, with its one `age_years`, since the day `age_years` steps is the birthday and the plan snapshot embeds that response; `/api/fitness/populations`, which the snapshot does not read, serves every day's rows without `sex` or `age_years`.
 
 All three are written empty when the settings file cannot be read, with the error reported.
 `docs/reference/math/age-grading.md` and `docs/reference/math/vo2max-percentiles.md` derive them.
@@ -467,7 +478,7 @@ The first averages over 42 days the daily mean VDOT of the three best runs in th
 Both are computed per calendar day in memory, so a day without a run still counts in the 42-day mean, and no daily table is written.
 Either is null where no day of its 42 has a raw value, which for the first means no run with an eligible effort of 1 km or more in the 90 days before any of them.
 `best_efforts_low_vdot` and `best_efforts_high_vdot`, since `ANALYSIS_VERSION` 19, are `best_efforts_vdot` plus the 16th and the 84th percentile of its error against the best run of the following 28 days, measured over the whole history, so the two offsets are the same on every row.
-Since `ANALYSIS_VERSION` 25 a day is scored only when its 28 days hold a run that gave a `threshold_readings` row, a race-like effort, so the band is read off the threshold pass and empty when that pass is.
+Since `ANALYSIS_VERSION` 25 a day is scored only when its 28 days hold a race-like effort, a run that gave a `threshold_readings` row, and since `ANALYSIS_VERSION` 27 also a race, one marked with `correct race` or given an official distance, so a failed threshold pass leaves the band scored around the races alone.
 They are null on every row when fewer than 365 days could be scored, and wherever `best_efforts_vdot` is null.
 No time is stored: the API inverts them at the distance asked for.
 `docs/reference/math/predictions.md` derives both series, measures their lag, and measures and chooses the band.
@@ -475,7 +486,7 @@ No time is stored: the API inverts them at the distance asked for.
 ## Threshold heart rate and load
 
 Six tables written by the threshold and load pass, a whole-history pass because a run's estimate and maximum heart rate rest on the runs before it.
-It reads nothing the fitness pass writes: its inputs are the whole history's best efforts, the set of runs not known to be outdoors, the runs the per-run loop tagged `all_out`, the running `athlete_profile`, the canonical `resting_hr` and the grids that loop wrote, and it runs before the fitness pass, which scores the best-efforts band around the runs that gave a reading.
+It reads nothing the fitness pass writes: its inputs are the whole history's best efforts, the set of runs not known to be outdoors, the runs the per-run loop tagged `all_out`, the running `athlete_profile`, the canonical `resting_hr` and the grids that loop wrote, and it runs before the fitness pass, which scores the best-efforts band around the runs that gave a reading and the races.
 `docs/reference/math/threshold-and-load.md` derives the estimate, the zones, TRIMP and the daily and weekly series, and records the measurement behind the constants.
 A failure in the pass is reported under `"threshold"` in `RecomputeResult.errors` and leaves all six written with no rows.
 

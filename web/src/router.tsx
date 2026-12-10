@@ -1,6 +1,7 @@
 import { Outlet, createRootRoute, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import { activitySearchRedirectTarget, validateActivitySearch } from './api/activitySearch'
 import { distributionSearchRedirectTarget, validateDistributionSearch } from './api/distributionSearch'
+import { overviewSearchRedirectTarget, validateOverviewSearch } from './api/overviewSearch'
 import { planSearchRedirectTarget, validatePlanSearch } from './api/planSearch'
 import { progressionSearchRedirectTarget, validateProgressionSearch } from './api/progressionSearch'
 import { recordsSearchRedirectTarget, validateRecordsSearch } from './api/recordsSearch'
@@ -39,6 +40,16 @@ const rootRoute = createRootRoute({
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
+  // The time in zone chart's grouping, `zones`; absent is by month, so the
+  // redirect only strips an unknown key, an unknown grouping or the default
+  // written out.
+  validateSearch: validateOverviewSearch,
+  beforeLoad: ({ location }) => {
+    const target = overviewSearchRedirectTarget(location.search)
+    if (target !== null) {
+      throw redirect({ to: '/', search: target, replace: true })
+    }
+  },
   component: Overview,
 })
 

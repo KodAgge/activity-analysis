@@ -17,6 +17,13 @@ export interface TrendPointDatum {
    * chart pretending to know what the tag means.
    */
   note?: string
+  /**
+   * The hover readout's text for this point's value, in place of the
+   * chart's `formatValue`, for a value the number alone cannot name: a
+   * percentile capped at a population's half-percentile bound reads as
+   * that bound, a placed one at the same number as its rounded ordinal.
+   */
+  readout?: string
 }
 
 export interface TrendSeries {
@@ -128,6 +135,8 @@ export interface AlignedSeries {
   ys: (number | null | undefined)[][]
   /** The note at each `x`, from the point whose value is there. */
   notes: (string | undefined)[]
+  /** One row per series, one entry per `x`: the readout text of the point whose value is there, if it has one. */
+  readouts: (string | undefined)[][]
 }
 
 /**
@@ -187,35 +196,40 @@ export function alignSeries(series: TrendSeries[]): AlignedSeries {
   const x = first === -1 ? [] : all.slice(first, all.findLastIndex((t) => withValue.has(t)) + 1)
   const index = new Map(x.map((t, i) => [t, i]))
   const notes: (string | undefined)[] = x.map(() => undefined)
+  const readouts: (string | undefined)[][] = []
   const ys = series.map((s) => {
     const y: (number | null | undefined)[] = x.map(() => undefined)
+    const readout: (string | undefined)[] = x.map(() => undefined)
     for (const p of s.points) {
       const i = index.get(p.t)
       if (i === undefined) continue
       y[i] = p.v
+      readout[i] = p.readout
       if (p.note !== undefined) notes[i] = p.note
     }
+    readouts.push(readout)
     return y
   })
-  return { x, ys, notes }
+  return { x, ys, notes, readouts }
 }
 
 /**
- * The value a series reads out at `index`: its own value there, or for a
- * held series its last value at or before it. The search back passes only
- * instants the series has no point at (undefined) and stops at a null of its
- * own, which is a gap rather than a hold.
+ * The position a series reads out at `index`: its own point there, or for
+ * a held series its last point at or before it, or null where it has no
+ * value to read. The search back passes only instants the series has no
+ * point at (undefined) and stops at a null of its own, which is a gap
+ * rather than a hold.
  */
-export function readoutValue(
+export function readoutIndex(
   row: readonly (number | null | undefined)[],
   index: number,
   holdsLast: boolean,
 ): number | null {
   const own = row[index]
-  if (own !== undefined || !holdsLast) return own ?? null
+  if (own !== undefined || !holdsLast) return own === null || own === undefined ? null : index
   for (let i = index - 1; i >= 0; i--) {
     const value = row[i]
-    if (value !== undefined) return value
+    if (value !== undefined) return value === null ? null : i
   }
   return null
 }

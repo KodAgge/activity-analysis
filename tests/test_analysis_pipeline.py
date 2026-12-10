@@ -298,6 +298,31 @@ def test_a_run_with_no_maximum_to_take_gets_no_heart_rate_effort_tag(
     assert len(_efforts(ingested)) < len(recorded)
 
 
+def test_another_sports_recorded_maximum_confirms_the_running_zone_set(ingested: Paths) -> None:
+    """A watch that writes no maximum into a running file but does into a walk's.
+
+    The newest fixture is recast as a walk that keeps its recorded 207 over the
+    running zone set, and every run's observation loses its maximum. The walk
+    confirms the set, so the runs take 207 from its top boundary and keep their
+    effort tags.
+    """
+    activities = read_activities(ingested)
+    observations = read_profile_observations(ingested)
+    walk = str(observations.loc[observations["observed_at"].idxmax(), "activity_id"])
+    activities.loc[activities["activity_id"] == walk, "sport"] = "walking"
+    activities.to_parquet(ingested.activities_parquet, index=False)
+    recompute(ingested)
+    recorded = _efforts(ingested)
+    assert recorded, "the fixtures must classify at least one run"
+
+    _unrecorded_maximum(ingested, keep_boundaries=True, keep_latest=True)
+    recompute(ingested)
+
+    profile = read_athlete_profile(ingested)
+    assert profile["max_hr_bpm"].eq(207.0).all()
+    assert _efforts(ingested) == recorded
+
+
 def test_recompute_is_idempotent(ingested: Paths) -> None:
     recompute(ingested)
     first = read_best_efforts(ingested)

@@ -310,6 +310,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fitness/populations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fitness Populations
+         * @description Every Garmin reading's percentile in each population, and the latest one's bands.
+         *
+         *     The bands are the bundled tables themselves, looked up at the sex and
+         *     age the stored latest placement was read at, so a curve drawn from them
+         *     passes through the percentile the analysis layer stored.
+         */
+        get: operations["fitness_populations_api_fitness_populations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/threshold": {
         parameters: {
             query?: never;
@@ -997,7 +1021,7 @@ export interface components {
         };
         /**
          * DeviceVo2maxPercentile
-         * @description Where Garmin's latest reading sits in one population.
+         * @description Where one of Garmin's readings sits in one population.
          */
         DeviceVo2maxPercentile: {
             /** Population Id */
@@ -1010,6 +1034,19 @@ export interface components {
             percentile: number;
             /** Beyond */
             beyond: string | null;
+        };
+        /**
+         * DeviceVo2maxPercentileDay
+         * @description One Garmin reading's day and where it sits in each population covering the athlete then.
+         */
+        DeviceVo2maxPercentileDay: {
+            /**
+             * Calendar Date
+             * Format: date
+             */
+            calendar_date: string;
+            /** Items */
+            items: components["schemas"]["DeviceVo2maxPercentile"][];
         };
         /**
          * DeviceVo2maxPercentiles
@@ -1050,6 +1087,19 @@ export interface components {
             vo2max: number;
             /** Vo2Max Reported */
             vo2max_reported: number;
+        };
+        /**
+         * DeviceVo2maxPopulations
+         * @description Garmin's readings in the bundled populations over time, and the latest reading's bands.
+         *
+         *     Served apart from ``Fitness`` because the plan snapshot embeds that
+         *     response, and a dated band shows the day it steps, which is a birthday.
+         */
+        DeviceVo2maxPopulations: {
+            /** Bands */
+            bands: components["schemas"]["Vo2maxBand"][];
+            /** Days */
+            days: components["schemas"]["DeviceVo2maxPercentileDay"][];
         };
         /**
          * DistributionReferences
@@ -1413,8 +1463,7 @@ export interface components {
             weeks: components["schemas"]["PeriodBucket"][];
             /** Months */
             months: components["schemas"]["PeriodBucket"][];
-            /** Zones */
-            zones: components["schemas"]["ZoneTotal"][];
+            zone_periods: components["schemas"]["ZonePeriods"];
             /** Zone Boundaries Bpm */
             zone_boundaries_bpm: number[];
             streak: components["schemas"]["Streak"];
@@ -2372,6 +2421,46 @@ export interface components {
             ctx?: Record<string, never>;
         };
         /**
+         * Vo2maxBand
+         * @description One population's band for one sex and age, as bundled in ``analysis.vo2max_norms``.
+         *
+         *     What a percentile in it is read from: ``mean`` and ``sd`` for a
+         *     population published as a normal distribution, else ``anchors``, read by
+         *     straight lines between them.
+         */
+        Vo2maxBand: {
+            /** Population Id */
+            population_id: string;
+            /** Sex */
+            sex: string;
+            /** From Age */
+            from_age: number;
+            /** To Age */
+            to_age: number | null;
+            /** N */
+            n: number;
+            /** Mean */
+            mean: number | null;
+            /** Sd */
+            sd: number | null;
+            /** Anchors */
+            anchors: components["schemas"]["Vo2maxBandAnchor"][];
+            /** Lowest Percentile */
+            lowest_percentile: number;
+            /** Highest Percentile */
+            highest_percentile: number;
+        };
+        /**
+         * Vo2maxBandAnchor
+         * @description One point a population's table prints: a VO2max and the percentile it falls at.
+         */
+        Vo2maxBandAnchor: {
+            /** Vo2Max */
+            vo2max: number;
+            /** Percentile */
+            percentile: number;
+        };
+        /**
          * Vo2maxPopulation
          * @description A published population Garmin's VO2max is placed in, named as the page names it.
          *
@@ -2464,6 +2553,42 @@ export interface components {
             high_bpm: number | null;
             /** Seconds S */
             seconds_s: number;
+        };
+        /**
+         * ZonePeriod
+         * @description Seconds in each heart rate zone over one calendar period's runs.
+         *
+         *     See ``queries.zone_time_by_period``: the band above the last configured
+         *     boundary is not served, and every period carries the same zone indices,
+         *     ascending, zeros included.
+         */
+        ZonePeriod: {
+            /**
+             * Period Start
+             * Format: date
+             */
+            period_start: string;
+            /** Runs */
+            runs: number;
+            /** Runs With Zone Time */
+            runs_with_zone_time: number;
+            /** Zones */
+            zones: components["schemas"]["ZoneTotal"][];
+        };
+        /**
+         * ZonePeriods
+         * @description Time in zone as three dense series, one per calendar period.
+         *
+         *     The weekly and monthly ones start and end on the same periods as
+         *     ``Overview.weeks`` and ``Overview.months``.
+         */
+        ZonePeriods: {
+            /** Weeks */
+            weeks: components["schemas"]["ZonePeriod"][];
+            /** Months */
+            months: components["schemas"]["ZonePeriod"][];
+            /** Years */
+            years: components["schemas"]["ZonePeriod"][];
         };
         /**
          * ZoneTotal
@@ -2813,6 +2938,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Fitness"];
+                };
+            };
+        };
+    };
+    fitness_populations_api_fitness_populations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceVo2maxPopulations"];
                 };
             };
         };

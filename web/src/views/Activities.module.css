@@ -291,6 +291,11 @@
   list-style: none;
 }
 
+/* The previous page's rows, kept on screen while the next page loads. */
+.feed[aria-busy='true'] {
+  opacity: 0.6;
+}
+
 @media (min-width: 60rem) {
   .feed {
     grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));

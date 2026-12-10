@@ -104,7 +104,7 @@ export function Progression() {
     // `to: '.'` is this route, whatever it is mounted at; naming
     // `/progression` here would couple the view to the route tree the way
     // `getRouteApi` does, and the test harness mounts it elsewhere.
-    void navigate({ to: '.', search: { distance: event.target.value } })
+    void navigate({ to: '.', search: { distance: event.target.value }, resetScroll: false })
   }
 
   const distanceKeys = recordsQuery.data?.items.map((record) => record.distance_key) ?? []

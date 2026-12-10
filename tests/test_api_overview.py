@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -10,8 +11,10 @@ from activity_analysis.config import Paths
 from activity_analysis.store.writer import (
     read_activities,
     read_activity_metrics,
+    read_zone_time,
     upsert_activities,
     write_activity_metrics,
+    write_zone_time,
 )
 
 
@@ -95,17 +98,168 @@ def test_a_run_stamped_in_the_future_is_absent_from_every_field(ingested_store: 
     # assertion below to mean anything.
     assert zone_seconds[ahead] > 0
     in_window = sum(seconds for key, seconds in zone_seconds.items() if key != ahead)
-    assert sum(zone["seconds_s"] for zone in body["zones"]) == pytest.approx(in_window)
+    for series in ("weeks", "months", "years"):
+        served = body["zone_periods"][series]
+        assert all(period["period_start"] < horizon for period in served)
+        assert sum(_period_seconds(period) for period in served) == pytest.approx(in_window)
 
 
-def test_the_overview_totals_zone_seconds_without_inventing_boundaries(
+def _period_seconds(period: dict[str, Any]) -> float:
+    return float(sum(zone["seconds_s"] for zone in period["zones"]))
+
+
+def test_the_overview_serves_zone_time_without_inventing_boundaries(
     api_client: TestClient,
 ):
     body = api_client.get("/api/overview").json()
-    assert body["zones"]
-    assert all(zone["seconds_s"] >= 0 for zone in body["zones"])
-    assert all(set(zone) == {"zone_index", "seconds_s"} for zone in body["zones"])
+    weeks = body["zone_periods"]["weeks"]
+    assert weeks
+    zones = [zone for week in weeks for zone in week["zones"]]
+    assert all(zone["seconds_s"] >= 0 for zone in zones)
+    assert all(set(zone) == {"zone_index", "seconds_s"} for zone in zones)
     assert isinstance(body["zone_boundaries_bpm"], list)
+
+
+#: Synthetic zone settings for the zone series tests: two boundaries, so zone
+#: 0 below 100 bpm, zone 1 from 100 to 150 and zone 2, open-ended, at or
+#: above 150.
+_BOUNDARIES = (100.0, 150.0)
+
+
+def _write_zones(paths: Paths, seconds: dict[str, tuple[float, float, float]]) -> None:
+    """Replace ``zone_time`` with the given seconds in zones 0, 1 and 2 per run."""
+    version = int(read_zone_time(paths)["analysis_version"].iloc[0])
+    lows = [None, *_BOUNDARIES]
+    highs = [*_BOUNDARIES, None]
+    rows = [
+        {
+            "activity_id": activity_id,
+            "zone_index": index,
+            "low_bpm": lows[index],
+            "high_bpm": highs[index],
+            "seconds_s": value,
+            "analysis_version": version,
+        }
+        for activity_id, values in seconds.items()
+        for index, value in enumerate(values)
+    ]
+    write_zone_time(paths, pd.DataFrame(rows))
+
+
+def _runs_oldest_first(paths: Paths) -> list[str]:
+    stored = read_activities(paths).sort_values("start_time_utc")
+    return [str(a) for a in stored["activity_id"]]
+
+
+def _zone_periods(paths: Paths) -> dict[str, list[dict[str, Any]]]:
+    with TestClient(create_app(paths)) as client:
+        body: dict[str, list[dict[str, Any]]] = client.get("/api/overview").json()["zone_periods"]
+    return body
+
+
+def _by_zone(period: dict[str, Any]) -> dict[int, float]:
+    return {zone["zone_index"]: zone["seconds_s"] for zone in period["zones"]}
+
+
+def test_zone_time_is_summed_per_week_month_and_year(
+    ingested_store: Paths, as_of_month_end: None
+) -> None:
+    """Each run's seconds land in the period it was run in, zone by zone.
+
+    Two fixtures fall in the week of 2026-08-17 and three in the week of
+    2026-08-24, all in August 2026. Run ``k`` holds ``k`` seconds in zone 0
+    and ``10 k`` in zone 1, so every expected sum is a sum of known integers.
+    """
+    runs = _runs_oldest_first(ingested_store)
+    _write_zones(
+        ingested_store,
+        {run: (float(k), 10.0 * k, 1000.0) for k, run in enumerate(runs, start=1)},
+    )
+
+    series = _zone_periods(ingested_store)
+
+    weeks = {week["period_start"]: _by_zone(week) for week in series["weeks"]}
+    assert weeks == {
+        "2026-08-17": {0: 1 + 2, 1: 10 + 20},
+        "2026-08-24": {0: 3 + 4 + 5, 1: 30 + 40 + 50},
+        # Today's week, with no run yet: a row of zeros, not a gap.
+        "2026-08-31": {0: 0.0, 1: 0.0},
+    }
+    assert [_by_zone(month) for month in series["months"]] == [{0: 15, 1: 150}]
+    assert [year["period_start"] for year in series["years"]] == ["2026-01-01"]
+    assert [_by_zone(year) for year in series["years"]] == [{0: 15, 1: 150}]
+
+
+def test_the_band_above_the_last_boundary_is_not_served(
+    ingested_store: Paths, as_of_month_end: None
+) -> None:
+    """The one zone with no upper edge is time above the configured maximum.
+
+    It holds 1000 s in every run here, and no period carries its index or
+    its seconds. Zone 0, open-ended at the bottom instead, is served.
+    """
+    runs = _runs_oldest_first(ingested_store)
+    _write_zones(ingested_store, dict.fromkeys(runs, (5.0, 5.0, 1000.0)))
+
+    series = _zone_periods(ingested_store)
+
+    for name in ("weeks", "months", "years"):
+        for period in series[name]:
+            assert [zone["zone_index"] for zone in period["zones"]] == [0, 1]
+    assert sum(_period_seconds(month) for month in series["months"]) == 50.0
+
+
+def test_runs_without_zone_time_are_counted_apart(
+    ingested_store: Paths, as_of_month_end: None
+) -> None:
+    """A run with no zone rows, or only zeros, is a run with nothing to stack.
+
+    The week of 2026-08-17 holds two runs: one with zone time and one with no
+    zone rows. The week of 2026-08-24 holds three with rows of zeros, which
+    must not read as a week off without saying so.
+    """
+    # The second run gets no zone rows at all, the rest rows of zeros.
+    first, _second, *rest = _runs_oldest_first(ingested_store)
+    _write_zones(
+        ingested_store,
+        {first: (10.0, 10.0, 0.0), **{run: (0.0, 0.0, 0.0) for run in rest}},
+    )
+
+    weeks = {week["period_start"]: week for week in _zone_periods(ingested_store)["weeks"]}
+
+    assert (weeks["2026-08-17"]["runs"], weeks["2026-08-17"]["runs_with_zone_time"]) == (2, 1)
+    assert (weeks["2026-08-24"]["runs"], weeks["2026-08-24"]["runs_with_zone_time"]) == (3, 0)
+    assert (weeks["2026-08-31"]["runs"], weeks["2026-08-31"]["runs_with_zone_time"]) == (0, 0)
+
+
+def test_the_zone_series_shares_the_volume_series_periods(ingested_store: Paths) -> None:
+    """One run six weeks earlier opens a gap, and both series span it alike.
+
+    The zone series reuses the volume series' span, so a chart of either can
+    be read against the other period by period.
+    """
+    stored = read_activities(ingested_store)
+    moved = str(stored.iloc[0]["activity_id"])
+    stored.loc[stored["activity_id"] == moved, "start_time_utc"] -= pd.Timedelta(weeks=6)
+    upsert_activities(ingested_store, stored)
+
+    with TestClient(create_app(ingested_store)) as client:
+        body = client.get("/api/overview").json()
+
+    for volume, zones in (("weeks", "weeks"), ("months", "months")):
+        assert [p["period_start"] for p in body["zone_periods"][zones]] == [
+            p["period_start"] for p in body[volume]
+        ]
+        assert [p["runs"] for p in body["zone_periods"][zones]] == [p["runs"] for p in body[volume]]
+    empty = [week for week in body["zone_periods"]["weeks"] if week["runs"] == 0]
+    assert len(empty) >= 3
+    assert all(_period_seconds(week) == 0.0 and week["zones"] for week in empty)
+
+
+def test_the_year_series_starts_on_the_first_of_january(api_client: TestClient) -> None:
+    years = api_client.get("/api/overview").json()["zone_periods"]["years"]
+    assert years
+    assert all(year["period_start"].endswith("-01-01") for year in years)
 
 
 def test_the_overview_reports_streak_and_consistency(api_client: TestClient):
@@ -160,7 +314,7 @@ def test_an_empty_store_has_an_overview_of_zeroes(empty_api_client: TestClient):
     body = empty_api_client.get("/api/overview").json()
     assert body["weeks"] == []
     assert body["months"] == []
-    assert body["zones"] == []
+    assert body["zone_periods"] == {"weeks": [], "months": [], "years": []}
     assert body["streak"]["current_weeks"] == 0
     assert body["consistency"]["weeks_with_a_run"] == 0
     assert body["first_run_local_date"] is None

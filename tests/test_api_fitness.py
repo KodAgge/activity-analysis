@@ -85,6 +85,7 @@ def test_the_endpoint_is_empty_on_an_empty_store(empty_api_client: TestClient) -
         "hunt3_treadmill",
         "hpi_ekblom_bak_cycle",
         "hpi_astrand_cycle",
+        "nhanes_treadmill_estimated",
     ]
 
 
@@ -180,3 +181,53 @@ def test_fitness_on_gives_garmins_unrounded_vo2max(device_store: duckdb.DuckDBPy
     )
     on = queries.fitness_on(device_store.cursor(), on=dt.date(2026, 3, 1))
     assert on["garmin_vo2max"] == 50.38
+
+
+def test_every_days_placements_are_served_oldest_first_without_an_age(
+    device_store: duckdb.DuckDBPyConnection,
+) -> None:
+    _percentiles(
+        device_store,
+        "('a', '2026-02-01', 'hunt3_treadmill', 'male', 30, 30, 39, 55.0, NULL), "
+        "('a', '2023-09-10', 'hunt3_treadmill', 'male', 28, 20, 29, 41.0, NULL), "
+        "('a', '2026-02-01', 'hpi_astrand_cycle', 'male', 30, 30, 34, 90.0, 'above')",
+    )
+    assert queries.device_percentile_days(device_store.cursor()) == [
+        {
+            "calendar_date": dt.date(2023, 9, 10),
+            "items": [
+                {
+                    "population_id": "hunt3_treadmill",
+                    "band_from_age": 20,
+                    "band_to_age": 29,
+                    "percentile": 41.0,
+                    "beyond": None,
+                }
+            ],
+        },
+        {
+            "calendar_date": dt.date(2026, 2, 1),
+            "items": [
+                {
+                    "population_id": "hpi_astrand_cycle",
+                    "band_from_age": 30,
+                    "band_to_age": 34,
+                    "percentile": 90.0,
+                    "beyond": "above",
+                },
+                {
+                    "population_id": "hunt3_treadmill",
+                    "band_from_age": 30,
+                    "band_to_age": 39,
+                    "percentile": 55.0,
+                    "beyond": None,
+                },
+            ],
+        },
+    ]
+
+
+def test_the_populations_endpoint_is_empty_on_an_empty_store(
+    empty_api_client: TestClient,
+) -> None:
+    assert empty_api_client.get("/api/fitness/populations").json() == {"bands": [], "days": []}

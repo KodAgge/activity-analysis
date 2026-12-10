@@ -1,14 +1,15 @@
-"""Training volume, zone distribution, streaks and consistency.
+"""Training volume, time in zone, streaks and consistency.
 
-Weekly and monthly buckets key on the local date rather than the UTC instant:
-a run belongs to the week the athlete ran it in, not the week UTC was in at
-the time.
+Weekly, monthly and yearly buckets key on the local date rather than the UTC
+instant: a run belongs to the week the athlete ran it in, not the week UTC
+was in at the time.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
+import duckdb
 from fastapi import APIRouter
 
 from activity_analysis.analysis import consistency as consistency_module
@@ -20,7 +21,8 @@ from activity_analysis.api.models import (
     PeriodBucket,
     Streak,
     WeekSpike,
-    ZoneTotal,
+    ZonePeriod,
+    ZonePeriods,
 )
 
 router = APIRouter(tags=["overview"])
@@ -33,6 +35,16 @@ def _today() -> date:
     the athlete's machine, so the system date is that clock.
     """
     return datetime.now(tz=UTC).astimezone().date()
+
+
+def _zone_periods(
+    cur: duckdb.DuckDBPyConnection, period: str, *, through: date, today: date
+) -> list[ZonePeriod]:
+    """One of ``Overview.zone_periods``' series, in the response model's shape."""
+    return [
+        ZonePeriod(**row)
+        for row in queries.zone_time_by_period(cur, period, through=through, today=today)
+    ]
 
 
 @router.get("/api/overview")
@@ -60,7 +72,11 @@ def overview(cur: CursorDep) -> Overview:
             PeriodBucket(**bucket)
             for bucket in queries.volume_by_period(cur, "month", through=through, today=today)
         ],
-        zones=[ZoneTotal(**zone) for zone in queries.zone_totals(cur, through=through)],
+        zone_periods=ZonePeriods(
+            weeks=_zone_periods(cur, "week", through=through, today=today),
+            months=_zone_periods(cur, "month", through=through, today=today),
+            years=_zone_periods(cur, "year", through=through, today=today),
+        ),
         zone_boundaries_bpm=queries.current_zone_boundaries(cur),
         streak=Streak(
             current_weeks=streak.current_weeks,

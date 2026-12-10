@@ -68,7 +68,7 @@ export interface PlanHeaderProps {
    * where the best run of the following four weeks fell on two days in
    * three, over the four-week stretches that held a race-like effort. Null
    * without a prediction or until a year of days has been scored around
-   * race-like efforts, runs that gave a threshold reading.
+   * race-like efforts, runs that gave a threshold reading and races.
    */
   predictedTodayBand?: { low: number; high: number } | null
   /** The zone boundaries in bpm the copied week labels its heart rate targets with, as the session dialog does. */

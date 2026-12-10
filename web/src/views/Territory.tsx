@@ -104,7 +104,7 @@ export function Territory() {
   // rather than pushing one, the way the other views' controls do, so a
   // place can be linked to and the back button leaves the view.
   const choose = (id: string) => {
-    void navigate({ to: '/territory', search: { region: id }, replace: true })
+    void navigate({ to: '/territory', search: { region: id }, replace: true, resetScroll: false })
   }
 
   const readout = (

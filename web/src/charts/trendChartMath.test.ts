@@ -61,6 +61,25 @@ describe('alignSeries', () => {
     expect(aligned.notes).toEqual(['easy', 'all_out'])
   })
 
+  it("carries each point's readout text to its series and x position, from the point whose value is there", () => {
+    const aligned = alignSeries([
+      {
+        label: 'a',
+        points: [
+          { t: 1, v: 10, readout: 'ten' },
+          { t: 2, v: 12 },
+          { t: 3, v: 13, readout: 'old' },
+          { t: 3, v: 14 },
+        ],
+      },
+      { label: 'b', points: [{ t: 2, v: 20, readout: 'twenty' }] },
+    ])
+    expect(aligned.readouts).toEqual([
+      ['ten', undefined, undefined],
+      [undefined, 'twenty', undefined],
+    ])
+  })
+
   it('keeps two runs on the same day at different times as two x positions', () => {
     // A morning easy run and an evening all-out session on one day are two
     // points, in time order, each under its own effort tag. Collapsing them

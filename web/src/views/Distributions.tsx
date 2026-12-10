@@ -126,7 +126,7 @@ export function Distributions() {
   function update(change: Partial<DistributionSearch>): void {
     // `to: '.'` is this route wherever it is mounted, for the reason
     // `views/Progression.tsx` gives.
-    void navigate({ to: '.', search: applySearchChange(search, change, today), replace: true })
+    void navigate({ to: '.', search: applySearchChange(search, change, today), replace: true, resetScroll: false })
   }
 
   function onSelect(key: string): void {
@@ -309,7 +309,7 @@ export function Distributions() {
           <p className={styles.caveat}>
             Part of a shift in {variableLabel.toLowerCase()} between {compare === 'years' ? 'years' : 'periods'} can
             come from pace.{' '}
-            <Link to="." search={applySearchChange(search, { variable: caveatTarget }, today)} replace>
+            <Link to="." search={applySearchChange(search, { variable: caveatTarget }, today)} replace resetScroll={false}>
               {variableById(caveatTarget).label(referenceMps)}
             </Link>{' '}
             holds the pace fixed.

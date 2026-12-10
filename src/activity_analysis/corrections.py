@@ -1,9 +1,12 @@
-"""The athlete's corrections to what a device recorded: a run's official distance.
+"""The athlete's corrections to what a device recorded: official distances and races.
 
 Written by ``activity-analysis correct`` into ``data/corrections.json`` and
-read by ``recompute``, which scales the run's distances and speeds to it; see
-``analysis/official_distance.py`` and docs/reference/math/best-efforts.md,
-"Correcting a run to its official distance".
+read by ``recompute``, which scales the run's distances and speeds to an
+official distance (``analysis/official_distance.py`` and
+docs/reference/math/best-efforts.md, "Correcting a run to its official
+distance") and scores the best-efforts band around the races
+(docs/reference/math/predictions.md, "Which days are scored"). No device
+records that a run was a race, so that is the athlete's to say too.
 
 It sits beside the canonical layer, as ``data/athlete.json`` and
 ``data/athlete_log.json`` do, rather than in it: every canonical table can be
@@ -15,7 +18,11 @@ cannot, so a reset of ``data/canonical/`` must not take it. No ``ingest`` or
 One JSON object, so other kinds of correction can sit beside the first:
 
     {"official_distances": {"<activity_id>": {"distance_m": 10000.0,
-                                              "recorded_at": "2026-12-05T10:12:00Z"}}}
+                                              "recorded_at": "2026-12-05T10:12:00Z"}},
+     "races": {"<activity_id>": {"recorded_at": "2026-12-09T21:40:00Z"}}}
+
+A run with an official distance is a race without being marked one: the
+course was measured because it was raced.
 
 Keyed by activity id alone: ids are content-derived from the athlete and the
 start, so one id never names two athletes' runs. The models are the one
@@ -57,10 +64,34 @@ class OfficialDistance(_Strict):
     recorded_at: AwareDatetime
 
 
+class Race(_Strict):
+    """A run the athlete raced, or ran as a time trial: an all-out effort by intent."""
+
+    recorded_at: AwareDatetime
+
+
 class Corrections(_Strict):
     """Every correction the athlete set, by kind."""
 
     official_distances: dict[str, OfficialDistance] = {}
+    races: dict[str, Race] = {}
+
+    def race_ids(self) -> set[str]:
+        """The runs that were races: those marked one, and those with an official distance."""
+        return set(self.races) | set(self.official_distances)
+
+    def with_race(self, activity_id: str, *, now: datetime) -> Self:
+        """These corrections with the run marked a race, keeping the time it was first marked."""
+        if activity_id in self.races:
+            return self
+        entry = Race(recorded_at=now)
+        return self.model_copy(update={"races": {**self.races, activity_id: entry}})
+
+    def without_race(self, activity_id: str) -> Self:
+        if activity_id not in self.races:
+            raise CorrectionsError(f"run {activity_id} is not marked a race")
+        kept = {key: value for key, value in self.races.items() if key != activity_id}
+        return self.model_copy(update={"races": kept})
 
     def with_distance(self, activity_id: str, distance_m: float, *, now: datetime) -> Self:
         """These corrections with the run's official distance set, replacing any it had."""

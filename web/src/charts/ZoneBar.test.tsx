@@ -42,7 +42,7 @@ describe('ZoneBar', () => {
     // "above your own maximum" and holds 0 seconds across all 223
     // activities with zone data. It is unreachable by construction rather
     // than merely empty.
-    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
     expect(container.querySelectorAll('tbody tr')).toHaveLength(6)
     expect(container.querySelector('tr[data-zone="6"]')).toBeNull()
     expect(within(container).queryByText('Z6')).toBeNull()
@@ -56,7 +56,7 @@ describe('ZoneBar', () => {
     const emptyTopZones = REALISTIC_BUCKETS.map((bucket) =>
       bucket.zone_index === 5 ? { ...bucket, seconds_s: 0 } : bucket,
     )
-    const { container } = render(<ZoneBar buckets={emptyTopZones} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={emptyTopZones} />)
 
     const zone5 = within(rowFor(container, 5))
     expect(zone5.getByText('0:00')).toBeInTheDocument()
@@ -74,7 +74,7 @@ describe('ZoneBar', () => {
     const reachedAboveTop = REALISTIC_BUCKETS.map((bucket) =>
       bucket.zone_index === 6 ? { ...bucket, seconds_s: 90 } : bucket,
     )
-    const { container } = render(<ZoneBar buckets={reachedAboveTop} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={reachedAboveTop} />)
 
     const zone6 = within(rowFor(container, 6))
     expect(zone6.getByText('1:30')).toBeInTheDocument()
@@ -96,7 +96,7 @@ describe('ZoneBar', () => {
       { zone_index: 6, seconds_s: 240, low_bpm: 207, high_bpm: 215 },
       { zone_index: 7, seconds_s: 0, low_bpm: 215, high_bpm: null },
     ]
-    const { container } = render(<ZoneBar buckets={sevenBoundaryBuckets} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={sevenBoundaryBuckets} />)
 
     // Zone 6 is a real measured zone here: its own seconds, its own edges,
     // and it must not be dropped just because it is the seventh row.
@@ -112,7 +112,7 @@ describe('ZoneBar', () => {
   })
 
   it("carries each zone's bpm edges and its own duration in its own row", () => {
-    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
 
     // 900 s is 15:00, and zone 3's edges are its own, not a neighbour's.
     const zone3 = within(rowFor(container, 3))
@@ -146,7 +146,7 @@ describe('ZoneBar', () => {
       { zone_index: 0, seconds_s: 120, low_bpm: null, high_bpm: null },
       { zone_index: 1, seconds_s: 300, low_bpm: null, high_bpm: null },
     ]
-    const { container } = render(<ZoneBar buckets={noBoundaryBuckets} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={noBoundaryBuckets} />)
 
     // One cell per bucket the input carried. A bucket with no edges at all
     // is never dropped: the rule needs to see a floor and no ceiling, and
@@ -175,7 +175,7 @@ describe('ZoneBar', () => {
     // average.
     const MONO_GLYPHS_THAT_FIT_WITH_PADDING = 9
 
-    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
     const edges = Array.from(container.querySelectorAll<HTMLElement>('tbody td:first-of-type'), (cell) =>
       (cell.textContent ?? '').trim(),
     )
@@ -193,7 +193,7 @@ describe('ZoneBar', () => {
     // unreadable - the same failure the splits bars had. Scaled to the
     // largest, zone 3 fills the track and every other zone is a legible
     // fraction of it.
-    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
 
     expect(barPercent(container, 3)).toBe(100)
     // 700/900 and 600/900, not 700/2760 and 600/2760.
@@ -205,7 +205,7 @@ describe('ZoneBar', () => {
     // The bar is relative to the largest zone; the percentage is relative
     // to the whole activity. Conflating them would either mis-scale the
     // bars or misreport the shares, and one number cannot be both.
-    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={false} />)
+    const { container } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
     const total = REALISTIC_BUCKETS.reduce((sum, bucket) => sum + bucket.seconds_s, 0)
 
     expect(within(rowFor(container, 3)).getByText(`${String(Math.round((900 / total) * 100))}%`)).toBeInTheDocument()
@@ -213,20 +213,15 @@ describe('ZoneBar', () => {
     expect(Math.round((900 / total) * 100)).not.toBe(100)
   })
 
-  it('captions the boundaries as configured today when summed across a period', () => {
-    const { getByText } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={true} />)
-    expect(getByText(/as configured today/i)).toBeInTheDocument()
-  })
-
-  it("captions the boundaries as recorded for the activity when they are one activity's own", () => {
-    const { getByText } = render(<ZoneBar buckets={REALISTIC_BUCKETS} boundariesAreCurrentSettings={false} />)
+  it('captions the boundaries as recorded for the activity', () => {
+    const { getByText } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
     expect(getByText(/as recorded for this activity/i)).toBeInTheDocument()
   })
 
   it('states the absence rather than drawing rows when there are no zone rows at all', () => {
     // The real shape of 84 of 307 runs: no heart rate, so no `zone_time`
     // rows, so `buckets` arrives empty.
-    const { container, getByText, getByRole } = render(<ZoneBar buckets={[]} boundariesAreCurrentSettings={false} />)
+    const { container, getByText, getByRole } = render(<ZoneBar buckets={[]} />)
     expect(container.querySelector('table')).toBeNull()
     expect(getByText(/no heart rate zone data/i)).toBeInTheDocument()
     // I6: through the shared `Absent` component - `role="note"` is its own
@@ -244,7 +239,7 @@ describe('ZoneBar', () => {
       { zone_index: 1, seconds_s: 0 },
       { zone_index: 2, seconds_s: 0 },
     ]
-    const { container, getByText } = render(<ZoneBar buckets={allZero} boundariesAreCurrentSettings={false} />)
+    const { container, getByText } = render(<ZoneBar buckets={allZero} />)
     expect(container.querySelector('table')).toBeNull()
     expect(getByText(/no heart rate zone data/i)).toBeInTheDocument()
   })

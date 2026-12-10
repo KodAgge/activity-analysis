@@ -525,9 +525,13 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     sessions = activities[activities["sport"].isin(LOAD_ONLY_SPORTS)]
 
     # Scoped to running because zone settings are per sport in FIT. See
-    # observations_for_sport for what happens when they are not scoped.
+    # observations_for_sport for what happens when they are not scoped. Every
+    # sport's observations may still confirm the running zone set's maximum,
+    # for watches that write none into a running file: infer_missing_max_hr.
     observations = read_profile_observations(paths)
-    profile = version_profile(observations_for_sport(observations, activities, RUNNING_SPORT))
+    profile = version_profile(
+        observations_for_sport(observations, activities, RUNNING_SPORT), confirming=observations
+    )
     profile["analysis_version"] = ANALYSIS_VERSION
     write_athlete_profile(paths, profile)
     result.profile_intervals = len(profile)
@@ -535,16 +539,20 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     laps_all = read_laps(paths)
     tag_rows: list[dict[str, Any]] = []
 
-    # The official distances the athlete gave, by activity id. An unreadable
-    # file is reported and corrects nothing, rather than failing the rebuild.
+    # The official distances the athlete gave, by activity id, and the runs
+    # that were races. An unreadable file is reported and corrects nothing,
+    # rather than failing the rebuild.
     try:
+        stored_corrections = read_corrections(paths)
         official = {
             activity_id: entry.distance_m
-            for activity_id, entry in read_corrections(paths).official_distances.items()
+            for activity_id, entry in stored_corrections.official_distances.items()
         }
+        races = stored_corrections.race_ids()
     except CorrectionsError as exc:
         result.errors.append(("corrections", str(exc)))
         official = {}
+        races = set()
     correction_rows: list[Correction] = []
 
     effort_frames: list[pd.DataFrame] = []
@@ -833,7 +841,8 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     # maximum rest on the runs before it, and contained: a failure leaves all
     # six tables written empty rather than stale. It reads nothing the fitness
     # pass writes, and runs before it because the fitness pass scores the
-    # best-efforts band around the runs that gave a threshold reading.
+    # best-efforts band around the runs that gave a threshold reading, beside
+    # the races.
     # Outdoor only for the readings, by the rule the records use, because a
     # treadmill's speed would distort which of a run's efforts is its hardest.
     # Only a run the loop above tagged all out gives a reading at all, and
@@ -866,10 +875,11 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     # still leave every table rewritten, with this one empty rather than
     # stale. The grids are read back from the derived layer rather than kept
     # from the loop, so that this block depends on nothing above it except
-    # what the loop wrote and the threshold readings: the runs that gave one
-    # are the race-like efforts the best-efforts band is scored around, so a
-    # failed threshold pass leaves the band unmeasured, not scored on every
-    # four weeks.
+    # what the loop wrote, the threshold readings and the races: the runs
+    # that gave a reading and the runs the athlete raced are the race-like
+    # efforts the best-efforts band is scored around. A failed threshold pass
+    # leaves only the races to score it around, and with neither the band
+    # goes unmeasured rather than scored on every four weeks.
     fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)
     try:
         grids: dict[str, tuple[Any, Any]] = {}
@@ -888,7 +898,7 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
             grids,
             max_hr_by_activity,
             not_known_outdoors,
-            set(threshold.readings["activity_id"].astype(str)),
+            set(threshold.readings["activity_id"].astype(str)) | races,
         )
         if fitness_all.empty:
             fitness_all = empty_frame(FITNESS_SERIES_SCHEMA)

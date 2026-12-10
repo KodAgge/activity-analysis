@@ -114,6 +114,7 @@ def test_garmins_vo2max_is_placed_in_every_covering_population(graded_store: Pat
         "hpi_astrand_cycle",
         "hpi_ekblom_bak_cycle",
         "hunt3_treadmill",
+        "nhanes_treadmill_estimated",
     ]
     with TestClient(create_app(graded_store)) as client:
         fitness = client.get("/api/fitness").json()
@@ -131,7 +132,64 @@ def test_garmins_vo2max_is_placed_in_every_covering_population(graded_store: Pat
             "hunt3_treadmill",
             "hpi_ekblom_bak_cycle",
             "hpi_astrand_cycle",
+            "nhanes_treadmill_estimated",
         ]
+
+
+def test_every_reading_is_served_over_time_with_the_latest_readings_bands(graded_store: Paths):
+    # 34 then 35: the Swedish tables' five-year band steps, HUNT 3's decade does not.
+    _garmin_vo2max(graded_store, {date(2024, 12, 31): 49.1, date(2025, 1, 1): 49.1})
+    with TestClient(create_app(graded_store)) as client:
+        body = client.get("/api/fitness/populations").json()
+    days = body["days"]
+    assert [day["calendar_date"] for day in days] == ["2024-12-31", "2025-01-01"]
+    bands_by_day = [
+        {row["population_id"]: row["band_from_age"] for row in day["items"]} for day in days
+    ]
+    assert bands_by_day == [
+        {
+            "hpi_astrand_cycle": 30,
+            "hpi_ekblom_bak_cycle": 30,
+            "hunt3_treadmill": 30,
+            "nhanes_treadmill_estimated": 30,
+        },
+        {
+            "hpi_astrand_cycle": 35,
+            "hpi_ekblom_bak_cycle": 35,
+            "hunt3_treadmill": 30,
+            "nhanes_treadmill_estimated": 30,
+        },
+    ]
+    # No age on any day: only the band each was read in.
+    assert all("age_years" not in row for day in days for row in day["items"])
+
+    bands = {band["population_id"]: band for band in body["bands"]}
+    assert [band["population_id"] for band in body["bands"]] == [
+        "hunt3_treadmill",
+        "hpi_ekblom_bak_cycle",
+        "hpi_astrand_cycle",
+        "nhanes_treadmill_estimated",
+    ]
+    hunt = bands["hunt3_treadmill"]
+    assert (hunt["sex"], hunt["from_age"], hunt["to_age"], hunt["n"]) == ("male", 30, 39, 324)
+    assert (hunt["mean"], hunt["sd"], hunt["anchors"]) == (49.1, 7.5, [])
+    assert (hunt["lowest_percentile"], hunt["highest_percentile"]) == (1.0, 99.0)
+    astrand = bands["hpi_astrand_cycle"]
+    assert (astrand["from_age"], astrand["to_age"], astrand["mean"]) == (35, 39, None)
+    assert [anchor["percentile"] for anchor in astrand["anchors"]] == [10, 25, 40, 60, 75, 90]
+    # Table 2's men 35-39: "Average" up to 40.4, "Somewhat high" from 40.5.
+    assert astrand["anchors"][3]["vo2max"] == pytest.approx(40.45)
+    assert (astrand["lowest_percentile"], astrand["highest_percentile"]) == (10.0, 90.0)
+    nhanes = bands["nhanes_treadmill_estimated"]
+    assert (nhanes["from_age"], nhanes["to_age"], nhanes["n"]) == (30, 39, 578)
+    assert len(nhanes["anchors"]) == 21
+    assert (nhanes["lowest_percentile"], nhanes["highest_percentile"]) == (2.5, 97.5)
+
+
+def test_the_populations_carry_no_bands_without_a_placed_latest_reading(ingested_store: Paths):
+    _garmin_vo2max(ingested_store, {date(2026, 8, 28): 49.1})
+    with TestClient(create_app(ingested_store)) as client:
+        assert client.get("/api/fitness/populations").json() == {"bands": [], "days": []}
 
 
 #: Keys that carry an age, or a grade or standard that implies one.
@@ -173,6 +231,8 @@ def test_the_plan_snapshot_carries_one_age_and_no_birth_date(graded_store: Paths
         ("/api/fitness", "body", "latest_device_percentiles", "age_years")
     ]
     assert responses["/api/fitness"]["body"]["latest_device_percentiles"]["age_years"] == 36
+    # Every day's band would date the birthday's steps; the snapshot asks for none.
+    assert not any(key.startswith("/api/fitness/populations") for key in responses)
 
 
 def test_the_setting_wins_and_regrades(graded_store: Paths):

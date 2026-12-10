@@ -501,9 +501,10 @@ FITNESS_SERIES_SCHEMA = pa.schema(
         #: The best-efforts value plus each edge of its measured band, the 16th
         #: and 84th percentiles of where the best run of the next four weeks
         #: fell against the series, scored only on days whose four weeks held a
-        #: run that gave a threshold reading. Null on every row when the history
-        #: scores fewer than a year of such days, so also when it has no
-        #: threshold readings or the threshold pass failed.
+        #: run that gave a threshold reading or a race, marked with ``correct
+        #: race`` or given an official distance. Null on every row when the
+        #: history scores fewer than a year of such days, so also when it has
+        #: neither threshold readings nor races.
         ("best_efforts_low_vdot", pa.float64()),
         ("best_efforts_high_vdot", pa.float64()),
         ("ordinary_runs_vdot", pa.float64()),

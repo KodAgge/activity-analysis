@@ -1,4 +1,4 @@
-"""`activity-analysis correct`: a run's official distance, applied by recompute everywhere."""
+"""`activity-analysis correct`: official distances, applied by recompute everywhere, and races."""
 
 from __future__ import annotations
 
@@ -178,7 +178,7 @@ def test_clearing_a_correction_restores_the_recorded_run(ingested_store: Paths):
     pd.testing.assert_frame_equal(_efforts(paths), before)
     assert read_distance_corrections(paths).empty
     # Kept, empty, so its time still tells derived_is_behind it changed.
-    assert json.loads(paths.corrections.read_text()) == {"official_distances": {}}
+    assert json.loads(paths.corrections.read_text()) == {"official_distances": {}, "races": {}}
     assert "official distances: none" in _correct(paths, "list").output
 
 
@@ -320,3 +320,132 @@ def test_the_correction_survives_a_forced_reingest(tmp_path: Path, all_fit_fixtu
     (row,) = read_distance_corrections(paths).to_dict("records")
     assert row["activity_id"] == _run_on(paths, REFERENCE_DAY)
     assert row["official_distance_m"] == pytest.approx(7600.0)
+
+
+def test_a_marked_race_is_stored_listed_and_unmarked(ingested_store: Paths):
+    paths = ingested_store
+    run_id = _run_on(paths, REFERENCE_DAY)
+    marked = _correct(paths, "race", REFERENCE_DAY, "--no-recompute")
+    assert marked.exit_code == 0, marked.output
+    assert "marked a race" in marked.output
+    assert set(corrections.read(paths).races) == {run_id}
+    assert derived_is_behind(paths)
+
+    again = _correct(paths, "race", run_id, "--no-recompute")
+    assert again.exit_code == 0, again.output
+    assert "already marked a race" in again.output
+
+    listed = _correct(paths, "list")
+    assert listed.exit_code == 0, listed.output
+    assert "races:" in listed.output
+    assert REFERENCE_DAY in listed.output.split("races:")[1]
+    assert "(official distance)" not in listed.output
+
+    cleared = _correct(paths, "race", REFERENCE_DAY, "--clear", "--no-recompute")
+    assert cleared.exit_code == 0, cleared.output
+    assert corrections.read(paths).races == {}
+    assert "races: none marked" in _correct(paths, "list").output
+    refused = _correct(paths, "race", run_id, "--clear", "--no-recompute")
+    assert refused.exit_code == 1
+    assert "is not marked a race" in refused.output
+
+
+def test_a_run_with_an_official_distance_is_shown_and_kept_as_a_race(ingested_store: Paths):
+    """Marking it again writes nothing, unmarking it names the distance, and the list shows it."""
+    paths = ingested_store
+    run_id = _run_on(paths, REFERENCE_DAY)
+    measured = _correct(
+        paths, "distance", REFERENCE_DAY, "--km", str(OFFICIAL_KM), "--no-recompute"
+    )
+    assert measured.exit_code == 0, measured.output
+    written = paths.corrections.read_bytes()
+
+    again = _correct(paths, "race", REFERENCE_DAY, "--no-recompute")
+    assert again.exit_code == 0, again.output
+    assert "already counts as a race through its official distance" in again.output
+    assert paths.corrections.read_bytes() == written
+
+    refused = _correct(paths, "race", run_id, "--clear", "--no-recompute")
+    assert refused.exit_code == 1
+    assert "counts as one through its official distance" in refused.output
+    assert f"correct distance {run_id} --clear" in refused.output
+    assert paths.corrections.read_bytes() == written
+
+    listed = _correct(paths, "list")
+    assert listed.exit_code == 0, listed.output
+    races = listed.output.split("races:")[1].splitlines()
+    (line,) = [line for line in races if REFERENCE_DAY in line]
+    assert line.endswith(" (official distance)")
+    assert "no longer in the store" not in listed.output
+
+    cleared = _correct(paths, "distance", run_id, "--clear", "--no-recompute")
+    assert cleared.exit_code == 0, cleared.output
+    assert "races: none marked" in _correct(paths, "list").output
+
+
+def test_unmarking_a_race_with_an_official_distance_says_it_still_counts(
+    ingested_store: Paths,
+):
+    paths = ingested_store
+    run_id = _run_on(paths, REFERENCE_DAY)
+    assert _correct(paths, "race", REFERENCE_DAY, "--no-recompute").exit_code == 0
+    measured = _correct(
+        paths, "distance", REFERENCE_DAY, "--km", str(OFFICIAL_KM), "--no-recompute"
+    )
+    assert measured.exit_code == 0, measured.output
+
+    cleared = _correct(paths, "race", run_id, "--clear", "--no-recompute")
+    assert cleared.exit_code == 0, cleared.output
+    assert "no longer marked a race" in cleared.output
+    assert "still counts as a race through its official distance" in cleared.output
+    assert f"correct distance {run_id} --clear" in cleared.output
+    stored = corrections.read(paths)
+    assert stored.races == {}
+    assert stored.race_ids() == {run_id}
+
+
+def test_a_run_with_an_official_distance_is_a_race_without_a_mark():
+    now = datetime(2026, 12, 9, tzinfo=UTC)
+    stored = corrections.Corrections().with_distance("measured", 5000.0, now=now)
+    stored = stored.with_race("marked", now=now)
+    assert stored.race_ids() == {"measured", "marked"}
+    # Marking again keeps the time it was first marked.
+    later = stored.with_race("marked", now=datetime(2026, 12, 10, tzinfo=UTC))
+    assert later.races["marked"].recorded_at == now
+
+
+def test_a_file_written_before_races_existed_still_reads():
+    stored = corrections.Corrections.model_validate_json(
+        '{"official_distances": {"x": {"distance_m": 5000, "recorded_at": "2026-12-05T10:00:00Z"}}}'
+    )
+    assert stored.races == {}
+    assert stored.race_ids() == {"x"}
+
+
+def test_recompute_scores_the_band_around_the_marked_races(
+    ingested_store: Paths, monkeypatch: pytest.MonkeyPatch
+):
+    """The races reach the fitness pass beside the threshold readings, which they add to."""
+    from activity_analysis.analysis import pipeline
+
+    paths = ingested_store
+    run_id = _run_on(paths, REFERENCE_DAY)
+    now = datetime(2026, 12, 9, tzinfo=UTC)
+    corrections.write(
+        paths,
+        corrections.Corrections()
+        .with_race(run_id, now=now)
+        .with_distance("measured", 5000.0, now=now),
+    )
+    seen: list[set[str]] = []
+    real = pipeline.fitness_rows
+
+    def capture(*args, **kwargs):
+        seen.append(set(args[5]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "fitness_rows", capture)
+    result = recompute(paths)
+    assert result.errors == []
+    assert len(seen) == 1
+    assert {run_id, "measured"} <= seen[0]

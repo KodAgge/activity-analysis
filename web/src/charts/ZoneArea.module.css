@@ -1,0 +1,144 @@
+/*
+ * See `ZoneArea.tsx`. The key is the heart-rate mix's on Trends, with each
+ * zone's bpm range beside its name as `ZoneBar` gives it; the readout is the
+ * volume bars' box, set beside the pointer rather than centred on it.
+ */
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The zone's name, set as `ZoneBar` sets its row names. */
+.legendName {
+  color: var(--ink-dim);
+  font-weight: var(--weight-medium);
+}
+
+.legendEdges {
+  color: var(--ink-dim);
+}
+
+/* A zone's swatch: a small square in the zone's colour. */
+.swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 1px;
+}
+
+/* A definite height imposed from outside, which the canvas is built at; see `UPlot.tsx`. */
+.chart {
+  position: relative;
+  width: 100%;
+  height: var(--chart-height);
+}
+
+/*
+ * The hover readout. Out of flow, so it adds no height to the box the
+ * chart's ResizeObserver watches, and with no transform: `left` is its
+ * left edge, which `sideReadoutLeft` places beside the pointer.
+ */
+.readout {
+  position: absolute;
+  top: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.readoutWhen {
+  margin: 0 0 var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Name, time and share in three columns shared by every row, so the
+   numbers line up down the readout; each row is a subgrid of it. */
+.readoutGrid {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  column-gap: var(--space-3);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.readoutRow {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.readoutName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.readoutValue {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A zone's share of the period: the same seconds restated, so dim. */
+.readoutShare {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* The sum under the zones, a hairline above it as a total under a column. */
+.readoutTotal {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: var(--hairline);
+}
+
+.readoutNote {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.caption {
+  max-width: 40rem;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-body);
+}

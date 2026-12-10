@@ -2,7 +2,7 @@
 
 A RUN argument is an activity id, or a local date that holds exactly one run;
 a date with none or several exits 1 listing that day's runs with their ids,
-so the athlete can name one. ``log effort`` and ``correct distance`` take it.
+so the athlete can name one. ``log effort``, ``correct distance`` and ``correct race`` take it.
 """
 
 from __future__ import annotations

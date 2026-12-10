@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, getRouteApi } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
@@ -559,7 +559,7 @@ export function Activities() {
    */
   const patch = useCallback<Patch>(
     (next, replace = false) => {
-      navigate({ search: (prev) => ({ ...prev, ...next, offset: 0 }), replace })
+      navigate({ search: (prev) => ({ ...prev, ...next, offset: 0 }), replace, resetScroll: false })
     },
     [navigate],
   )
@@ -577,7 +577,11 @@ export function Activities() {
   )
 
   const sportsQuery = useQuery(queries.sports())
-  const activitiesQuery = useQuery(queries.activities(search))
+  // The previous page stays on screen while the next one loads. Unmounting
+  // it for "Loading activities…" shrank the page to the viewport, and the
+  // browser then moved the scroll to the top on its own, `resetScroll:
+  // false` in `patch` notwithstanding.
+  const activitiesQuery = useQuery({ ...queries.activities(search), placeholderData: keepPreviousData })
 
   function goToOffset(offset: number) {
     navigate({ search: (prev) => ({ ...prev, offset }) })
@@ -913,8 +917,14 @@ export function Activities() {
           {/* Named, because "a list" is what a screen reader would
               otherwise announce it as, and this page has a sport picker
               full of options and a sheet full of fields to tell it apart
-              from. */}
-          <ul className={styles.feed} aria-label="Activities">
+              from. `aria-busy` while these are the previous query's rows
+              kept on screen for the next one: the dimming says they are
+              being replaced, and the attribute says it to a screen reader. */}
+          <ul
+            className={styles.feed}
+            aria-label="Activities"
+            aria-busy={activitiesQuery.isPlaceholderData}
+          >
             {page.items.map((activity) => (
               <ActivityCard key={activity.activity_id} activity={activity} />
             ))}

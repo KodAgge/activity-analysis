@@ -334,8 +334,9 @@ def best_efforts_band(
     and ``day_best`` the highest eligible run VDOT of at least
     ``MIN_PREDICTION_DISTANCE_M`` on each of the same days, NaN on a day
     without one. ``race_like`` marks the days that held a race-like effort,
-    a run that gave a threshold reading. A day is scored when it has a series
-    value and a race-like effort in the ``BAND_HORIZON_DAYS`` after it, and
+    a run that gave a threshold reading or a race, marked with ``correct
+    race`` or given an official distance. A day is scored when it has a
+    series value and a race-like effort in the ``BAND_HORIZON_DAYS`` after it, and
     only when that whole horizon lies inside the history: the newest four
     weeks cannot have seen their best run yet. Returns the ``BAND_QUANTILES``
     of the scored errors, each the best run ahead, race-like or not, less the
@@ -374,8 +375,9 @@ def _prediction_vdots(
     ``rows`` carries ``local_date`` and ``hr_vo2max_smoothed``; ``run_vdot_1k``
     is each row's highest VDOT over its eligible efforts of at least
     ``MIN_PREDICTION_DISTANCE_M``, NaN where it has none, and ``race_like``
-    whether the row's run gave a threshold reading, which the band is scored
-    around. Both series are
+    whether the row's run gave a threshold reading or was a race, marked
+    with ``correct race`` or given an official distance, which the band is
+    scored around. Both series are
     computed per calendar day over ``PREDICTION_WINDOW_DAYS``, then averaged
     over ``SMOOTHING_WINDOW_DAYS`` days, so a day with no run still weighs in
     and a run's value is not counted again for each run that shares its week.
@@ -465,9 +467,11 @@ def fitness_rows(
     estimates: their best efforts cannot count toward VDOT, and no heart-rate
     estimate is computed for them, so such an activity contributes no row.
     ``race_like_ids`` are the runs that gave a threshold reading
-    (``threshold.run_readings``), the race-like efforts the best-efforts band
-    is scored around. The caller supplies all four because this module reads
-    no store, the same arrangement ``analysis.tags`` uses.
+    (``threshold.run_readings``) and the races the athlete marked or gave an
+    official distance (``corrections.Corrections.race_ids``), the race-like
+    efforts the best-efforts band is scored around. The caller supplies all
+    four because this module reads no store, the same arrangement
+    ``analysis.tags`` uses.
 
     The exclusion holds on the heart-rate side for the same reason
     ``analysis.efficiency`` excludes indoor runs: a treadmill speed comes

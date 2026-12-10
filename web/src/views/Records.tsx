@@ -157,7 +157,7 @@ export function Records() {
               years={years}
               year={year}
               onChange={(next) => {
-                void navigate({ to: '.', search: next === undefined ? {} : { year: next }, replace: true })
+                void navigate({ to: '.', search: next === undefined ? {} : { year: next }, replace: true, resetScroll: false })
               }}
             />
           )}

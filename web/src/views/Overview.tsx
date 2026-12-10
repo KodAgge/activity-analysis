@@ -1,16 +1,39 @@
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { VolumeBars } from '../charts/VolumeBars'
-import { ZoneBar } from '../charts/ZoneBar'
+import { ZoneArea } from '../charts/ZoneArea'
 import { localIsoDate, TREND_WINDOW_WEEKS, trendLastIndex } from '../charts/volumeBarsMath'
-import { zoneEdgesFromBoundaries } from '../charts/zoneBoundaries'
 import { describeApiError } from '../api/errors'
+import {
+  DEFAULT_ZONE_GROUPING,
+  DEFAULT_ZONE_SCALE,
+  validateOverviewSearch,
+  type OverviewSearch,
+  type ZoneGrouping,
+  type ZoneScale,
+} from '../api/overviewSearch'
 import { queries } from '../api/queries'
 import { Section } from '../components/Section'
+import { Segmented } from '../components/Segmented'
 import { StatRail } from '../components/StatRail'
 import { WeekSpike } from '../components/WeekSpike'
 import styles from './Overview.module.css'
 
 const TWELVE_WEEKS = 12
+
+const ZONE_GROUPINGS: readonly { value: ZoneGrouping; label: string }[] = [
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'year', label: 'Year' },
+]
+
+const ZONE_SCALES: readonly { value: ZoneScale; label: string }[] = [
+  { value: 'share', label: '%' },
+  { value: 'time', label: 'Time' },
+]
+
+/** Which of `Overview.zone_periods`' series a grouping reads. */
+const ZONE_SERIES = { week: 'weeks', month: 'months', year: 'years' } as const
 
 /**
  * The first screen the athlete sees: what training has looked like lately.
@@ -22,6 +45,13 @@ const TWELVE_WEEKS = 12
  * full history, where at 148 weeks each bar is about four pixels wide and
  * cannot answer the question the application is opened with.
  *
+ * The zone distribution is time in each zone over time, a stacked area
+ * grouped by week, month or year and drawn as each zone's share or as time,
+ * chosen with the buttons on its heading and kept in the URL as `zones` and
+ * `zoneScale`. It replaced a single bar of all-time totals on 2026-12-09,
+ * and gained the share, its default, on 2026-12-10, both at the
+ * maintainer's request.
+ *
  * **The screen has no containers.** Title, stats, section headings and
  * charts all start at the page gutter and end at it, and the only chrome
  * on the whole scroll is one full-bleed rule per section boundary - which
@@ -32,6 +62,14 @@ const TWELVE_WEEKS = 12
  */
 export function Overview() {
   const { data, isPending, isError, error } = useQuery(queries.overview())
+  const rawSearch = useSearch({ strict: false })
+  const navigate = useNavigate()
+  // Re-validated here as well as in the route, for the reason
+  // `views/Progression.tsx` gives: the router merges the validated search
+  // back over the raw one.
+  const search = validateOverviewSearch(rawSearch as Record<string, unknown>)
+  const grouping = search.zones ?? DEFAULT_ZONE_GROUPING
+  const zoneScale = search.zoneScale ?? DEFAULT_ZONE_SCALE
 
   if (isPending) {
     return <p>Loading the overview…</p>
@@ -79,23 +117,18 @@ export function Overview() {
     ),
   }
 
-  // `zone_boundaries_bpm` says, by construction, exactly how many zones
-  // there are - n boundaries define n + 1 zones, see
-  // `zoneEdgesFromBoundaries` - so driving the join from its output rather
-  // than from `overview.zones` means this code does not have to assume
-  // `zones` is complete or in zone-index order to render every band. In
-  // the real store the two sides are in fact equivalent: every activity's
-  // own `zone_time` writes a row for every zone, the always-zero "above
-  // maximum" one included, so a summed `zones` already carries one row per
-  // index too. The join is written this way anyway, because the boundary
-  // count is the one guarantee that does not depend on that being true.
-  const secondsByZoneIndex = new Map(overview.zones.map((zone) => [zone.zone_index, zone.seconds_s]))
-  const zoneBuckets = zoneEdgesFromBoundaries(overview.zone_boundaries_bpm).map((edge) => ({
-    zone_index: edge.zone_index,
-    seconds_s: secondsByZoneIndex.get(edge.zone_index) ?? 0,
-    low_bpm: edge.low_bpm,
-    high_bpm: edge.high_bpm,
-  }))
+  function chooseZones(next: OverviewSearch): void {
+    // `to: '.'` is this route wherever it is mounted, and `replace` keeps a
+    // toggle from stacking history entries, as every view's controls do.
+    // `resetScroll: false` because the router scrolls to the top on every
+    // navigation by default, and these buttons sit a screen down the page.
+    void navigate({
+      to: '.',
+      search: validateOverviewSearch({ zones: grouping, zoneScale, ...next }),
+      replace: true,
+      resetScroll: false,
+    })
+  }
 
   return (
     <div className={styles.overview}>
@@ -139,8 +172,44 @@ export function Overview() {
         <VolumeBars periods={lastTwelveWeeks} metric="distance" bucket="week" markEmpty />
       </Section>
 
-      <Section title="Time in zone" divided>
-        <ZoneBar buckets={zoneBuckets} boundariesAreCurrentSettings />
+      <Section
+        title="Time in zone"
+        note={
+          zoneScale === 'share'
+            ? `Each zone's share of the time per ${grouping}, the lowest zone at the bottom`
+            : `Per ${grouping}, the lowest zone at the bottom`
+        }
+        divided
+        aside={
+          <div className={styles.zoneControls}>
+            <Segmented
+              legend="Show as"
+              legendHidden
+              options={ZONE_SCALES}
+              value={zoneScale}
+              onChange={(next) => {
+                chooseZones({ zoneScale: next })
+              }}
+            />
+            <Segmented
+              legend="Group by"
+              legendHidden
+              options={ZONE_GROUPINGS}
+              value={grouping}
+              onChange={(next) => {
+                chooseZones({ zones: next })
+              }}
+            />
+          </div>
+        }
+      >
+        <ZoneArea
+          periods={overview.zone_periods[ZONE_SERIES[grouping]]}
+          grouping={grouping}
+          scale={zoneScale}
+          boundariesBpm={overview.zone_boundaries_bpm}
+          today={localIsoDate(new Date())}
+        />
       </Section>
 
       <Section

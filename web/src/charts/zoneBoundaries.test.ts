@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { zoneEdgesFromBoundaries } from './zoneBoundaries'
+import { NO_VALUE } from '../format'
+import { zoneEdgesFromBoundaries, zoneEdgesLabel, zoneToken } from './zoneBoundaries'
 
 describe('zoneEdgesFromBoundaries', () => {
   it('pairs n boundaries into n + 1 zones, zone 0 below the first and the last zone at or above the last boundary', () => {
@@ -22,5 +23,23 @@ describe('zoneEdgesFromBoundaries', () => {
 
     expect(edges[3]).toEqual({ zone_index: 3, low_bpm: 145, high_bpm: 166 })
     expect(edges[4]).toEqual({ zone_index: 4, low_bpm: 166, high_bpm: 186 })
+  })
+})
+
+describe('zoneToken', () => {
+  it('draws zone 0 in the below-zones colour and zones 1 to 5 in their own, saturating past the last', () => {
+    expect(zoneToken(0)).toBe('--zone-below')
+    expect(zoneToken(3)).toBe('--zone-3')
+    expect(zoneToken(5)).toBe('--zone-5')
+    expect(zoneToken(8)).toBe('--zone-5')
+  })
+})
+
+describe('zoneEdgesLabel', () => {
+  it('names a range, each open end and a zone with no boundary', () => {
+    expect(zoneEdgesLabel({ low_bpm: 145, high_bpm: 166 })).toBe('145-166')
+    expect(zoneEdgesLabel({ low_bpm: null, high_bpm: 104 })).toBe('below 104')
+    expect(zoneEdgesLabel({ low_bpm: 207, high_bpm: null })).toBe('207+')
+    expect(zoneEdgesLabel({})).toBe(NO_VALUE)
   })
 })

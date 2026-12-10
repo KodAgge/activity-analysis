@@ -173,7 +173,7 @@ HR_CEILING_BPM = 203.0
 #: outside ``--weeks`` is dropped. A 10 km race every five to thirteen weeks
 #: from the first with heart rate, eighteen across the injury, because each
 #: gives a threshold reading and the best-efforts band is scored only over the
-#: four weeks before one.
+#: four weeks before one or before a marked race, and no race is marked here.
 RACE_WEEKS_BEFORE = {
     "race_5k": (3, 30, 61, 96, 132),
     "race_10k": (6, 11, 24, 29, 35, 41, 47, 56, 74, 80, 86, 91, 101, 110, 116, 121, 126, 137),

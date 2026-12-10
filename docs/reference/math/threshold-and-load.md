@@ -67,6 +67,7 @@ The tag and the effort rule read the device's maximum heart rate, a setting rath
 A run with no maximum in its profile interval has no effort tag and so gives no reading.
 Before `ANALYSIS_VERSION` 22 that was every run from before the device recorded a maximum, the first 91 of the real store's 351 runs, so the estimate started only once three all-out readings existed after the device began recording one.
 Since then a missing maximum is taken from the top zone boundary when a recorded maximum confirms the zone set, as "The two profile tables" in `docs/reference/derived-layer.md` describes; on the real store, measured on 2026-12-05, 8 of 359 runs still lack one, those of the six oldest profile intervals.
+A watch that never writes the maximum into a running file left an athlete with no effort tag on any run and so no estimate at all, until `ANALYSIS_VERSION` 26 let that athlete's other sports confirm the zone set; the same section has the rule, which leaves the real store unchanged.
 
 ## Why intensity comes from the tag
 

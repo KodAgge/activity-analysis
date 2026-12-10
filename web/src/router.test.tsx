@@ -199,6 +199,21 @@ describe('the redirects fire on an in-app navigation, not only on a first load',
   })
 })
 
+describe('the / route', () => {
+  it('keeps a chosen time in zone grouping in the URL', async () => {
+    const testRouter = await loadAt('/?zones=week')
+    expect(testRouter.state.location.search).toEqual({ zones: 'week' })
+  })
+
+  it('redirects the default written out, an unknown grouping and an unknown key to a bare /', async () => {
+    for (const path of ['/?zones=month', '/?zones=fortnight', '/?unknown=x']) {
+      const testRouter = await loadAt(path)
+      expect(testRouter.state.location.pathname).toBe('/')
+      expect(testRouter.state.location.search).toEqual({})
+    }
+  })
+})
+
 describe('the /territory route', () => {
   it('keeps a bare /territory, whose default region only the payload knows', async () => {
     const testRouter = await loadAt('/territory')

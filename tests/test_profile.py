@@ -242,8 +242,8 @@ def test_a_missing_maximum_is_taken_from_the_top_zone_boundary() -> None:
 def test_a_zone_set_no_recorded_maximum_confirms_leaves_the_maximum_unknown() -> None:
     """The real store's six oldest intervals carry a zone set like this one.
 
-    No interval records a maximum with that set, and half their runs peaked
-    above its top, so the set was not the athlete's maximum.
+    No running interval records a maximum with that set, so running
+    observations alone cannot say its top was the device's setting.
     """
     frame = version_profile(_observations([_unrecorded()]))
     assert frame["max_hr_bpm"].isna().all()
@@ -324,3 +324,94 @@ def test_filling_the_maximum_does_not_merge_or_split_intervals() -> None:
     assert frame["effective_to"].iloc[0] == pd.Timestamp("2025-06-01T10:00:00Z")
     found = profile_at(frame, "tester", pd.Timestamp("2025-01-15T10:00:00Z"))
     assert found is not None and found["max_hr_bpm"] == 207.0
+
+
+def test_another_sports_recorded_maximum_confirms_the_same_zone_set() -> None:
+    """Some watches write no maximum into any running file.
+
+    Every running file of one athlete's two watches lacked it, while their
+    other sports' files recorded it over exactly the running zone set, so a
+    recorded maximum from another sport confirms that set too.
+    """
+    running = _observations([_unrecorded()])
+    elsewhere = _observations([{**CONFIRMING, "activity_id": "walk1"}])
+    frame = version_profile(running, confirming=elsewhere)
+    assert frame["max_hr_bpm"].tolist() == [207.0]
+
+
+def test_another_sports_different_zone_set_does_not_confirm() -> None:
+    """Zone settings are per sport, so a walking set ending at 205 says nothing."""
+    walking = [102.0, 123.0, 143.0, 164.0, 184.0, 205.0]
+    elsewhere = _observations([{**CONFIRMING, "max_hr_bpm": 205.0, "hr_zone_boundaries": walking}])
+    frame = version_profile(_observations([_unrecorded()]), confirming=elsewhere)
+    assert frame["max_hr_bpm"].isna().all()
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"max_hr_bpm": 210.0},
+        {"max_hr_bpm": None},
+        {"hr_calc_type": "custom"},
+        {"athlete_id": "someone else"},
+    ],
+    ids=["a different maximum", "no maximum", "custom zones", "another athlete"],
+)
+def test_another_sport_confirms_only_with_its_maximum_at_the_top_of_maximum_zones(
+    override: dict[str, object],
+) -> None:
+    elsewhere = _observations([{**CONFIRMING, **override}])
+    frame = version_profile(_observations([_unrecorded()]), confirming=elsewhere)
+    assert frame["max_hr_bpm"].isna().all()
+
+
+def test_another_sport_does_not_confirm_for_an_athlete_whose_running_records_a_maximum() -> None:
+    """The real store's case: its oldest running intervals record no maximum.
+
+    The athlete's later running intervals do record one, so the watch does
+    write it into running files, and the older set's silence is evidence in
+    itself. Another sport recording that older set does not confirm it.
+    """
+    older = [95.0, 114.0, 133.0, 152.0, 171.0, 190.0]
+    running = _observations([_unrecorded(hr_zone_boundaries=older), CONFIRMING])
+    elsewhere = _observations(
+        [{**CONFIRMING, "max_hr_bpm": 190.0, "hr_zone_boundaries": older, "activity_id": "w"}]
+    )
+    frame = version_profile(running, confirming=elsewhere)
+    assert pd.isna(frame["max_hr_bpm"].iloc[0])
+    assert frame["max_hr_bpm"].iloc[1] == 207.0
+
+
+def test_another_sport_confirms_per_athlete_whose_running_never_records_one() -> None:
+    """One athlete's recorded running maximum does not disable it for another."""
+    running = _observations(
+        [_unrecorded(athlete_id="silent watch"), {**CONFIRMING, "athlete_id": "someone else"}]
+    )
+    elsewhere = _observations([{**CONFIRMING, "athlete_id": "silent watch"}])
+    frame = version_profile(running, confirming=elsewhere)
+    silent = frame[frame["athlete_id"] == "silent watch"]
+    assert silent["max_hr_bpm"].tolist() == [207.0]
+
+
+def test_confirming_observations_add_no_intervals() -> None:
+    """They confirm a zone set and nothing else: the running timeline is unchanged."""
+    elsewhere = _observations(
+        [{**CONFIRMING, "observed_at": "2025-03-01T10:00:00Z", "weight_kg": 50.0}]
+    )
+    frame = version_profile(_observations([_unrecorded(weight_kg=92.0)]), confirming=elsewhere)
+    assert len(frame) == 1
+    assert frame["weight_kg"].tolist() == [92.0]
+
+
+@pytest.mark.parametrize("calc_type", ["custom", None])
+def test_a_running_interval_confirms_only_under_maximum_zones(calc_type: str | None) -> None:
+    """Only percentage-of-maximum zones end at the maximum by construction.
+
+    A custom set that happens to end at its recorded maximum says nothing about
+    the same boundaries under percentage-of-maximum zones, from a running
+    interval or another sport alike.
+    """
+    frame = version_profile(
+        _observations([_unrecorded(), {**CONFIRMING, "hr_calc_type": calc_type}])
+    )
+    assert pd.isna(frame["max_hr_bpm"].iloc[0])

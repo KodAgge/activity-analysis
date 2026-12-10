@@ -94,7 +94,15 @@ INGEST_VERSION = 3
 #: 25 scores the best-efforts band only on the days whose four weeks held a
 #: run that gave a threshold reading, so four weeks of easy running no longer
 #: draw out its slow edge.
-ANALYSIS_VERSION = 25
+#: 26 lets a recorded maximum of another sport confirm the running zone set the
+#: 22 fill reads, for an athlete none of whose running files records a
+#: maximum, as a watch that never writes one into a running file leaves it.
+#: 27 scores the best-efforts band around the races the athlete marked with
+#: ``correct race`` and the runs with an official distance too, so a race too
+#: short to give a threshold reading, such as a 5 km, still counts.
+#: 28 adds NHANES 1999-2004 as a fourth population in
+#: `device_vo2max_percentiles`, for ages 20 to 49.
+ANALYSIS_VERSION = 28
 
 
 #: The file under ``data/derived/`` naming the generation readers are served.

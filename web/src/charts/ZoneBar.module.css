@@ -48,8 +48,9 @@
 .colEdges { width: 4.4rem; }
 /* Wide enough for the longest duration `format`'s `duration()` can emit
    here, not the longest one a single activity happens to carry. Past an
-   hour it switches to `h:mm:ss`, and the Overview's own zone rows sum every
-   activity in the store, so `hhh:mm:ss` is the case to size for: 9 glyphs
+   hour it switches to `h:mm:ss`, and the Overview's zone rows, which summed
+   every activity in the store until 2026-12-09, made `hhh:mm:ss` the case
+   to size for; an ultra-length run still reaches `hh:mm:ss`: 9 glyphs
    of IBM Plex Mono (0.6em advance) at `.time`'s `--text-small` (14px) is
    75.6px inside a content box of 86.4 - 8 = 78.4px. Re-measured when the
    cell padding moved to `--space-2` and the type to the scale; at the

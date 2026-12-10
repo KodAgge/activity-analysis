@@ -535,6 +535,35 @@ class ZoneTotal(BaseModel):
     seconds_s: float
 
 
+class ZonePeriod(BaseModel):
+    """Seconds in each heart rate zone over one calendar period's runs.
+
+    See ``queries.zone_time_by_period``: the band above the last configured
+    boundary is not served, and every period carries the same zone indices,
+    ascending, zeros included.
+    """
+
+    period_start: date
+    runs: int
+    #: The runs with at least one second in a served zone. Fewer than
+    #: ``runs`` when some had no heart rate or no zone settings, so a period
+    #: of zeros can be told apart from a period off.
+    runs_with_zone_time: int
+    zones: list[ZoneTotal]
+
+
+class ZonePeriods(BaseModel):
+    """Time in zone as three dense series, one per calendar period.
+
+    The weekly and monthly ones start and end on the same periods as
+    ``Overview.weeks`` and ``Overview.months``.
+    """
+
+    weeks: list[ZonePeriod]
+    months: list[ZonePeriod]
+    years: list[ZonePeriod]
+
+
 class Streak(BaseModel):
     current_weeks: int
     longest_weeks: int
@@ -572,7 +601,9 @@ class WeekSpike(BaseModel):
 class Overview(BaseModel):
     weeks: list[PeriodBucket]
     months: list[PeriodBucket]
-    zones: list[ZoneTotal]
+    #: Time in each zone per week, month and year. Empty series when no run
+    #: in the window has zone data.
+    zone_periods: ZonePeriods
     #: The boundaries from the profile in force now. Empty when no profile is
     #: stored, which is the state before the first FIT with zone settings.
     zone_boundaries_bpm: list[float]
@@ -802,7 +833,7 @@ class Vo2maxPopulation(BaseModel):
 
 
 class DeviceVo2maxPercentile(BaseModel):
-    """Where Garmin's latest reading sits in one population."""
+    """Where one of Garmin's readings sits in one population."""
 
     population_id: str
     #: The age band the reading was compared within.
@@ -832,6 +863,62 @@ class DeviceVo2maxPercentiles(BaseModel):
     #: Ordered by ``population_id``; ``Fitness.populations`` has the order
     #: to show them in.
     items: list[DeviceVo2maxPercentile]
+
+
+class Vo2maxBandAnchor(BaseModel):
+    """One point a population's table prints: a VO2max and the percentile it falls at."""
+
+    #: ml/kg/min.
+    vo2max: float
+    percentile: float
+
+
+class Vo2maxBand(BaseModel):
+    """One population's band for one sex and age, as bundled in ``analysis.vo2max_norms``.
+
+    What a percentile in it is read from: ``mean`` and ``sd`` for a
+    population published as a normal distribution, else ``anchors``, read by
+    straight lines between them.
+    """
+
+    population_id: str
+    sex: str
+    from_age: int
+    #: Null for an open band, such as HUNT 3's 70 and over.
+    to_age: int | None
+    #: How many people the band holds, as published.
+    n: int
+    #: ml/kg/min, null for an anchored band.
+    mean: float | None
+    sd: float | None
+    #: Ascending; empty for a normal band.
+    anchors: list[Vo2maxBandAnchor]
+    #: The lowest and highest percentile a reading is read at; past either it
+    #: is reported as that bound with ``beyond`` set.
+    lowest_percentile: float
+    highest_percentile: float
+
+
+class DeviceVo2maxPercentileDay(BaseModel):
+    """One Garmin reading's day and where it sits in each population covering the athlete then."""
+
+    calendar_date: date
+    #: Ordered by ``population_id``.
+    items: list[DeviceVo2maxPercentile]
+
+
+class DeviceVo2maxPopulations(BaseModel):
+    """Garmin's readings in the bundled populations over time, and the latest reading's bands.
+
+    Served apart from ``Fitness`` because the plan snapshot embeds that
+    response, and a dated band shows the day it steps, which is a birthday.
+    """
+
+    #: The band of each population ``latest_device_percentiles`` was read in,
+    #: in ``Fitness.populations`` order; empty when that is null.
+    bands: list[Vo2maxBand]
+    #: One entry per day with a placement, oldest first.
+    days: list[DeviceVo2maxPercentileDay]
 
 
 class Fitness(BaseModel):
@@ -977,7 +1064,7 @@ class RaceModel(BaseModel):
     #: either side. The best-efforts one carries the band its error against
     #: the best run of the next four weeks spans, the 16th to 84th
     #: percentile, once a year of days has been scored around race-like
-    #: efforts, runs that gave a threshold reading, and none before.
+    #: efforts, runs that gave a threshold reading and races, and none before.
     source: str
 
     @model_validator(mode="after")

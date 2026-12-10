@@ -30,6 +30,8 @@ Most of that is the project's own territory, best-effort and route passes, which
 
 `web/scripts/readme-screenshots.mjs` takes them from a running demo store into `docs/images/`; its header has the four commands.
 Build with a fixed `--end`, run `tiles` so the maps have a basemap (it sends only the box around the fixtures' area to Protomaps), and look at every image before committing it: they are public, and the privacy scan cannot read pixels.
+Build with `--end` the day the screenshots are taken: the Overview counts its weeks, its streak and its last twelve weeks up to the server's today, not the store's last run, so a store ending weeks earlier draws "This week 0.00 km" over twelve empty weeks.
+The images of 2026-12-09 were taken from `--end 2026-12-09`.
 
 ## How it is built
 
@@ -92,7 +94,7 @@ The first 18 weeks of a history of a year or more record no heart rate and no pr
 The resting heart rate setting changes once, from 70 to 67 bpm, 50 weeks before `--end`, so `athlete_profile` has two intervals.
 
 Races fall 3, 30, 61, 96 and 132 weeks before `--end` for the 5 km, 13, 52 and 105 for the half marathon, and for the 10 km every five to thirteen weeks from 137 weeks before, the first week with heart rate, to 6, apart from the 18 between 74 and 56 across the injury, so each kind has an effort inside the 90-day prediction window.
-The 10 km races are that frequent because each takes 40 to 50 minutes all out and so gives a threshold reading, and the best-efforts band is scored only over the four weeks before such a run: on the 2026-10-16 build 20 runs give a reading, 18 of the 10 km races and two of the half marathons, and the band is stored.
+The 10 km races are that frequent because each takes 40 to 50 minutes all out and so gives a threshold reading, and the best-efforts band is scored only over the four weeks before such a run or a race marked in `data/corrections.json`, which the demo store does not write: on the 2026-10-16 build 20 runs give a reading, 18 of the 10 km races and two of the half marathons, and the band is stored.
 On that build both its edges lie above the series, by 1.05 and 3.68 VDOT units, so the band sits wholly on the faster side of the prediction.
 With the four 10 km races the schedule had before, the history held five readings, far short of the year of scored days the band needs.
 A week holding a race has no long run, and the history holds 13 fewer long runs than it did with four 10 km races.

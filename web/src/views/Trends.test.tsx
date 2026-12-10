@@ -23,6 +23,7 @@ type FitnessPoint = components['schemas']['FitnessPoint']
 type DeviceVo2maxPoint = components['schemas']['DeviceVo2maxPoint']
 type DeviceVo2maxPercentiles = components['schemas']['DeviceVo2maxPercentiles']
 type Vo2maxPopulation = components['schemas']['Vo2maxPopulation']
+type DeviceVo2maxPopulations = components['schemas']['DeviceVo2maxPopulations']
 type Athlete = components['schemas']['Athlete']
 type Predictions = components['schemas']['Predictions']
 type PredictionHistoryPoint = components['schemas']['PredictionHistoryPoint']
@@ -184,6 +185,7 @@ function mockApi({
   device = [],
   latestDevicePercentiles = null,
   populations = [],
+  populationHistory = { bands: [], days: [] },
   athlete = NO_ATHLETE,
   predictions = NO_PREDICTIONS,
   trainingLoad = TRAINING_LOAD,
@@ -195,6 +197,7 @@ function mockApi({
   device?: DeviceVo2maxPoint[]
   latestDevicePercentiles?: DeviceVo2maxPercentiles | null
   populations?: Vo2maxPopulation[]
+  populationHistory?: DeviceVo2maxPopulations
   athlete?: Athlete
   predictions?: Predictions
   trainingLoad?: TrainingLoad
@@ -214,6 +217,7 @@ function mockApi({
         jsonResult({ items: fitness, device, latest_device_percentiles: latestDevicePercentiles, populations }),
       )
     }
+    if (path === '/api/fitness/populations') return Promise.resolve(jsonResult(populationHistory))
     if (path === '/api/athlete') return Promise.resolve(jsonResult(athlete))
     if (path === '/api/predictions') return Promise.resolve(jsonResult(predictions))
     return Promise.resolve(errorResult(`unmocked ${path}`))
@@ -796,7 +800,8 @@ describe('Trends', () => {
     expect(section).toHaveTextContent("Two estimates, and the watch's own")
   })
 
-  it("places Garmin's latest VO2max in each named population, with the spread and why they differ", async () => {
+  /** Garmin's latest reading placed in four synthetic populations, a day after a birthday moved two bands. */
+  function placedApi(): void {
     const placed = (population_id: string, percentile: number, beyond: string | null = null) => ({
       population_id,
       band_from_age: population_id === 'hunt' ? 20 : 25,
@@ -813,41 +818,146 @@ describe('Trends', () => {
       licence: 'CC BY',
       url: 'u',
     })
+    const anchored = (population_id: string) => ({
+      population_id,
+      sex: 'male',
+      from_age: 25,
+      to_age: 29,
+      n: 1000,
+      mean: null,
+      sd: null,
+      anchors: [10, 25, 40, 60, 75, 90].map((percentile, i) => ({ vo2max: 35 + 3 * i, percentile })),
+      lowest_percentile: 10,
+      highest_percentile: 90,
+    })
+    // NHANES' table stops at the 2.5th and the 97.5th, so a reading past it is reported at a half.
+    const nhanes = {
+      ...anchored('nhanes'),
+      from_age: 20,
+      anchors: [2.5, 50, 97.5].map((percentile, i) => ({ vo2max: 30 + 10 * i, percentile })),
+      lowest_percentile: 2.5,
+      highest_percentile: 97.5,
+    }
+    const latest = [
+      placed('astrand', 90, 'above'),
+      placed('eb', 63.7),
+      placed('hunt', 36.9),
+      { ...placed('nhanes', 97.5, 'above'), band_from_age: 20 },
+    ]
     mockApi({
       device: [{ calendar_date: '2025-10-01', vo2max: 51.6, vo2max_reported: 52 }],
-      latestDevicePercentiles: {
-        calendar_date: '2025-10-01',
-        sex: 'male',
-        age_years: 29,
-        items: [placed('hunt', 36.9), placed('eb', 63.7), placed('astrand', 90, 'above')],
-      },
+      latestDevicePercentiles: { calendar_date: '2025-10-01', sex: 'male', age_years: 29, items: latest },
       populations: [
         population('hunt', 'HUNT 3, Norway', 'Measured on a treadmill to exhaustion'),
         population('eb', 'Swedish workers, Ekblom-Bak test', 'Estimated from a submaximal cycle test (Ekblom-Bak)'),
         population('astrand', 'Swedish workers, Åstrand test', 'Estimated from a submaximal cycle test (Åstrand)'),
+        population('nhanes', 'NHANES, United States', 'Estimated from a submaximal treadmill test'),
       ],
+      populationHistory: {
+        bands: [
+          {
+            population_id: 'hunt',
+            sex: 'male',
+            from_age: 20,
+            to_age: 29,
+            n: 199,
+            mean: 54.4,
+            sd: 8.4,
+            anchors: [],
+            lowest_percentile: 1,
+            highest_percentile: 99,
+          },
+          anchored('eb'),
+          anchored('astrand'),
+          nhanes,
+        ],
+        days: [
+          {
+            calendar_date: '2025-09-30',
+            items: [
+              { ...placed('astrand', 70), band_from_age: 20, band_to_age: 24 },
+              { ...placed('eb', 50), band_from_age: 20, band_to_age: 24 },
+              placed('hunt', 36.9),
+              { ...placed('nhanes', 97.5, 'above'), band_from_age: 20 },
+            ],
+          },
+          { calendar_date: '2025-10-01', items: latest },
+        ],
+      },
       athlete: { sex: 'male', sex_source: 'fit', has_birth_date: true, birth_date_source: 'setting' },
     })
+  }
+
+  it("draws Garmin's latest VO2max against each named population's curve", async () => {
+    placedApi()
     renderTrends()
     await screen.findByRole('img', { name: 'VO2max' })
-    const list = await screen.findByRole('list', { name: 'VO2max against published populations' })
-    const items = within(list).getAllByRole('listitem')
-    expect(items.map((item) => item.firstChild?.textContent)).toEqual([
+    const table = await screen.findByRole('table', { name: 'VO2max against published populations' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map((row) => within(row).getByRole('rowheader').textContent)).toEqual([
       'HUNT 3, Norway',
       'Swedish workers, Ekblom-Bak test',
       'Swedish workers, Åstrand test',
+      'NHANES, United States',
     ])
-    expect(items[0]).toHaveTextContent('about the 37th percentile')
-    expect(items[0]).toHaveTextContent('Measured on a treadmill to exhaustion')
-    expect(items[0]).toHaveTextContent('compared with men 20-29')
-    expect(items[2]).toHaveTextContent('above the 90th percentile')
+    expect(rows[0]).toHaveTextContent('about the 37th percentile')
+    expect(rows[0]).toHaveTextContent('Measured on a treadmill to exhaustion')
+    expect(rows[0]).toHaveTextContent('men 20-29')
+    expect(rows[2]).toHaveTextContent('above the 90th percentile')
+    expect(rows[3]).toHaveTextContent('above the 97.5th percentile')
+    expect(rows[3]).toHaveTextContent('men 20-29')
+    expect(
+      screen.getByRole('img', {
+        name: "Garmin's latest VO2max, 52, against 4 populations: from about the 37th percentile to above the 97.5th percentile",
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getAllByTestId('population-curve')).toHaveLength(4)
+    const key = screen.getByRole('list', { name: 'Populations' })
+    expect(key).toHaveTextContent('Estimated from a submaximal cycle test (Ekblom-Bak)')
     const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
-    expect(section).toHaveTextContent(
-      "Garmin's latest, 52 on 1 October 2025, placed among men aged 29: from about the 37th percentile to above the 90th percentile, depending on the population.",
-    )
-    expect(section).toHaveTextContent('They disagree because they tested different people in different ways.')
+    expect(section).toHaveTextContent("Garmin's latest, 52 on 1 October 2025, among men aged 29.")
+    expect(section).toHaveTextContent('They tested different people in different ways.')
     // No tier and no badge: nothing names the reading as a class or a rank.
     expect(section).not.toHaveTextContent(/Excellent|Superior|class/)
+  })
+
+  it("draws every reading's percentile over time in the populations' colours, and names a birthday's step", async () => {
+    placedApi()
+    renderTrends()
+    await screen.findByRole('table', { name: 'VO2max against published populations' })
+    const overTime = chartCalled('VO2max percentile over time')
+    expect(overTime.series.map((s) => [s.label, s.paletteSlot])).toEqual([
+      ['HUNT 3, Norway', 1],
+      ['Swedish workers, Ekblom-Bak test', 2],
+      ['Swedish workers, Åstrand test', 3],
+      ['NHANES, United States', 4],
+    ])
+    expect(overTime.series[0]?.points.map((p) => p.v)).toEqual([36.9, 36.9])
+    expect(overTime.series[0]?.points[1]?.note).toMatch(/^New age band 25-29: a birthday, not fitness/)
+    // NHANES stops at the 2.5th and the 97.5th: the readout names a reading past it at that bound, as its note does.
+    const nhanesPoint = overTime.series[3]?.points[0]
+    expect(nhanesPoint?.note).toContain('NHANES, United States: above the 97.5th percentile')
+    expect(nhanesPoint?.readout).toBe('97.5th')
+    expect(overTime.series[0]?.points[0]?.readout).toBeUndefined()
+    expect(overTime.formatValue(97.5)).toBe('98th')
+    expect(overTime.formatValue(36.9)).toBe('37th')
+    expect(overTime.yScale?.(40, 60)).toEqual({ min: 0, max: 100, splits: [0, 25, 50, 75, 100] })
+    expect(screen.getByText(/A step with no change in Garmin's number is a birthday/)).toBeInTheDocument()
+  })
+
+  it('says so when the populations cannot be loaded, and keeps the sex and age it read them at', async () => {
+    placedApi()
+    const placedMock = getMock.getMockImplementation()
+    getMock.mockImplementation((path: string, options?: unknown) =>
+      path === '/api/fitness/populations'
+        ? Promise.resolve(errorResult('DuckDB: file not found'))
+        : placedMock?.(path, options),
+    )
+    renderTrends()
+    expect(await screen.findByText(/Could not load the populations/)).toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: 'VO2max against published populations' })).toBeNull()
+    const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
+    expect(section).toHaveTextContent('among men aged 29')
   })
 
   it("says Garmin's VO2max needs a sex and birth date to be placed, and how to give them", async () => {
@@ -857,7 +967,7 @@ describe('Trends', () => {
     expect(
       await screen.findByText(/can be placed in published populations of your sex and age once both are known/),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'VO2max against published populations' })).toBeNull()
+    expect(screen.queryByRole('table', { name: 'VO2max against published populations' })).toBeNull()
   })
 
   it('draws no Garmin line, readout or note without Garmin data, exactly as before', async () => {

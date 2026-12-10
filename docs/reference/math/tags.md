@@ -302,7 +302,7 @@ The other figures over the same 307 runs, for the same reason:
 | Flag pass runtime | 0.017 s prepared once, against 5.12 s rebuilt per activity |
 
 The two runs with heart rate but no maximum fell in a profile interval whose own `max_hr_bpm` is null, not a fault in this rule.
-Since `ANALYSIS_VERSION` 22 such an interval takes its maximum from its top zone boundary when its zones are percentages of the maximum and a recorded maximum confirms the zone set; "The two profile tables" in `docs/reference/derived-layer.md` has the rule and when it does not apply.
+Since `ANALYSIS_VERSION` 22 such an interval takes its maximum from its top zone boundary when its zones are percentages of the maximum and a recorded maximum confirms the zone set, since `ANALYSIS_VERSION` 26 one of another sport for an athlete whose running files never record one; "The two profile tables" in `docs/reference/derived-layer.md` has the rule and when it does not apply.
 Re-measured on 2026-12-05 over the real store's 359 runs, all of which then carry heart rate, 351 carry an effort tag; the fill tagged 82 runs that had none, 70 of them All out, 9 Steady and 3 Easy, and changed no existing tag.
 The 8 without are the runs of the six oldest profile intervals, whose zone set no recorded maximum confirms.
 

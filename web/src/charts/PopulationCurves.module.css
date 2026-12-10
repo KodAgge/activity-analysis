@@ -1,0 +1,223 @@
+/*
+ * The key above the panel, then the panel. `position: relative` makes this
+ * the containing block of the visually hidden table, so its 1px box stays
+ * inside the section rather than joining the document's overflow, the trap
+ * `Splits.module.css` records.
+ */
+.populationCurves {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* `TrendChart.module.css`'s key, with each population's test under its name. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legendItem {
+  min-width: 0;
+}
+
+/* A key entry is focusable so a keyboard can raise the readout a pointer
+   raises by hovering; it is otherwise plain text. */
+.legendButton {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.legendButton:focus {
+  outline: none;
+}
+
+.legendButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* The line itself, at its drawn width; `transform` drops it from the
+   baseline to the name's middle. */
+.swatch {
+  flex: none;
+  display: inline-block;
+  width: 1.25rem;
+  height: 0;
+  border-top: 2px solid;
+  transform: translateY(-0.25em);
+}
+
+.legendText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.legendName {
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.legendTest {
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+/* Measured by `usePanelWidth`, which the viewBox is set from. */
+.panel {
+  position: relative;
+  width: 100%;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rule {
+  stroke: var(--chart-rule);
+  stroke-width: 1;
+}
+
+.axisLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.axisUnit {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-caption);
+}
+
+.curve {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+/* The curve's hover target: an invisible stroke wider than the line. */
+.hit {
+  fill: none;
+  stroke: transparent;
+  pointer-events: stroke;
+}
+
+/* Every other population while one is hovered or focused. */
+.curveMuted {
+  opacity: 0.3;
+}
+
+/* Garmin's reading: ink, an annotation crossing the data rather than a fourth series. */
+.reading {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.readingLabel {
+  fill: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
+}
+
+.dot {
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.leader {
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+/* Text in the ink, with a halo of the page so a curve passing behind it does not cut it. */
+.dotLabel {
+  fill: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
+  paint-order: stroke;
+  stroke: var(--page);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/*
+ * The readout, placed and sized by `readoutPlacement` in
+ * `PopulationCurves.tsx`, clear of the reading and its labels.
+ * Out of flow, so it adds nothing to the panel's height, and allowed to
+ * wrap, since who was tested is a sentence.
+ */
+.readout {
+  position: absolute;
+  padding: var(--space-2) var(--space-3);
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.readoutName {
+  margin: 0 0 var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.readoutText {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.readoutValue {
+  margin: var(--space-1) 0 0;
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

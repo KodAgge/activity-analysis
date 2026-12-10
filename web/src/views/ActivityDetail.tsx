@@ -621,7 +621,7 @@ export function ActivityDetail() {
 
               <section className={`${styles.section} ${styles.divided}`} aria-labelledby="section-zones">
                 <h2 id="section-zones">Time in zone</h2>
-                <ZoneBar buckets={derived.zones} boundariesAreCurrentSettings={false} />
+                <ZoneBar buckets={derived.zones} />
               </section>
 
               {/*

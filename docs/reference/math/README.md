@@ -218,7 +218,7 @@ Most of what it catches are treadmill sessions, which is why the distance is the
 The heart rate at lactate threshold, read from the final 20 minutes of the 30 to 60 minute efforts that were themselves hard, on runs tagged all out, as Friel's field test reads it, with a guard against a wrist sensor that locks on late, and time-versioned like the athlete profile.
 Five zones as percentages of it split each run's heart-rate time.
 Each run's load is Banister's TRIMP, every second weighed by where its heart rate sits between the measured resting heart rate and a maximum read from the history's peaks, and the daily TRIMP gives fitness, fatigue and form as exponentially weighted means, with their weekly means beside them.
-Its inputs are the whole history's best efforts, the runs not known to be outdoors, the runs the effort tag calls all out, the running athlete profile, the canonical daily resting heart rate and the written grids; it reads nothing the fitness pass writes, and runs before it because the fitness pass scores the best-efforts band only over the four weeks that hold a run with a threshold reading.
+Its inputs are the whole history's best efforts, the runs not known to be outdoors, the runs the effort tag calls all out, the running athlete profile, the canonical daily resting heart rate and the written grids; it reads nothing the fitness pass writes, and runs before it because the fitness pass scores the best-efforts band only over the four weeks that hold a run with a threshold reading or a race the athlete marked or gave an official distance.
 
 [threshold-and-load.md](threshold-and-load.md) derives the eligibility rule and why each part of it exists, the zones, TRIMP and the rest and max it rests on, the two time constants and the weekly means, and measures the lock-on guard, the fall guard, the window and the minimum reading count, the rest and max windows, the sawtooth and an outside check against Strava's Relative Effort on the real store.
 
@@ -247,10 +247,10 @@ Written into `age_grades`, whole-history like the tag flags, after them.
 
 ### 22. Place Garmin's VO2max in published populations of the athlete's sex and age
 
-Each of Garmin's daily readings, as a percentile of three openly licensed populations: HUNT 3's treadmill-measured volunteers in Norway, read from a normal distribution, and the Swedish occupational health screenings' two submaximal cycle tests, read between their published percentile boundaries.
+Each of Garmin's daily readings, as a percentile of four openly licensed populations: HUNT 3's treadmill-measured volunteers in Norway, read from a normal distribution, the Swedish occupational health screenings' two submaximal cycle tests, read between their published percentile boundaries, and NHANES 1999-2004's submaximal treadmill test in a weighted sample of the US population aged 20 to 49, read between survey-weighted percentiles this project tabulates from the survey's files.
 Written into `device_vo2max_percentiles`; no tier is applied.
 
-[vo2max-percentiles.md](vo2max-percentiles.md) gives the populations and their transcription, the two readings, a worked example, the spread measured on the real store and why the populations disagree.
+[vo2max-percentiles.md](vo2max-percentiles.md) gives the populations and their transcription, how NHANES is tabulated and checked, the two readings, a worked example, the spread measured on the real store and why the populations disagree.
 
 ### 23. Scale a run to the official distance the athlete gave
 

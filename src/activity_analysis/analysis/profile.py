@@ -12,7 +12,9 @@ touched the setting, and nothing downstream should read anything into it.
 One value is inferred rather than copied: an interval whose recorded maximum
 heart rate is missing takes it from the top of its zone boundaries, when the
 zones are percentages of the maximum and another interval records that same
-zone set with a maximum equal to its top. See ``infer_missing_max_hr``.
+zone set with a maximum equal to its top, or, for an athlete whose running
+files never record a maximum, another sport's observation does. See
+``infer_missing_max_hr``.
 """
 
 from __future__ import annotations
@@ -88,8 +90,15 @@ def observations_for_sport(
     return filtered
 
 
-def version_profile(observations: pd.DataFrame) -> pd.DataFrame:
-    """One row per change in the recorded settings, per athlete."""
+def version_profile(
+    observations: pd.DataFrame, confirming: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """One row per change in the recorded settings, per athlete.
+
+    ``confirming`` holds observations that cut no interval but may confirm a
+    zone set for ``infer_missing_max_hr``: the other sports' observations,
+    when ``observations`` is one sport's.
+    """
     if observations.empty:
         return pd.DataFrame(columns=PROFILE_COLUMNS)
 
@@ -114,7 +123,7 @@ def version_profile(observations: pd.DataFrame) -> pd.DataFrame:
             rows.append(row)
 
     result = pd.DataFrame(rows, columns=PROFILE_COLUMNS)
-    result = infer_missing_max_hr(result)
+    result = infer_missing_max_hr(result, confirming)
     result["effective_from"] = pd.to_datetime(result["effective_from"], utc=True)
     result["effective_to"] = pd.to_datetime(result["effective_to"], utc=True)
     return result
@@ -147,7 +156,29 @@ def _missing(value: Any) -> bool:
     return value is None or (isinstance(value, float) and math.isnan(value))
 
 
-def infer_missing_max_hr(profile: pd.DataFrame) -> pd.DataFrame:
+def _confirmed_zone_sets(frame: pd.DataFrame) -> set[tuple[Any, tuple[float, ...]]]:
+    """The (athlete, boundaries) pairs a row records with its maximum at the top.
+
+    Only percentage-of-maximum zones confirm, the one zone type whose top
+    boundary is the maximum by construction.
+    """
+    confirmed: set[tuple[Any, tuple[float, ...]]] = set()
+    for _, row in frame.iterrows():
+        boundaries = _complete_boundaries(row["hr_zone_boundaries"])
+        value = row["max_hr_bpm"]
+        if (
+            boundaries is not None
+            and row["hr_calc_type"] in MAX_HR_BOUNDARY_CALC_TYPES
+            and not _missing(value)
+            and float(value) == boundaries[-1]
+        ):
+            confirmed.add((row["athlete_id"], tuple(boundaries)))
+    return confirmed
+
+
+def infer_missing_max_hr(
+    profile: pd.DataFrame, confirming: pd.DataFrame | None = None
+) -> pd.DataFrame:
     """Fill a null ``max_hr_bpm`` from the top of the interval's zone boundaries.
 
     The boundaries are the zones the device applied to the run, and under
@@ -156,9 +187,20 @@ def infer_missing_max_hr(profile: pd.DataFrame) -> pd.DataFrame:
     equals the recorded maximum in every running observation carrying both.
 
     The zone set must also be confirmed: another interval of the same athlete
-    carries exactly these boundaries with a recorded maximum equal to the top
-    one. A set nothing confirms may be a stale default that sat below the
-    athlete's maximum, and on the real store the one such set did.
+    carries exactly these boundaries as percentages of the maximum with a
+    recorded maximum equal to the top one. A set nothing confirms may be a
+    stale default that sat below the athlete's maximum, and on the real store
+    the one such set did.
+
+    ``confirming`` is there for the watches that write no maximum into any
+    running file: one athlete's two watches recorded it in every other sport's
+    files, over exactly the running zone set, and in none of the running ones.
+    Its observations confirm a set in the same way, but only for an athlete
+    none of whose running intervals records a maximum. An athlete whose watch
+    does write one into running files keeps the running-only confirmation, so
+    a set its running files never recorded one with stays unfilled. Zone
+    settings are per sport, so another sport confirms only a set that matches
+    boundary for boundary.
 
     Nothing else is inferred. An interval with a recorded maximum keeps it,
     even where the top boundary disagrees, and one whose boundaries are missing,
@@ -177,11 +219,12 @@ def infer_missing_max_hr(profile: pd.DataFrame) -> pd.DataFrame:
         )
         for _, row in result.iterrows()
     ]
-    confirmed = {
-        (athlete_id, tuple(boundaries))
-        for athlete_id, value, boundaries, _ in rows
-        if boundaries is not None and not _missing(value) and float(value) == boundaries[-1]
-    }
+    confirmed = _confirmed_zone_sets(result)
+    if confirming is not None and not confirming.empty:
+        records_a_maximum = {athlete_id for athlete_id, value, _, _ in rows if not _missing(value)}
+        confirmed |= {
+            pair for pair in _confirmed_zone_sets(confirming) if pair[0] not in records_a_maximum
+        }
     values: list[Any] = []
     for athlete_id, value, boundaries, calc_type in rows:
         fill = (

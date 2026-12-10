@@ -3,7 +3,8 @@
 Garmin's watch estimates a running VO2max and shows its own rating beside
 it, from the Cooper Institute's table. That table is not openly licensed,
 and neither is the other large reference set, FRIEND, so neither is bundled.
-Two openly licensed populations are, and they are read here:
+Three openly licensed sources are, four populations in all, and they are
+read here:
 
 - **HUNT 3 Fitness** (Loe et al. 2013, PLoS ONE, CC BY): VO2max measured
   directly, by gas analysis, on a treadmill to exhaustion, in healthy
@@ -18,16 +19,23 @@ Two openly licensed populations are, and they are read here:
   boundaries of seven categories, at the 10th, 25th, 40th, 60th, 75th and
   90th percentiles, per sex and five-year band; a percentile is read by
   straight lines between them.
+- **NHANES 1999-2004** (US National Center for Health Statistics, public
+  domain): VO2max estimated from a submaximal treadmill test in a sample
+  of the US population aged 20 to 49, weighted to stand for it. Tabulated
+  from the survey's own files by ``scripts/build_vo2max_nhanes.py`` at 21
+  weighted percentiles per sex and decade; a percentile is read by straight
+  lines between them.
 
-The three disagree, sometimes by tens of percentile points for one reading,
+The four disagree, sometimes by tens of percentile points for one reading,
 and the disagreement is the finding: who was tested and how decides where a
 number lands. docs/reference/math/vo2max-percentiles.md has the derivation,
 the transcription and the reasons.
 
-The numbers below are transcribed from the papers' tables: HUNT 3's Table 2,
-its row "VO2max (mL·kg−1·min−1)" for each sex and decade, and the
-screenings' Tables 2 (Åstrand) and 3 (Ekblom-Bak), each category's bounds as
-printed.
+The HUNT 3 and Swedish numbers below are transcribed from the papers'
+tables: HUNT 3's Table 2, its row "VO2max (mL·kg−1·min−1)" for each sex and
+decade, and the screenings' Tables 2 (Åstrand) and 3 (Ekblom-Bak), each
+category's bounds as printed. The NHANES numbers are pasted from the build
+script's output.
 """
 
 from __future__ import annotations
@@ -45,6 +53,7 @@ from activity_analysis.analysis.athlete import Athlete, age_on
 HUNT_TREADMILL = "hunt3_treadmill"
 HPI_ASTRAND_CYCLE = "hpi_astrand_cycle"
 HPI_EKBLOM_BAK_CYCLE = "hpi_ekblom_bak_cycle"
+NHANES_TREADMILL = "nhanes_treadmill_estimated"
 
 
 @dataclass(frozen=True)
@@ -100,6 +109,23 @@ POPULATIONS: tuple[Population, ...] = (
         ),
         licence="CC BY 4.0",
         url="https://doi.org/10.1007/s00421-023-05398-8",
+    ),
+    Population(
+        population_id=NHANES_TREADMILL,
+        name="NHANES, United States",
+        population=(
+            "A random sample of the US population aged 20 to 49, weighted to stand for it, "
+            "tested 1999-2004"
+        ),
+        test="Estimated from a submaximal treadmill test",
+        citation=(
+            "Centers for Disease Control and Prevention (CDC). National Center for Health "
+            "Statistics (NCHS). National Health and Nutrition Examination Survey Data. "
+            "Hyattsville, MD: U.S. Department of Health and Human Services, Centers for "
+            "Disease Control and Prevention, 1999-2004"
+        ),
+        licence="Public domain",
+        url="https://wwwn.cdc.gov/nchs/nhanes/",
     ),
 )
 
@@ -406,6 +432,212 @@ _HPI_EB_ROWS = (
     ),
 )
 
+#: The weighted percentiles NHANES is tabulated at, from the 2.5th to the
+#: 97.5th: scripts/build_vo2max_nhanes.py has why these and no further.
+NHANES_PERCENTILES: tuple[float, ...] = (
+    2.5,
+    5.0,
+    10.0,
+    15.0,
+    20.0,
+    25.0,
+    30.0,
+    35.0,
+    40.0,
+    45.0,
+    50.0,
+    55.0,
+    60.0,
+    65.0,
+    70.0,
+    75.0,
+    80.0,
+    85.0,
+    90.0,
+    95.0,
+    97.5,
+)
+
+#: scripts/build_vo2max_nhanes.py's output: (sex, first age, last age, people
+#: tested, then the estimated VO2max in mL/kg/min at each of
+#: NHANES_PERCENTILES), survey-weighted over the three cycles.
+_NHANES_ROWS = (
+    (
+        "male",
+        20,
+        29,
+        677,
+        (
+            31.54,
+            32.87,
+            35.22,
+            36.89,
+            37.87,
+            38.83,
+            40.11,
+            41.03,
+            42.0,
+            42.88,
+            43.84,
+            44.55,
+            45.27,
+            46.15,
+            47.36,
+            48.77,
+            50.33,
+            52.4,
+            55.45,
+            59.83,
+            66.12,
+        ),
+    ),
+    (
+        "male",
+        30,
+        39,
+        578,
+        (
+            29.87,
+            31.88,
+            33.35,
+            35.16,
+            36.38,
+            37.29,
+            38.0,
+            38.87,
+            39.98,
+            41.06,
+            41.88,
+            42.8,
+            43.81,
+            44.95,
+            45.84,
+            47.0,
+            48.25,
+            50.04,
+            53.06,
+            58.68,
+            64.18,
+        ),
+    ),
+    (
+        "male",
+        40,
+        49,
+        469,
+        (
+            29.33,
+            30.47,
+            33.16,
+            34.57,
+            35.7,
+            37.01,
+            37.6,
+            38.17,
+            39.17,
+            40.14,
+            41.03,
+            41.84,
+            43.03,
+            44.32,
+            45.43,
+            46.83,
+            47.56,
+            49.76,
+            53.85,
+            60.99,
+            68.66,
+        ),
+    ),
+    (
+        "female",
+        20,
+        29,
+        554,
+        (
+            25.16,
+            26.42,
+            28.64,
+            29.85,
+            30.61,
+            31.65,
+            32.45,
+            33.13,
+            33.74,
+            34.67,
+            35.33,
+            35.97,
+            37.03,
+            38.31,
+            39.18,
+            40.51,
+            41.78,
+            43.49,
+            46.76,
+            50.9,
+            56.17,
+        ),
+    ),
+    (
+        "female",
+        30,
+        39,
+        530,
+        (
+            24.13,
+            25.25,
+            27.1,
+            27.92,
+            29.14,
+            30.47,
+            31.13,
+            31.8,
+            32.55,
+            33.24,
+            34.12,
+            35.29,
+            36.27,
+            37.55,
+            38.98,
+            40.11,
+            41.5,
+            43.82,
+            46.55,
+            51.18,
+            55.16,
+        ),
+    ),
+    (
+        "female",
+        40,
+        49,
+        439,
+        (
+            21.49,
+            22.89,
+            26.0,
+            26.98,
+            28.18,
+            29.01,
+            29.94,
+            31.02,
+            31.84,
+            32.82,
+            33.58,
+            34.39,
+            35.3,
+            36.22,
+            37.9,
+            39.36,
+            40.49,
+            42.11,
+            46.25,
+            52.53,
+            55.23,
+        ),
+    ),
+)
+
 #: A normal approximation is not read past these, so a reading far out in a
 #: tail is "above the 99th" rather than a 99.97th no population of a few
 #: hundred can resolve.
@@ -426,6 +658,18 @@ class Band:
     sd: float | None = None
     #: For an anchored one, (value, percentile) in ascending order.
     anchors: tuple[tuple[float, float], ...] = ()
+
+    @property
+    def resolved_percentiles(self) -> tuple[float, float]:
+        """The lowest and highest percentile a reading in this band is read at.
+
+        ``NORMAL_PERCENTILE_RANGE`` for a normal band, the first and last
+        anchor's for an anchored one: past either, ``percentile_in`` reports
+        the bound with ``beyond`` set.
+        """
+        if self.mean is not None and self.sd is not None:
+            return NORMAL_PERCENTILE_RANGE
+        return (self.anchors[0][1], self.anchors[-1][1])
 
     def covers(self, sex: str, age: int) -> bool:
         return (
@@ -460,6 +704,17 @@ BANDS: tuple[Band, ...] = (
     ),
     *_hpi_bands(HPI_EKBLOM_BAK_CYCLE, _HPI_EB_ROWS),
     *_hpi_bands(HPI_ASTRAND_CYCLE, _HPI_ASTRAND_ROWS),
+    *(
+        Band(
+            NHANES_TREADMILL,
+            sex,
+            first,
+            last,
+            n,
+            anchors=tuple(zip(values, NHANES_PERCENTILES, strict=True)),
+        )
+        for sex, first, last, n, values in _NHANES_ROWS
+    ),
 )
 
 

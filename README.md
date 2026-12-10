@@ -37,7 +37,7 @@ This project normalises for those circumstances and plots what is left:
 
 ![An activity page](docs/images/activity.jpg)
 
-**Trends**: heart rate and cadence at three reference paces, decoupling, VO2max from two methods beside Garmin's own, where Garmin's VO2max sits in three published populations of your sex and age, the race predictions, and the weekly training load with fitness, fatigue and form and the heart-rate zone mix it was run at, over a period you pick.
+**Trends**: heart rate and cadence at three reference paces, decoupling, VO2max from two methods beside Garmin's own, where Garmin's VO2max sits in four published populations of your sex and age, the race predictions, and the weekly training load with fitness, fatigue and form and the heart-rate zone mix it was run at, over a period you pick.
 
 **Progression**: every effort at a distance over time, with the record staircase and each effort's age grade.
 
@@ -151,10 +151,10 @@ Homebrew's `brew install uv` and Windows' `winget install --id=astral-sh.uv -e` 
 **Install the app.** Open a new terminal, so that it finds `uv`, then run:
 
 ```bash
-uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.5.1/activity_analysis-0.5.1-py3-none-any.whl
+uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.6.0/activity_analysis-0.6.0-py3-none-any.whl
 ```
 
-That is release 0.5.1; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
+That is release 0.6.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
 `--python 3.12` makes uv download Python 3.12 when the computer lacks it, since an older Python fails the install.
 If the terminal then cannot find `activity-analysis`, run `uv tool update-shell` and open a new terminal.
 
@@ -317,6 +317,7 @@ activity-analysis athlete      # show or set your sex and birth date (--sex, --b
 activity-analysis plan list    # the training plans; the other plan commands are for /training-plan
 activity-analysis log list     # your logged niggles, injuries and run efforts; /training-plan writes them with log niggle|injury|resolved|effort
 activity-analysis correct distance <run> --km 10   # a race the watch measured short or long: its distances, paces and best efforts are scaled to the official course; correct list shows them, --clear forgets one
+activity-analysis correct race <run>   # mark a race or time trial, which the prediction band is scored around; --clear unmarks it
 activity-analysis plan snapshot   # the plan as one HTML file that opens on a phone with no server
 activity-analysis openapi      # print the API's OpenAPI document, which web/ generates its types from
 ```
@@ -384,5 +385,5 @@ The data model carries `sport` throughout, so other activity types are an additi
 MIT, see [`LICENSE`](https://github.com/KodAgge/activity-analysis/blob/HEAD/LICENSE).
 The bundled place names are from [GeoNames](https://www.geonames.org/), CC BY 4.0, as `scripts/build_places.py` records.
 The bundled age-grade standards are Alan Jones's 2025 road tables from [AlanLyttonJones/Age-Grade-Tables](https://github.com/AlanLyttonJones/Age-Grade-Tables), CC0 1.0, as `scripts/build_age_grades.py` records.
-The VO2max populations are from Loe et al. 2013, HUNT 3 Fitness, CC BY, and Väisänen et al. 2024, the HPI Health Profile Institute's cycle tests, CC BY 4.0, as [`docs/reference/math/vo2max-percentiles.md`](https://github.com/KodAgge/activity-analysis/blob/HEAD/docs/reference/math/vo2max-percentiles.md) cites.
+The VO2max populations are from Loe et al. 2013, HUNT 3 Fitness, CC BY, Väisänen et al. 2024, the HPI Health Profile Institute's cycle tests, CC BY 4.0, and the US National Health and Nutrition Examination Survey 1999-2004, public domain, tabulated by `scripts/build_vo2max_nhanes.py`, as [`docs/reference/math/vo2max-percentiles.md`](https://github.com/KodAgge/activity-analysis/blob/HEAD/docs/reference/math/vo2max-percentiles.md) cites.
 Map data is © OpenStreetMap contributors, under the Open Database License, as built by Protomaps.

@@ -231,7 +231,8 @@ export function fastestRankLabel(rank: number): string {
   return `${ordinal(rank)} fastest`
 }
 
-function ordinal(n: number): string {
+/** `1st`, `2nd`, `11th`, `23rd`: a whole number spelled as a rank. */
+export function ordinal(n: number): string {
   const lastTwo = n % 100
   if (lastTwo >= 11 && lastTwo <= 13) return `${String(n)}th`
   switch (n % 10) {
@@ -1343,10 +1344,21 @@ export function ageGradeBand(grade: number | null | undefined): string | null {
  */
 export function percentileLabel(percentile: number, beyond: string | null | undefined): string {
   if (!Number.isFinite(percentile)) return NO_VALUE
-  const nth = ordinal(Math.round(percentile))
-  if (beyond === 'above') return `above the ${nth} percentile`
-  if (beyond === 'below') return `below the ${nth} percentile`
-  return `about the ${nth} percentile`
+  if (beyond === 'above') return `above the ${percentileBound(percentile)} percentile`
+  if (beyond === 'below') return `below the ${percentileBound(percentile)} percentile`
+  return `about the ${ordinal(Math.round(percentile))} percentile`
+}
+
+/**
+ * The last percentile a population's table resolves, as an ordinal kept to
+ * its half where it has one: `90th`, `97.5th`. A reading past the table is
+ * reported at that bound exactly, so rounding it would name a percentile the
+ * table does not hold: NHANES stops at the 2.5th and the 97.5th, which round
+ * to `3rd` and `98th`.
+ */
+export function percentileBound(percentile: number): string {
+  const tenths = Math.round(percentile * 10) / 10
+  return Number.isInteger(tenths) ? ordinal(tenths) : `${String(tenths)}th`
 }
 
 /** A sex as the age-grade tables and the VO2max norms name their groups: `men`, `women`. */

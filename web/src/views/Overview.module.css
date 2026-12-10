@@ -47,3 +47,12 @@
   font-size: var(--text-small);
   overflow-x: auto;
 }
+
+/* The time in zone chart's two button groups, side by side on the
+   section's heading and wrapping under each other on a phone. */
+.zoneControls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}

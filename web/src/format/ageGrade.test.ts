@@ -5,6 +5,7 @@ import {
   ageGradeBand,
   ageGradePercent,
   athleteSourceLabel,
+  percentileBound,
   percentileLabel,
   sexGroupLabel,
 } from '.'
@@ -35,6 +36,10 @@ describe('population percentiles', () => {
     expect(percentileLabel(90, 'above')).toBe('above the 90th percentile')
     expect(percentileLabel(10, 'below')).toBe('below the 10th percentile')
     expect(percentileLabel(12.4, null)).toBe('about the 12th percentile')
+    // NHANES' table stops at the 2.5th and the 97.5th: the bound is named as it is.
+    expect(percentileLabel(97.5, 'above')).toBe('above the 97.5th percentile')
+    expect(percentileLabel(2.5, 'below')).toBe('below the 2.5th percentile')
+    expect(percentileBound(1)).toBe('1st')
   })
 
   it('names the group compared with, and an open band', () => {

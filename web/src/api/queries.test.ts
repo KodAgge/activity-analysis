@@ -210,6 +210,7 @@ describe('the phase 4 queries', () => {
   it.each([
     ['trends', () => queries.trends(), '/api/trends'],
     ['fitness', () => queries.fitness(), '/api/fitness'],
+    ['fitnessPopulations', () => queries.fitnessPopulations(), '/api/fitness/populations'],
     ['predictions', () => queries.predictions(), '/api/predictions'],
     ['basemap', () => queries.basemap(), '/api/basemap'],
     ['distributions', () => queries.distributions(), '/api/distributions'],

@@ -605,7 +605,9 @@ function useSessionUrl(): {
     open: (id, from = 'calendar') => {
       openedHere.current = true
       setOrigin(from)
-      void navigate({ to: '.', search: (prev: PlanSearch) => ({ ...prev, session: id }) })
+      // `resetScroll: false`: the router scrolls to the top on every
+      // navigation by default, which moved the calendar behind the dialog.
+      void navigate({ to: '.', search: (prev: PlanSearch) => ({ ...prev, session: id }), resetScroll: false })
     },
     close: () => {
       if (openedHere.current) {
@@ -617,6 +619,7 @@ function useSessionUrl(): {
         to: '.',
         search: ({ session: _closed, ...rest }: PlanSearch) => rest,
         replace: true,
+        resetScroll: false,
       })
     },
   }

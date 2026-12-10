@@ -524,6 +524,51 @@ describe('Activities', () => {
     expect(testRouter.state.location.search).toMatchObject({ sort: 'moving_time_s' })
   })
 
+  it('keeps the previous rows on screen, marked busy, while a sort change loads the next ones', async () => {
+    // Swapping the feed for "Loading activities…" while the next page
+    // loaded shrank the page to the viewport, and the browser then moved
+    // the scroll to the top however the navigation asked it not to. The
+    // rows stay, and are marked as being replaced until the new ones land.
+    const before = activitySummaryFixture({ activity_id: 'aaaa', start_time_utc: '2026-08-28T18:19:14Z' })
+    const after = activitySummaryFixture({ activity_id: 'bbbb', start_time_utc: '2026-08-01T06:00:00Z' })
+    let answerSorted: (page: ActivityPage) => void = () => undefined
+    vi.mocked(api.GET).mockImplementation((path, init) => {
+      if (path === '/api/sports') return Promise.resolve(jsonResult(sportsFixture()))
+      if (path === '/api/health') return Promise.resolve(jsonResult(healthFixture()))
+      if (path === '/api/activities') {
+        const query = (init as { params?: { query?: { sort?: string } } } | undefined)?.params?.query
+        if (query?.sort !== 'distance_m') return Promise.resolve(jsonResult(pageFixture([before])))
+        return new Promise((resolve) => {
+          answerSorted = (page) => resolve(jsonResult(page))
+        })
+      }
+      return new Promise(() => undefined)
+    })
+
+    const testRouter = renderActivitiesAt('/activities')
+    const beforeHeadline = formatLocalShort(before.start_time_utc, before.utc_offset_s)
+    expect(headlineOf(await findFirstCard())).toHaveTextContent(beforeHeadline)
+    expect(await findFeed()).toHaveAttribute('aria-busy', 'false')
+
+    fireEvent.click(screen.getByRole('button', { name: /^Distance/ }))
+    await waitFor(() => expect(testRouter.state.location.search).toMatchObject({ sort: 'distance_m' }))
+
+    const feed = await findFeed()
+    await waitFor(() => expect(feed).toHaveAttribute('aria-busy', 'true'))
+    expect(headlineOf(await findFirstCard())).toHaveTextContent(beforeHeadline)
+    expect(screen.queryByText('Loading activities…')).not.toBeInTheDocument()
+
+    answerSorted(pageFixture([after]))
+    await waitFor(() =>
+      expect(
+        headlineOf(within(screen.getByRole('list', { name: 'Activities' })).getAllByRole('listitem')[0] as HTMLElement),
+      ).toHaveTextContent(
+        formatLocalShort(after.start_time_utc, after.utc_offset_s),
+      ),
+    )
+    expect(await findFeed()).toHaveAttribute('aria-busy', 'false')
+  })
+
   it("offers the sport filter's options from /api/sports, counts included, with the unknown sentinel for the null bucket", async () => {
     mockApi({
       sports: [

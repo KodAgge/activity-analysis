@@ -627,6 +627,7 @@ export function Trends() {
   const trendsQuery = useQuery(queries.trends())
   const fitnessQuery = useQuery(queries.fitness())
   const athleteQuery = useQuery(queries.athlete())
+  const populationsQuery = useQuery(queries.fitnessPopulations())
   const predictionsQuery = useQuery(queries.predictions())
   const [historyKey, setHistoryKey] = useState(DEFAULT_HISTORY_DISTANCE_KEY)
   // The chosen distance, or the first one listed when the default is not among them.
@@ -876,7 +877,7 @@ export function Trends() {
   function updateSearch(change: TrendsSearch): void {
     // `replace`, as `/distributions` does: a period is a view setting, and
     // stepping through five of them should not take five presses of Back.
-    void navigate({ to: '.', search: applyTrendsSearchChange(search, change, today), hash: true, replace: true })
+    void navigate({ to: '.', search: applyTrendsSearchChange(search, change, today), hash: true, replace: true, resetScroll: false, hashScrollIntoView: false })
   }
 
   // The figures the explanatory copy states, over the viewer's own history:
@@ -1295,7 +1296,7 @@ export function Trends() {
                         four weeks that held a race-like effort fell on two
                         days in three; absent until a year of days has been
                         scored around race-like efforts, runs that gave a
-                        threshold reading. */}
+                        threshold reading and races. */}
                     {fromEfforts !== undefined && fromEfforts.low_s !== null && fromEfforts.high_s !== null && (
                       <span className={styles.modelDetail}>
                         <span className={styles.modelRow}>
@@ -1393,7 +1394,12 @@ export function Trends() {
          * same rule that keeps the caveat above out of the disclosure.
          */}
         {showsDevice && fitnessQuery.isSuccess && (
-          <Vo2maxPopulations fitness={fitnessQuery.data} athlete={athleteQuery.data} />
+          <Vo2maxPopulations
+            fitness={fitnessQuery.data}
+            athlete={athleteQuery.data}
+            history={populationsQuery}
+            window={dayRange}
+          />
         )}
         <About>
           <p>

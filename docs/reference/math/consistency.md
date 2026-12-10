@@ -20,7 +20,7 @@ A week **counts** when it holds at least one run.
 A **streak** is a maximal set of consecutive counting weeks.
 **Consistency** over a span is how many of the last $N$ weeks count, reported as a count out of a count.
 
-Every quantity the overview reports is measured over $W \cap \{ w \le w_0 \}$, the counting weeks up to and including the current one - the streak and consistency defined here, and equally the weekly and monthly volume buckets, the zone totals, and the first and last run dates that `/api/overview` serves beside them.
+Every quantity the overview reports is measured over $W \cap \{ w \le w_0 \}$, the counting weeks up to and including the current one - the streak and consistency defined here, and equally the weekly and monthly volume buckets, the time in zone series, and the first and last run dates that `/api/overview` serves beside them.
 A store can hold an activity stamped in the future, because a device clock can be wrong, and a week that has not happened yet is not training the athlete has done.
 Left unbounded it would do real damage in both places: in consistency it would be counted inside a window it is not in, and in the longest streak it would bridge two separate runs of weeks into one and then name a week nobody has run in yet as the week that ended it.
 The bound is applied once per reader of $W$ - at the top of each function here, and as a single `through` date the API passes into each of its overview queries - so no two fields of one response describe different stretches of the athlete's history.

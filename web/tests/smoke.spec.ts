@@ -155,6 +155,16 @@ function feedCards(page: Page) {
 }
 
 /**
+ * Waits until the feed holds the current query's rows. Since 2026-12-10 a
+ * sort or filter change keeps the previous rows on screen, marked
+ * `aria-busy`, while the next ones load, so a count or a value read right
+ * after the URL changes can be the previous query's.
+ */
+async function feedSettled(page: Page): Promise<void> {
+  await expect(page.getByRole('list', { name: 'Activities' })).not.toHaveAttribute('aria-busy', 'true')
+}
+
+/**
  * One stat's value out of a card, by the label over it.
  *
  * `Stat` (components/Stat.tsx) renders `<dt>` and `<dd>` as *siblings*
@@ -779,31 +789,108 @@ test('the zone distribution reads as rows with real durations, not a stretched b
   expect(alignments).toEqual(['left', 'left', 'right', 'right'])
 })
 
-test("an hour-plus zone total stays inside its own cell", async ({ page }) => {
-  // The Time column is a fixed width under `table-layout: fixed`, and
-  // `duration()` switches to `h:mm:ss` past an hour, so a column sized for
-  // `mm:ss` spills the number into Share - the overlapping-numbers fault
-  // this branch exists to fix, reintroduced. The Overview's zone rows are
-  // the case that reaches it: they sum every activity in the store, so
-  // their totals are the longest strings this table ever renders.
+test('the overview draws time in zone over time, grouped by the week, month or year its buttons choose', async ({ page }) => {
+  // The maintainer's request of 2026-12-09: the single bar of all-time
+  // totals became a stacked area over time, grouped with buttons, without
+  // the band above the configured maximum. On 2026-12-10 it gained a share
+  // scale, every period reaching 100%, as its default.
   await page.goto('/')
   const zones = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Time in zone' }) })
-  await zones.getByRole('table').waitFor()
+  await zones.locator('canvas').first().waitFor()
 
-  const times = await zones.locator('tbody td.mono').evaluateAll((cells) =>
-    cells
-      .filter((cell) => /^\d+:\d\d(:\d\d)?$/.test(cell.textContent?.trim() ?? ''))
-      .map((cell) => ({
-        text: cell.textContent?.trim() ?? '',
-        overflow: cell.scrollWidth - cell.clientWidth,
-      })),
+  await expect(zones.getByRole('radio', { name: 'Month' })).toBeChecked()
+  await expect(zones.getByRole('radio', { name: '%' })).toBeChecked()
+  await expect(zones.getByText("Each zone's share of the time per month, the lowest zone at the bottom")).toBeVisible()
+  // Zones 0 to 5, each keyed with its range; never the band above the maximum.
+  const legend = zones.getByRole('list', { name: 'Zones' })
+  await expect(legend.getByRole('listitem')).toHaveCount(6)
+  await expect(legend.getByText('Z6')).toHaveCount(0)
+  await expect(zones.locator('table')).toHaveCount(0)
+
+  // The radios are visually hidden, so the reader clicks their labels.
+  await zones.getByText('Time', { exact: true }).click()
+  await expect(page).toHaveURL(/[?&]zoneScale=time/)
+  await expect(zones.getByText('Per month, the lowest zone at the bottom')).toBeVisible()
+
+  await zones.getByText('Week', { exact: true }).click()
+  await expect(page).toHaveURL(/[?&]zones=week/)
+  await expect(page).toHaveURL(/[?&]zoneScale=time/)
+  await expect(zones.getByText('Per week, the lowest zone at the bottom')).toBeVisible()
+
+  // The fixtures all fall in one year, so the yearly series is one period,
+  // which is drawn as a stacked bar rather than as nothing.
+  await zones.getByText('Year', { exact: true }).click()
+  await expect(page).toHaveURL(/[?&]zones=year/)
+  await expect(zones.getByRole('img')).toHaveAccessibleName(/over 1 year/)
+
+  await zones.getByText('Month', { exact: true }).click()
+  await zones.getByText('%', { exact: true }).click()
+  await expect(page).not.toHaveURL(/zones=|zoneScale=/)
+})
+
+test('the overview\'s time in zone buttons keep the page where it is', async ({ page }) => {
+  // The router scrolls to the top on every navigation unless told not to,
+  // and these buttons sit a screen down the page: each press threw the
+  // reader back to the top until 2026-12-10.
+  await page.goto('/')
+  const heading = page.getByRole('heading', { name: 'Time in zone', exact: true })
+  const zones = page.locator('section').filter({ has: heading })
+  await zones.locator('canvas').first().waitFor()
+  await heading.evaluate((node) => {
+    window.scrollBy(0, node.getBoundingClientRect().top - 32)
+  })
+  const before = await page.evaluate(() => window.scrollY)
+  expect(before).toBeGreaterThan(0)
+
+  await zones.getByText('Week', { exact: true }).click()
+  await expect(page).toHaveURL(/[?&]zones=week/)
+  await zones.getByText('Time', { exact: true }).click()
+  await expect(page).toHaveURL(/[?&]zoneScale=time/)
+  expect(await page.evaluate(() => window.scrollY)).toBe(before)
+})
+
+test('an activities sort change keeps the page where it is', async ({ page }) => {
+  // `resetScroll: false` alone was not enough here: while the new sort's
+  // page loaded, the list unmounted for "Loading activities…", the page
+  // became no taller than the viewport, and the browser moved the scroll to
+  // the top on its own. The held response below makes that window wide
+  // enough to fall into every time.
+  await page.setViewportSize({ width: 390, height: 500 })
+  await page.goto('/activities')
+  await feedCards(page).first().waitFor()
+  // The chips at the top of the viewport, the list below them: scrolled
+  // down, but with the chip still on screen, so the click needs no scroll
+  // of its own.
+  const chips = page.getByRole('group', { name: 'Sort activities' })
+  await chips.evaluate((node) => {
+    window.scrollBy(0, node.getBoundingClientRect().top - 8)
+  })
+  const before = await page.evaluate(() => window.scrollY)
+  expect(before).toBeGreaterThan(0)
+
+  let release = (): void => undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(
+    (url) => url.pathname === '/api/activities' && url.searchParams.get('sort') === 'distance_m',
+    async (route) => {
+      await held
+      await route.continue()
+    },
   )
 
-  // The assertion is only meaningful if the wide form is actually on screen:
-  // a store whose largest zone total is under an hour would pass a
-  // too-narrow column for the wrong reason.
-  expect(times.some((cell) => /^\d+:\d\d:\d\d$/.test(cell.text))).toBe(true)
-  expect(times.filter((cell) => cell.overflow > 1)).toEqual([])
+  await chips.getByRole('button', { name: /^Distance/ }).click()
+  await expect(page).toHaveURL(/[?&]sort=distance_m(&|$)/)
+  expect(await page.evaluate(() => window.scrollY)).toBe(before)
+
+  const sorted = page.waitForResponse(
+    (response) => new URL(response.url()).searchParams.get('sort') === 'distance_m',
+  )
+  release()
+  await sorted
+  await expect(feedCards(page).first()).toBeVisible()
+  expect(await page.evaluate(() => window.scrollY)).toBe(before)
 })
 
 test('the route panel no longer wastes half its width', async ({ page }) => {
@@ -1204,6 +1291,7 @@ test('the browser marks the runs that set records and can show only those', asyn
   await page.getByLabel('Records').selectOption('true')
 
   await expect(page).toHaveURL(/has_pr=true/)
+  await feedSettled(page)
   const badges = cards.locator('[title^="Personal record"]')
   await expect(badges.first()).toBeVisible()
   // Every visible card carries a badge, since every one of them set a record.
@@ -1226,6 +1314,7 @@ test('the range filters take kilometres and minutes and put SI in the URL', asyn
 
   await page.getByLabel('Distance, minimum').fill('8')
   await expect(page).toHaveURL(/min_distance_m=8000/)
+  await feedSettled(page)
   await expect(cards.first()).toBeVisible()
   const filtered = await cards.count()
   expect(filtered).toBeLessThanOrEqual(unfiltered)
@@ -1304,6 +1393,7 @@ test('the pace chip sorts fastest first and says so with its arrow', async ({ pa
 
   // And the rendered paces really do ascend down the page, ignoring the
   // cards with no recorded speed.
+  await feedSettled(page)
   const paces = (await cardStat(cards, 'Pace').allInnerTexts())
     .map((text) => /^(\d+):(\d\d)/.exec(text.trim()))
     .filter((match): match is RegExpExecArray => match !== null)

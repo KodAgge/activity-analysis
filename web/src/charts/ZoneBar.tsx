@@ -1,5 +1,6 @@
 import { Absent } from '../components/Absent'
-import { NO_VALUE, duration } from '../format'
+import { duration } from '../format'
+import { zoneEdgesLabel, zoneToken } from './zoneBoundaries'
 import styles from './ZoneBar.module.css'
 
 export interface ZoneBucket {
@@ -10,27 +11,14 @@ export interface ZoneBucket {
 }
 
 export interface ZoneBarProps {
-  buckets: ZoneBucket[]
   /**
-   * True for `Overview.zones` (`ZoneTotal`), which carries no boundaries of
-   * its own because it is summed across a period during which the
-   * athlete's maximum heart rate can have changed - see
-   * docs/reference/api.md, "GET /api/overview". False for a single
-   * activity's own `derived.zones` (`ZoneBucket`), where one profile was in
-   * force and its boundaries are the ones these seconds were actually
-   * measured against.
+   * One activity's own `derived.zones` (`ZoneBucket`), where one profile was
+   * in force and its boundaries are the ones these seconds were measured
+   * against. The Overview's totals across many activities used to be drawn
+   * here too, captioned as today's boundaries; they are `ZoneArea` now.
    */
-  boundariesAreCurrentSettings: boolean
+  buckets: ZoneBucket[]
 }
-
-const ZONE_FILL_TOKENS = [
-  'var(--zone-below)',
-  'var(--zone-1)',
-  'var(--zone-2)',
-  'var(--zone-3)',
-  'var(--zone-4)',
-  'var(--zone-5)',
-]
 
 /**
  * True for the open-ended band above the last configured boundary: it has a
@@ -62,12 +50,9 @@ function isAboveConfiguredRange(bucket: ZoneBucket): boolean {
   return low !== null && high === null && bucket.seconds_s === 0
 }
 
-/** The fill for a zone beyond the six the token set names. Only reachable
- * on a profile with more boundaries than this device configures; reusing
- * the most intense token is a deliberate saturation rather than an
- * invented colour outside the palette. */
+/** A zone's fill, from the token table every zone chart shares. */
 function zoneFill(zoneIndex: number): string {
-  return ZONE_FILL_TOKENS[Math.min(zoneIndex, ZONE_FILL_TOKENS.length - 1)] ?? 'var(--zone-below)'
+  return `var(${zoneToken(zoneIndex)})`
 }
 
 interface ZoneRow {
@@ -80,32 +65,21 @@ interface ZoneRow {
 }
 
 /**
- * The bpm column's text for one zone: a range, an open-ended end, or the
- * project's `NO_VALUE` glyph when the bucket carries no boundary at all.
+ * The bpm column's text for one zone, `zoneEdgesLabel`'s.
  *
- * That last case is reachable by construction rather than by accident -
- * `DEFAULT_ABOVE_MAX_INDEX` synthesises a bucket with no edges for any
- * index the served buckets stop short of - and it has to **fit
- * `.colEdges`**, which `table-layout: fixed` holds at 4.4rem. With the
- * self-hosted IBM Plex Mono at `.edges`' `--text-caption` (11px) and its
- * 0.6em advance, a glyph is 6.6px and the content box is 70.4 - 8 = 62.4px,
- * so nine glyphs fit: the common `145-166` is 46.2px and `below 104` is
- * 59.4px, while the wording this used to carry, "no recorded boundary", is
- * twenty glyphs and 132px - spilling across the bar, Time and Share cells
- * under `white-space: nowrap`, which is the overlapping-numbers fault this
- * file was rewritten to remove. The column is not widened for it: sizing the
- * common case for the exception would spend the width the bar needs, and
- * the row's own `Z{n}` header already says which zone is unknown, so the
- * cell only has to say that no boundary was recorded - which is exactly
- * what `NO_VALUE` means everywhere else in this application.
+ * It has to **fit `.colEdges`**, which `table-layout: fixed` holds at
+ * 4.4rem. With the self-hosted IBM Plex Mono at `.edges`' `--text-caption`
+ * (11px) and its 0.6em advance, a glyph is 6.6px and the content box is
+ * 70.4 - 8 = 62.4px, so nine glyphs fit: the common `145-166` is 46.2px and
+ * `below 104` is 59.4px, while the wording a bucket with no boundary used
+ * to carry, "no recorded boundary", is twenty glyphs and 132px - spilling
+ * across the bar, Time and Share cells under `white-space: nowrap`, which
+ * is the overlapping-numbers fault this file was rewritten to remove. The
+ * column is not widened for it: sizing the common case for the exception
+ * would spend the width the bar needs.
  */
 function edgesLabel(bucket: ZoneBucket): string {
-  const low = bucket.low_bpm ?? null
-  const high = bucket.high_bpm ?? null
-  if (low === null && high === null) return NO_VALUE
-  if (low === null) return `below ${String(high)}`
-  if (high === null) return `${String(low)}+`
-  return `${low}-${high}`
+  return zoneEdgesLabel(bucket)
 }
 
 /**
@@ -143,7 +117,7 @@ function edgesLabel(bucket: ZoneBucket): string {
  * the list while still counting its seconds in the denominator, so every
  * row below it would read short with nothing to say so.
  */
-export function ZoneBar({ buckets, boundariesAreCurrentSettings }: ZoneBarProps) {
+export function ZoneBar({ buckets }: ZoneBarProps) {
   const totalSeconds = buckets.reduce((sum, bucket) => sum + bucket.seconds_s, 0)
 
   // 84 of 307 real runs have no `zone_time` rows at all - no heart rate, so
@@ -165,9 +139,9 @@ export function ZoneBar({ buckets, boundariesAreCurrentSettings }: ZoneBarProps)
   // reason was that the empty top band is still information. It is not: see
   // `isAboveConfiguredRange`. Padding now would invent edgeless rows above a
   // real band this then drops, which is the opposite of what either rule
-  // wants. Both real payloads carry every index anyway - `/api/overview` and
-  // an activity's own `derived.zones` each send all seven, checked live on
-  // 2026-09-12 - so nothing changes on this store.
+  // wants. The real payload carries every index anyway - an activity's own
+  // `derived.zones` sends all seven, checked live on 2026-09-12 - so nothing
+  // changes on this store.
   const zoneIndices = Array.from(
     { length: Math.max(...buckets.map((bucket) => bucket.zone_index)) + 1 },
     (_, index) => index,
@@ -192,10 +166,6 @@ export function ZoneBar({ buckets, boundariesAreCurrentSettings }: ZoneBarProps)
     // Hardest zone at the top, so the list reads down the way effort reads
     // down and the eye lands on the intense end first.
     .reverse()
-
-  const caption = boundariesAreCurrentSettings
-    ? 'Boundaries as configured today, not necessarily what was in force when these seconds were recorded.'
-    : 'Boundaries as recorded for this activity.'
 
   return (
     <figure className={styles.figure}>
@@ -252,7 +222,7 @@ export function ZoneBar({ buckets, boundariesAreCurrentSettings }: ZoneBarProps)
           ))}
         </tbody>
       </table>
-      <figcaption className={styles.caption}>{caption}</figcaption>
+      <figcaption className={styles.caption}>Boundaries as recorded for this activity.</figcaption>
     </figure>
   )
 }

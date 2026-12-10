@@ -1,9 +1,17 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { components } from '../api/schema'
 import type { VolumeBarsProps } from '../charts/VolumeBars'
+import type { ZoneAreaProps } from '../charts/ZoneArea'
 import { Overview } from './Overview'
 import { statValue } from '../testFixtures'
 
@@ -19,13 +27,13 @@ vi.mock('../api/client', () => ({
  * spy that records its props, the same boundary `AppShell.test.tsx` draws
  * around the API client rather than the network.
  *
- * `ZoneBar` is deliberately *not* mocked below: it is plain SVG with no
- * layout engine dependency, so rendering it for real and reading its own
- * caption text is a strictly stronger check of the "current settings"
- * wording than inspecting a prop would be.
+ * `ZoneArea` is replaced the same way, for the same reason: what it draws
+ * is `ZoneArea.test.tsx`'s, and which series the Overview hands it for each
+ * grouping is this file's.
  */
-const { volumeBarsCalls } = vi.hoisted(() => ({
+const { volumeBarsCalls, zoneAreaCalls } = vi.hoisted(() => ({
   volumeBarsCalls: [] as VolumeBarsProps[],
+  zoneAreaCalls: [] as ZoneAreaProps[],
 }))
 vi.mock('../charts/VolumeBars', () => ({
   VolumeBars: (props: VolumeBarsProps) => {
@@ -33,10 +41,16 @@ vi.mock('../charts/VolumeBars', () => ({
     return <div data-testid="volume-bars-stub" />
   },
 }))
+vi.mock('../charts/ZoneArea', () => ({
+  ZoneArea: (props: ZoneAreaProps) => {
+    zoneAreaCalls.push(props)
+    return <div data-testid="zone-area-stub" />
+  },
+}))
 
 type Overview = components['schemas']['Overview']
 type PeriodBucket = components['schemas']['PeriodBucket']
-type ZoneTotal = components['schemas']['ZoneTotal']
+type ZonePeriod = components['schemas']['ZonePeriod']
 
 function week(period_start: string, runs: number, distance_m: number, moving_time_s: number): PeriodBucket {
   return { period_start, runs, distance_m, moving_time_s }
@@ -67,35 +81,31 @@ const WEEKS: PeriodBucket[] = [
   week('2026-08-17', 0, 0, 0),
 ]
 
-// The real device's six configured boundaries (see zoneBoundaries.test.ts),
-// giving seven zones. Zone 6 ("above maximum") is included here with 0
-// seconds, matching the real payload: every activity's own `zone_time`
-// writes a row for every zone, this one included, even when it holds no
-// time (`analysis/zones.py`'s `zone_time` seeds a full `zone_count`-row
-// frame before ever checking whether there is usable heart rate), so a
-// `GROUP BY zone_index` sum never drops a zero-second zone that at least
-// one activity actually wrote a row for. Confirmed directly against
-// `data/derived/zone_time.parquet` and a live `/api/overview` response: all
-// 223 activities in the real store write a zone-6 row of 0.0 seconds, so
-// the real array always has all seven indices. An earlier version of this
-// fixture omitted zone 6 on the false assumption that it was absent from
-// real data - see the code review that caught it.
+// The real device's six configured boundaries (see zoneBoundaries.test.ts).
+// The zone series carry zones 0 to 5: the band above the last boundary is
+// left out by the API, see `queries.zone_time_by_period`.
 const BOUNDARIES = [104, 124, 145, 166, 186, 207]
-const ZONES: ZoneTotal[] = [
-  { zone_index: 0, seconds_s: 60 },
-  { zone_index: 1, seconds_s: 300 },
-  { zone_index: 2, seconds_s: 600 },
-  { zone_index: 3, seconds_s: 900 },
-  { zone_index: 4, seconds_s: 4200 },
-  { zone_index: 5, seconds_s: 200 },
-  { zone_index: 6, seconds_s: 0 },
-]
+
+function zonePeriod(period_start: string, seconds: number): ZonePeriod {
+  return {
+    period_start,
+    runs: 1,
+    runs_with_zone_time: 1,
+    zones: [0, 1, 2, 3, 4, 5].map((zone_index) => ({ zone_index, seconds_s: seconds })),
+  }
+}
+
+const ZONE_PERIODS = {
+  weeks: [zonePeriod('2026-08-10', 60), zonePeriod('2026-08-17', 120)],
+  months: [zonePeriod('2026-07-01', 600), zonePeriod('2026-08-01', 900)],
+  years: [zonePeriod('2026-01-01', 6000)],
+}
 
 function overviewFixture(overrides: Partial<Overview> = {}): Overview {
   return {
     weeks: WEEKS,
     months: [],
-    zones: ZONES,
+    zone_periods: ZONE_PERIODS,
     zone_boundaries_bpm: BOUNDARIES,
     streak: { current_weeks: 8, longest_weeks: 26, longest_ended_week: '2025-11-17' },
     consistency: { weeks_considered: 52, weeks_with_a_run: 48 },
@@ -119,15 +129,33 @@ function mockOverview(overview: Overview) {
   } as Awaited<ReturnType<typeof api.GET>>)
 }
 
-function renderOverview() {
+/**
+ * The Overview reads its grouping from the URL, so it renders inside a
+ * router on a memory history. The route's validator passes the search
+ * through, as `views/Territory.test.tsx`'s does: the view re-validates it
+ * itself, which is what these tests then exercise.
+ */
+function renderOverview(initialPath = '/') {
+  const rootRoute = createRootRoute()
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    validateSearch: (search: Record<string, unknown>) => search,
+    component: Overview,
+  })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([indexRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  })
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
+  const utils = render(
     <QueryClientProvider client={queryClient}>
-      <Overview />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { ...utils, router }
 }
 
 /** The whole stat rail group for one label: its term, value and any detail. */
@@ -141,6 +169,7 @@ function statGroup(container: HTMLElement, label: string): HTMLElement {
 beforeEach(() => {
   vi.mocked(api.GET).mockReset()
   volumeBarsCalls.length = 0
+  zoneAreaCalls.length = 0
 })
 
 describe('Overview', () => {
@@ -258,52 +287,103 @@ describe('Overview', () => {
     })
   })
 
-  it('pairs each zone with its own boundary and its own seconds, not a neighbour\'s, and captions the boundaries as configured today', async () => {
-    // On real data this join is equivalent whether it is driven from
-    // `zone_boundaries_bpm` or from `overview.zones` (see the comment in
-    // `Overview.tsx`): both sides already carry all seven indices in
-    // order. So this test does not - and cannot - discriminate between
-    // those two ways of writing the join; it only pins that the join
-    // itself is correct, i.e. that a given zone's rendered edges and
-    // seconds are actually *its own* and not shifted from a neighbour.
-    mockOverview(overviewFixture())
-    const { container } = renderOverview()
-    await screen.findByText(/as configured today/i)
-
-    // Six rows from seven zones: the payload carries all seven indices, and
-    // the band above the last boundary is not drawn - see
-    // `isAboveConfiguredRange` in `charts/ZoneBar.tsx` for why that is a
-    // structural rule rather than "hide an empty zone".
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(6)
-
-    /** One zone's rendered cells, in column order, as trimmed text. */
-    function cellsFor(zoneIndex: number): string[] {
-      const row = container.querySelector(`tr[data-zone="${String(zoneIndex)}"]`)
-      if (row === null) throw new Error(`zone ${String(zoneIndex)} was not rendered`)
-      return Array.from(row.querySelectorAll('th, td'), (cell) => cell.textContent?.trim() ?? '')
+  describe('time in zone', () => {
+    function lastZoneArea(): ZoneAreaProps {
+      const props = zoneAreaCalls.at(-1)
+      if (props === undefined) throw new Error('ZoneArea was not rendered')
+      return props
     }
 
-    // The edges and the duration read off the *same* row, exactly, rather
-    // than as substring checks: a low/high swap or an off-by-one on either
-    // side of the join would still leave every individual number present
-    // somewhere in a looser check, just attached to the wrong zone or
-    // transposed within one. The bar cell is empty text, hence the gap.
-    expect(cellsFor(1)).toEqual(['Z1', '104-124', '', '5:00', '5%'])
-    expect(cellsFor(4)).toEqual(['Z4', '166-186', '', '1:10:00', '67%'])
-    // Zone 5 is the last one drawn, and it is drawn from its own edge pair
-    // rather than inheriting zone 6's open end when that row disappeared.
-    expect(cellsFor(5)).toEqual(['Z5', '186-207', '', '3:20', '3%'])
-    expect(container.querySelector('tr[data-zone="6"]')).toBeNull()
+    it('draws the monthly series as shares by default, labelled with the boundaries configured today', async () => {
+      mockOverview(overviewFixture())
+      renderOverview()
+      await screen.findByText('This week')
+
+      const props = lastZoneArea()
+      expect(props.grouping).toBe('month')
+      expect(props.scale).toBe('share')
+      expect(props.periods).toEqual(ZONE_PERIODS.months)
+      expect(props.boundariesBpm).toEqual(BOUNDARIES)
+      expect(screen.getByRole('radio', { name: 'Month' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: '%' })).toBeChecked()
+      expect(screen.getByText("Each zone's share of the time per month, the lowest zone at the bottom")).toBeInTheDocument()
+    })
+
+    it('switches between shares and time with the buttons, keeping the grouping, and the choice in the URL', async () => {
+      mockOverview(overviewFixture())
+      const { router } = renderOverview('/?zones=week')
+      await screen.findByText('This week')
+
+      fireEvent.click(screen.getByRole('radio', { name: 'Time' }))
+      await waitFor(() => expect(lastZoneArea().scale).toBe('time'))
+      expect(lastZoneArea().grouping).toBe('week')
+      expect(router.state.location.search).toEqual({ zones: 'week', zoneScale: 'time' })
+      expect(screen.getByText('Per week, the lowest zone at the bottom')).toBeInTheDocument()
+
+      // Back to the default share writes nothing for the scale.
+      fireEvent.click(screen.getByRole('radio', { name: '%' }))
+      await waitFor(() => expect(lastZoneArea().scale).toBe('share'))
+      expect(router.state.location.search).toEqual({ zones: 'week' })
+    })
+
+    it('switches to the weekly and yearly series with the buttons, and keeps the choice in the URL', async () => {
+      mockOverview(overviewFixture())
+      const { router } = renderOverview()
+      await screen.findByText('This week')
+
+      fireEvent.click(screen.getByRole('radio', { name: 'Week' }))
+      await waitFor(() => expect(lastZoneArea().grouping).toBe('week'))
+      expect(lastZoneArea().periods).toEqual(ZONE_PERIODS.weeks)
+      expect(router.state.location.search).toEqual({ zones: 'week' })
+
+      fireEvent.click(screen.getByRole('radio', { name: 'Year' }))
+      await waitFor(() => expect(lastZoneArea().grouping).toBe('year'))
+      expect(lastZoneArea().periods).toEqual(ZONE_PERIODS.years)
+      expect(router.state.location.search).toEqual({ zones: 'year' })
+
+      // Back to the default writes nothing, so a bare `/` is the monthly view.
+      fireEvent.click(screen.getByRole('radio', { name: 'Month' }))
+      await waitFor(() => expect(lastZoneArea().grouping).toBe('month'))
+      expect(router.state.location.search).toEqual({})
+    })
+
+    it('opens on the grouping the URL names', async () => {
+      mockOverview(overviewFixture())
+      renderOverview('/?zones=year')
+      await screen.findByText('This week')
+      expect(lastZoneArea().grouping).toBe('year')
+    })
+
+    it('falls back to months for an unknown grouping', async () => {
+      mockOverview(overviewFixture())
+      renderOverview('/?zones=fortnight')
+      await screen.findByText('This week')
+      expect(lastZoneArea().grouping).toBe('month')
+    })
+
+    it('opens on the scale the URL names', async () => {
+      mockOverview(overviewFixture())
+      renderOverview('/?zoneScale=time')
+      await screen.findByText('This week')
+      expect(lastZoneArea().scale).toBe('time')
+    })
   })
 
   it('names ingest rather than drawing an empty chart when the store has no activities', async () => {
-    mockOverview(overviewFixture({ weeks: [], zones: [], zone_boundaries_bpm: [] }))
+    mockOverview(
+      overviewFixture({
+        weeks: [],
+        zone_periods: { weeks: [], months: [], years: [] },
+        zone_boundaries_bpm: [],
+      }),
+    )
     const { container } = renderOverview()
     await screen.findByText('No training data yet')
 
     expect(screen.getAllByText(/ingest/i).length).toBeGreaterThan(0)
     expect(container.querySelector('svg')).toBeNull()
     expect(volumeBarsCalls).toHaveLength(0)
+    expect(zoneAreaCalls).toHaveLength(0)
   })
 
   it('shows the real failure message when the backend is unreachable', async () => {

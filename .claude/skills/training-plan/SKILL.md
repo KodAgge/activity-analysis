@@ -240,6 +240,8 @@ A new target time or race date goes first in `changes`, with `goal_change: true`
 If the estimate was waiting on a time trial, set it from the trial's result.
 
 To close a goal after its race, ask for the result: the time, and whether the goal was achieved.
+Mark the race's run a race with `uv run activity-analysis correct race <date or id>`, and a time trial's run once it is in the store: the best-efforts band is scored around races, and a race shorter than 30 minutes is not found any other way.
+A race given its official distance with `correct distance` counts already.
 The race's run has to be in the store first, since `propose` refuses an outcome for a session dated after `freshness.newest_run_local_date`, and a `result` while that date is before the race.
 Write a final version from the accepted one with `result` set and outcomes for the sessions still unjudged.
 Accepting it closes the goal.

@@ -90,13 +90,14 @@ Ingestion and `recompute` stay in the CLI.
 | `GET /api/activities/{id}` | summary, laps, and the derived blocks |
 | `GET /api/activities/{id}/laps` | the laps alone, as the detail serves them |
 | `GET /api/activities/{id}/streams` | the 1 Hz grid, column-major |
-| `GET /api/overview` | weekly and monthly volume, zone totals, streak, consistency, and the current week's biggest single-run step |
+| `GET /api/overview` | weekly and monthly volume, time in zone per week, month and year, streak, consistency, and the current week's biggest single-run step |
 | `GET /api/records` | the best eligible effort at each extracted distance, with its age grade |
 | `GET /api/records/seasons` | the best eligible effort at each extracted distance in each local calendar year, and whether it is also the all-time record |
 | `GET /api/athlete` | the sex the derived layer graded by, whether a birth date is known, and where each came from |
 | `GET /api/trends` | heart rate and cadence at each of three reference paces raw and smoothed, the shrunk slope and its weight, decoupling raw and smoothed, per activity |
 | `GET /api/distributions` | every running activity, one row each, with every value the Distributions view buckets |
-| `GET /api/fitness` | the smoothed VO2max series, both methods, with the raw per-activity points, Garmin's own VO2max by day, and where each day sits in the bundled populations |
+| `GET /api/fitness` | the smoothed VO2max series, both methods, with the raw per-activity points, Garmin's own VO2max by day, and where the latest day sits in the bundled populations |
+| `GET /api/fitness/populations` | where every Garmin day sits in each bundled population, and the bands the latest day was read in |
 | `GET /api/threshold` | the estimated lactate threshold heart rate now, with its zone edges |
 | `GET /api/training-load` | the daily and weekly TRIMP with fitness (`ctl`), fatigue (`atl`) and form, each week's minutes in the estimated zones, and each run's and HIIT session's TRIMP, the rest and maximum heart rate it used, estimated zone seconds and heart rate histogram, within local dates |
 | `GET /api/predictions` | today's predicted time at each distance from the best-efforts series and from the ordinary-runs series, each with its band, or an explicit insufficient-data state |
@@ -283,9 +284,24 @@ The monthly series had no gaps in the real store, so the same fault was invisibl
 The canonical column of that name is the device's timer time, which counts the device's own auto-pause rather than this project's 15 s and 0.5 m/s rule; renaming or recomputing it is not done yet.
 The join is a LEFT JOIN, so a run that has been ingested but not yet recomputed still contributes its distance and its count instead of vanishing from the chart.
 
-`zones` reports seconds per zone index over that same window, and **no boundaries**.
+`zone_periods` holds time in zone as three dense series, `weeks`, `months` and `years`, from `queries.zone_time_by_period`.
+Each entry is a `period_start`, the period's `runs`, `runs_with_zone_time`, and `zones`: one `zone_index` and `seconds_s` per zone, ascending, with the same indices in every entry and zeros included.
+The weekly and monthly series start and end on the same periods as `weeks` and `months`, and a year starts on 1 January.
+The seconds are the stored `zone_time` rows grouped by the period their run falls in: a query over a stored metric, so nothing is computed on read.
+`runs_with_zone_time` counts the runs with at least one second in a served zone; fewer than `runs` means some runs had no heart rate or no zone settings, so a period of zeros can be told from a period off.
+The series are empty when no run in the window has a zone row.
+
+**The band above the last configured boundary is not served.**
+It is the one zone with no upper edge, and with the device's boundaries ending at the configured maximum it is time above the athlete's own maximum heart rate.
+On the real store, measured on 2026-12-09, it holds time in 5 of 361 runs, all under the stale default zone set whose top is below the maximum recorded later, which "The two profile tables" in `docs/reference/derived-layer.md` describes.
+The Overview's chart leaves it out by the maintainer's choice of 2026-12-09; the seconds stay in `zone_time` and in each activity's own `derived.zones`.
+Zone 0, open-ended at the bottom, has an upper edge and is served.
+
+The series carry **no boundaries**.
 Boundaries are time-versioned per athlete, so a sum across a period during which the maximum heart rate changed has no single pair, and inventing one would present a guess as a measurement.
 `zone_boundaries_bpm` carries the currently configured boundaries separately, labelled as such.
+
+Before 2026-12-09 the overview served `zones`, one total per zone over the whole window, which the Overview drew as a single bar; `zone_periods` replaced it.
 
 Streak and consistency are derived in `analysis/consistency.py`.
 See `docs/reference/math/consistency.md` for why the unit is the week, why an unfinished week cannot count against a streak, and why the most recent of several tying longest streaks is the one named.
@@ -299,7 +315,7 @@ It obeys the same window as every other field.
 A device clock can be wrong, so a store can hold an activity stamped in the future.
 Dropping those weeks from the streak but not from the buckets would put a distance in a week nobody has run beside a streak that ignores it, under one roof.
 The bound is one `through` date computed from `analysis.consistency.week_end` and passed into every overview query, so it cannot drift from what the streak uses.
-`zone_time` carries no date of its own, so the zone totals reach the bound by joining the activity their rows belong to; that join exists for the window and nothing else.
+`zone_time` carries no date of its own, so the zone series reach the bound, and their periods, by joining the activity their rows belong to.
 
 `this_week_spike` is the run of the current week, local Monday through the window's Sunday, that stepped furthest past the longest run of the 30 days before it, read from `activity_metrics`'s two spike columns by `queries.week_spike`: `activity_id`, `start_time_utc`, `utc_offset_s`, the canonical `distance_m`, `longest_prior_30d_m` and `longest_prior_30d_ratio`.
 A run that followed 30 days without a run, `longest_prior_30d_m` 0.0, ranks above any ratio, since it stepped up from nothing; then the highest ratio; then a run whose longest prior run is not known; the latest start breaks a tie.
@@ -445,6 +461,20 @@ Only the latest day is served because an age on every dated reading would show t
 `populations` names every population in the order to show them, each with `name`, `population`, `test`, `citation`, `licence` and `url`, from `analysis/vo2max_norms.py`.
 `docs/reference/math/vo2max-percentiles.md` derives both readings and why the populations disagree.
 
+### `GET /api/fitness/populations`
+
+The rest of `device_vo2max_percentiles`, for the Trends view's two population charts.
+`days` is every day with a placement, oldest first, `queries.device_percentile_days`: its `calendar_date` and `items`, the day's rows ordered by `population_id`, each with `percentile`, `beyond`, `band_from_age` and `band_to_age` as `latest_device_percentiles` serves them.
+A day no population covers has no entry, and neither `sex` nor `age_years` is served: the band each row was read in is enough to show where a birthday moves a population's line.
+`bands` is the bundled band each population of `latest_device_percentiles` was read in, in `populations` order, looked up in `analysis/vo2max_norms.py` at that placement's `sex` and `age_years`: `population_id`, `sex`, `from_age`, `to_age` (null for an open band), `n`, `mean` and `sd` for a normal band or the ascending `anchors` (`vo2max`, `percentile`) for an anchored one, and `lowest_percentile` and `highest_percentile`, the range a reading is read within before `beyond` is set.
+It is empty when `latest_device_percentiles` is null.
+Projecting the bundled table is the whole of the route's work, so a curve drawn from a band passes through the stored percentile without the browser computing one.
+
+**It is a separate route because the plan snapshot embeds `/api/fitness`** and must not carry it: a dated band shows the day it steps, which is the birthday, and the snapshot is written into a folder that may sync off the machine.
+`tests/test_age_grade_pipeline.py` asserts the snapshot requests no `/api/fitness/populations`.
+On the real store it measured about 1.1 times the size of `/api/fitness` itself, which is the other reason to keep it off the response the Plan view and the snapshot read.
+On an empty store it is `{"bands": [], "days": []}`.
+
 ### `GET /api/threshold`
 
 `current` is the `run_load` row of the newest run, read as `queries.fitness_on` reads the newest `fitness_series` row: `lthr_bpm` as stored, null (so `current` is null) until three readings exist or when the store holds no run.
@@ -499,7 +529,7 @@ Each `Prediction` carries a list of `RaceModel`, each named by `model`, with `so
 | `ordinary_runs` | `ordinary_runs_vdot`: the calibrated smoothed heart-rate VO2max, averaged over 42 days, with `low_s` and `high_s` |
 
 `best_efforts` carries its measured band: the times at the stored band edges, where the best run of the following four weeks fell against the series on two days in three, over the four-week stretches that held a race-like effort.
-Both are null until a year of days has been scored around race-like efforts, runs that gave a threshold reading, so a history without such efforts never has them, and the response model accepts a best-efforts prediction without them.
+Both are null until a year of days has been scored around race-like efforts, runs that gave a threshold reading and races, so a history without such efforts never has them, and the response model accepts a best-efforts prediction without them.
 **The ordinary-run prediction always carries `low_s` and `high_s`**; the response model refuses one without them, because a prediction from runs that were never races is about 5% wide on a 5 km and is misleading without its band.
 Where a recent eligible best effort exists, the best-efforts prediction is the better one; the ordinary-runs one reads what typical training supports, so after a breakthrough effort it sits slower by design.
 
@@ -520,7 +550,7 @@ It is any distance in that range, not only one of `VDOT_DISTANCES_M`, because a 
 The response is `distance_m` and `points`, oldest first, one per `fitness_series` row with either VDOT, `queries.prediction_vdot_history`.
 Each point has `activity_id`, `start_time_utc`, `utc_offset_s`, `best_efforts_vdot`, `best_efforts_s`, `best_efforts_low_s`, `best_efforts_high_s`, `ordinary_runs_s`, `ordinary_runs_low_s` and `ordinary_runs_high_s`.
 Either model may be null on its own.
-The ordinary-runs band is null exactly when `ordinary_runs_s` is; the best-efforts band is null where `best_efforts_s` is, and on every point of a history that has not yet scored a year of days around race-like efforts, runs that gave a threshold reading.
+The ordinary-runs band is null exactly when `ordinary_runs_s` is; the best-efforts band is null where `best_efforts_s` is, and on every point of a history that has not yet scored a year of days around race-like efforts, runs that gave a threshold reading and races.
 `utc_offset_s` is the run's own, joined from `activities`, so a view dates each point on the athlete's local day, as "The contract" above requires.
 `best_efforts_vdot` is served beside its time for the Plan view's VDOT outlook, which draws the same series in VDOT.
 

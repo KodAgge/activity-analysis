@@ -73,7 +73,9 @@ async function busiestRoute() {
 const SCREENS = {
   // The view's reason for existing, rather than the VO2max chart it opens on.
   trends: { path: () => '/trends?period=all', section: 'Heart rate at the reference paces' },
-  overview: { path: () => '/' },
+  // Both charts the README names, weekly distance and time in zone; from the
+  // top, the time-in-zone chart falls below the frame.
+  overview: { path: () => '/', section: 'Last 12 weeks' },
   activity: { path: async () => `/activities/${await referenceRun()}`, map: true },
   progression: { path: () => '/progression?distance=5k' },
   route: { path: async () => `/routes/${await busiestRoute()}`, map: true },

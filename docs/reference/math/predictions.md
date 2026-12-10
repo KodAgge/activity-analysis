@@ -102,22 +102,24 @@ A day's error is the highest run VDOT in the `BAND_HORIZON_DAYS` (28) after it l
 `best_efforts_band` measures it once per `recompute` over the athlete's whole history, and the same two offsets are added to every row, so the band is equally wide in VDOT on every run.
 Each edge is inverted to a time with `time_for_vdot`, as the ordinary-run band is, and the higher VDOT gives `low_s`, the faster time.
 
-A day is scored when it has a series value and its 28 days hold a race-like effort: a run that gave a threshold reading, a 30 to 60 minute all-out effort that passes the guards in `threshold-and-load.md`.
+A day is scored when it has a series value and its 28 days hold a race-like effort: a run that gave a threshold reading, a 30 to 60 minute all-out effort that passes the guards in `threshold-and-load.md`, or a race.
+A race is a run the athlete marked one with `activity-analysis correct race`, or a run with an official distance, whose course was measured because it was raced; both are read from `data/corrections.json`.
 The error is still the best run of those 28 days, race-like or not.
 The newest 28 days of the history are not scored, since their best run may still be to come.
 Below `MIN_BAND_SCORED_DAYS` (365) scored days no band is stored: both columns are null on every row, the API serves `low_s` and `high_s` null, and no view draws one.
-A history with few threshold readings, or one whose threshold pass failed, therefore has no band.
+A history with few threshold readings and few races, or one whose threshold pass failed and whose races are few, therefore has no band.
 
 ### Which days are scored
 
 The band is read on the Plan view and in the predictions table as where a race would land.
 Scored on every day, it measured something else: four weeks of easy running have a best run far below what the athlete can race, and those weeks drew out the slow edge.
-Measured on the real store on 2026-12-08:
+Measured on the real store on 2026-12-09:
 
 | days scored | 16th | 84th | 5 km band, from the newest prediction | out-of-sample coverage |
 | --- | --- | --- | --- | --- |
 | all 1136 | -4.26 | +3.35 | 6.4% faster to 9.6% slower | 54.9% of 743 days |
-| the 674 with a race-like effort ahead | -1.92 | +3.62 | 6.9% faster to 4.1% slower | 70.0% of 300 days |
+| the 674 with a threshold reading ahead | -1.92 | +3.62 | 6.9% faster to 4.1% slower | 70.0% of 300 days |
+| the 737 with a threshold reading or a race ahead | -1.89 | +3.59 | 6.8% faster to 4.0% slower | 72.3% of 357 days |
 
 Out-of-sample coverage is the share of days whose error fell inside the band measured only on days whose four weeks had passed, from a year of such days on, against the 68% the band is drawn for.
 Scored on every day the band ran narrow out of sample; scored around race-like efforts it covers about what it claims.
@@ -127,21 +129,24 @@ Two other markers were measured and rejected:
 - **The `all_out` tag.** It is read from heart rate against the configured maximum, and marked 115 runs, most of them not races. Scoring around them changed neither edge by more than 0.03 units.
 - **An effort of 10 minutes or more with a high heart rate.** Held at 90% of the configured maximum for half its seconds, it marked 24 runs but neither of the two most recent race efforts, whose heart rate stayed under that share. Held at 93% to 97% of the threshold heart rate on average, it marked 48 to 123 runs, long and hot training runs among them, and put the slow edge 4.3 to 6.3 units below the series.
 
-A race shorter than 30 minutes gives no threshold reading, so it marks a four-week stretch only when a threshold reading falls in it too.
+A race shorter than 30 minutes gives no threshold reading, which is why races are marked by the athlete: no recording says a run was raced, and the heart rate markers above miss short races.
+The athlete marked 6 races and time trials among the 49 outdoor runs whose best effort of 3 km or longer came within 1.5 units of the series that day; the list only saved searching, and the marks were the athlete's.
+They added 63 scored days, most of the races falling in four weeks a threshold reading already marked, and moved each edge by under 0.05 units.
+A marker must select on effort or intent, never on the result: scoring the four weeks that held a run at or above the series picks the error in advance, since the error is the best run of those weeks.
 
 ### Which statistic
 
-Over the 674 scored days, in VDOT units, the best run ahead less the series:
+Over the 737 scored days, in VDOT units, the best run ahead less the series:
 
 | quantile | 10th | 16th | 25th | 50th | 75th | 84th | 90th |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| error | -4.37 | -1.92 | -0.82 | +1.24 | +2.84 | +3.62 | +4.51 |
+| error | -4.02 | -1.89 | -0.70 | +1.33 | +2.81 | +3.59 | +4.40 |
 
-The mean absolute error is 2.72, and the series sits 0.62 below the best run ahead on average: it trails, as "The lag" below measures, and the band sits mostly on the fast side of it.
+The mean absolute error is 2.66, and the series sits 0.70 below the best run ahead on average: it trails, as "The lag" below measures, and the band sits mostly on the fast side of it.
 
 - **Quantiles, because the error is skewed.** The low tail is longer: a race-like effort can fall on a hot or hilly day, and the high side has no counterpart. A band of one standard deviation either side would be centred where the error is not.
 - **The 16th to the 84th percentile**, one standard deviation either side for a normal error. The band then covers the share the ordinary-run band's one residual SD covers, so the two bands drawn side by side are read the same way: about two days in three.
-  The 10th percentile sits 2.45 units below the 16th, so the slow edge moves a long way with the quantile chosen.
+  The 10th percentile sits 2.13 units below the 16th, so the slow edge moves a long way with the quantile chosen.
 - **One pair per history.** Whether the error depends on how many runs fed the 90-day window was measured by binning the scored days by the eligible runs in the window:
 
 | runs in the 90 days | days | 16th | 84th | mean absolute error |
@@ -149,22 +154,22 @@ The mean absolute error is 2.72, and the series sits 0.62 below the best run ahe
 | 1 to 3 | 28 | +1.99 | +2.80 | 2.21 |
 | 4 to 6 | 50 | +0.79 | +2.12 | 1.57 |
 | 7 to 10 | 72 | -1.89 | +4.84 | 2.16 |
-| 11 to 15 | 105 | -4.22 | +5.25 | 3.10 |
+| 11 to 15 | 117 | -2.43 | +5.22 | 3.06 |
 | 16 to 20 | 117 | -3.04 | +2.69 | 2.46 |
-| 21 to 30 | 216 | -6.94 | +3.35 | 2.91 |
-| over 30 | 86 | +1.96 | +4.58 | 3.44 |
+| 21 to 30 | 224 | -6.84 | +3.33 | 2.87 |
+| over 30 | 129 | +0.05 | +4.39 | 2.88 |
 
-The size of the error barely rises with the count: the rank correlation between the absolute error and the runs in the window is 0.17.
+The size of the error barely rises with the count: the rank correlation between the absolute error and the runs in the window is 0.11.
 The bins differ, but each holds a few stretches of autocorrelated days.
 A band per count would fit those stretches.
 
 ### How far to trust it
 
-- **It settles slowly.** Neighbouring days share most of their window and their horizon, so 674 days hold far fewer independent readings. Over the first 180 scored days the 16th and 84th percentiles were -0.48 and +4.54, and over the first 365 -1.89 and +3.55. A year of scored days is the minimum for that reason, and a year also holds a summer and a winter.
-- **It rests on 43 efforts.** Every scored day has one of the 43 threshold readings in its four weeks, so a new reading can move both edges.
-- **No four weeks of change reached its width.** The band is 5.54 units wide. The series moved by at most 1.21 units in any 7 days and 4.58 in any 28, with a median 28-day move of 0.81.
+- **It settles slowly.** Neighbouring days share most of their window and their horizon, so 737 days hold far fewer independent readings. Over the first 180 scored days the 16th and 84th percentiles were -0.48 and +4.54, and over the first 365 -1.89 and +3.55. A year of scored days is the minimum for that reason, and a year also holds a summer and a winter.
+- **It rests on 48 efforts.** Every scored day has one of the 43 threshold readings or the 6 races in its four weeks, one race being also a reading, so a new reading or race can move both edges.
+- **No four weeks of change reached its width.** The band is 5.48 units wide. The series moved by at most 1.21 units in any 7 days and 4.58 in any 28, with a median 28-day move of 0.81.
 
-On a 5 km the band spans 7.1% faster to 4.2% slower at VDOT 40, 6.4% to 3.8% at 45 and 5.8% to 3.4% at 50.
+On a 5 km the band spans 7.0% faster to 4.2% slower at VDOT 40, 6.3% to 3.7% at 45 and 5.8% to 3.4% at 50.
 
 ## The lag
 
@@ -544,7 +549,9 @@ efforts = cur.execute(f"""
       AND be.distance_m >= {MIN_PREDICTION_DISTANCE_M}""").df()
 efforts["v"] = [vdot(d, s) for d, s in zip(efforts.distance_m, efforts.elapsed_time_s)]
 runs["v"] = runs.activity_id.map(efforts.groupby("activity_id").v.max())
-runs["race"] = runs.activity_id.isin(cur.execute("SELECT activity_id FROM threshold_readings").df().activity_id)
+from activity_analysis.corrections import read as read_corrections
+races = read_corrections(Paths(Path("."))).race_ids()
+runs["race"] = runs.activity_id.isin(set(cur.execute("SELECT activity_id FROM threshold_readings").df().activity_id) | races)
 dates = pd.to_datetime(runs.local_date)
 days = pd.date_range(dates.min(), dates.max(), freq="D")
 
@@ -557,7 +564,7 @@ assert np.allclose(pd.Series(series, index=days).reindex(dates), runs.b.astype(f
 print("stored offsets", round((runs.lo - runs.b).dropna().iloc[0], 2), round((runs.hi - runs.b).dropna().iloc[0], 2))
 
 # Each day's error: the best run in the 28 days after it less the series.
-# Scored only where those 28 days held a run that gave a threshold reading;
+# Scored only where those 28 days held a run that gave a threshold reading or a race;
 # `every` is the error on every day, the band before it was scored that way.
 n, h = len(days), BAND_HORIZON_DAYS
 ahead = [day_best[i + 1 : i + 1 + h] for i in range(n - h)]

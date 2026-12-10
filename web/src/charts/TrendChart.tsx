@@ -14,7 +14,7 @@ import {
   dateTickLabels,
   indicesWithin,
   paddedDayRange,
-  readoutValue,
+  readoutIndex,
   seriesExtent,
   type TrendSeries,
 } from './trendChartMath'
@@ -1161,11 +1161,14 @@ export function TrendChart({
               <p className={styles.readoutNote}>{aligned.notes[hover.index]}</p>
             )}
             {series.map((s, i) => {
-              const value = readoutValue(aligned.ys[i] ?? [], hover.index, s.holdsLastForReadout === true)
+              const at = readoutIndex(aligned.ys[i] ?? [], hover.index, s.holdsLastForReadout === true)
+              const value = at === null ? null : (aligned.ys[i]?.[at] ?? null)
               return (
                 <p key={s.label} className={styles.readoutRow}>
                   <span>{s.label}</span>
-                  <span className="mono">{value === null ? NO_VALUE : formatValue(value)}</span>
+                  <span className="mono">
+                    {at === null || value === null ? NO_VALUE : (aligned.readouts[i]?.[at] ?? formatValue(value))}
+                  </span>
                 </p>
               )
             })}

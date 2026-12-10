@@ -239,6 +239,15 @@ export const queries = {
       },
     }),
 
+  fitnessPopulations: () =>
+    queryOptions({
+      queryKey: ['/api/fitness/populations'],
+      queryFn: async () => {
+        const result = await api.GET('/api/fitness/populations')
+        return dataOrThrow(result)
+      },
+    }),
+
   predictions: () =>
     queryOptions({
       queryKey: ['/api/predictions'],
