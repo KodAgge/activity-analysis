@@ -63,7 +63,7 @@ def test_each_eligible_effort_at_a_covered_distance_is_graded(graded_store: Path
 
 
 def test_the_records_and_progression_carry_the_stored_grade(graded_store: Paths):
-    with TestClient(create_app(graded_store)) as client:
+    with TestClient(create_app(graded_store), base_url="http://localhost") as client:
         records = {
             item["distance_key"]: item for item in client.get("/api/records").json()["items"]
         }
@@ -116,7 +116,7 @@ def test_garmins_vo2max_is_placed_in_every_covering_population(graded_store: Pat
         "hunt3_treadmill",
         "nhanes_treadmill_estimated",
     ]
-    with TestClient(create_app(graded_store)) as client:
+    with TestClient(create_app(graded_store), base_url="http://localhost") as client:
         fitness = client.get("/api/fitness").json()
         latest = fitness["latest_device_percentiles"]
         assert (latest["calendar_date"], latest["sex"], latest["age_years"]) == (
@@ -139,7 +139,7 @@ def test_garmins_vo2max_is_placed_in_every_covering_population(graded_store: Pat
 def test_every_reading_is_served_over_time_with_the_latest_readings_bands(graded_store: Paths):
     # 34 then 35: the Swedish tables' five-year band steps, HUNT 3's decade does not.
     _garmin_vo2max(graded_store, {date(2024, 12, 31): 49.1, date(2025, 1, 1): 49.1})
-    with TestClient(create_app(graded_store)) as client:
+    with TestClient(create_app(graded_store), base_url="http://localhost") as client:
         body = client.get("/api/fitness/populations").json()
     days = body["days"]
     assert [day["calendar_date"] for day in days] == ["2024-12-31", "2025-01-01"]
@@ -188,7 +188,7 @@ def test_every_reading_is_served_over_time_with_the_latest_readings_bands(graded
 
 def test_the_populations_carry_no_bands_without_a_placed_latest_reading(ingested_store: Paths):
     _garmin_vo2max(ingested_store, {date(2026, 8, 28): 49.1})
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         assert client.get("/api/fitness/populations").json() == {"bands": [], "days": []}
 
 

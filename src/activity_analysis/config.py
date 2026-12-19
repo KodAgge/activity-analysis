@@ -102,7 +102,9 @@ INGEST_VERSION = 3
 #: short to give a threshold reading, such as a 5 km, still counts.
 #: 28 adds NHANES 1999-2004 as a fourth population in
 #: `device_vo2max_percentiles`, for ages 20 to 49.
-ANALYSIS_VERSION = 28
+#: 29 adds `activity_tracks`, every activity's recorded path simplified for
+#: the activity browser's thumbnails, for every sport.
+ANALYSIS_VERSION = 29
 
 
 #: The file under ``data/derived/`` naming the generation readers are served.
@@ -327,6 +329,10 @@ class Paths:
     @property
     def territory_parts_parquet(self) -> Path:
         return self.derived / "territory_parts.parquet"
+
+    @property
+    def activity_tracks_parquet(self) -> Path:
+        return self.derived / "activity_tracks.parquet"
 
     @property
     def sport_reclassifications_parquet(self) -> Path:

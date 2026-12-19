@@ -1,10 +1,21 @@
 import { Absent } from '../components/Absent'
-import { calendarDayOfDate, dayMonthLabel } from '../format'
-import { PLAN_CHART_FALLBACK_WIDTH_PX, linearScale, plotBox, spanEndLabels, vo2maxLadder } from './planChartMath'
+import { calendarDayLabel, calendarDayOfDate, dayMonthLabel } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
+import {
+  PLAN_CHART_FALLBACK_WIDTH_PX,
+  heldOn,
+  hoverDays,
+  linearScale,
+  plotBox,
+  pointOn,
+  spanEndLabels,
+  vo2maxLadder,
+} from './planChartMath'
 import type { Ladder, Plot } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanOutlook.module.css'
 
 export interface PlanOutlookProps {
@@ -143,6 +154,7 @@ export function PlanOutlook({
   measuredNote = null,
 }: PlanOutlookProps) {
   const [panelRef, measuredWidth] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   // With nothing to draw while the history is not in, that is the reason, not the absence of an outlook.
   if (expected.length === 0 && measured.length === 0) return <Absent reason={measuredNote ?? NOTHING_STAMPED} />
 
@@ -220,6 +232,65 @@ export function PlanOutlook({
     ...(latest === null ? [] : [{ label: 'Latest measured', value: vdotLabel(latest.vdot) }]),
   ]
 
+  // A readout per day any series has a point on: each series with a value
+  // that day under the key's name, the panel it is in beside it. Garmin's
+  // daily number holds between readings, as its line does, and the target
+  // holds throughout.
+  const days = hoverDays([exp, meas, device], firstDay, lastDay)
+  const { hover, x: hoverX, panelProps } = hoverAt(days.map(x), box.left, box.right)
+  const hoveredDay = hover === null ? undefined : days[hover.index]
+  const readoutRows: ReadoutRow[] = []
+  if (hoveredDay !== undefined) {
+    const expectedOn = pointOn(exp, hoveredDay)
+    const measuredOn = pointOn(meas, hoveredDay)
+    const deviceOn = heldOn(device, hoveredDay)
+    if (expectedOn !== undefined) {
+      readoutRows.push({
+        key: 'expected',
+        name: 'Expected by Claude',
+        swatch: <ExpectedSwatch />,
+        value: vdotLabel(expectedOn.vdot),
+        extra: 'VDOT',
+      })
+    }
+    if (measuredOn !== undefined) {
+      readoutRows.push({
+        key: 'measured',
+        name: 'Measured from best efforts',
+        swatch: <LineSwatch className={styles.measured} />,
+        value: vdotLabel(measuredOn.vdot),
+        extra: 'VDOT',
+      })
+    }
+    if (targetVdot !== null) {
+      readoutRows.push({
+        key: 'target',
+        name: 'Target',
+        swatch: <LineSwatch className={styles.target} />,
+        value: vdotLabel(targetVdot),
+        extra: 'VDOT',
+      })
+    }
+    if (expectedOn !== undefined && expectedOn.garmin !== null) {
+      readoutRows.push({
+        key: 'expected-garmin',
+        name: 'Expected by Claude',
+        swatch: <ExpectedSwatch />,
+        value: vdotLabel(expectedOn.garmin),
+        extra: 'Garmin',
+      })
+    }
+    if (deviceOn !== undefined) {
+      readoutRows.push({
+        key: 'device',
+        name: "Garmin's daily value",
+        swatch: <LineSwatch className={styles.device} />,
+        value: vdotLabel(deviceOn.value),
+        extra: 'Garmin',
+      })
+    }
+  }
+
   return (
     <div className={styles.chart} data-chart="">
       <PlanChartStats stats={stats} />
@@ -230,7 +301,7 @@ export function PlanOutlook({
           {notes.join(' ')}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef}>
+      <div className={styles.panel} ref={panelRef} {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           <g data-panel="vdot">
             <PanelLadder plot={vdotPlot} ladder={vdotLadder} y={yVdot} caption="VDOT" />
@@ -303,45 +374,65 @@ export function PlanOutlook({
           <text className={styles.axisLabel} x={box.right} y={axisBottom + DATE_LABEL_DY} textAnchor="end">
             {lastLabel}
           </text>
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={vdotPlot.top} bottom={axisBottom} />}
         </svg>
+        {hover !== null && hoveredDay !== undefined && (
+          <ChartReadout
+            heading={calendarDayLabel(hoveredDay)}
+            rows={readoutRows}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-outlook-readout"
+          />
+        )}
       </div>
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">
         {exp.length > 0 && (
           <li>
-            <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-              <line className={styles.expectedLine} x1="0" x2="16" y1="6" y2="6" />
-              <circle className={styles.expectedPoint} cx="8" cy="6" r={EXPECTED_RADIUS_PX} />
-            </svg>
+            <ExpectedSwatch />
             Expected by Claude
           </li>
         )}
         {meas.length > 0 && (
           <li>
-            <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-              <line className={styles.measured} x1="0" x2="16" y1="6" y2="6" />
-            </svg>
+            <LineSwatch className={styles.measured} />
             Measured from best efforts
           </li>
         )}
         {targetVdot !== null && (
           <li>
-            <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-              <line className={styles.target} x1="0" x2="16" y1="6" y2="6" />
-            </svg>
+            <LineSwatch className={styles.target} />
             Target
           </li>
         )}
         {device.length > 0 && (
           <li>
-            <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-              <line className={styles.device} x1="0" x2="16" y1="6" y2="6" />
-            </svg>
+            <LineSwatch className={styles.device} />
             Garmin&apos;s daily value
           </li>
         )}
       </ul>
     </div>
+  )
+}
+
+/** A key's swatch for a line, as the key and the readout draw it. */
+function LineSwatch({ className }: { className: string | undefined }) {
+  return (
+    <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
+      <line className={className} x1="0" x2="16" y1="6" y2="6" />
+    </svg>
+  )
+}
+
+/** The expected series' swatch: its dashed line through a hollow point. */
+function ExpectedSwatch() {
+  return (
+    <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
+      <line className={styles.expectedLine} x1="0" x2="16" y1="6" y2="6" />
+      <circle className={styles.expectedPoint} cx="8" cy="6" r={EXPECTED_RADIUS_PX} />
+    </svg>
   )
 }
 

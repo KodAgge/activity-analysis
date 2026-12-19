@@ -60,6 +60,7 @@ from activity_analysis.analysis.run_spike import longest_prior_runs
 from activity_analysis.analysis.tags import TagHistory, classify_effort
 from activity_analysis.analysis.territory import Track, claim_territory, territory_tables
 from activity_analysis.analysis.threshold import estimate_at, run_readings, zone_boundaries
+from activity_analysis.analysis.tracks import simplify_track
 from activity_analysis.analysis.trimp import max_at, peak_hr, rest_at, run_trimp, trimp_by_zone
 from activity_analysis.analysis.vo2max_norms import vo2max_percentile_rows
 from activity_analysis.analysis.zones import zone_time
@@ -75,6 +76,7 @@ from activity_analysis.models import (
     ACTIVITY_EFFICIENCY_SCHEMA,
     ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_TAG_SCHEMA,
+    ACTIVITY_TRACK_SCHEMA,
     AGE_GRADE_SCHEMA,
     ATHLETE_FIT_SCHEMA,
     ATHLETE_SCHEMA,
@@ -108,10 +110,12 @@ from activity_analysis.store.writer import (
     read_laps,
     read_profile_observations,
     read_resting_hr,
+    read_stream_positions,
     read_streams,
     write_activity_efficiency,
     write_activity_metrics,
     write_activity_tags,
+    write_activity_tracks,
     write_age_grades,
     write_athlete,
     write_athlete_fit,
@@ -162,6 +166,8 @@ class RecomputeResult:
     run_load_rows: int = 0
     training_load_days: int = 0
     routes: int = 0
+    #: Activities of any sport with a track for the browser's thumbnails.
+    tracks: int = 0
     #: Runs that claimed ground, and the ground claimed, in m^2.
     territory_claims: int = 0
     territory_area_m2: float = 0.0
@@ -458,6 +464,37 @@ def _threshold_tables(
     for frame in (tables.run_load, tables.zones, tables.histogram, tables.daily, tables.weekly):
         frame["analysis_version"] = ANALYSIS_VERSION
     return tables
+
+
+def _track_rows(
+    paths: Paths, activities: pd.DataFrame, result: RecomputeResult, progress: Progress
+) -> pd.DataFrame:
+    """One ``activity_tracks`` row per activity whose recorded positions make a track."""
+    rows: list[dict[str, Any]] = []
+    ids = list(activities["activity_id"].astype(str))
+    for activity_id in progress.track(ids, "simplifying every activity's track"):
+        try:
+            positions = read_stream_positions(paths, activity_id)
+            track = simplify_track(
+                positions["lat_deg"].to_numpy(dtype=float),
+                positions["lon_deg"].to_numpy(dtype=float),
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad activity must not abort the rebuild
+            result.errors.append((activity_id, f"track: {type(exc).__name__}: {exc}"))
+            continue
+        if track is None:
+            continue
+        rows.append(
+            {
+                "activity_id": activity_id,
+                "lat_deg": track.lat_deg,
+                "lon_deg": track.lon_deg,
+                "recorded_points": track.recorded_points,
+                "tolerance_m": track.tolerance_m,
+                "analysis_version": ANALYSIS_VERSION,
+            }
+        )
+    return pd.DataFrame(rows) if rows else empty_frame(ACTIVITY_TRACK_SCHEMA)
 
 
 def derived_is_behind(paths: Paths) -> bool:
@@ -984,6 +1021,13 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
         regions_frame = empty_frame(TERRITORY_REGION_SCHEMA)
         parts_frame = empty_frame(TERRITORY_PART_SCHEMA)
 
+    # Every activity's track, of every sport, for the activity browser's
+    # thumbnails. From the canonical stream rather than the 1 Hz grid, which
+    # exists for running alone. Contained per activity like the loop above,
+    # and the table is written whole either way.
+    tracks_frame = _track_rows(paths, activities, result, progress)
+    result.tracks = len(tracks_frame)
+
     progress.stage("grading against age and sex")
     # The athlete's sex and age, and what they grade. Contained like the
     # passes above: an unreadable settings file or a failure here leaves the
@@ -1051,6 +1095,8 @@ def _rebuild(paths: Paths, progress: Progress) -> RecomputeResult:
     write_territory_claims(paths, claims_frame)
     write_territory_regions(paths, regions_frame)
     write_territory_parts(paths, parts_frame)
+
+    write_activity_tracks(paths, tracks_frame)
 
     result.age_grades = len(age_grades_all)
     result.vo2max_percentiles = len(percentiles_all)

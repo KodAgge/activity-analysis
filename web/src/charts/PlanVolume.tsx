@@ -1,11 +1,12 @@
 import { Absent } from '../components/Absent'
-import { distance } from '../format'
+import { calendarDayOfDate, distance } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
-  LEAD_IN_TOP_PX,
   PLAN_CHART_FALLBACK_WIDTH_PX,
   PLAN_CHART_HEIGHT_PX,
   distanceLadder,
   linearScale,
+  planWeekHeading,
   plotBox,
   roundedTopBar,
   volumeSlots,
@@ -14,6 +15,7 @@ import {
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanVolume.module.css'
 
 /** One plan week, as `planMath.weeklyDistance` gives it. */
@@ -61,6 +63,34 @@ function volumeStats(weeks: PlanVolumeWeek[], showRuns: boolean): PlanChartStat[
 }
 
 /**
+ * A week's readout: what the plan asks and what was run, in the key's
+ * swatches; a week not yet begun says so
+ * rather than reading as a week with nothing run.
+ */
+function volumeReadout(week: PlanVolumeWeek, showRuns: boolean): { rows: ReadoutRow[]; notes: string[] } {
+  const planned: ReadoutRow = {
+    key: 'planned',
+    name: 'Planned',
+    swatch: <span className={`${styles.swatch} ${styles.swatchPlanned}`} />,
+    value: distance(week.plannedM, 1),
+  }
+  if (!showRuns) return { rows: [planned], notes: [] }
+  if (week.runM === null) return { rows: [planned], notes: ['Not begun'] }
+  return {
+    rows: [
+      planned,
+      {
+        key: 'run',
+        name: 'Run',
+        swatch: <span className={`${styles.swatch} ${styles.swatchRun}`} />,
+        value: distance(week.runM, 1),
+      },
+    ],
+    notes: [],
+  }
+}
+
+/**
  * Weekly distance, planned against run: per plan week a pale bar for what
  * the plan asks and an ink bar for what was run, beside it, both with
  * Runna's rounded tops, under a stat row of the plan's distance.
@@ -77,12 +107,12 @@ function volumeStats(weeks: PlanVolumeWeek[], showRuns: boolean): PlanChartStat[
  */
 export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
 
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
   const height = PLAN_CHART_HEIGHT_PX
-  // The lead-in's top, so the rules of the pair's two charts line up.
-  const plot = { ...plotBox(width, height), top: LEAD_IN_TOP_PX }
+  const plot = plotBox(width, height)
   const showRuns = runsNote === null
   const largest = Math.max(...weeks.map((w) => Math.max(w.plannedM, showRuns ? (w.runM ?? 0) : 0)))
   const ladder = distanceLadder(largest)
@@ -94,6 +124,13 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
     const planned = `W${String(i + 1)}: ${distance(w.plannedM, 1)} planned`
     return showRuns && w.runM !== null ? `${planned}, ${distance(w.runM, 1)} run.` : `${planned}.`
   })
+  const { hover, x: hoverX, panelProps } = hoverAt(
+    slots.map((s) => s.centre),
+    plot.left,
+    plot.right,
+  )
+  const hovered = hover === null ? undefined : weeks[hover.index]
+
   const label = ['Weekly distance, planned against run.', runsNote ?? '', ...described].filter((s) => s !== '').join(' ')
 
   return (
@@ -106,7 +143,7 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
           {runsNote}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef}>
+      <div className={styles.panel} ref={panelRef} {...panelProps}>
         <svg
           className={styles.svg}
           viewBox={`0 0 ${String(width)} ${String(height)}`}
@@ -153,7 +190,17 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
               </g>
             )
           })}
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hovered !== undefined && (
+          <ChartReadout
+            heading={planWeekHeading(hover.index + 1, calendarDayOfDate(hovered.startDate))}
+            {...volumeReadout(hovered, showRuns)}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-volume-readout"
+          />
+        )}
       </div>
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">

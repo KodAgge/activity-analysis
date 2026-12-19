@@ -1,4 +1,5 @@
 import { kindSlotClass } from '../components/plan/sessionMarks'
+import { ChartReadout, ReadoutGuide, type ReadoutContent } from './ChartReadout'
 import { dayMonthLabel, distance, distanceKeyLabel, runCount, trimmedNumber } from '../format'
 import {
   LABEL_CHAR_PX,
@@ -16,6 +17,8 @@ import type { PlanChartStat } from './PlanChartStats'
 import { LEAD_IN_WEEKS, barSlots, leadInSummary } from './planShapeMath'
 import type { LeadInWeek, RunCategory } from './planShapeMath'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
+import { shareOf } from './zoneAreaMath'
 import styles from './PlanLeadIn.module.css'
 
 export interface PlanLeadInProps {
@@ -67,6 +70,35 @@ function recordLabel(week: LeadInWeek): string | null {
 }
 
 /**
+ * A week's readout, as the time in zone chart's: each effort the week
+ * holds, top first in the key's swatch with its distance and share, the
+ * week's distance in all, then its runs and each record in words.
+ */
+function leadInReadout(week: LeadInWeek): Omit<ReadoutContent, 'heading'> {
+  if (week.runCount === 0) return { rows: [], notes: ['No runs'] }
+  const records = week.records.map(
+    (r) => `Record over ${r.distanceKeys.map(distanceKeyLabel).join(' and ')} on a ${distance(r.distanceM, 1)} run`,
+  )
+  return {
+    rows: [...CATEGORIES]
+      .reverse()
+      .filter((c) => week.byCategory[c.category] > 0)
+      .map((c) => {
+        const share = shareOf(week.byCategory[c.category], week.totalM)
+        return {
+          key: c.category,
+          name: c.label,
+          swatch: <span className={`${styles.swatch} ${c.slot}`} />,
+          value: distance(week.byCategory[c.category], 1),
+          extra: share === null ? '' : `${String(share)}%`,
+        }
+      }),
+    total: { key: 'total', name: 'In all', value: distance(week.totalM, 1), extra: '' },
+    notes: [runCount(week.runCount), ...records],
+  }
+}
+
+/**
  * The athlete's running in the eight weeks before the plan, for the
  * context the plan starts from: one stacked bar per week of run distance
  * by the app's effort tags (`planShapeMath.runCategory`), a marker over
@@ -78,6 +110,7 @@ function recordLabel(week: LeadInWeek): string | null {
  */
 export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
   const height = PLAN_CHART_HEIGHT_PX
   const plot = { ...plotBox(width, height), top: LEAD_IN_TOP_PX }
@@ -125,6 +158,14 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
     )
     return `${head}: ${distance(w.totalM, 1)} in ${runCount(w.runCount)}, ${[...parts, ...recordParts].join(', ')}`
   })
+  // Weeks whose runs are not known yet have nothing to read out.
+  const { hover, x: hoverX, panelProps } = hoverAt(
+    known ? slots.map((s) => s.centre) : [],
+    plot.left,
+    plot.right,
+  )
+  const hovered = hover === null ? undefined : weeks[hover.index]
+
   const label = known
     ? `Run distance per week in the ${String(LEAD_IN_WEEKS)} weeks before the plan, by effort: ${described.join('; ')}.`
     : `Run distance per week in the ${String(LEAD_IN_WEEKS)} weeks before the plan. ${note}`
@@ -142,7 +183,7 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
           {note}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef} data-part="panel">
+      <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
             <g key={t}>
@@ -219,7 +260,17 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
               </g>
             )
           })}
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hovered !== undefined && (
+          <ChartReadout
+            heading={`Week of ${dayMonthLabel(hovered.startDay)}`}
+            {...leadInReadout(hovered)}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-lead-in-readout"
+          />
+        )}
       </div>
       {known && (
         <ul className={styles.key} aria-hidden="true" data-part="key">

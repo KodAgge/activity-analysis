@@ -60,8 +60,11 @@
   line-height: var(--leading-tight);
 }
 
-/* Loading, failed, or no run to read. */
+/* Loading, failed, or no run to read: in the stat, plot and key rows, so
+   no row of the chart card is left empty. */
 .state {
+  grid-row: 3 / span 3;
+  align-self: start;
   margin: 0;
   color: var(--ink-dim);
 }
@@ -82,4 +85,13 @@
     border-top: none;
     border-left: var(--hairline);
   }
+}
+
+/* The chart under the figures. It has no key, so it takes the chart
+   card's plot and key rows both, since an empty row keeps the pair's
+   gutter around it; it starts where the outlook's plot does, on the plot
+   row's line. */
+.chart {
+  grid-row: 4 / span 2;
+  align-self: start;
 }

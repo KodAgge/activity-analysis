@@ -2,3 +2,32 @@
   margin: 0;
   color: var(--ink-dim);
 }
+
+/* The description's disclosure: `PlanAssessment`'s row, hairline and chevron. */
+.fold {
+  composes: why from './PlanAssessment.module.css';
+}
+
+.summary {
+  composes: summary from './PlanAssessment.module.css';
+}
+
+.body {
+  padding-top: var(--space-4);
+}
+
+/*
+ * A card is printed whole, so the description prints although it is
+ * closed on screen: Chromium hides a closed `<details>`'s body through its
+ * `::details-content` slot, which is made visible, and the chevron goes.
+ */
+@media print {
+  .fold::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+
+  .summary::after {
+    display: none;
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAreasStyle, buildStyle } from './basemapStyle'
+import { buildAreasStyle, buildStyle, buildThumbnailStyle } from './basemapStyle'
 
 describe('buildStyle', () => {
   const style = buildStyle('abc123', 'grayscale', 'http://localhost:5173', 'attr')
@@ -58,5 +58,20 @@ describe('buildAreasStyle', () => {
     const style = buildAreasStyle([], 'light', origin, 'attr', '#f2f5f7')
     expect(style.sources).toEqual({})
     expect(style.layers).toEqual([{ id: 'background', type: 'background', paint: { 'background-color': '#f2f5f7' } }])
+  })
+})
+
+describe('buildThumbnailStyle', () => {
+  const style = buildThumbnailStyle('abc123', 'light', 'http://localhost:5173', 'attr')
+
+  it('draws the same archive as the full style', () => {
+    expect(style.sources).toEqual(buildStyle('abc123', 'light', 'http://localhost:5173', 'attr').sources)
+  })
+
+  it('drops every label and icon, and with them the font and sprite requests', () => {
+    expect(style.layers.length).toBeGreaterThan(10)
+    expect(style.layers.filter((l) => l.type === 'symbol')).toEqual([])
+    expect(style.glyphs).toBeUndefined()
+    expect(style.sprite).toBeUndefined()
   })
 })

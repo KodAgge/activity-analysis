@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { PlanVolume } from './PlanVolume'
 import { barHeight } from './planBarTestUtils'
+import { chartSvg, hoverSvgAt, leaveSvg, readoutNotes, readoutRows, weekCentreX } from './svgHoverTestUtils'
 
 const WEEKS = [
   { startDate: '2026-11-16', plannedM: 30000, runM: 28400 },
@@ -74,5 +75,45 @@ describe('PlanVolume', () => {
     render(<PlanVolume weeks={[]} runsNote={null} />)
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.getByText(/no weeks/i)).toBeInTheDocument()
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-volume-readout')
+
+    it("names the week under the pointer and states what was planned and run, in the key's words", () => {
+      render(<PlanVolume weeks={WEEKS} runsNote={null} />)
+      const svg = chartSvg(/Weekly distance/)
+      hoverSvgAt(svg, weekCentreX(3, 0))
+      expect(readout().querySelector('p')).toHaveTextContent('W1 · week of 16 Nov')
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '30.0 km'], run: ['Run', '28.4 km'] })
+      // A begun week with nothing run reads a zero, not a gap.
+      hoverSvgAt(svg, weekCentreX(3, 1))
+      expect(readoutRows(readout()).run).toEqual(['Run', '0.0 km'])
+      leaveSvg(svg)
+      expect(screen.queryByTestId('plan-volume-readout')).toBeNull()
+    })
+
+    it('says a week not begun is not begun rather than stating a run of nothing', () => {
+      render(<PlanVolume weeks={WEEKS} runsNote={null} />)
+      hoverSvgAt(chartSvg(/Weekly distance/), weekCentreX(3, 2))
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '33.0 km'] })
+      expect(readoutNotes(readout())).toEqual(['Not begun'])
+    })
+
+    it('states only the plan while the runs are unknown', () => {
+      render(<PlanVolume weeks={WEEKS} runsNote="Loading the runs done on these days." />)
+      hoverSvgAt(chartSvg(/Weekly distance/), weekCentreX(3, 0))
+      expect(Object.keys(readoutRows(readout()))).toEqual(['planned'])
+      expect(readoutNotes(readout())).toEqual([])
+    })
+
+    it('reads a single week anywhere over the plot, and nothing over the ladder', () => {
+      render(<PlanVolume weeks={WEEKS.slice(0, 1)} runsNote={null} />)
+      const svg = chartSvg(/Weekly distance/)
+      hoverSvgAt(svg, 50)
+      expect(readout()).toHaveTextContent('W1')
+      hoverSvgAt(svg, 590)
+      expect(screen.queryByTestId('plan-volume-readout')).toBeNull()
+    })
   })
 })

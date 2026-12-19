@@ -42,7 +42,7 @@ export type { ActivitySearch as ActivitiesFilters } from './activitySearch'
  * absence can tell it apart from a 503 or a network error; see
  * `api/errors.ts`'s `isNotFoundError`.
  */
-function dataOrThrow<D>(result: { data?: D; error?: unknown; response: Response }): D {
+export function dataOrThrow<D>(result: { data?: D; error?: unknown; response: Response }): D {
   if (!result.response.ok) throw new ApiError(result.error, result.response.status)
   // Only an empty success body leaves `data` undefined, and no endpoint
   // this application reads answers with one.
@@ -177,7 +177,7 @@ export const queries = {
       queryKey: ['/api/activities', safe],
       queryFn: async () => {
         const result = await api.GET('/api/activities', {
-          params: { query: safe },
+          params: { query: { ...safe, tracks: true } },
         })
         return dataOrThrow(result)
       },
@@ -309,6 +309,20 @@ export const queries = {
       queryKey: ['/api/athlete-log', range.from ?? null, range.to ?? null],
       queryFn: async () => {
         const result = await api.GET('/api/athlete-log', { params: { query: range } })
+        return dataOrThrow(result)
+      },
+    }),
+
+  /**
+   * Every run effort the athlete logged, read from the athlete log on every
+   * request. The one query a write changes: `api/efforts.ts` updates and
+   * invalidates it after each, since nothing here goes stale on its own.
+   */
+  efforts: () =>
+    queryOptions({
+      queryKey: ['/api/efforts'],
+      queryFn: async () => {
+        const result = await api.GET('/api/efforts')
         return dataOrThrow(result)
       },
     }),

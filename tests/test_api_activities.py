@@ -1,4 +1,5 @@
 import math
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from activity_analysis.analysis.best_efforts import STANDARD_DISTANCES_M
 from activity_analysis.analysis.pipeline import recompute
+from activity_analysis.analysis.tracks import MAX_POINTS
 from activity_analysis.api.main import create_app
 from activity_analysis.api.models import ActivitySummary
 from activity_analysis.api.routers.activities import (
@@ -37,11 +39,13 @@ from activity_analysis.store.writer import (
     read_activities,
     read_activity_metrics,
     read_activity_tags,
+    read_activity_tracks,
     read_laps,
     upsert_activities,
     upsert_laps,
     write_activity_metrics,
     write_activity_tags,
+    write_activity_tracks,
 )
 
 
@@ -152,7 +156,7 @@ def test_moving_time_is_sortable_and_orders_by_the_served_field_not_the_canonica
     metrics.loc[metrics["activity_id"] == largest_canonical, "moving_time_s"] = 1.0
     write_activity_metrics(ingested_store, metrics)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get(
             "/api/activities",
             params={"sport": "all", "sort": "moving_time_s", "order": "desc", "limit": 200},
@@ -201,7 +205,7 @@ def test_the_date_filter_uses_the_local_calendar_date(ingested_store: Paths):
     upsert_activities(ingested_store, stored)
     east_id, west_id = stored.loc[east, "activity_id"], stored.loc[west, "activity_id"]
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         on_or_after = client.get("/api/activities", params={"from": "2026-08-29"}).json()
         before = client.get("/api/activities", params={"to": "2026-08-29"}).json()
 
@@ -264,7 +268,7 @@ def test_the_browsers_moving_time_is_null_without_a_derived_layer(ingested_store
     orphaned = str(metrics.iloc[0]["activity_id"])
     write_activity_metrics(ingested_store, metrics.iloc[1:])
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         row = next(
             item
             for item in client.get("/api/activities").json()["items"]
@@ -328,7 +332,7 @@ def test_laps_are_served_in_lap_index_order_even_when_stored_out_of_order(
     )
     upsert_laps(ingested_store, reversed_subset)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get(f"/api/activities/{activity_id}").json()
 
     served_indices = [lap["lap_index"] for lap in body["laps"]]
@@ -346,7 +350,7 @@ def test_the_laps_alone_are_the_detail_s_laps_in_lap_index_order(ingested_store:
         laps[laps["activity_id"] == activity_id].iloc[::-1].reset_index(drop=True),
     )
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         detail = client.get(f"/api/activities/{activity_id}").json()
         body = client.get(f"/api/activities/{activity_id}/laps").json()
 
@@ -391,7 +395,7 @@ def test_a_run_without_a_derived_layer_is_not_told_it_is_not_a_run(ingested_stor
     write_activity_metrics(ingested_store, metrics.iloc[1:])
     ingested_store.derived_stream_path(orphaned).unlink()
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get(f"/api/activities/{orphaned}").json()
         streams = client.get(f"/api/activities/{orphaned}/streams")
 
@@ -421,7 +425,7 @@ def test_an_activity_that_is_not_a_run_is_told_the_derived_layer_covers_running(
     upsert_activities(ingested_store, stored)
     recompute(ingested_store)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get(f"/api/activities/{walked}").json()
         streams = client.get(f"/api/activities/{walked}/streams")
 
@@ -451,7 +455,7 @@ def test_an_activity_with_no_recorded_sport_is_still_selectable(
     paths = Paths(root=tmp_path / "store")
     ingest(paths, dump)
 
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         counts = {row["sport"]: row["count"] for row in client.get("/api/sports").json()}
         unknown = client.get("/api/activities", params={"sport": "unknown"}).json()
         running = client.get("/api/activities", params={"sport": "running"}).json()
@@ -480,7 +484,7 @@ def test_derived_flags_missing_from_the_store_serve_unknown_rather_than_false(
     ):
         pq.write_table(pq.read_table(path).drop_columns([column]), path)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         response = client.get(f"/api/activities/{_first_activity_id(client)}")
 
     assert response.status_code == 200
@@ -660,7 +664,7 @@ def test_a_run_with_no_stored_tags_serves_an_empty_list_not_null(
     untagged = str(tags.iloc[0]["activity_id"])
     write_activity_tags(ingested_store, tags[tags["activity_id"] != untagged])
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get(f"/api/activities/{untagged}").json()
 
     derived = body["derived"]
@@ -804,7 +808,7 @@ def test_a_non_running_activity_keeps_the_device_s_average_speed(ingested_store:
         "the derived layer must not cover the walk, or this proves nothing"
     )
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         items = client.get("/api/activities", params={"sport": "all", "limit": 200}).json()["items"]
     (walk,) = [item for item in items if item["activity_id"] == walked]
 
@@ -867,7 +871,7 @@ def test_a_treadmill_pace_comes_from_the_distance_shown_beside_it(ingested_store
         "the grid must be untouched, or the two distances cannot differ"
     )
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         (item,) = [
             i
             for i in client.get("/api/activities", params={"sport": "all", "limit": 200}).json()[
@@ -902,7 +906,7 @@ def test_the_pace_sort_agrees_with_the_pace_shown(ingested_store: Paths):
     upsert_activities(ingested_store, stored)
     recompute(ingested_store)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         items = client.get(
             "/api/activities",
             params={"sport": "all", "sort": "avg_speed_mps", "order": "desc", "limit": 200},
@@ -1054,7 +1058,7 @@ def test_a_non_finite_stored_value_is_served_as_no_value(ingested_store: Paths) 
     )
     assert table.column("decoupling_pct").null_count == 0
     pq.write_table(table, path)
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         derived = client.get(f"/api/activities/{POPULATION_RUN}").json()["derived"]
     assert derived["decoupling"] is None
     assert derived["decoupling_absent_reason"] == DECOUPLING_TOO_FEW_SECONDS
@@ -1073,7 +1077,7 @@ def test_a_store_written_before_the_halves_existed_serves_no_value(ingested_stor
         ]
     )
     pq.write_table(table, path)
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         response = client.get(f"/api/activities/{POPULATION_RUN}")
     assert response.status_code == 200
     derived = response.json()["derived"]
@@ -1099,7 +1103,7 @@ def _count_as_a_walk(paths: Paths) -> str:
 def test_a_run_counted_as_a_walk_says_so_and_why(ingested_store: Paths):
     walk = _count_as_a_walk(ingested_store)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get(f"/api/activities/{walk}").json()
         streams = client.get(f"/api/activities/{walk}/streams")
 
@@ -1125,7 +1129,7 @@ def test_a_run_counted_as_a_walk_leaves_the_running_list_for_the_walking_one(
 ):
     walk = _count_as_a_walk(ingested_store)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         running = client.get("/api/activities", params={"sport": "running"}).json()
         walking = client.get("/api/activities", params={"sport": "walking"}).json()
         sports = {row["sport"]: row["count"] for row in client.get("/api/sports").json()}
@@ -1169,7 +1173,7 @@ def test_the_list_carries_each_runs_tags_with_its_effort_first_and_no_pr(ingeste
     rewritten = pd.concat([tags[tags["activity_id"] != tagged], *rows], ignore_index=True)
     write_activity_tags(ingested_store, rewritten)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         items = client.get("/api/activities", params={"limit": 200}).json()["items"]
         detail = client.get(f"/api/activities/{tagged}").json()
 
@@ -1187,7 +1191,7 @@ def test_a_run_with_no_tags_lists_none_rather_than_null(ingested_store: Paths):
     untagged = str(tags.iloc[0]["activity_id"])
     write_activity_tags(ingested_store, tags[tags["activity_id"] != untagged])
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         items = client.get("/api/activities", params={"limit": 200}).json()["items"]
 
     assert {item["activity_id"]: item for item in items}[untagged]["effort_tags"] == []
@@ -1207,7 +1211,7 @@ def test_a_known_spike_is_served_with_no_reason(ingested_store: Paths):
     metrics.loc[metrics["activity_id"] == activity_id, "longest_prior_30d_m"] = 6000.0
     metrics.loc[metrics["activity_id"] == activity_id, "longest_prior_30d_ratio"] = 1.2
     write_activity_metrics(ingested_store, metrics)
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         derived = client.get(f"/api/activities/{activity_id}").json()["derived"]
     assert derived["metrics"]["longest_prior_30d_m"] == 6000.0
     assert derived["metrics"]["longest_prior_30d_ratio"] == pytest.approx(1.2)
@@ -1220,3 +1224,80 @@ def test_the_spike_reason_tells_a_stale_file_from_a_short_history():
     assert spike_absent_reason({**unknown, "analysis_version": None}) == SPIKE_NOT_RECOMPUTED
     assert spike_absent_reason({**unknown, "analysis_version": 17}) == SPIKE_HISTORY_TOO_SHORT
     assert spike_absent_reason({"longest_prior_30d_m": 0.0, "analysis_version": 17}) is None
+
+
+def test_every_card_carries_the_track_recompute_stored(ingested_store: Paths) -> None:
+    """Each fixture run has positions, so each list row asked for tracks serves its stored one."""
+    stored = read_activity_tracks(ingested_store).set_index("activity_id")
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
+        items = client.get("/api/activities", params={"tracks": "true"}).json()["items"]
+    assert items
+    for item in items:
+        track = item["track"]
+        assert track is not None, item["activity_id"]
+        row = stored.loc[item["activity_id"]]
+        assert track["lat_deg"] == list(row["lat_deg"])
+        assert track["lon_deg"] == list(row["lon_deg"])
+        assert 2 <= len(track["lat_deg"]) <= MAX_POINTS
+
+
+@pytest.mark.parametrize("params", [{}, {"tracks": "false"}])
+def test_a_list_not_asking_for_tracks_serves_none(
+    api_client: TestClient, params: dict[str, str]
+) -> None:
+    """Every fixture run has a stored track, yet a reader that does not opt in gets
+    none: the plan snapshot pages this list into a cloud-synced file."""
+    with_tracks = api_client.get("/api/activities", params={"tracks": "true"}).json()
+    without = api_client.get("/api/activities", params=params).json()
+    assert with_tracks["items"]
+    assert all(item["track"] is not None for item in with_tracks["items"])
+    assert all(item["track"] is None for item in without["items"])
+    assert without["total"] == with_tracks["total"]
+    strip = [{k: v for k, v in item.items() if k != "track"} for item in with_tracks["items"]]
+    assert [{k: v for k, v in item.items() if k != "track"} for item in without["items"]] == strip
+
+
+def test_a_card_with_no_stored_track_serves_null(ingested_store: Paths) -> None:
+    """No row is no track: a treadmill run, or a store recomputed before the table existed."""
+    tracks = read_activity_tracks(ingested_store)
+    gone = str(tracks["activity_id"].iloc[0])
+    write_activity_tracks(ingested_store.pinned(), tracks[tracks["activity_id"] != gone])
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
+        page = client.get("/api/activities", params={"tracks": "true"}).json()
+    items = {item["activity_id"]: item for item in page["items"]}
+    assert items[gone]["track"] is None
+    assert all(item["track"] is not None for key, item in items.items() if key != gone)
+
+
+def test_the_detail_summary_does_not_carry_the_track(api_client: TestClient) -> None:
+    """The detail view has the whole grid; the thumbnail's track is the list's alone."""
+    first = api_client.get("/api/activities").json()["items"][0]
+    detail = api_client.get(f"/api/activities/{first['activity_id']}").json()
+    assert "track" not in detail["summary"]
+
+
+def test_an_activity_with_no_position_gets_no_track(
+    tmp_path: Path, reference_fit: Path, garmin_breathing_fit: Path
+) -> None:
+    """A breathing session records heart rate and no position: no row, and a null card."""
+    dump = tmp_path / "dump"
+    dump.mkdir()
+    for fixture in (reference_fit, garmin_breathing_fit):
+        shutil.copy(fixture, dump / fixture.name)
+    paths = Paths(root=tmp_path / "store")
+    ingest(paths, dump)
+    result = recompute(paths)
+    assert result.tracks == 1
+
+    activities = read_activities(paths)
+    breathing = str(activities.loc[activities["sport"] == "training", "activity_id"].iloc[0])
+    assert breathing not in set(read_activity_tracks(paths)["activity_id"])
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
+        items = {
+            item["activity_id"]: item
+            for item in client.get(
+                "/api/activities", params={"sport": "all", "tracks": "true"}
+            ).json()["items"]
+        }
+    assert items[breathing]["track"] is None
+    assert sum(item["track"] is not None for item in items.values()) == 1

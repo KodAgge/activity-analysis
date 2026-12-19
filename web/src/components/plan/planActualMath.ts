@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import { interleaves, stepSpeed } from '../../charts/sessionProfileMath'
+import { interleaves } from '../../charts/sessionProfileMath'
 import { sessionDistance } from './planDistance'
 import type { ActivitySummary, Session } from './planMath'
 
@@ -9,7 +9,8 @@ export type Lap = components['schemas']['Lap']
 /**
  * How far a lap may be from the length its step plans, as a fraction, and
  * still be that step: within 20% of its distance, or of its duration for a
- * step written as one.
+ * step written as one. A rep the watch split into several laps is held to
+ * the tighter `MULTI_LAP_TOLERANCE` instead.
  *
  * Measured on the session that asked for this view, six 800 m reps with
  * 400 m recoveries on a track, lapped by hand: the watch measured the reps
@@ -18,6 +19,37 @@ export type Lap = components['schemas']['Lap']
  * holds them all and still tells an 800 m rep from a 1 km auto-lap.
  */
 export const LAP_TOLERANCE = 0.2
+
+/**
+ * How far a rep the watch split into several laps may be from its step's
+ * length, as a fraction: within 10%, against a lone lap's `LAP_TOLERANCE`.
+ * A recovery, in one lap or several, is held to `RECOVERY_TOLERANCE`
+ * instead.
+ *
+ * Such a rep's laps are the watch's own auto-laps, whose distance is exact,
+ * or a duration the watch times exactly, so the margin a hand-lapped track
+ * rep needs is not needed. At 20% a 2 km rep whose end press was forgotten
+ * until after a 300 m jog still fits, and the jog is read as the rep run
+ * slow; at 10% it does not fit.
+ */
+export const MULTI_LAP_TOLERANCE = 0.1
+
+/** Lap triggers the watch sets itself: an auto-lap by distance, time or position. */
+const AUTO_TRIGGERS: ReadonlySet<string> = new Set([
+  'distance',
+  'time',
+  'position_start',
+  'position_lap',
+  'position_waypoint',
+  'position_marked',
+])
+
+/** Lap triggers the runner sets: a press of the lap button, or the end of the recording. */
+const PRESS_TRIGGERS: ReadonlySet<string> = new Set(['manual', 'session_end'])
+
+function triggered(set: ReadonlySet<string>, lap: Lap | undefined): boolean {
+  return lap?.trigger != null && set.has(lap.trigger)
+}
 
 /**
  * How far a recovery lap may be from its step's length, as a fraction:
@@ -33,40 +65,20 @@ export const LAP_TOLERANCE = 0.2
 export const RECOVERY_TOLERANCE = 0.5
 
 /**
- * The lap triggers a watch's auto-lap writes, by distance or by time. A rep
- * longer than the auto-lap is split by it: a 1600 m rep under a 1 km
- * auto-lap is recorded as the kilometre and the 0.6 km to the lap pressed
- * at its end. A lap ended by any other trigger, a press or the session's
- * end, closes the stretch it is in.
- */
-const AUTO_LAP_TRIGGERS: ReadonlySet<string> = new Set(['distance', 'time'])
-
-/**
- * The longest planned distance a rep is held to one lap at, in metres: a
- * watch's 1 km auto-lap splits only a rep longer than this, so only such a
- * rep spans laps: through the first one the auto-lap did not end, or the
- * auto-lap that brings the span to `AUTO_LAP_REACH` of the planned length,
- * whichever comes first. A rep planned by duration is held to the distance
- * its duration covers at the speed the plan draws it at (`stepSpeed`), so a
- * 20 min threshold spans laps and a 3 min recovery does not. A rep of 1 km
- * or less takes one lap.
- */
-const AUTO_LAP_M = 1000
-
-/**
- * How much of a rep's planned length its auto-lapped kilometres must add up
- * to for the auto-lap to end it, as a fraction, in the unit the rep is
- * planned in: a 2 km rep with nothing pressed at its end is its two
- * kilometres, not those and the recovery pressed after them, and a 20 min
- * rep is the auto-laps that make up its 20 minutes. 1% under allows an
- * auto-lap recorded a hair short of 1000 m.
+ * How much of a rep's planned length a lone lap the auto-lap ended must
+ * reach to be the whole rep, as a fraction: short of it the watch split
+ * the rep, as a 1 km auto-lap splits a 1200 m rep into the kilometre and
+ * the 0.2 km pressed at its end, although the kilometre alone is within
+ * `LAP_TOLERANCE`. 1% under allows an auto-lap recorded a hair short of
+ * 1000 m, so a 1 km rep stays on its auto-lap.
  */
 const AUTO_LAP_REACH = 0.99
 
 /**
  * The longest final lap, in seconds, that is the stop of the watch rather
  * than running: a lap ended by `session_end` this short joins the step
- * before it when the run lines up no other way. Stopping the watch a few
+ * before it when the run lines up no other way, and a longer one never
+ * ends a rep the watch split into several laps. Stopping the watch a few
  * seconds after the last auto-lap writes such a lap, and a plan with no
  * cool-down has no step to take it.
  */
@@ -83,12 +95,10 @@ const MAX_ALIGNMENTS = 2000
  * One planned stretch the laps are lined up against: one rep of a step,
  * or a whole step for a warm-up, a cool-down or a set of strides.
  *
- * - `lap`: one lap within `LAP_TOLERANCE` of the step's length, or
- *   `RECOVERY_TOLERANCE` for a recovery. A step planned longer than
- *   `AUTO_LAP_M` instead takes its first lap and every lap after it
- *   through the first one not ended by the auto-lap (`AUTO_LAP_TRIGGERS`)
- *   or the auto-lap that brings them to `AUTO_LAP_REACH` of its distance,
- *   together within the same tolerance, and no other span.
+ * - `lap`: one lap, within `LAP_TOLERANCE` of the step's length; or
+ *   several laps the watch split the rep into, within
+ *   `MULTI_LAP_TOLERANCE` (`alignLaps` says when). A recovery, in one lap
+ *   or several, is held to `RECOVERY_TOLERANCE` instead.
  *   Every rep of a work or recovery step: the stretches a runner laps.
  * - `block`: one lap or more, of any length. A warm-up, a cool-down or any
  *   other step, which an auto-lap splits into kilometres.
@@ -121,7 +131,7 @@ export interface StepActual {
 
 export type Alignment =
   | { lined: true; steps: StepActual[] }
-  | { lined: false; reason: 'no-laps' | 'nothing-to-line-up' | 'no-fit' | 'ambiguous' }
+  | { lined: false; reason: 'no-laps' | 'nothing-to-line-up' | 'no-fit' | 'unmarked-change' | 'ambiguous' }
 
 /**
  * The session's steps as the slots laps are lined up against, in order.
@@ -182,14 +192,24 @@ function plannedAndActual(step: Step, laps: Lap[]): { planned: number; actual: n
 }
 
 /**
- * Whether laps together are the length a `lap` slot's step plans: within
- * `RECOVERY_TOLERANCE` for a recovery, `LAP_TOLERANCE` for any other step.
+ * Whether laps add up to the length a `lap` slot's step plans: within
+ * `RECOVERY_TOLERANCE` for a recovery, else `tolerance`.
  */
-function fits(step: Step, laps: Lap[]): boolean {
+function fits(step: Step, laps: Lap[], tolerance: number): boolean {
   const pair = plannedAndActual(step, laps)
   if (pair === null) return false
-  const tolerance = step.role === 'recovery' ? RECOVERY_TOLERANCE : LAP_TOLERANCE
-  return Math.abs(pair.actual - pair.planned) <= tolerance * pair.planned
+  const allowed = step.role === 'recovery' ? RECOVERY_TOLERANCE : tolerance
+  return Math.abs(pair.actual - pair.planned) <= allowed * pair.planned
+}
+
+/**
+ * The distance a slot plans when it takes laps, for adding up how far into
+ * the session a step change falls; null where it plans none: a step written
+ * as a duration, or strides, whose walks are not planned.
+ */
+function slotDistance(slot: Slot, step: Step): number | null {
+  if (slot.kind === 'optional' || step.distance_m == null) return null
+  return slot.kind === 'block' ? step.distance_m * step.repeat : step.distance_m
 }
 
 /**
@@ -210,16 +230,71 @@ function blockCost(step: Step, laps: Lap[]): number {
  * Lines a run's laps up against a session's steps, or says why it cannot.
  *
  * Every lap belongs to one slot, in order: each rep of a work or recovery
- * step one lap of its length, or, for a step longer than `AUTO_LAP_M`,
- * the laps the auto-lap split it into, through the lap pressed at its end
- * or the auto-lap that completes its distance, a warm-up, a cool-down and
- * any other step one lap or more, strides and a set's last recovery none or
- * more (`Slot`). The run lines up when the laps fit, and every way they fit
- * puts the work and recovery reps on the same laps, each on as many: the
- * blocks may then split in more than one way, and the split whose blocks
- * come nearest their planned lengths is taken. A run whose reps could sit
- * on different laps, a lone 1 km rep in a run auto-lapped every kilometre,
- * is ambiguous, and saying so beats guessing which lap was the rep.
+ * step its laps, a warm-up, a cool-down and any other step one lap or more,
+ * strides and a set's last recovery none or more (`Slot`).
+ * A rep is one lap of its length, or several laps when the watch split it:
+ * a rep longer than the auto-lap distance, a 20 minute threshold run
+ * auto-lapped every kilometre, is recorded as several laps however
+ * carefully it is lapped. Several laps make one rep when
+ *
+ * - every lap but the last was ended by the watch (`AUTO_TRIGGERS`),
+ * - they add up to within `MULTI_LAP_TOLERANCE` of the rep's length, and
+ * - both its ends are marked: the recording's start or end, a press of the
+ *   lap button (`PRESS_TRIGGERS`), or an auto-lap where the step changes
+ *   by the plan's distances: the steps before it add up to the laps before
+ *   it, and the steps after it to the laps after it, each within
+ *   `MULTI_LAP_TOLERANCE` of the rep's planned distance and under half
+ *   that auto-lap, so the auto-lap either side of a long rep's change is
+ *   never read as it. A 13 km easy run then 3 km steady, never lapped,
+ *   changes on the thirteenth 1 km auto-lap. A step with no planned
+ *   distance, strides or one written as a duration, leaves no auto-lap on
+ *   either side of it a step change, since it could take any of them.
+ * - Or, for a rep whose start is a press, the recording's start or the
+ *   end of a rep before it that ended this way, its end is the auto-lap at
+ *   its planned distance or duration from that start, by the same
+ *   nearness: the press and the plan's length mark it, as when a runner
+ *   presses at each rep's start after strides and lets the watch end it,
+ *   or lets a 20 minute threshold run end on the auto-lap that completes
+ *   its time. A press or other mark that also ends the
+ *   rep within `MULTI_LAP_TOLERANCE` is taken instead, when the rest of
+ *   the run lines up after it: a short jog pressed at its end is the
+ *   recovery, not the rep's tail, when the next rep follows. When both
+ *   ends line the run up, the end at the planned distance is taken if
+ *   the recovery after the rep takes the laps up to the marked end, so
+ *   the last rep of a set does not take its own pressed jog. A lone
+ *   auto-lap at least `AUTO_LAP_REACH` of its rep, its end unmarked,
+ *   is such an end at the planned distance, whatever its start.
+ * - The last lap is not the recording's end when that lap lasts over
+ *   `SESSION_END_TAIL_S`: it is a stretch of running after the rep, not
+ *   the stop of the watch. A run whose step change falls off every mark
+ *   may still end its last rep there, so it is `unmarked-change`.
+ *
+ * A lone lap the auto-lap ended short of `AUTO_LAP_REACH` of its rep is
+ * the watch splitting the rep, not the rep, unless the plan changes step
+ * there: a 1200 m rep is its auto-lapped kilometre and the 0.2 km pressed
+ * after it, not the kilometre alone.
+ *
+ * A press starts a several-lap rep only when the slot before the rep took
+ * the laps up to it; strides, which could have been run on either side of
+ * a press, must also have begun at a press or at the auto-lap where the
+ * steps before them plan it. A warm-up pressed at its end, strides and a
+ * forgotten press at the rep's start leave the rep's start unknown, and
+ * the run is `unmarked-change` rather than judged over the strides.
+ *
+ * Only marks the runner or the plan set bound a rep, never the laps' pace,
+ * so a rep cannot be made to look on pace by choosing where it starts.
+ *
+ * The run lines up when the laps fit, and every way they fit puts the
+ * work and recovery reps on the same laps: the blocks may then split in
+ * more than one way, and the split whose blocks come nearest their
+ * planned lengths is taken. A run whose reps could sit on different laps,
+ * a lone 1 km rep in a run auto-lapped every kilometre, is ambiguous, and
+ * saying so beats guessing which lap was the rep.
+ *
+ * A run that does not fit, but would were a step change it does not mark
+ * allowed to bound a rep within `LAP_TOLERANCE`, is `unmarked-change`: the
+ * steps were likely run, but no lap was pressed where one gave way to the
+ * next, and it fell between auto-laps.
  *
  * A session with no work or recovery rep to fix the laps lines nothing up,
  * since its blocks could split anywhere.
@@ -238,64 +313,191 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
     const kind = slots[si]?.kind
     needAfter[si] = (needAfter[si + 1] ?? 0) + (kind === 'optional' || kind === 'maybeLap' ? 0 : 1)
   }
-  // How many laps a `lap` slot's step takes from `li`: one, or for a step
-  // longer than the auto-lap, the laps from `li` through the first one the
-  // auto-lap did not end, or the auto-lap that brings them to
-  // `AUTO_LAP_REACH` of the step's planned distance or duration.
-  const lapsFor = (step: Step, li: number): number => {
-    const byDistance = step.distance_m != null
-    const planned = byDistance ? step.distance_m : step.duration_s
-    if (planned == null) return 1
-    const metres = byDistance ? planned : planned * stepSpeed(session, step, null)
-    if (metres <= AUTO_LAP_M) return 1
-    const length = (lap: Lap | undefined): number => (byDistance ? lap?.distance_m : lap?.elapsed_time_s) ?? 0
-    let n = 1
-    let covered = length(ordered[li])
-    while (AUTO_LAP_TRIGGERS.has(ordered[li + n - 1]?.trigger ?? '') && covered < AUTO_LAP_REACH * planned) {
-      covered += length(ordered[li + n])
-      n++
-    }
-    return n
+  // How far into the run each lap starts, null from a lap with no distance on.
+  const ranBefore: (number | null)[] = [0]
+  for (const lap of ordered) {
+    const at = ranBefore[ranBefore.length - 1] ?? null
+    ranBefore.push(at === null || lap.distance_m === null || !Number.isFinite(lap.distance_m) ? null : at + lap.distance_m)
   }
-  const found: number[][] = []
-  let overflow = false
-  const counts: number[] = []
-  const search = (si: number, li: number): void => {
-    if (overflow) return
-    if (si === slots.length) {
-      if (li === ordered.length) {
-        found.push([...counts])
-        if (found.length > MAX_ALIGNMENTS) overflow = true
-      }
-      return
-    }
+
+  const ranInAll = ranBefore[ordered.length] ?? null
+  // How far the slots before each one, and from it on, plan to run, null
+  // where one plans no distance. A set's last recovery counts even when it
+  // takes no lap, since it is then run into the cool-down.
+  const own = (si: number): number | null => {
     const slot = slots[si]
     const step = slot === undefined ? undefined : session.steps[slot.stepIndex]
-    if (slot === undefined || step === undefined) return
-    const room = ordered.length - li - (needAfter[si + 1] ?? 0)
-    if (slot.kind === 'lap' || slot.kind === 'maybeLap') {
-      if (slot.kind === 'maybeLap') {
-        counts.push(0)
-        search(si + 1, li)
+    return slot === undefined || step === undefined ? null : slotDistance(slot, step)
+  }
+  const plannedTo: (number | null)[] = [0]
+  for (let si = 0; si < slots.length; si++) {
+    const before = plannedTo[si] ?? null
+    const d = own(si)
+    plannedTo.push(before === null || d === null ? null : before + d)
+  }
+  const plannedFrom: (number | null)[] = new Array<number | null>(slots.length + 1).fill(0)
+  for (let si = slots.length - 1; si >= 0; si--) {
+    const rest = plannedFrom[si + 1] ?? null
+    const d = own(si)
+    plannedFrom[si] = rest === null || d === null ? null : rest + d
+  }
+
+  // `relaxed` lets a multi-lap rep end where nothing marks a step change,
+  // within `LAP_TOLERANCE`, and keeps only the alignments that need it: the
+  // test for `unmarked-change`.
+  const searchAll = (relaxed: boolean): { found: number[][]; overflow: boolean } => {
+    const found: number[][] = []
+    let overflow = false
+    const counts: number[] = []
+    // Whether the laps are `off` metres from where the plan puts a step
+    // change at the start of lap `at`, near enough for the auto-lap ending
+    // there to be it: within `MULTI_LAP_TOLERANCE` of the `planned`
+    // distance it is held to and under half that auto-lap, so the auto-lap
+    // either side of it never is, however long the rep.
+    const onChange = (off: number, at: number, planned: number): boolean => {
+      const lap = ordered[at - 1]
+      if (!triggered(AUTO_TRIGGERS, lap) || lap?.distance_m == null) return false
+      return Math.abs(off) <= MULTI_LAP_TOLERANCE * planned && Math.abs(off) < lap.distance_m / 2
+    }
+    // Whether a rep's end at the start of lap `at` is marked, the steps
+    // before it planning `before` metres and those after it `after`.
+    const marked = (at: number, before: number | null, after: number | null, step: Step): boolean => {
+      if (at === 0 || at === ordered.length) return true
+      if (triggered(PRESS_TRIGGERS, ordered[at - 1])) return true
+      const ran = ranBefore[at] ?? null
+      if (before === null || after === null || ran === null || ranInAll === null || step.distance_m == null) return false
+      return onChange(ran - before, at, step.distance_m) && onChange(ranInAll - ran - after, at, step.distance_m)
+    }
+    // Whether the press ending lap `li - 1` starts the rep at slot `si`:
+    // the slot before it took the laps up to the press, and strides, which
+    // could have been run either side of a press, began at a mark of their
+    // own, a press or the auto-lap where the steps before them plan it.
+    const pressStarts = (si: number, li: number): boolean => {
+      const n = counts[si - 1] ?? 0
+      const prev = slots[si - 1]
+      if (n === 0 || prev === undefined) return false
+      if (prev.kind !== 'optional') return true
+      const from = li - n
+      if (from === 0 || triggered(PRESS_TRIGGERS, ordered[from - 1])) return true
+      const ran = ranBefore[from] ?? null
+      const before = plannedTo[si - 1] ?? null
+      return ran !== null && before !== null && onChange(ran - before, from, before)
+    }
+    // `lengthStart`: the slot before ended a rep on its planned length
+    // (`endsOnLength`), which marks where this one starts.
+    const search = (si: number, li: number, unmarked: boolean, lengthStart: boolean): void => {
+      if (overflow) return
+      if (si === slots.length) {
+        if (li === ordered.length && (unmarked || !relaxed)) {
+          found.push([...counts])
+          if (found.length > MAX_ALIGNMENTS) overflow = true
+        }
+        return
+      }
+      const slot = slots[si]
+      const step = slot === undefined ? undefined : session.steps[slot.stepIndex]
+      if (slot === undefined || step === undefined) return
+      const room = ordered.length - li - (needAfter[si + 1] ?? 0)
+      const take = (n: number, unmarkedNow: boolean, onLength = false): void => {
+        counts.push(n)
+        search(si + 1, li + n, unmarkedNow, onLength)
         counts.pop()
       }
-      const n = lapsFor(step, li)
-      if (n > room || !fits(step, ordered.slice(li, li + n))) return
-      counts.push(n)
-      search(si + 1, li + n)
-      counts.pop()
-      return
+      if (slot.kind === 'lap' || slot.kind === 'maybeLap') {
+        if (slot.kind === 'maybeLap') take(0, unmarked, lengthStart)
+        if (room < 1) return
+        const lap = ordered[li]
+        // A lone auto-lap at the rep's planned length whose end nothing
+        // else marks, which a marked end further on may outrank.
+        let loneOnLength = false
+        if (lap !== undefined && fits(step, [lap], LAP_TOLERANCE)) {
+          // An auto-lap short of the rep's planned length is the watch
+          // splitting it, not its end, unless the plan changes step there.
+          const pair = plannedAndActual(step, [lap])
+          const onAutoLap =
+            triggered(AUTO_TRIGGERS, lap) &&
+            !marked(li + 1, plannedTo[si + 1] ?? null, plannedFrom[si + 1] ?? null, step)
+          const split = onAutoLap && pair !== null && pair.actual < AUTO_LAP_REACH * pair.planned
+          if (split) {
+            if (relaxed) take(1, true)
+          } else if (onAutoLap) loneOnLength = true
+          else take(1, unmarked)
+        }
+        // A rep the watch split into several laps.
+        const pressed = triggered(PRESS_TRIGGERS, ordered[li - 1])
+        const startMarked = pressed
+          ? pressStarts(si, li)
+          : lengthStart || marked(li, plannedTo[si] ?? null, plannedFrom[si] ?? null, step)
+        const ends: { k: number; marked: boolean }[] = []
+        for (let k = 2; k <= room && (startMarked || relaxed); k++) {
+          if (!triggered(AUTO_TRIGGERS, ordered[li + k - 2])) break
+          const taken = ordered.slice(li, li + k)
+          const last = taken.at(-1)
+          if (!relaxed && last?.trigger === 'session_end' && !isStopLap(last)) continue
+          if (!fits(step, taken, relaxed ? LAP_TOLERANCE : MULTI_LAP_TOLERANCE)) continue
+          ends.push({ k, marked: marked(li + k, plannedTo[si + 1] ?? null, plannedFrom[si + 1] ?? null, step) })
+        }
+        // A rep pressed at its start may end on the auto-lap at its planned
+        // distance, unless a mark further on also ends it and the rest of
+        // the run lines up after that mark.
+        const pressedStart = li === 0 || (pressed && startMarked) || lengthStart
+        const endsOnLength = (k: number): boolean => {
+          const taken = ordered.slice(li, li + k)
+          const last = taken.at(-1)
+          const pair = plannedAndActual(step, taken)
+          if (!pressedStart || pair === null || last === undefined || !triggered(AUTO_TRIGGERS, last)) return false
+          const lastLength = step.distance_m != null ? last.distance_m : last.elapsed_time_s
+          const off = Math.abs(pair.actual - pair.planned)
+          return lastLength != null && off <= MULTI_LAP_TOLERANCE * pair.planned && off < lastLength / 2
+        }
+        const foundBefore = found.length
+        // The marked ends that complete an alignment.
+        const markedEnds = new Set<number>()
+        for (const { k, marked: endMarked } of ends) {
+          if (!endMarked) continue
+          const before = found.length
+          take(k, unmarked || !startMarked)
+          if (found.length > before) markedEnds.add(k)
+        }
+        const onLength = markedEnds.size === 0
+        // Alignments that end the rep on its length and give the laps up to
+        // a completing marked end to the recovery after it.
+        const recoveryTakes: number[][] = []
+        const next = slots[si + 1]
+        const recoveryNext = next?.role === 'recovery' && (next.kind === 'lap' || next.kind === 'maybeLap')
+        const unmarkedEnds = ends
+          .filter((e) => !e.marked)
+          .map(({ k }) => ({ k, lengthEnd: endsOnLength(k), started: startMarked }))
+        if (loneOnLength) unmarkedEnds.unshift({ k: 1, lengthEnd: true, started: true })
+        for (const { k, lengthEnd, started } of unmarkedEnds) {
+          const bound = lengthEnd && (onLength || (recoveryNext && !relaxed))
+          if (!bound && !relaxed) continue
+          const before = found.length
+          take(k, unmarked || !started || !bound, bound && k > 1)
+          if (onLength || !bound) continue
+          for (const c of found.splice(before)) {
+            const jog = c[si + 1] ?? 0
+            if (jog > 0 && markedEnds.has(k + jog)) recoveryTakes.push(c)
+          }
+        }
+        if (recoveryTakes.length > 0) found.splice(foundBefore, found.length - foundBefore, ...recoveryTakes)
+        return
+      }
+      const least = slot.kind === 'block' ? 1 : 0
+      for (let n = least; n <= room; n++) take(n, unmarked)
     }
-    const least = slot.kind === 'block' ? 1 : 0
-    for (let n = least; n <= room; n++) {
-      counts.push(n)
-      search(si + 1, li + n)
-      counts.pop()
-    }
+    search(0, 0, false, false)
+    return { found, overflow }
   }
-  search(0, 0)
+
+  const { found, overflow } = searchAll(false)
   if (overflow) return { lined: false, reason: 'ambiguous' }
-  if (found.length === 0) return withStopLap(session, ordered)
+  if (found.length === 0) {
+    const stopped = withStopLap(session, ordered)
+    if (stopped.lined || stopped.reason === 'ambiguous') return stopped
+    const loose = searchAll(true)
+    return { lined: false, reason: loose.found.length > 0 ? 'unmarked-change' : 'no-fit' }
+  }
 
   const startsOf = (c: number[]): number[] => {
     const starts: number[] = []
@@ -306,6 +508,8 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
     }
     return starts
   }
+  // Where each rep starts and how many laps it takes: two alignments could
+  // start a rep on one lap and end it on different ones.
   const repKey = (c: number[]): string => {
     const starts = startsOf(c)
     return slots
@@ -352,6 +556,11 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
   return { lined: true, steps: stepsOf(best) }
 }
 
+/** Whether a lap is the stop of the watch: ended by `session_end` within `SESSION_END_TAIL_S`. */
+function isStopLap(lap: Lap): boolean {
+  return lap.trigger === 'session_end' && lap.elapsed_time_s != null && lap.elapsed_time_s <= SESSION_END_TAIL_S
+}
+
 /**
  * The alignment of a run no lap count fits, when its final lap is the stop
  * of the watch (`SESSION_END_TAIL_S`): the run without that lap, lined up,
@@ -359,12 +568,7 @@ export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
  */
 function withStopLap(session: Session, ordered: Lap[]): Alignment {
   const stop = ordered.at(-1)
-  const isStop =
-    ordered.length > 1 &&
-    stop?.trigger === 'session_end' &&
-    stop.elapsed_time_s != null &&
-    stop.elapsed_time_s <= SESSION_END_TAIL_S
-  if (stop === undefined || !isStop) return { lined: false, reason: 'no-fit' }
+  if (stop === undefined || ordered.length < 2 || !isStopLap(stop)) return { lined: false, reason: 'no-fit' }
   const before = alignLaps(session, ordered.slice(0, -1))
   if (!before.lined) return before.reason === 'ambiguous' ? before : { lined: false, reason: 'no-fit' }
   const last = before.steps.at(-1)

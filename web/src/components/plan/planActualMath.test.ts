@@ -33,6 +33,17 @@ function laps(distances: number[], triggers: string[] = []): Lap[] {
   }))
 }
 
+/** Laps of the given distances and triggers, each run at `speed` m/s, numbered in order. */
+function triggered(spec: [number, string][], speed = 4): Lap[] {
+  return spec.map(([d, trigger], i) => ({
+    ...laps([d])[0],
+    lap_index: i,
+    trigger,
+    elapsed_time_s: d / speed,
+    avg_speed_mps: speed,
+  })) as Lap[]
+}
+
 /** Six 800 m reps with 400 m recoveries between a 2.5 km warm-up with strides and a 1.5 km cool-down. */
 const SIX_BY_800 = session([
   step('warmup', { distance_m: 2500 }),
@@ -310,13 +321,14 @@ describe('alignLaps', () => {
     })
 
     it('cannot tell where it starts when no lap around it is pressed', () => {
-      // After a warm-up of auto-lapped kilometres, starting a lap later also
-      // makes 20 min within 20%, so the laps fit in two ways.
-      const triggers = [auto, auto, 'manual', auto, auto, auto, auto, auto, auto, auto, 'session_end']
+      // After a warm-up of auto-lapped kilometres and strides the watch also
+      // auto-lapped, a step written as a duration leaves no auto-lap a step
+      // change, so nothing marks where its 20 min start.
+      const triggers = [auto, auto, auto, auto, auto, auto, auto, auto, auto, auto, 'session_end']
       const run = laps([1000, 1000, 300, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 500], triggers).map((l, i) =>
         i >= 3 && i <= 6 ? { ...l, elapsed_time_s: 300 } : l,
       )
-      expect(alignLaps(threshold, run)).toEqual({ lined: false, reason: 'ambiguous' })
+      expect(alignLaps(threshold, run)).toEqual({ lined: false, reason: 'unmarked-change' })
     })
   })
 
@@ -380,6 +392,38 @@ describe('alignLaps', () => {
     ])
   })
 
+  it('keeps a 1 km rep on its auto-lap when a recovery of a few metres is pressed after it', () => {
+    // Five 1 km reps on a 1 km auto-lap, each followed by a 45 s standing
+    // rest pressed after 40 m: the last kilometre and its rest together are
+    // within 10% of 1 km and end on a press, but the rest is the recovery.
+    const fiveByKm = session([
+      step('warmup', { distance_m: 2000 }),
+      step('work', { repeat: 5, distance_m: 1000 }),
+      step('recovery', { repeat: 5, duration_s: 45 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    const rest = (): Lap[] => triggered([[40, 'manual']], 40 / 45)
+    const run = [
+      ...triggered([[2000, 'manual']]),
+      ...[1, 2, 3, 4, 5].flatMap(() => [...triggered([[1000, 'distance']]), ...rest()]),
+      ...triggered([[2000, 'session_end']]),
+    ].map((l, i) => ({ ...l, lap_index: i }))
+    expect(described(alignLaps(fiveByKm, run))).toEqual([
+      'warmup 1: 0',
+      'work 1: 1',
+      'recovery 1: 2',
+      'work 2: 3',
+      'recovery 2: 4',
+      'work 3: 5',
+      'recovery 3: 6',
+      'work 4: 7',
+      'recovery 4: 8',
+      'work 5: 9',
+      'recovery 5: 10',
+      'cooldown 1: 11',
+    ])
+  })
+
   it('says why when there are no laps or nothing to fix them', () => {
     expect(alignLaps(SIX_BY_800, [])).toEqual({ lined: false, reason: 'no-laps' })
     const easy = session([step('warmup', { distance_m: 2000 }), step('cooldown', { distance_m: 2000 })])
@@ -389,6 +433,330 @@ describe('alignLaps', () => {
   it('reads the laps in lap order whatever order they arrive in', () => {
     const run = laps([2500, 800, 400, 800, 400, 800, 400, 800, 400, 800, 400, 800, 1500]).reverse()
     expect(alignLaps(SIX_BY_800, run).lined).toBe(true)
+  })
+
+  it('keeps the laps of interval sessions lapped by hand around auto-lapped kilometres', () => {
+    // The two interval sessions this view judged before a rep could span
+    // several laps, with the triggers the watch recorded: each must keep
+    // the laps it had.
+    const eightHundreds = triggered([
+      [1000, 'distance'], [1000, 'distance'], [498, 'manual'], [661, 'manual'],
+      [805, 'manual'], [450, 'manual'], [832, 'manual'], [451, 'manual'], [840, 'manual'], [454, 'manual'],
+      [837, 'manual'], [454, 'manual'], [830, 'manual'], [458, 'manual'], [832, 'manual'], [386, 'manual'],
+      [1000, 'distance'], [504, 'session_end'],
+    ])
+    expect(described(alignLaps(SIX_BY_800, eightHundreds))).toEqual([
+      'warmup 1: 0,1,2',
+      'strides 1: 3',
+      'work 1: 4',
+      'recovery 1: 5',
+      'work 2: 6',
+      'recovery 2: 7',
+      'work 3: 8',
+      'recovery 3: 9',
+      'work 4: 10',
+      'recovery 4: 11',
+      'work 5: 12',
+      'recovery 5: 13',
+      'work 6: 14',
+      'recovery 6: 15',
+      'cooldown 1: 16,17',
+    ])
+    const fiveByKm = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 4, duration_s: 20 }),
+      step('work', { repeat: 5, distance_m: 1000 }),
+      step('recovery', { repeat: 5, duration_s: 120 }),
+      step('cooldown', { distance_m: 1500 }),
+    ])
+    // Each rep pressed at its start and ended by the 1 km auto-lap, the
+    // recoveries jogged, and the strides' lap mostly walking back.
+    const rep = (): Lap[] => triggered([[1000, 'distance']], 3.9)
+    const jog = (d: number): Lap[] => triggered([[d, 'manual']], 2.3)
+    const kilometres = [
+      ...triggered([[1000, 'distance'], [839, 'manual']], 2.5),
+      ...triggered([[356, 'manual']], 1.2),
+      ...rep(), ...jog(289), ...rep(), ...jog(279), ...rep(), ...jog(270), ...rep(), ...jog(250), ...rep(),
+      ...triggered([[1000, 'distance'], [649, 'session_end']], 2.5),
+    ].map((l, i) => ({ ...l, lap_index: i }))
+    expect(described(alignLaps(fiveByKm, kilometres))).toEqual([
+      'warmup 1: 0,1',
+      'strides 1: 2',
+      'work 1: 3',
+      'recovery 1: 4',
+      'work 2: 5',
+      'recovery 2: 6',
+      'work 3: 7',
+      'recovery 3: 8',
+      'work 4: 9',
+      'recovery 4: 10',
+      'work 5: 11',
+      'cooldown 1: 12,13',
+    ])
+  })
+
+  it('judges a threshold rep the watch split into auto-laps between two presses', () => {
+    // 20 minutes at 4:00-4:10/km, lapped at both ends: the watch split it
+    // into four 1 km auto-laps and the 900 m to the closing press.
+    const threshold = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 2, duration_s: 20 }),
+      step('work', { duration_s: 1200, speed: { low_mps: 1000 / 250, high_mps: 1000 / 240 } }),
+      step('cooldown', { distance_m: 2500 }),
+    ])
+    const run = [
+      ...triggered([[1000, 'distance'], [1000, 'distance'], [327, 'manual']], 3),
+      // 4900 m in 1201 s, 4:05/km.
+      ...triggered([[1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [900, 'manual']], 4900 / 1201),
+      ...triggered([[1000, 'distance'], [1000, 'distance'], [883, 'session_end']], 3),
+    ].map((l, i) => ({ ...l, lap_index: i }))
+    const result = alignLaps(threshold, run)
+    expect(described(result)).toEqual(['warmup 1: 0,1', 'strides 1: 2', 'work 1: 3,4,5,6,7', 'cooldown 1: 8,9,10'])
+    if (!result.lined) throw new Error('not lined up')
+    const work = result.steps.find((s) => s.role === 'work')
+    const workStep = threshold.steps[2]
+    if (work === undefined || workStep === undefined) throw new Error('no work')
+    expect(judgeStep(workStep, work.laps).pace).toEqual({ verdict: 'in', gapS: 0 })
+  })
+
+  it('splits an unlapped run where an auto-lap falls on a planned step change', () => {
+    // 13 km easy then 3 km steady at 4:40-4:50/km, never lapped: 16 auto-laps
+    // and a 44 m tail. The steady 3 km starts on the thirteenth auto-lap.
+    const long = session([
+      step('work', { distance_m: 13000, heart_rate: { low_bpm: null, high_bpm: 150 } }),
+      step('work', { distance_m: 3000, speed: { low_mps: 1000 / 290, high_mps: 1000 / 280 } }),
+    ])
+    const run = [
+      ...triggered(new Array<[number, string]>(13).fill([1000, 'distance']), 1000 / 360),
+      ...triggered([[1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [44, 'session_end']], 1000 / 285),
+    ].map((l, i) => ({ ...l, lap_index: i }))
+    const result = alignLaps(long, run)
+    expect(described(result)).toEqual(['work 1: 0,1,2,3,4,5,6,7,8,9,10,11,12', 'work 1: 13,14,15,16'])
+    if (!result.lined) throw new Error('not lined up')
+    const steady = result.steps[1]
+    const steadyStep = long.steps[1]
+    if (steady === undefined || steadyStep === undefined) throw new Error('no steady')
+    expect(judgeStep(steadyStep, steady.laps).pace).toEqual({ verdict: 'in', gapS: 0 })
+    // A 300 m jog home before the watch is stopped is 100 s of running, not
+    // the stop: it is not read as the steady 3 km's last 10%.
+    const jogHome = [...run.slice(0, 16), ...triggered([[300, 'session_end']], 3)].map((l, i) => ({ ...l, lap_index: i }))
+    expect(alignLaps(long, jogHome)).toEqual({ lined: false, reason: 'no-fit' })
+    // The easy part overrun to 13.5 km and the steady run to the watch's
+    // stop: the change falls inside the fourteenth kilometre, on no mark.
+    const overrun = [...run.slice(0, 16), ...triggered([[500, 'session_end']], 4)].map((l, i) => ({ ...l, lap_index: i }))
+    expect(alignLaps(long, overrun)).toEqual({ lined: false, reason: 'unmarked-change' })
+  })
+
+  it('places a long rep between two blocks on one auto-lap, not on the auto-laps either side', () => {
+    // 10% of 12 km is more than an auto-lap: the auto-laps a kilometre
+    // either side of each change must not be read as it.
+    const long = session([
+      step('warmup', { distance_m: 2000 }),
+      step('work', { distance_m: 12000 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    const run = triggered([...new Array<[number, string]>(16).fill([1000, 'distance']), [44, 'session_end']])
+    expect(described(alignLaps(long, run))).toEqual([
+      'warmup 1: 0,1',
+      'work 1: 2,3,4,5,6,7,8,9,10,11,12,13',
+      'cooldown 1: 14,15,16',
+    ])
+  })
+
+  it('ends a rep pressed at its start on the auto-lap at its planned distance', () => {
+    const twoKms = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 4, duration_s: 20 }),
+      step('work', { repeat: 3, distance_m: 2000 }),
+      step('recovery', { repeat: 3, duration_s: 120 }),
+      step('cooldown', { distance_m: 1500 }),
+    ])
+    // Each rep pressed at its start, after the strides or the jog, and
+    // ended by the watch's second 1 km auto-lap.
+    const rep = (): Lap[] => triggered([[1000, 'distance'], [1000, 'distance']], 4)
+    const jog = (): Lap[] => triggered([[300, 'manual']], 2.5)
+    const run = [
+      ...triggered([[1000, 'distance'], [1000, 'distance']], 3),
+      ...triggered([[400, 'manual']], 1.5),
+      ...rep(), ...jog(), ...rep(), ...jog(), ...rep(),
+      ...triggered([[1000, 'distance'], [600, 'session_end']], 3),
+    ].map((l, i) => ({ ...l, lap_index: i }))
+    expect(described(alignLaps(twoKms, run))).toEqual([
+      'warmup 1: 0,1',
+      'strides 1: 2',
+      'work 1: 3,4',
+      'recovery 1: 5',
+      'work 2: 6,7',
+      'recovery 2: 8',
+      'work 3: 9,10',
+      'cooldown 1: 11,12',
+    ])
+    // Not pressed at its start, a rep has nothing to measure its length from.
+    const unpressed = run.map((l, i) => (i === 2 ? { ...l, trigger: 'distance' } : l))
+    expect(alignLaps(twoKms, unpressed)).toEqual({ lined: false, reason: 'unmarked-change' })
+  })
+
+  it('leaves a short jog pressed at its end to the recovery when the next rep follows it', () => {
+    const threeKms = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 4, duration_s: 20 }),
+      step('work', { repeat: 3, distance_m: 3000 }),
+      step('recovery', { repeat: 3, duration_s: 120 }),
+      step('cooldown', { distance_m: 1500 }),
+    ])
+    // Each rep pressed at its start and ended by the third 1 km auto-lap;
+    // the 2 minute jogs come to 276 m, so a rep and its jog together are
+    // within 10% of 3 km too, but the jog is the recovery the next rep needs.
+    const rep = (): Lap[] => triggered([[1000, 'distance'], [1000, 'distance'], [1000, 'distance']], 4)
+    const jog = (): Lap[] => triggered([[276, 'manual']], 2.3)
+    const run = [
+      ...triggered([[1000, 'distance'], [1000, 'distance']], 3),
+      ...triggered([[400, 'manual']], 1.5),
+      ...rep(), ...jog(), ...rep(), ...jog(), ...rep(),
+      ...triggered([[1000, 'distance'], [500, 'session_end']], 3),
+    ].map((l, i) => ({ ...l, lap_index: i }))
+    expect(described(alignLaps(threeKms, run))).toEqual([
+      'warmup 1: 0,1',
+      'strides 1: 2',
+      'work 1: 3,4,5',
+      'recovery 1: 6',
+      'work 2: 7,8,9',
+      'recovery 2: 10',
+      'work 3: 11,12,13',
+      'cooldown 1: 14,15',
+    ])
+    // The last rep's jog pressed at the cool-down's start too: the last
+    // recovery takes it, rather than the rep, which a run 3276 m long would
+    // judge slow.
+    const lastJogPressed = [...run.slice(0, 14), ...jog(), ...run.slice(14)].map((l, i) => ({ ...l, lap_index: i }))
+    expect(described(alignLaps(threeKms, lastJogPressed))).toEqual([
+      'warmup 1: 0,1',
+      'strides 1: 2',
+      'work 1: 3,4,5',
+      'recovery 1: 6',
+      'work 2: 7,8,9',
+      'recovery 2: 10',
+      'work 3: 11,12,13',
+      'recovery 3: 14',
+      'cooldown 1: 15,16',
+    ])
+  })
+
+  it('does not start a rep on the press that ended the warm-up when the strides may follow it', () => {
+    const tempo = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 4, duration_s: 20 }),
+      step('work', { distance_m: 3000 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    // The warm-up pressed at its end, the strides run, and the press at
+    // the tempo's start forgotten: the tempo could start at either end of
+    // the strides, so nothing says which laps it ran.
+    const forgotten = triggered([
+      [1000, 'distance'], [839, 'manual'],
+      [1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [1000, 'distance'],
+      [500, 'session_end'],
+    ])
+    expect(alignLaps(tempo, forgotten)).toEqual({ lined: false, reason: 'unmarked-change' })
+    // Pressed after the strides too: the tempo starts there and ends on the
+    // third auto-lap after it.
+    const pressed = triggered([
+      [1000, 'distance'], [839, 'manual'], [356, 'manual'],
+      [1000, 'distance'], [1000, 'distance'], [1000, 'distance'],
+      [1000, 'distance'], [1000, 'distance'], [144, 'session_end'],
+    ])
+    expect(described(alignLaps(tempo, pressed))).toEqual([
+      'warmup 1: 0,1',
+      'strides 1: 2',
+      'work 1: 3,4,5',
+      'cooldown 1: 6,7,8',
+    ])
+  })
+
+  it('takes an auto-lap as a step change only where the distances on both sides fit the plan', () => {
+    const tempo = session([
+      step('warmup', { distance_m: 2000 }),
+      step('work', { distance_m: 3000 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    // Never lapped, run as planned: the 3 km starts on the second auto-lap.
+    const asPlanned = triggered([...new Array<[number, string]>(6).fill([1000, 'distance']), [950, 'session_end']])
+    expect(described(alignLaps(tempo, asPlanned))).toEqual(['warmup 1: 0,1', 'work 1: 2,3,4', 'cooldown 1: 5,6'])
+    // A cool-down run 2 km long leaves nothing to say where the 3 km was.
+    const longer = triggered([...new Array<[number, string]>(9).fill([1000, 'distance']), [100, 'session_end']])
+    expect(alignLaps(tempo, longer)).toEqual({ lined: false, reason: 'unmarked-change' })
+    // Strides plan no distance, so no auto-lap after them is a step change.
+    const withStrides = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 4, duration_s: 20 }),
+      step('work', { distance_m: 3000 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    expect(alignLaps(withStrides, asPlanned)).toEqual({ lined: false, reason: 'unmarked-change' })
+  })
+
+  it('starts a several-lap rep after a press, not after an auto-lap the plan does not place', () => {
+    const threshold = session([
+      step('warmup', { distance_m: 2000 }),
+      step('strides', { repeat: 2, duration_s: 20 }),
+      step('work', { distance_m: 4000 }),
+      step('cooldown', { distance_m: 2000 }),
+    ])
+    // The press at the start of the rep forgotten: it starts after an
+    // auto-lap, which the strides leave unplaced.
+    const run = triggered([
+      [1000, 'distance'], [1000, 'distance'], [1000, 'distance'],
+      [1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [1000, 'distance'], [50, 'manual'],
+      [1000, 'distance'], [1000, 'distance'], [200, 'session_end'],
+    ])
+    expect(alignLaps(threshold, run)).toEqual({ lined: false, reason: 'unmarked-change' })
+    // Pressed: the rep is the auto-laps between the two presses.
+    const pressed = run.map((l, i) => (i === 2 ? { ...l, trigger: 'manual' } : l))
+    expect(described(alignLaps(threshold, pressed))).toEqual([
+      'warmup 1: 0,1',
+      'strides 1: 2',
+      'work 1: 3,4,5,6,7',
+      'cooldown 1: 8,9,10',
+    ])
+  })
+
+  it('does not read a jog run on before a forgotten press as part of a rep', () => {
+    const reps = session([
+      step('warmup', { distance_m: 2000 }),
+      step('work', { repeat: 3, distance_m: 1500 }),
+      step('recovery', { repeat: 3, distance_m: 400 }),
+      step('cooldown', { distance_m: 1000 }),
+    ])
+    // Each 1.5 km rep is a 1 km auto-lap and the 500 m to its closing press;
+    // the last was pressed only after 300 m of jogging, 20% long.
+    const run = triggered([
+      [1000, 'distance'], [1000, 'manual'],
+      [1000, 'distance'], [500, 'manual'], [400, 'manual'],
+      [1000, 'distance'], [500, 'manual'], [400, 'manual'],
+      [1000, 'distance'], [800, 'manual'],
+      [1000, 'distance'], [100, 'session_end'],
+    ])
+    expect(alignLaps(reps, run)).toEqual({ lined: false, reason: 'no-fit' })
+    const pressedInTime = triggered([
+      [1000, 'distance'], [1000, 'manual'],
+      [1000, 'distance'], [500, 'manual'], [400, 'manual'],
+      [1000, 'distance'], [500, 'manual'], [400, 'manual'],
+      [1000, 'distance'], [500, 'manual'], [300, 'manual'],
+      [1000, 'distance'], [100, 'session_end'],
+    ])
+    expect(described(alignLaps(reps, pressedInTime)).filter((d) => d.startsWith('work'))).toEqual([
+      'work 1: 2,3',
+      'work 2: 5,6',
+      'work 3: 8,9',
+    ])
+  })
+
+  it('says no lap was pressed where a step change falls between auto-laps', () => {
+    // 12.5 km then 3.5 km, never lapped: the change falls inside the
+    // thirteenth kilometre, on no press and no auto-lap.
+    const long = session([step('work', { distance_m: 12500 }), step('work', { distance_m: 3500 })])
+    const run = triggered([...new Array<[number, string]>(16).fill([1000, 'distance']), [44, 'session_end']])
+    expect(alignLaps(long, run)).toEqual({ lined: false, reason: 'unmarked-change' })
   })
 
   it('does not line up a lap with no distance against a step written as one', () => {

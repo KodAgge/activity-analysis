@@ -25,7 +25,7 @@ def basemap_client(tmp_path: Path) -> Iterator[TestClient]:
     (glyphs / "0-255.pbf").write_bytes(b"glyphs")
     (tmp_path / "secret.txt").write_text("not an asset")
     write_manifest(paths, Manifest(areas=(AREA,)))
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         yield client
 
 
@@ -81,7 +81,7 @@ def test_a_malformed_manifest_is_a_deliberate_503(tmp_path: Path, body: str):
     paths = Paths(root=tmp_path)
     paths.basemap_dir.mkdir(parents=True)
     paths.basemap_manifest.write_text(body)
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         for response in (
             client.get("/api/basemap"),
             client.get(f"/api/basemap/areas/{AREA.id}.pmtiles"),

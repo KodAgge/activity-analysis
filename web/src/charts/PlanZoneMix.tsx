@@ -1,9 +1,12 @@
 import { Absent } from '../components/Absent'
+import { calendarDayOfDate } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutContent } from './ChartReadout'
 import { PREDATES_HR_PLANNING } from '../components/plan/planLoadMath'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
   PLAN_CHART_HEIGHT_PX,
   linearScale,
+  planWeekHeading,
   plotBox,
   roundedTopBar,
   volumeSlots,
@@ -13,6 +16,7 @@ import {
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanZoneMix.module.css'
 
 type Triple = [number, number, number]
@@ -22,7 +26,7 @@ export interface PlanZoneMixWeek {
   start: string
   /** Null for a week the version planned no zone minutes for. */
   planned: Triple | null
-  /** Null for a week that has not begun. */
+  /** Null for a week that has not begun, or whose runs all lack estimated zones. */
   run: Triple | null
 }
 
@@ -102,6 +106,46 @@ function minutes(t: Triple): string {
   return `${t.map((m) => String(Math.round(m))).join(', ').replace(/, (\d+)$/, ' and $1')} min`
 }
 
+/** Whole minutes, `35 min`. */
+function wholeMinutes(m: number): string {
+  return `${String(Math.round(m))} min`
+}
+
+/**
+ * A week's readout, top band first as the time in zone chart lists its
+ * zones, each in the key's pair of swatches: the minutes run against the
+ * minutes planned once the week has begun, the minutes planned before,
+ * and the week's minutes in all under them.
+ */
+function zoneMixReadout(week: PlanZoneMixWeek, showRuns: boolean): Omit<ReadoutContent, 'heading'> {
+  const run = showRuns ? week.run : null
+  const planned = week.planned
+  const shown = run ?? planned
+  const notes = [
+    planned === null ? 'No planned zone minutes' : null,
+    showRuns && week.run === null ? 'No zone minutes run: not begun, or no heart rate zones' : null,
+  ].filter((n) => n !== null)
+  if (shown === null) return { rows: [], notes }
+  const against = (i: 0 | 1 | 2 | null) =>
+    run === null || planned === null ? undefined : `of ${String(Math.round(i === null ? total(planned) : planned[i]))} planned`
+  return {
+    rows: [...BANDS].reverse().map((b) => ({
+      key: b.band,
+      name: b.label,
+      swatch: (
+        <span className={`${styles.pairSwatch} ${b.slot}`}>
+          <span className={styles.swatchPlanned} />
+          {showRuns && <span className={styles.swatchRun} />}
+        </span>
+      ),
+      value: wholeMinutes(shown[b.index]),
+      extra: against(b.index),
+    })),
+    total: { key: 'total', name: 'In all', value: wholeMinutes(total(shown)), extra: against(null) },
+    notes,
+  }
+}
+
 /**
  * Minutes per week in the estimated heart-rate zones 1-2, 3 and 4-5,
  * planned against run: per week two stacked bars on `PlanVolume`'s slots,
@@ -121,6 +165,7 @@ function minutes(t: Triple): string {
  */
 export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
   const anyPlanned = weeks.some((w) => w.planned !== null)
   const showRuns = runsNote === null
@@ -149,6 +194,13 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
     ].filter((p) => p !== null)
     return `W${String(i + 1)}: ${parts.length === 0 ? 'nothing planned' : parts.join(', ')}.`
   })
+  const { hover, x: hoverX, panelProps } = hoverAt(
+    slots.map((s) => s.centre),
+    plot.left,
+    plot.right,
+  )
+  const hovered = hover === null ? undefined : weeks[hover.index]
+
   const label = [
     'Heart-rate mix, minutes in zones 1-2, 3 and 4-5 per week, planned against run.',
     ...notes,
@@ -204,7 +256,7 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
           {notes.join(' ')}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef}>
+      <div className={styles.panel} ref={panelRef} {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
             <g key={t}>
@@ -234,7 +286,17 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
               </g>
             )
           })}
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hovered !== undefined && (
+          <ChartReadout
+            heading={planWeekHeading(hover.index + 1, calendarDayOfDate(hovered.start))}
+            {...zoneMixReadout(hovered, showRuns)}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-zone-mix-readout"
+          />
+        )}
       </div>
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">

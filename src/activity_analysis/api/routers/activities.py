@@ -29,11 +29,13 @@ from activity_analysis.api.deps import CursorDep, PathsDep
 from activity_analysis.api.models import (
     ActivityDetail,
     ActivityLaps,
+    ActivityListItem,
     ActivityMetrics,
     ActivityPage,
     ActivityRoute,
     ActivitySummary,
     ActivityTag,
+    ActivityTrack,
     BestEffort,
     DecouplingOut,
     DerivedBlocks,
@@ -158,6 +160,16 @@ def activities(
     order: Literal["desc", "asc"] = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    tracks: Annotated[
+        bool,
+        Query(
+            description=(
+                "True serves each row's track, the path its card draws; false, the "
+                "default, serves every track as null. Opt-in so that a reader with "
+                "no map, the plan snapshot among them, carries no positions."
+            )
+        ),
+    ] = False,
 ) -> ActivityPage:
     """One page of the browser.
 
@@ -183,13 +195,22 @@ def activities(
         descending=order == "desc",
         limit=limit,
         offset=offset,
+        tracks=tracks,
     )
     return ActivityPage(
         total=total,
         limit=limit,
         offset=offset,
-        items=[ActivitySummary(**row) for row in rows],
+        items=[_list_item(row) for row in rows],
     )
+
+
+def _list_item(row: dict[str, Any]) -> ActivityListItem:
+    """A page row as the browser's card reads it: its summary and, if asked for, its track."""
+    lat = row.pop("track_lat_deg", None)
+    lon = row.pop("track_lon_deg", None)
+    track = None if lat is None or lon is None else ActivityTrack(lat_deg=lat, lon_deg=lon)
+    return ActivityListItem(**row, track=track)
 
 
 #: The normal case, and not a fault: the derived layer covers running only,

@@ -334,11 +334,12 @@ It sits beside the canonical layer rather than in it, since nothing ingested wri
 
 ### The athlete log
 
-`data/athlete_log.json` is what the athlete reported, written by `activity-analysis log`, usually from the training plan's weekly check-in (`docs/reference/plans.md`, "The athlete log").
+`data/athlete_log.json` is what the athlete reported, written by `activity-analysis log`, usually from the training plan's weekly check-in (`docs/reference/plans.md`, "The athlete log"), and a run's effort also by the app's effort routes (`docs/reference/api.md`, "Run efforts").
+Both write through `athlete_log.update`, so a change from either is stored the same way.
 It is a JSON object keyed by athlete id, as `athlete.json` is, each value holding two lists, with `src/activity_analysis/athlete_log.py`'s pydantic models as their one definition:
 
 - `entries`: one observation of one body site on one local date: `id`, `<date>-<n>`; `date`; `site`, trimmed and lowercased so one site keeps one name; `status`, `niggle`, `injury` or `resolved`; `severity`, a whole number from 0 to 10, 0 on a `resolved` entry; `note`; and `recorded_at` in UTC. An episode is a site's entries up to its `resolved` one; nothing groups them.
-- `efforts`: one per activity at most: `activity_id`, `rpe`, how hard the run felt from 1 to 10, `note` and `recorded_at`. Logging a run again replaces its effort.
+- `efforts`: one per activity at most: `activity_id`, `rpe`, how hard the run felt from 1 to 10, `note`, at most 500 characters when set, and `recorded_at`. Logging a run again replaces its effort.
 
 **It sits beside the canonical layer, not in it**, decided by the maintainer on 2026-12-04.
 Every canonical table can be read again from the files under `data/raw/`, which `ingest --force` does after an upgrade, and an athlete's report cannot, so a reset of `data/canonical/` must not take it.
@@ -641,6 +642,30 @@ The GeoJSON is stored as text so that the API parses and serves it without a geo
 
 `store/db.py` gets a view over each, `territory_claims`, `territory_regions` and `territory_parts`.
 
+## Activity tracks, `activity_tracks.parquet`
+
+Every activity's recorded path, simplified for the activity browser's route thumbnails, from `ANALYSIS_VERSION` 29.
+`analysis/tracks.py` builds it and `docs/reference/math/tracks.md` derives the tolerance, the cap and the error left.
+
+**Every sport, from the canonical stream.**
+The browser lists every sport, and a ride's or a walk's card needs its route as much as a run's does, so this is the one derived table not scoped to running.
+It reads the stream's recorded `lat_deg` and `lon_deg` rather than the 1 Hz grid, which exists for running alone and interpolates across gaps; only those two columns are read.
+A null fix is dropped rather than breaking the line.
+
+One row per activity with a track: at least two finite fixes, not all at one point.
+An activity with no row has none, which is every treadmill run and every strength session; on the real store 2029 of 3020 activities have a row, 276 of the 375 recorded as runs.
+
+| column | meaning |
+| --- | --- |
+| `lat_deg`, `lon_deg` | The kept fixes in recorded order, in degrees, rounded to 5 decimals. Lists of one length |
+| `recorded_points` | The finite fixes the simplification read |
+| `tolerance_m` | The Douglas-Peucker tolerance the kept line is within: 0.5% of the track's larger extent, at least 1 m, doubled until at most 200 points remain |
+
+On the real store the kept tracks hold a median of 31 points, 83 at the 90th percentile and 198 at most.
+Reading every activity's positions and simplifying them adds about 6 s to a rebuild of the real store, measured 2026-12-19 on a warm cache.
+
+`store/db.py` gets a view over it, `activity_tracks`.
+
 ## Where an activity happened
 
 `activity_metrics` carries four columns naming the activity's start location: `locality`, `country_code`, `country` and `locality_distance_m`.
@@ -669,7 +694,7 @@ The bundled table is `src/activity_analysis/data/places.parquet`, 170 911 places
 
 ## DuckDB
 
-`store/db.py` exposes a view over both layers for each table a consumer queries: `activities`, `canonical_activities`, `sport_reclassifications`, `distance_corrections`, `laps`, `canonical_laps`, `device_vo2max`, `resting_hr`, `streams`, `streams_1hz`, `best_efforts`, `zone_time`, `activity_metrics`, `athlete_profile`, `activity_tags`, `activity_efficiency`, `athlete_fit`, `fitness_series`, `routes`, `route_runs`, `territory_claims`, `territory_regions`, `territory_parts`, `threshold_readings`, `run_load`, `zone_time_estimated`, `hr_histogram`, `training_load`, `training_load_weekly`.
+`store/db.py` exposes a view over both layers for each table a consumer queries: `activities`, `canonical_activities`, `sport_reclassifications`, `distance_corrections`, `laps`, `canonical_laps`, `device_vo2max`, `resting_hr`, `streams`, `streams_1hz`, `best_efforts`, `zone_time`, `activity_metrics`, `athlete_profile`, `activity_tags`, `activity_efficiency`, `athlete_fit`, `fitness_series`, `routes`, `route_runs`, `territory_claims`, `territory_regions`, `territory_parts`, `activity_tracks`, `threshold_readings`, `run_load`, `zone_time_estimated`, `hr_histogram`, `training_load`, `training_load_weekly`.
 `activities` is `canonical_activities` with `sport` replaced by the sport the activity is counted as and the recorded one added as `recorded_sport`, so every query that filters on `sport` leaves a reclassified walk out without knowing the rule.
 It also serves a corrected run at its official distance, with the device's speeds scaled and the device's distance as `recorded_distance_m`, and `laps` serves that run's laps scaled, so every query reads the course without knowing a correction exists.
 `canonical_activities` and `canonical_laps` are the stored tables unadjusted.

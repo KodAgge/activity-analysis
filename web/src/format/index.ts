@@ -1072,17 +1072,6 @@ export function raceDistanceLabel(metres: number): string {
   return NAMED_RACE_DISTANCE.get(metres) ?? `${trimmedNumber(metres / 1000)} km`
 }
 
-/**
- * A goal's distance in its 40px round badge, to the tenth of a kilometre
- * as `raceDistanceLabel` gives it: `1.5k`, `5k`, `12.5k`. A named race,
- * whose label is a word, is whole: `21k` and `42k`, which `21.1k` and
- * `42.2k` would crowd.
- */
-export function raceDistanceBadge(metres: number): string {
-  const km = metres / 1000
-  return `${NAMED_RACE_DISTANCE.has(metres) ? String(Math.round(km)) : trimmedNumber(km)}k`
-}
-
 /** A goal as the athlete would say it: `5 km under 25:00`. */
 export function goalTitle(distanceM: number, targetTimeS: number): string {
   return `${raceDistanceLabel(distanceM)} under ${duration(targetTimeS)}`

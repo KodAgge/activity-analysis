@@ -34,6 +34,7 @@ from activity_analysis.models import (
     ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_SCHEMA,
     ACTIVITY_TAG_SCHEMA,
+    ACTIVITY_TRACK_SCHEMA,
     AGE_GRADE_SCHEMA,
     ATHLETE_FIT_SCHEMA,
     ATHLETE_PROFILE_SCHEMA,
@@ -253,6 +254,7 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
         ("territory_claims", paths.territory_claims_parquet, TERRITORY_CLAIM_SCHEMA),
         ("territory_regions", paths.territory_regions_parquet, TERRITORY_REGION_SCHEMA),
         ("territory_parts", paths.territory_parts_parquet, TERRITORY_PART_SCHEMA),
+        ("activity_tracks", paths.activity_tracks_parquet, ACTIVITY_TRACK_SCHEMA),
         (
             "sport_reclassifications",
             paths.sport_reclassifications_parquet,

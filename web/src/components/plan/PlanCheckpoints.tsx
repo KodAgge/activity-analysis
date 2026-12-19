@@ -14,6 +14,18 @@ export interface PlanCheckpointsProps {
   todayDay: number
 }
 
+/**
+ * Why a run checkpoint can show no time, folded behind the card's `i`: the
+ * time is Claude's record, made at the next revision. `plan propose`
+ * refuses a revision that judges a checkpoint done without recording it,
+ * and `plan context` lists the checkpoints still owed one.
+ */
+const ABOUT =
+  "A checkpoint's time is the one Claude records on the plan at the first revision after it is run: usually the time between the lap presses that bracket the effort, else the time the athlete reports, at the distance of its target. " +
+  'Until then the row says Run, no time; revising the plan with /training-plan records it. ' +
+  'A checkpoint run only in part need not carry a time, since it was not run at its distance. ' +
+  "The race's time is the result Claude records when the plan closes."
+
 const SOURCE_WORDS: Record<NonNullable<CheckpointRow['source']>, string> = {
   recorded: 'recorded by Claude',
   result: 'the result',
@@ -25,7 +37,8 @@ const SOURCE_WORDS: Record<NonNullable<CheckpointRow['source']>, string> = {
  * and the margin between them in a pill, or, until it is run, how far off
  * it is. A checkpoint's time is the one Claude recorded on it at the
  * revision after it was run (`planProgressMath.checkpointRows`), a dash
- * until then. The race's time is the goal's result.
+ * until then, which the folded `ABOUT` explains. The race's time is the
+ * goal's result.
  *
  * Left off for a plan without checkpoints, where the race alone would
  * repeat the header.
@@ -38,6 +51,7 @@ export function PlanCheckpoints({ version, states, result, todayDay }: PlanCheck
     <PlanCard
       title="Checkpoints"
       note="Each checkpoint's target against the time it was run in, the race last."
+      about={ABOUT}
     >
       <table className={styles.table}>
         <thead>

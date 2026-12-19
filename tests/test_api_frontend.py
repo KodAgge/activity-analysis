@@ -26,7 +26,9 @@ def build(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def client(tmp_path: Path, build: Path) -> Iterator[TestClient]:
-    with TestClient(create_app(Paths(root=tmp_path / "store"), frontend=build)) as client:
+    with TestClient(
+        create_app(Paths(root=tmp_path / "store"), frontend=build), base_url="http://localhost"
+    ) as client:
         yield client
 
 

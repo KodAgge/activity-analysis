@@ -1,5 +1,6 @@
 import type { components } from '../api/schema'
 import {
+  calendarDayLabel,
   calendarDayOfDate,
   checkpointLabel,
   dayMonthLabel,
@@ -10,8 +11,10 @@ import {
 import {
   LABEL_CHAR_PX,
   PLAN_CHART_FALLBACK_WIDTH_PX,
+  hoverDays,
   linearScale,
   placeStripLabels,
+  pointOn,
   spanEndLabels,
   timeLadder,
   trajectoryLayout,
@@ -32,6 +35,8 @@ import type { PlanGap } from '../components/plan/planProgressMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import styles from './PlanTrajectory.module.css'
 
 type PredictionHistoryPoint = components['schemas']['PredictionHistoryPoint']
@@ -179,6 +184,7 @@ export function PlanTrajectory({
   gap = null,
 }: PlanTrajectoryProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
 
   const raceDay = calendarDayOfDate(raceDate)
@@ -274,6 +280,56 @@ export function PlanTrajectory({
         ]),
   ]
 
+  // A readout per day a line has a point on or a checkpoint falls on: each
+  // line's time that day under the key's name, the best-efforts range
+  // beside its time, the target, and the checkpoint as its label says it.
+  const asDays = <T extends { t: number }>(points: T[]) => points.map((p) => ({ ...p, day: p.t }))
+  const lineDays = lines.map((line) => asDays(line.runs.flat()))
+  const expectedDays = asDays(expectedPoints)
+  const bandDays = asDays(band.flat())
+  const days = hoverDays([expectedDays, ...lineDays, checkpointDays.map((day) => ({ day }))], firstDay, lastDay)
+  const { hover, x: hoverX, panelProps } = hoverAt(days.map(x), plot.left, plot.right)
+  const hoveredDay = hover === null ? undefined : days[hover.index]
+  const readoutRows: ReadoutRow[] = []
+  if (hoveredDay !== undefined) {
+    const expectedOn = pointOn(expectedDays, hoveredDay)
+    if (expectedOn !== undefined) {
+      readoutRows.push({
+        key: 'expected',
+        name: 'Expected by the plan',
+        swatch: <LineSwatch stroke={EXPECTED_COLOR} dash={EXPECTED_DASH} />,
+        value: duration(expectedOn.v),
+      })
+    }
+    lines.forEach((line, i) => {
+      const on = pointOn(lineDays[i] ?? [], hoveredDay)
+      if (on === undefined) return
+      const range = line.model === 'best_efforts' ? pointOn(bandDays, hoveredDay) : undefined
+      readoutRows.push({
+        key: line.model,
+        name: line.key,
+        swatch: <LineSwatch stroke={line.color} opacity={line.opacity} />,
+        value: duration(on.v),
+        extra: range === undefined ? undefined : formatPredictionBand(range.low, range.high),
+      })
+    })
+    readoutRows.push({
+      key: 'target',
+      name: 'Target',
+      swatch: <LineSwatch className={styles.target} />,
+      value: duration(targetS),
+    })
+    checkpoints.forEach((c, i) => {
+      if (checkpointDays[i] !== hoveredDay) return
+      readoutRows.push({
+        key: `checkpoint-${c.sessionId}`,
+        name: 'Checkpoint',
+        swatch: <CheckpointSwatch />,
+        value: checkpointLabel(c.kind, c.targetDistanceM, c.targetS),
+      })
+    })
+  }
+
   return (
     <div className={styles.chart} data-chart="">
       <PlanChartStats stats={stats} />
@@ -282,7 +338,7 @@ export function PlanTrajectory({
           {[expectedPoints.length === 0 ? NO_EXPECTED : null, measuredNote].filter((n) => n !== null).join(' ')}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef} data-part="panel">
+      <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg
           className={styles.svg}
           viewBox={`0 0 ${String(width)} ${String(height)}`}
@@ -407,14 +463,22 @@ export function PlanTrajectory({
           <text className={styles.axisLabel} x={plot.right} y={dateY} textAnchor="end">
             {lastLabel}
           </text>
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hoveredDay !== undefined && (
+          <ChartReadout
+            heading={calendarDayLabel(hoveredDay)}
+            rows={readoutRows}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-trajectory-readout"
+          />
+        )}
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">
         {expectedPoints.length > 0 && (
           <li>
-            <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-              <line className={styles.line} stroke={EXPECTED_COLOR} strokeDasharray={EXPECTED_DASH} x1="0" x2="16" y1="6" y2="6" />
-            </svg>
+            <LineSwatch stroke={EXPECTED_COLOR} dash={EXPECTED_DASH} />
             Expected by the plan
           </li>
         )}
@@ -422,9 +486,7 @@ export function PlanTrajectory({
           (line) =>
             line.runs.length > 0 && (
               <li key={line.model}>
-                <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-                  <line className={styles.line} stroke={line.color} strokeOpacity={line.opacity} x1="0" x2="16" y1="6" y2="6" />
-                </svg>
+                <LineSwatch stroke={line.color} opacity={line.opacity} />
                 {line.key}
               </li>
             ),
@@ -438,21 +500,45 @@ export function PlanTrajectory({
           </li>
         )}
         <li>
-          <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
-            <line className={styles.target} x1="0" x2="16" y1="6" y2="6" />
-          </svg>
+          <LineSwatch className={styles.target} />
           Target
         </li>
         {checkpoints.length > 0 && (
           <li>
-            <svg className={styles.swatch} viewBox="0 0 14 14" width="14" height="14">
-              <path className={styles.checkpoint} d={diamondPath(7, 7, CHECKPOINT_RADIUS_PX)} />
-            </svg>
+            <CheckpointSwatch />
             Checkpoint, target at its own distance
           </li>
         )}
       </ul>
     </div>
+  )
+}
+
+/** A line's swatch, as the key and the readout draw it: its class, or its stroke, dash and opacity. */
+function LineSwatch({
+  className = styles.line,
+  stroke,
+  dash,
+  opacity,
+}: {
+  className?: string | undefined
+  stroke?: string
+  dash?: string
+  opacity?: number
+}) {
+  return (
+    <svg className={styles.swatch} viewBox="0 0 16 12" width="16" height="12">
+      <line className={className} stroke={stroke} strokeDasharray={dash} strokeOpacity={opacity} x1="0" x2="16" y1="6" y2="6" />
+    </svg>
+  )
+}
+
+/** A checkpoint's diamond, as the strip draws it. */
+function CheckpointSwatch() {
+  return (
+    <svg className={styles.swatch} viewBox="0 0 14 14" width="14" height="14">
+      <path className={styles.checkpoint} d={diamondPath(7, 7, CHECKPOINT_RADIUS_PX)} />
+    </svg>
   )
 }
 

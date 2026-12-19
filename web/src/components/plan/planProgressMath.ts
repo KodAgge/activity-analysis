@@ -308,7 +308,8 @@ function accumulate(amounts: { day: number; value: number }[]): StepPoint[] {
     })
 }
 
-function totalThrough(points: readonly StepPoint[], day: number): number {
+/** A step line's value on `day`: the last step on or before it, else none yet. */
+export function totalThrough(points: readonly StepPoint[], day: number): number {
   let total = 0
   for (const p of points) if (p.day <= day) total = p.value
   return total

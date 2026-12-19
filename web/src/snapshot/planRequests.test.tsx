@@ -78,14 +78,12 @@ async function settle(queryClient: QueryClient): Promise<void> {
 }
 
 /**
- * This test draws the whole Plan view once per version and once per
- * session of each, 23 pages, one at a time, each removed before the next.
- * Measured on 2026-12-06 on 16 cores: 3 to 4.5 s run alone, and 26 to 28 s
- * in each of eight copies run at once. Before, all 23 pages stayed in the
- * document until the last one's requests arrived, which took 8 to 17 s
- * alone and failed all eight of the same eight copies at 80 s, past this
- * timeout. 23 full renders on a starved worker still outlast the 20 s
- * default, so the test keeps three times the default.
+ * This test draws the whole Plan view once for the embedded version and
+ * once per session of it, 13 pages, one at a time, each removed before the
+ * next. Drawing 23 pages, when the snapshot embedded every version, was
+ * measured on 2026-12-06 on 16 cores: 3 to 4.5 s run alone, and 26 to 28 s
+ * in each of eight copies run at once, so full renders on a starved worker
+ * outlast the 20 s default and the test keeps three times the default.
  */
 const EVERY_PAGE_TIMEOUT_MS = 60_000
 
@@ -93,12 +91,12 @@ const EVERY_PAGE_TIMEOUT_MS = 60_000
  * The contract the snapshot rests on: `requestContract.json`'s `requests`
  * are what `activity-analysis plan snapshot` asks the server for
  * (`tests/test_plan_snapshot.py` checks the Python side), and here the
- * Plan view, drawn on the same goal at each of its versions, asks for
+ * Plan view, drawn on the same goal at the version the page embeds, asks for
  * exactly those. A change to which runs, load or history the view reads
  * fails here until `snapshot.py`'s `plan_requests` follows it.
  */
 describe('the requests the Plan view makes', () => {
-  it('are the ones the snapshot holds, over every version of the goal', { timeout: EVERY_PAGE_TIMEOUT_MS }, async () => {
+  it('are the ones the snapshot holds, over the version it embeds', { timeout: EVERY_PAGE_TIMEOUT_MS }, async () => {
     const asked = new Set<string>()
     getMock.mockImplementation((path: string, options?: GetOptions) => {
       asked.add(keyOf(path, options))
@@ -112,11 +110,12 @@ describe('the requests the Plan view makes', () => {
       goal_id: contract.detail.goal_id,
       generated_at: '2027-02-06T12:00:00+01:00',
       data_through: '2027-02-05',
+      version: contract.version,
       responses: {},
     }
-    // Every version as it opens, then with each of its sessions' details
+    // The embedded version as it opens, then with each of its sessions' details
     // open, since a done session's detail asks for its run's laps.
-    const pages = contract.detail.versions.flatMap((version) => {
+    const pages = contract.detail.versions.filter((v) => v.number === contract.version).flatMap((version) => {
       const base = `/plan/${contract.detail.goal_id}?version=${String(version.number)}`
       const sessions = version.plan.weeks.flatMap((w) => w.sessions.map((s) => `${base}&session=${s.id}`))
       return [base, ...sessions]

@@ -3,9 +3,11 @@ import type { components } from '../../api/schema'
 import { describeApiError } from '../../api/errors'
 import { queries } from '../../api/queries'
 import { calendarDayOfLocalDate, dayMonthNear, formatDecoupling, heartRateMeasure, pace } from '../../format'
+import { PlanAerobic } from '../../charts/PlanAerobic'
+import chartCard from '../../charts/PlanChartCard.module.css'
 import { durabilityReading } from '../decouplingMath'
 import { PlanCard } from './PlanCard'
-import { aerobicFitness, changeWords } from './aerobicFitnessMath'
+import { aerobicFitness, aerobicSeries, changeWords } from './aerobicFitnessMath'
 import type { Comparison, Reading } from './aerobicFitnessMath'
 import styles from './AerobicFitness.module.css'
 
@@ -14,6 +16,12 @@ type TrendPoint = components['schemas']['TrendPoint']
 export interface AerobicFitnessProps {
   /** The page's today, which only decides whether a date carries its year. */
   today: Date
+  /**
+   * The chart's date axis as day numbers, from where the trajectory's
+   * measured lines start to the race; the plan view passes
+   * `planMath.measuredFrom` and the race date.
+   */
+  chartDays: { firstDay: number; lastDay: number }
 }
 
 interface Figure {
@@ -34,9 +42,14 @@ interface Figure {
  *
  * Every figure is a value `/api/trends` serves as the analysis layer
  * stored it, `aerobicFitnessMath` only picks which run's; the Trends view
- * draws the same series over the whole history.
+ * draws the same series over the whole history, and the card's chart,
+ * asked for on 2026-12-18, draws them over the plan's weeks.
+ *
+ * A chart card (`PlanChartCard.module.css`), the figures in its stat row and
+ * the chart over its plot and key rows, since it stands in a pair beside
+ * the VO2max outlook.
  */
-export function AerobicFitness({ today }: AerobicFitnessProps) {
+export function AerobicFitness({ today, chartDays }: AerobicFitnessProps) {
   const trendsQuery = useQuery(queries.trends())
   const referenceMps = trendsQuery.data?.references.median_mps ?? null
   const atPace = referenceMps === null ? 'the median reference pace' : `${pace(referenceMps)}, the median reference pace`
@@ -45,16 +58,34 @@ export function AerobicFitness({ today }: AerobicFitnessProps) {
   ) : trendsQuery.isError ? (
     <p className={styles.state}>The heart rate at reference pace could not be loaded: {describeApiError(trendsQuery.error)}.</p>
   ) : (
-    <Figures items={trendsQuery.data.items} today={today} />
+    <>
+      <Figures items={trendsQuery.data.items} today={today} />
+      <Chart items={trendsQuery.data.items} {...chartDays} />
+    </>
   )
   return (
     <PlanCard
+      className={chartCard.card}
       title="Aerobic fitness"
       note={`Heart rate at ${atPace}, a 42-day mean.`}
       about="Lower heart rate at the same pace is fitter. Decoupling is the heart rate's drift against pace over the long easy runs, a 90-day mean."
     >
       {body}
     </PlanCard>
+  )
+}
+
+/**
+ * The two series over the chart's days, under the figures; nothing when no
+ * run anywhere has a reading, which the figures already say.
+ */
+function Chart({ items, firstDay, lastDay }: { items: TrendPoint[]; firstDay: number; lastDay: number }) {
+  if (aerobicFitness(items).now === null) return null
+  const series = aerobicSeries(items, firstDay, lastDay)
+  return (
+    <div className={styles.chart}>
+      <PlanAerobic heartRate={series.heartRate} decoupling={series.decoupling} firstDay={firstDay} lastDay={lastDay} />
+    </div>
   )
 }
 
@@ -71,7 +102,7 @@ function Figures({ items, today }: { items: TrendPoint[]; today: Date }) {
     ...fitness.earlier.map((c) => comparisonFigure(c, now, todayDay)),
   ]
   return (
-    <div className={styles.body}>
+    <div className={styles.body} data-part="stats">
       <dl className={styles.heartRate} aria-label="Heart rate at the median reference pace">
         {heartRate.map((f) => (
           <FigureItem key={f.key} figure={f} />

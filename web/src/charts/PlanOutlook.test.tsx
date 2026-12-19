@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { PlanOutlook } from './PlanOutlook'
 import type { PlanOutlookProps } from './PlanOutlook'
+import { calendarDayOfDate } from '../format'
+import { dayX, hoverSvgAt, readoutRows } from './svgHoverTestUtils'
 
 const PROPS: PlanOutlookProps = {
   expected: [
@@ -143,5 +145,43 @@ describe('PlanOutlook', () => {
     const name = screen.getByRole('img', { name: /^VO2max outlook/ }).getAttribute('aria-label') ?? ''
     expect(name).toContain('expected Garmin VO2max 51.6 by 6 Dec')
     expect(name).toContain("Garmin's own 51.4 from 20 Nov, 51.7 from 27 Nov")
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-outlook-readout')
+    const svg = () => screen.getByRole('img', { name: /VO2max outlook/ })
+    const at = (date: string) => dayX(calendarDayOfDate(date), calendarDayOfDate('2026-11-14'), calendarDayOfDate('2026-12-06'))
+
+    it("states each series on the day under the pointer, beside its panel, with Garmin's number held", () => {
+      render(<PlanOutlook {...PROPS} />)
+      hoverSvgAt(svg(), at('2026-11-22'))
+      expect(readout().querySelector('p')).toHaveTextContent('22 November 2026')
+      expect(readoutRows(readout())).toEqual({
+        expected: ['Expected by Claude', '44.5', 'VDOT'],
+        target: ['Target', '46.0', 'VDOT'],
+        'expected-garmin': ['Expected by Claude', '47.0', 'Garmin'],
+        device: ["Garmin's daily value", '47.0', 'Garmin'],
+      })
+    })
+
+    it('states a measured run on its own day, and no expected value between the weeks', () => {
+      render(<PlanOutlook {...PROPS} />)
+      hoverSvgAt(svg(), at('2026-11-28'))
+      expect(readoutRows(readout())).toEqual({
+        measured: ['Measured from best efforts', '44.8', 'VDOT'],
+        target: ['Target', '46.0', 'VDOT'],
+        device: ["Garmin's daily value", '47.0', 'Garmin'],
+      })
+    })
+
+    it("states no Garmin value past the watch's last reading, where its line ends", () => {
+      render(<PlanOutlook {...PROPS} />)
+      hoverSvgAt(svg(), at('2026-12-06'))
+      expect(readoutRows(readout())).toEqual({
+        expected: ['Expected by Claude', '45.5', 'VDOT'],
+        target: ['Target', '46.0', 'VDOT'],
+        'expected-garmin': ['Expected by Claude', '48.0', 'Garmin'],
+      })
+    })
   })
 })

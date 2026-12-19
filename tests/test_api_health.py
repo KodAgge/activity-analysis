@@ -96,7 +96,7 @@ def test_a_duckdb_error_becomes_a_503_naming_the_remedy(ingested_store: Paths):
     def _raise(cur: CursorDep) -> None:
         cur.execute("SELECT hr_bpm FROM streams LIMIT 1").fetchall()
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/api/activities").status_code == 200
 

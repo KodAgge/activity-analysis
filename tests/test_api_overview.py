@@ -76,7 +76,7 @@ def test_a_run_stamped_in_the_future_is_absent_from_every_field(ingested_store: 
     )
     upsert_activities(ingested_store, stored)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get("/api/overview").json()
         listed = [item["activity_id"] for item in client.get("/api/activities").json()["items"]]
         zone_seconds = {
@@ -152,7 +152,7 @@ def _runs_oldest_first(paths: Paths) -> list[str]:
 
 
 def _zone_periods(paths: Paths) -> dict[str, list[dict[str, Any]]]:
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         body: dict[str, list[dict[str, Any]]] = client.get("/api/overview").json()["zone_periods"]
     return body
 
@@ -243,7 +243,7 @@ def test_the_zone_series_shares_the_volume_series_periods(ingested_store: Paths)
     stored.loc[stored["activity_id"] == moved, "start_time_utc"] -= pd.Timedelta(weeks=6)
     upsert_activities(ingested_store, stored)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get("/api/overview").json()
 
     for volume, zones in (("weeks", "weeks"), ("months", "months")):
@@ -288,7 +288,7 @@ def test_the_last_activity_date_counts_every_sport(ingested_store: Paths):
     stored.loc[latest, "sport"] = "cycling"
     upsert_activities(ingested_store, stored)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get("/api/overview").json()
 
     assert body["last_activity_local_date"] == "2026-08-28"
@@ -303,7 +303,7 @@ def test_the_last_activity_date_is_inside_the_window(ingested_store: Paths):
     )
     upsert_activities(ingested_store, stored)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         body = client.get("/api/overview").json()
 
     horizon = (date.today() + timedelta(weeks=1)).isoformat()
@@ -357,7 +357,7 @@ def test_weekly_series_is_contiguous_across_a_manufactured_gap(ingested_store: P
     stored.loc[stored["activity_id"] == moved, "start_time_utc"] -= pd.Timedelta(weeks=6)
     upsert_activities(ingested_store, stored)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         weeks = client.get("/api/overview").json()["weeks"]
 
     starts = [date.fromisoformat(w["period_start"]) for w in weeks]
@@ -450,7 +450,7 @@ def test_a_run_in_the_next_month_inside_the_window_keeps_its_bucket(
     )
     upsert_activities(ingested_store, stored)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         months = client.get("/api/overview").json()["months"]
 
     assert sum(m["runs"] for m in months) == 5
@@ -479,7 +479,7 @@ def test_the_week_spike_is_null_while_the_week_has_no_run(
     ingested_store: Paths, as_of_month_end: None
 ) -> None:
     # Today is Monday 2026-08-31, so the current week holds no fixture yet.
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         assert client.get("/api/overview").json()["this_week_spike"] is None
 
 
@@ -489,7 +489,7 @@ def test_the_week_spike_ranks_a_first_run_in_30_days_then_the_ratio(
     monkeypatch.setattr(overview_router, "_today", lambda: date(2026, 8, 28))
     first, second, third = _fixture_week_runs(ingested_store)
     _set_spikes(ingested_store, {first: (5000.0, 1.3), second: (5000.0, 1.5), third: (None, None)})
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         spike = client.get("/api/overview").json()["this_week_spike"]
     assert spike["activity_id"] == second
     assert spike["longest_prior_30d_ratio"] == pytest.approx(1.5)
@@ -497,7 +497,7 @@ def test_the_week_spike_ranks_a_first_run_in_30_days_then_the_ratio(
     assert spike["utc_offset_s"] is not None
 
     _set_spikes(ingested_store, {third: (0.0, None)})
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         spike = client.get("/api/overview").json()["this_week_spike"]
     assert spike["activity_id"] == third
     assert spike["longest_prior_30d_m"] == 0.0

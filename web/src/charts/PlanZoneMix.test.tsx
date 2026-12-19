@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { PlanZoneMix } from './PlanZoneMix'
+import { chartSvg, hoverSvgAt, readoutNotes, readoutRows, weekCentreX } from './svgHoverTestUtils'
 
 const WEEKS: { start: string; planned: [number, number, number] | null; run: [number, number, number] | null }[] = [
   { start: '2026-11-16', planned: [120, 20, 20], run: [100, 30, 10] },
@@ -79,5 +80,36 @@ describe('PlanZoneMix', () => {
 
     expect(container.querySelectorAll('[data-bar="run"]')).toHaveLength(0)
     expect(screen.getByRole('status')).toHaveTextContent('No threshold estimate yet.')
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-zone-mix-readout')
+
+    it("lists a begun week's minutes per band, top band first, against the minutes planned", () => {
+      render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+      hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(3, 0))
+      expect(readout().querySelector('p')).toHaveTextContent('W1 · week of 16 Nov')
+      expect(readoutRows(readout())).toEqual({
+        z45: ['Zones 4-5', '10 min', 'of 20 planned'],
+        z3: ['Zone 3', '30 min', 'of 20 planned'],
+        z12: ['Zones 1-2', '100 min', 'of 120 planned'],
+        total: ['In all', '140 min', 'of 160 planned'],
+      })
+    })
+
+    it('lists the planned minutes of a week with no zone minutes run, not begun or without zones, and says so', () => {
+      render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+      hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(3, 2))
+      expect(readoutRows(readout()).total).toEqual(['In all', '200 min'])
+      expect(readoutNotes(readout())).toEqual(['No zone minutes run: not begun, or no heart rate zones'])
+    })
+
+    it('lists the run alone for a week the version planned no zone minutes for', () => {
+      const weeks = [{ start: '2026-11-16', planned: null, run: [60, 10, 5] as [number, number, number] }]
+      render(<PlanZoneMix weeks={weeks} runsNote={null} />)
+      hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(1, 0))
+      expect(readoutRows(readout()).z12).toEqual(['Zones 1-2', '60 min'])
+      expect(readoutNotes(readout())).toEqual(['No planned zone minutes'])
+    })
   })
 })

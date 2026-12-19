@@ -132,7 +132,7 @@ def test_a_corrected_run_reads_at_its_official_distance_everywhere(ingested_stor
     )
 
     # And the API says the run was corrected.
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         summary = client.get(f"/api/activities/{run_id}").json()["summary"]
         listed = client.get("/api/activities").json()["items"]
     assert summary["distance_m"] == pytest.approx(7600.0)

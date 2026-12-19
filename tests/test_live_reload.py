@@ -59,7 +59,7 @@ def test_a_server_started_on_an_empty_store_serves_the_first_ingest(
     tmp_path: Path, all_fit_fixtures: list[Path]
 ) -> None:
     paths = Paths(root=tmp_path / "store")
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         assert _total(client) == 0
         _ingest(paths, all_fit_fixtures, tmp_path / "dump")
         recompute(paths)
@@ -73,7 +73,7 @@ def test_a_column_a_recompute_writes_is_served_without_a_restart(
     """A file missing a column at startup no longer fixes the view's projection."""
     table = pq.read_table(ingested_store.activity_metrics_parquet)
     pq.write_table(table.drop(["days_since_previous_run"]), ingested_store.activity_metrics_parquet)
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         before = [
             run["days_since_previous_run"]
             for run in client.get("/api/distributions").json()["runs"]
@@ -95,7 +95,7 @@ def test_a_rebuild_is_not_served_until_it_is_published(
     _ingest(paths, all_fit_fixtures[:4], tmp_path / "dump")
     recompute(paths)
     _ingest(paths, all_fit_fixtures[4:], tmp_path / "dump")
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         served = client.get("/api/health").json()["counts"]
         with building_generation(paths) as building:
             pipeline._rebuild(building, pipeline.SILENT)

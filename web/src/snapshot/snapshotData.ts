@@ -16,6 +16,12 @@ export interface SnapshotData {
   generated_at: string
   /** `GET /api/overview`'s `last_activity_local_date`: where the store's history ends. */
   data_through: string | null
+  /**
+   * The goal's version the page can show, the one it opens on, null for a
+   * goal with no version: `responses` holds the requests of no other, so a
+   * `?version=N` for another is dropped by the router.
+   */
+  version: number | null
   responses: Record<string, SnapshotResponse>
 }
 
@@ -25,7 +31,7 @@ export interface SnapshotResponse {
 }
 
 /** Bumped with the shape above; `snapshot.py`'s `SNAPSHOT_FORMAT` is the other side. */
-export const SNAPSHOT_FORMAT = 1
+export const SNAPSHOT_FORMAT = 2
 
 /** The `<script type="application/json">` the data sits in. */
 export const SNAPSHOT_ELEMENT_ID = 'plan-snapshot-data'
@@ -66,6 +72,7 @@ function isSnapshot(value: unknown): value is SnapshotData {
     v.format === SNAPSHOT_FORMAT &&
     typeof v.goal_id === 'string' &&
     typeof v.generated_at === 'string' &&
+    (v.version === null || typeof v.version === 'number') &&
     typeof v.responses === 'object' &&
     v.responses !== null
   )

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { calendarDayOfDate } from '../../format'
 import { bareTrendPoint } from '../../testFixtures'
-import { COMPARISON_WINDOW_DAYS, aerobicFitness, changeWords } from './aerobicFitnessMath'
+import { COMPARISON_WINDOW_DAYS, aerobicFitness, aerobicSeries, changeWords } from './aerobicFitnessMath'
 
 const point = bareTrendPoint
 const hr = (date: string, bpm: number) => point(date, { hr_at_median_smoothed_bpm: bpm })
@@ -87,5 +87,39 @@ describe('changeWords', () => {
     expect(changeWords(144.4, 146.6)).toBe('3 bpm lower now')
     expect(changeWords(147, 145)).toBe('2 bpm higher now')
     expect(changeWords(144.4, 143.6)).toBe('Same as now')
+  })
+})
+
+describe('aerobicSeries', () => {
+  const longRun = (date: string, pct: number) => point(date, { decoupling_smoothed_pct: pct, is_aerobic_long_run: true })
+
+  it('keeps the readings inside the axis, oldest first, ends included', () => {
+    const items = [hr('2026-09-30', 151), hr('2026-10-01', 150), hr('2026-11-03', 146), hr('2027-01-10', 141), hr('2027-01-11', 140)]
+    expect(aerobicSeries(items, day('2026-10-01'), day('2027-01-10')).heartRate).toEqual([
+      [
+        { day: day('2026-10-01'), value: 150 },
+        { day: day('2026-11-03'), value: 146 },
+      ],
+      // 68 days after 3 November: past the 42-day window, so a line of its own.
+      [{ day: day('2027-01-10'), value: 141 }],
+    ])
+  })
+
+  it('joins decoupling across its own 90-day window, which heart rate would break', () => {
+    const items = [longRun('2026-10-01', 4), longRun('2026-12-20', 5), longRun('2027-03-30', 6)]
+    expect(aerobicSeries(items, day('2026-09-01'), day('2027-04-30')).decoupling).toEqual([
+      [
+        { day: day('2026-10-01'), value: 4 },
+        { day: day('2026-12-20'), value: 5 },
+      ],
+      [{ day: day('2027-03-30'), value: 6 }],
+    ])
+  })
+
+  it('is empty without a reading in the axis', () => {
+    expect(aerobicSeries([hr('2026-08-01', 150)], day('2026-10-01'), day('2027-01-10'))).toEqual({
+      heartRate: [],
+      decoupling: [],
+    })
   })
 })

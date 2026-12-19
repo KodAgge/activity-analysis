@@ -386,6 +386,7 @@ def activity_page(
     descending: bool,
     limit: int,
     offset: int,
+    tracks: bool = False,
 ) -> tuple[int, list[dict[str, Any]]]:
     if sort not in SORTABLE:
         raise ValueError(f"not a sortable column: {sort!r}")
@@ -420,8 +421,16 @@ def activity_page(
     # the derived layer does not cover, which is 1637 of 1944 rows in the
     # real store, and those belong at the bottom of a "longest run" sort
     # rather than scattered through it by DuckDB's own default placement.
+    # The card's track is joined here rather than in ``SUMMARY_FROM``, and
+    # only when ``tracks`` asks for it: only the browser draws it, the detail
+    # view has the whole grid instead, and the plan snapshot, a file synced
+    # to the cloud, must not carry positions.
+    track_select = ", tr.lat_deg AS track_lat_deg, tr.lon_deg AS track_lon_deg" if tracks else ""
+    track_join = " LEFT JOIN activity_tracks tr ON tr.activity_id = a.activity_id" if tracks else ""
     rows = cur.execute(
-        f"SELECT {SUMMARY_SELECT} FROM {SUMMARY_FROM}{where} "
+        f"SELECT {SUMMARY_SELECT}{track_select} "
+        f"FROM {SUMMARY_FROM}{track_join}"
+        f"{where} "
         f"ORDER BY {order_column} {direction} NULLS LAST, a.activity_id LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).to_arrow_table()

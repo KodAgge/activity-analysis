@@ -38,12 +38,7 @@ const TOP_PX = 20
 const BOTTOM_PX = 24
 const LEFT_PX = 8
 
-/**
- * The lead-in's plot top: room over its tallest bar for a record's
- * pointer and label. Weekly distance, its partner on a desktop row,
- * starts its plot here too, so the two charts' rules line up across the
- * pair.
- */
+/** The lead-in's plot top: room over its tallest bar for a record's pointer and label. */
 export const LEAD_IN_TOP_PX = 34
 
 /** The plotting area inside a chart of the given size. */
@@ -177,6 +172,21 @@ const MAX_VO2MAX_INTERVALS = 3
 /** The VO2max outlook's ladder, `timeLadder`'s rule on steps of half a unit and up. */
 export function vo2maxLadder(values: number[]): Ladder {
   return bracketLadder(values, VO2MAX_STEPS, MAX_VO2MAX_INTERVALS)
+}
+
+/** Steps the aerobic fitness chart's heart rate ladder may take, in whole beats. */
+const HEART_RATE_STEPS = [1, 2, 5, 10, 20]
+/** Steps its decoupling ladder may take, in percentage points. */
+const DECOUPLING_STEPS = [0.5, 1, 2, 5, 10]
+
+/** The aerobic fitness chart's heart rate ladder, `vo2maxLadder`'s rule on whole beats. */
+export function heartRateLadder(values: number[]): Ladder {
+  return bracketLadder(values, HEART_RATE_STEPS, MAX_VO2MAX_INTERVALS)
+}
+
+/** Its decoupling ladder, the same rule on steps of half a point and up. */
+export function decouplingLadder(values: number[]): Ladder {
+  return bracketLadder(values, DECOUPLING_STEPS, MAX_VO2MAX_INTERVALS)
 }
 
 /**
@@ -466,4 +476,55 @@ export function besideLabels(items: BesideItem[], obstacles: LabelBox[], bounds:
 export function signedLadder(values: number[]): Ladder {
   const step = wholeNiceCeil(Math.max(0, ...values.map((v) => Math.abs(v))))
   return { min: -step, max: step, ticks: [-step, 0, step] }
+}
+
+/** A plan week's readout heading, `W3 · week of 12 Jan`: its label on the axis and the Monday it starts on. */
+export function planWeekHeading(weekNumber: number, startDay: number): string {
+  return `W${String(weekNumber)} · week of ${dayMonthLabel(startDay)}`
+}
+
+/**
+ * The days a date-axis chart reads out under the pointer: every day any of
+ * its series has a point on, inside `[firstDay, lastDay]`, once each and in
+ * order. The pointer snaps to the nearest, so a readout always names a day
+ * something was measured or expected on, as uPlot's cursor snaps to a
+ * point.
+ */
+export function hoverDays(series: readonly (readonly { day: number }[])[], firstDay: number, lastDay: number): number[] {
+  const days = new Set<number>()
+  for (const points of series) for (const p of points) if (p.day >= firstDay && p.day <= lastDay) days.add(p.day)
+  return [...days].sort((a, b) => a - b)
+}
+
+/**
+ * A series' point on `day` exactly, or undefined: a point series has no
+ * value between its points. Of two points on one day, a double day's two
+ * runs, the later is taken, as the series' last value of that day.
+ */
+export function pointOn<T extends { day: number }>(points: readonly T[], day: number): T | undefined {
+  return points.findLast((p) => p.day === day)
+}
+
+/**
+ * A held series' value on `day`: its last point on or before it, as the
+ * watch holds its number between readings, or undefined before its first
+ * and after its last, where its line ends and the watch has read nothing.
+ */
+export function heldOn<T extends { day: number }>(points: readonly T[], day: number): T | undefined {
+  let held: T | undefined
+  let read = false
+  for (const p of points) {
+    if (p.day >= day) read = true
+    if (p.day <= day && (held === undefined || p.day >= held.day)) held = p
+  }
+  return read ? held : undefined
+}
+
+/** Day 4 of the epoch, 5 January 1970, was a Monday. */
+const EPOCH_MONDAY = 4
+
+/** The Monday of the week `day` falls in, as a day number. */
+export function mondayOf(day: number): number {
+  const d = Math.floor(day)
+  return d - ((((d - EPOCH_MONDAY) % 7) + 7) % 7)
 }

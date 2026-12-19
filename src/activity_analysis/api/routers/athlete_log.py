@@ -1,9 +1,11 @@
-"""The athlete's log of niggles and injuries: ``data/athlete_log.json`` served read-only.
+"""The athlete's log of niggles and injuries: the body entries in ``data/athlete_log.json``.
 
 Read as a file, as the plans are, and never through DuckDB: an entry shows
 from the next request after ``activity-analysis log`` wrote it, with no
-recompute. The server never writes to it, and computes nothing: the entries
-are served as stored. Trends marks them on its training load chart.
+recompute. The server writes nothing but run efforts to the file, through the
+effort routes in ``routers/efforts.py``; body entries are logged in the CLI
+alone. It computes nothing: the entries are served as stored. Trends marks
+them on its training load chart.
 """
 
 from __future__ import annotations

@@ -42,6 +42,7 @@ def report_recompute(result: RecomputeResult) -> bool:
         f", {result.routes} routes"
         f", {result.territory_claims} territory claims"
         f" ({result.territory_area_m2 / 1e6:.2f} km2)"
+        f", {result.tracks} tracks"
         f", {result.age_grades} age grades"
     )
     if result.skipped_no_streams:

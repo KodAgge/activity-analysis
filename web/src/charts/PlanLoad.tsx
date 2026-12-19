@@ -1,8 +1,11 @@
 import { Absent } from '../components/Absent'
+import { calendarDayOfDate } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
   PLAN_CHART_HEIGHT_PX,
   linearScale,
+  planWeekHeading,
   plotBox,
   roundedTopBar,
   volumeSlots,
@@ -12,6 +15,7 @@ import {
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanLoad.module.css'
 
 /** One plan week, as `planLoadMath.weeklyLoad` gives it. */
@@ -83,6 +87,34 @@ function loadStats(weeks: PlanLoadWeek[], showRuns: boolean, thisWeekStart: stri
 }
 
 /**
+ * A week's readout: its planned TRIMP and the TRIMP of its runs, in the
+ * key's swatches, each only when known, with a note saying why one is not.
+ */
+function loadReadout(week: PlanLoadWeek, showRuns: boolean): { rows: ReadoutRow[]; notes: string[] } {
+  const rows: ReadoutRow[] = []
+  const notes: string[] = []
+  if (week.planned === null) notes.push('No planned TRIMP')
+  else
+    rows.push({
+      key: 'planned',
+      name: 'Planned',
+      swatch: <span className={`${styles.swatch} ${styles.swatchPlanned}`} />,
+      value: `${trimp(week.planned)} TRIMP`,
+    })
+  if (showRuns) {
+    if (week.run === null) notes.push('No TRIMP run: not begun, or no heart rate')
+    else
+      rows.push({
+        key: 'run',
+        name: 'Run',
+        swatch: <span className={`${styles.swatch} ${styles.swatchRun}`} />,
+        value: `${trimp(week.run)} TRIMP`,
+      })
+  }
+  return { rows, notes }
+}
+
+/**
  * Weekly TRIMP, planned against run, in `PlanVolume`'s grammar: per plan
  * week a pale bar for the planned TRIMP and an ink bar for the TRIMP of
  * the runs done that week, both as `planLoadMath.weeklyLoad` gives them. The chart draws those numbers and
@@ -95,6 +127,7 @@ function loadStats(weeks: PlanLoadWeek[], showRuns: boolean, thisWeekStart: stri
  */
 export function PlanLoad({ weeks, plannedNote, runsNote, thisWeekStart = null }: PlanLoadProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
   const anyPlanned = weeks.some((w) => w.planned !== null)
   const showRuns = runsNote === null
@@ -119,6 +152,13 @@ export function PlanLoad({ weeks, plannedNote, runsNote, thisWeekStart = null }:
     ].filter((p) => p !== null)
     return `W${String(i + 1)}: ${parts.length === 0 ? 'nothing planned' : parts.join(', ')}.`
   })
+  const { hover, x: hoverX, panelProps } = hoverAt(
+    slots.map((s) => s.centre),
+    plot.left,
+    plot.right,
+  )
+  const hovered = hover === null ? undefined : weeks[hover.index]
+
   const label = ['Weekly load, planned against run.', ...notes, ...described].join(' ')
 
   return (
@@ -131,7 +171,7 @@ export function PlanLoad({ weeks, plannedNote, runsNote, thisWeekStart = null }:
           {notes.join(' ')}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef}>
+      <div className={styles.panel} ref={panelRef} {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
             <g key={t}>
@@ -175,7 +215,17 @@ export function PlanLoad({ weeks, plannedNote, runsNote, thisWeekStart = null }:
               </g>
             )
           })}
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hovered !== undefined && (
+          <ChartReadout
+            heading={planWeekHeading(hover.index + 1, calendarDayOfDate(hovered.start))}
+            {...loadReadout(hovered, showRuns)}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-load-readout"
+          />
+        )}
       </div>
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">

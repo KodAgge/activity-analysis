@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { PREDATES_PLANNED_TRIMP, PREDATES_HR_PLANNING } from '../components/plan/planLoadMath'
 import { PlanLoad } from './PlanLoad'
 import { barHeight } from './planBarTestUtils'
+import { chartSvg, hoverSvgAt, readoutNotes, readoutRows, weekCentreX } from './svgHoverTestUtils'
 
 const WEEKS = [
   { start: '2026-11-16', planned: 320, run: 280 },
@@ -113,5 +114,24 @@ describe('PlanLoad', () => {
     render(<PlanLoad weeks={[]} plannedNote={null} runsNote={null} />)
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.getByText(/no weeks/i)).toBeInTheDocument()
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-load-readout')
+
+    it("states a week's planned and run TRIMP, and why either is missing", () => {
+      const weeks = [...WEEKS, { start: '2026-12-07', planned: null, run: null }]
+      render(<PlanLoad weeks={weeks} plannedNote={PREDATES_PLANNED_TRIMP} runsNote={null} />)
+      const svg = chartSvg(/Weekly load/)
+      hoverSvgAt(svg, weekCentreX(4, 0))
+      expect(readout().querySelector('p')).toHaveTextContent('W1 · week of 16 Nov')
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '320 TRIMP'], run: ['Run', '280 TRIMP'] })
+      hoverSvgAt(svg, weekCentreX(4, 2))
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '400 TRIMP'] })
+      expect(readoutNotes(readout())).toEqual(['No TRIMP run: not begun, or no heart rate'])
+      hoverSvgAt(svg, weekCentreX(4, 3))
+      expect(readoutRows(readout())).toEqual({})
+      expect(readoutNotes(readout())).toEqual(['No planned TRIMP', 'No TRIMP run: not begun, or no heart rate'])
+    })
   })
 })

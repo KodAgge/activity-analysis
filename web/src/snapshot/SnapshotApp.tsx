@@ -1,6 +1,7 @@
 import { Link, useParams } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { calendarDate } from '../format'
+import { WritesContext } from '../api/writes'
 import { Plan } from '../views/Plan'
 import type { SnapshotData } from './snapshotData'
 import { writtenLabel } from './snapshotData'
@@ -10,7 +11,16 @@ import styles from './SnapshotApp.module.css'
 export function SnapshotPlan({ goalId }: { goalId: string }) {
   const params = useParams({ strict: false })
   if (params.goalId !== goalId) return <NotInSnapshot goalId={goalId} />
-  return <Plan />
+  // A file has no server to write to, and carries no athlete log: the
+  // effort controls are left out, and the efforts never asked for. It
+  // holds one goal, so the tab of every goal's versions is left out too.
+  // It is read on a phone and has no tab bar of its own, so the plan's
+  // tabs are pinned to the bottom of the screen, under the thumb.
+  return (
+    <WritesContext value={false}>
+      <Plan allPlans={false} tabsAt="bottom" />
+    </WritesContext>
+  )
 }
 
 /**

@@ -44,6 +44,7 @@ from activity_analysis.api.models import (
 from activity_analysis.athlete_log import AthleteLog
 from activity_analysis.plan.models import GoalIndex
 from activity_analysis.plan.store import PlanStore
+from activity_analysis.plan.validate import checkpoints_without_result
 
 #: How far back the recent runs and the trend points reach: twelve weeks,
 #: enough to judge a block of training without handing over the history.
@@ -231,17 +232,31 @@ def _pending_new_goal(store: PlanStore, goal_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _plan(store: PlanStore) -> dict[str, Any] | None:
+def _plan(store: PlanStore, data_through: date | None) -> dict[str, Any] | None:
     goal = _plan_goal(store)
     if goal is None:
         return None
     accepted = store.accepted(goal.goal_id)
     pending = store.pending(goal.goal_id)
+    # The accepted version's, since a revision is checked against it: an
+    # outcome of done without a result there is what ``propose`` refuses next.
+    owed = [] if accepted is None else checkpoints_without_result(accepted, data_through)
     return {
         "goal_id": goal.goal_id,
         "accepted": None if accepted is None else accepted.model_dump(mode="json"),
         "pending": None if pending is None else pending.model_dump(mode="json"),
         "pending_new_goal": _pending_new_goal(store, goal.goal_id),
+        "checkpoints_without_result": [
+            {
+                "session_id": checkpoint.session_id,
+                "date": session.date,
+                "kind": session.kind,
+                "target_time_s": checkpoint.target_time_s,
+                "outcome": None if outcome is None else outcome.verdict,
+                "activity_ids": [] if outcome is None else outcome.activity_ids,
+            }
+            for checkpoint, session, outcome in owed
+        ],
     }
 
 
@@ -349,9 +364,10 @@ def build_context(
     since = today - timedelta(days=RECENT_DAYS)
     first_week = week_start(today) - timedelta(weeks=WEEKLY_WEEKS - 1)
     load = load_series(cur, since=since, through=today, today=today)
+    freshness = _freshness(cur, today, load)
     context = {
         "generated_for": today,
-        "freshness": _freshness(cur, today, load),
+        "freshness": freshness,
         "profile": {
             "max_hr_bpm": queries.current_max_hr_bpm(cur),
             "zone_boundaries_bpm": queries.current_zone_boundaries(cur),
@@ -365,7 +381,7 @@ def build_context(
         "records": _records(cur),
         "fitness_now": queries.fitness_on(cur, on=today),
         "trends": _trends(cur, since, today),
-        "plan": _plan(store),
+        "plan": _plan(store, freshness["newest_run_local_date"]),
         "athlete_log": {
             "entries": [e.model_dump(mode="json") for e in log.entries if e.date <= today],
         },

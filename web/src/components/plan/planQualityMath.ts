@@ -220,6 +220,8 @@ export function unjudgedWords(reason: UnjudgedReason): string {
       return 'no reps to line the laps up against'
     case 'no-fit':
       return 'its laps do not line up with the planned reps'
+    case 'unmarked-change':
+      return 'no lap was pressed between the planned steps'
     case 'ambiguous':
       return 'its laps fit the planned reps in more than one way'
   }

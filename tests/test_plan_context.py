@@ -485,6 +485,7 @@ def test_context_carries_the_active_plan(
     assert context["plan"]["accepted"] is None
     assert context["plan"]["pending"]["goal"]["goal_id"] == "5k-2027-03-13"
     assert context["plan"]["pending_new_goal"] is None
+    assert context["plan"]["checkpoints_without_result"] == []
     json.dumps(context, allow_nan=False)
 
     store.accept("5k-2027-03-13")

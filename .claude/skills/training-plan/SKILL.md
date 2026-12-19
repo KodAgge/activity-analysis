@@ -134,11 +134,11 @@ Ask one question at a time, and wait for each answer before the next:
    Hold the recent level unless they ask otherwise, and give every week that drops below it a reason in its `focus`, such as the taper.
 7. Which days they can run, and on which days they can reach a track.
 8. Anything that could close a surface during the plan, such as snow on a track or a closed gym treadmill.
-   Every session that needs that surface then says how to run it without.
+   Every session that needs that surface then carries a `Treadmill:` block, without the reason.
 9. Injuries or niggles, now or in recent months.
    Read `athlete_log.entries` first, ask about every site still open there, and log each answer as step 5's check-in does, rather than in `constraints.notes`.
 10. Other training and sports, and on which days.
-    Schedule around them, and say in a session's description what to avoid the day before it, such as a heavy leg day before a track session or in race week.
+    Schedule around them, and say in a session's description what to skip the day before it or that week, such as a heavy leg day or Hyrox.
     Read `other_sports` in the context for the gym sessions, rides and other sports of the last 84 days, and place the hard sessions around the days they usually fall on; lean on their duration and heart rate, and do not infer which exercises or muscle groups a gym session trained, since the watch only guesses them.
 
 Record the answers in `goal` and `constraints`; anything without a field of its own goes in `constraints.notes`, except injuries and niggles, which go in the log.
@@ -189,8 +189,12 @@ Before judging anything, ask the athlete, one question at a time, and log each a
    `uv run activity-analysis log niggle --site "left calf" --severity 3 --date 2026-12-02 --note "..."`, `log injury` for one that changed or stopped the running, and `log resolved --site "left calf"` for one that has gone.
    Reuse the site names already in the log, so one site keeps one name.
    A niggle that comes back after a `resolved` entry is a new episode: log it, and say so.
-2. How hard each run since the last revision felt, from 1 (very easy) to 10 (maximal), as one question listing the runs by day and what the plan asked of them; the athlete may skip any.
-   Log each with `uv run activity-analysis log effort <activity id> --rpe 7 --note "..."`.
+2. How hard each run since the last revision felt, from 1 (very easy) to 10 (maximal), for only the runs still without an effort.
+   The athlete can set an effort in the app with one tap, on the Plan view's "How the runs felt" card, which lists the runs since the goal's newest version and every earlier run of the last 28 days still without an effort, on a done session's dialog or on the run's page; the app stores it in the same log, so `recent_runs[*].rpe` already holds those.
+   Before asking, read `recent_runs` for the runs after the newest version's `provenance.data_through` whose `rpe` is null.
+   When none is, ask nothing and say the efforts came from the app.
+   Otherwise ask one question listing those runs by day and what the plan asked of them, and say they can be set on the Plan view instead; the athlete may skip any.
+   Log each answer with `uv run activity-analysis log effort <activity id> --rpe 7 --note "..."`.
    A run logged again replaces its effort.
 
 When the accepted version's `constraints.notes` holds an injury or niggle the log lacks, ask the athlete for its date, site and status once, and log it.
@@ -227,6 +231,8 @@ Look in `other_sports` for a session whose `local_date` is the day before the ju
 Weigh the run's `rpe` the same way: a session that hit its heart-rate range at an RPE well above the effort the plan gave it, or an easy run logged at 6 or more, is a run that cost more than its numbers say, and the note says so.
 
 For every checkpoint whose session was run, set its `result_time_s`: the time it was run in, at the distance its `target_time_s` is for, in seconds.
+`plan.checkpoints_without_result` lists the accepted version's checkpoints still owed one, including any an earlier version judged `done` without a time: record each of those too.
+`propose` refuses a checkpoint whose outcome is `done` without a `result_time_s`.
 Read it off the matched run's `laps` between the athlete's lap presses that bracket the effort, as the outcome's note does, and give the time between those presses even where GPS reads the distance long on a track.
 For a checkpoint run on a treadmill or without presses, take the time from what the athlete reports, and say in the outcome's note where it came from.
 Until it is recorded the Plan view's Checkpoints card shows a dash for the checkpoint's time.
@@ -267,49 +273,52 @@ Read the schema with `uv run activity-analysis plan schema`, and write the draft
 - Every figure about the athlete that the assessment or a change's reason quotes gets an entry in `assessment.citations`: a label, and a JSON Pointer into the context such as `/predictions/recent_best_efforts/2/elapsed_time_s`.
   A figure you cannot point at stays out of the plan, unless the athlete reported it in step 1 or 4 and `constraints.notes` records it.
 
-Every session's `description` is read on a phone, before and during the run:
+Every session's `description` is read on a phone, before and during the run, at a glance.
+Say only the key details, as briefly as they fit:
 
-- Say how the session should feel, as an effort out of 10 and in words.
+- Keep: distances, paces, reps and recoveries; the effort out of 10, in a few words; the heart-rate ceiling, in one line; what to skip the day or week before, such as a leg day or Hyrox; a race's or time trial's pacing plan, as lap splits.
+- Drop: drills, the reason for anything, such as the taper, and other-lane conversions, such as lane 4 lap times.
+- Explain a term only the first time the plan uses it, in a few words, such as strides.
+- When the athlete's constraints mention a surface that may be unavailable, add a plain `Treadmill:` block with the incline and the speeds in km/h, `km_per_h = 3.6 * speed_mps`, and no reason for it.
 - Spell out the warm-up for every fast session and for the race.
-- Explain a drill or a term the first time the plan uses it, such as strides.
-- When the athlete's constraints mention a surface that may be unavailable, say how to run the session without it, for example on a treadmill at 1% incline with the speeds in km/h, `km_per_h = 3.6 * speed_mps`.
 - Put each step's own effort in that step's `note`, such as `7-8/10`.
 - Write strides as their own step with role `strides`, a duration of 15-20 s and a repeat count, such as `{"role": "strides", "repeat": 4, "duration_s": 20}`.
   The recoveries between strides need no step.
 
 Write each description, `assessment.summary`, `assessment.estimate_reasoning` and each change's `reason` as short labelled blocks, which the plan view sets out as headed lists:
 
-- A label is a line of its own ending in `:`, such as `Warm-up:`, `Main set:`, `Feel:`, `If snow closes the track:` or `Cool-down:`.
+- A label is a line of its own ending in `:`, such as `Warm-up:`, `Main set:`, `Feel:`, `Treadmill:` or `Cool-down:`.
 - Under a label, each line starting `- ` is one item, and holds one instruction.
 - A blank line separates one block from the next.
 - Any other line is a paragraph.
 - A session with steps describes them under `Warm-up:`, `Main set:` and `Cool-down:`, with the distances "Distances" below requires.
 
-For example:
+For example, a track session:
 
 ```text
 Warm-up:
-- 2 km easy jog
-- 4 strides: short accelerations to near top speed, never a sprint
+- 2 km easy, heart rate under 167
+- 4 strides
 
 Main set:
-- 5 x 1 km at 4:40-4:45/km
-- 2 min easy jog between
-
-Heart rate:
-- The last two reps reach 180-190
-- Past 190 before then: run the rest at 4:45/km
+- 6 x 400 m in 98-100 s (4:05-4:10/km)
+- 200 m easy jog between
 
 Feel:
-- 7/10, hard but controlled
+- 7/10, quick and relaxed
 
-If snow closes the track:
-- Treadmill at 1% incline
-- Reps at 12.6-12.9 km/h
+Treadmill:
+- 1% incline
+- Reps at 14.4-14.7 km/h
 
 Cool-down:
-- 2 km very easy
+- 1.5 km very easy
+
+This week:
+- No leg day or Hyrox
 ```
+
+The first time the plan uses strides, the item reads `- 4 strides: short accelerations to near top speed, never a sprint`.
 
 Open `assessment.summary` with a block labelled `Verdict:` of one or two items: the verdict on the target in a line, and the one figure it turns on.
 The plan view shows that block alone under the feasibility badge, and folds the rest of the summary, `estimate_reasoning` and the citations under "Why this verdict".
@@ -324,9 +333,9 @@ Why it can work:
 - ...
 ```
 
-A checkpoint, such as a time trial, replaces a quality session of its week rather than adding a run, and its description says so and says what each range of results means for the target and the second goal.
+A checkpoint, such as a time trial, replaces a quality session of its week rather than adding a run, and its description says so and gives what each range of results means for the target and the second goal, one line per range.
 
-On a track, efforts are timed by laps and a stopwatch, because GPS misreads a track's distance: say so in every track trial and race, with the lap count and the target per 400 m.
+On a track, efforts are timed by laps and a stopwatch: give every track trial and race its lap count and the target per 400 m, with no reason and no conversion for other lanes.
 
 ### Distances
 
@@ -338,7 +347,7 @@ A session's steps are the whole session, warm-up, strides and cool-down included
 - Read each session's and each week's distance off `plan check`'s output, and measure the weekly distance and "The single-run step" below against those figures, not against a sum of your own.
 - Give every session with steps a description with labelled `Warm-up:`, `Main set:` and `Cool-down:` blocks for the steps it has, since `propose` reads distances only from those blocks.
 - A description's `Warm-up:` and `Cool-down:` blocks quote the same distance as their steps, such as `- 2.5 km easy jog` over a 2500 m warm-up step; `propose` refuses a block whose first distance differs from its step's.
-  Put that distance in the block's first item that names one, before drills or strides, whose own metres would be read in its place.
+  Put that distance in the block's first item that names one, before any strides, whose own metres would be read in its place.
 - A `Main set:` block writes its reps as `N x D`, such as `- 6 x 800 m at 4:15-4:20/km`, with N and D a work or strides step's `repeat` and `distance_m`, and a recovery written by distance as an item with `between`, such as `- 400 m easy jog between`, with the recovery step's `distance_m`; `propose` refuses either when it differs from the steps.
 
 ### Heart-rate targets
@@ -354,22 +363,18 @@ The quality sessions' ranges are yours to keep.
   The description gives the time as an estimate, such as "8 km, about 50 min", and says the time follows from the heart rate, not the other way round.
 - **Tempo, threshold and repetitions of 3 minutes or more** keep their `speed` range and add a `heart_rate` range on the work step: the range of the zone the final repetitions should reach.
   That is zone 3, `zones.boundaries_bpm[1]` to `[2]`, for tempo, zone 4, `[2]` to `[3]`, for threshold, and zone 5, from the LTHR to 106% of it, for repetitions at 5 km pace or faster.
-  The range is a check that the session is not harder than intended, not a target to chase: the description says that if heart rate passes the range before the final repetitions, the pace is too fast, and to run the rest at the slow end of the pace range.
+  The range is a check that the session is not harder than intended, not a target to chase: the description gives it as one line, such as "The last two reps reach 180-190; past 190 before then, run the rest at the slow end".
   A rep is read against the range by its peak heart rate, as step 5 judges it, since heart rate is still climbing when the rep ends.
 - **Strides and repetitions shorter than 3 minutes** carry no heart rate, since it never settles within them.
 - Warm-up and cool-down steps of a quality session carry the easy ceiling and no speed.
 
-Every description with a ceiling says what to do when heart rate passes it: slow down until it is back under, and on a hill, walk briefly.
-Write it under a label of its own, such as:
+Every description with a ceiling gives it in one line that also says what to do past it: slow down until heart rate is back under, and on a hill, walk briefly.
+For example:
 
 ```text
 Run:
 - 8 km easy, about 50 min
-- Keep heart rate under 150
-
-If heart rate passes 150:
-- Slow down until it is back under
-- On a hill, walk for a few seconds
+- Heart rate under 150, slow down or walk a hill if it passes
 
 Feel:
 - 3/10, conversational the whole way
@@ -415,7 +420,7 @@ It is an observational association from mostly recreational runners, not a prove
   `recent_runs` covers 84 days, so it holds every run that window can reach until the plan is 54 days past `generated_for`, and the plan's own sessions cover the rest.
 - Keep each planned session's distance at most about 10% above that longest run.
   This bounds the long run most of all: the long run of each week is measured against the longest run of the 30 days before it, recovery weeks included, so a cutback week's shorter long run does not reset the base.
-- When a session steps further, give the reason in its description or in its week's `focus`, such as a race, or a return to a distance the athlete ran comfortably before a short break, and cite the longest recent run it is measured against as `/recent_runs/<index>/distance_m`.
+- When a session steps further, give the reason in its week's `focus`, not in the description, such as a race, or a return to a distance the athlete ran comfortably before a short break, and cite the longest recent run it is measured against as `/recent_runs/<index>/distance_m`.
   The race itself is exempt: its distance is set by the goal.
 - After 30 days without a run, `longest_prior_30d_m` is 0 and every run is a step up from nothing: rebuild from short runs and say so in the weeks' `focus`.
 - In a revision, read each judged run's `longest_prior_30d_ratio`.
@@ -464,7 +469,8 @@ It is read only on long aerobic runs, which the trends mark, and only from those
 The brake applies only to a step beyond the longest recent long run, and holds the distance for one week, when the last two such long runs both exceed about 10% or the smoothed series rises clearly.
 With fewer than two such runs, read the smoothed series alone.
 Quote the smoothed figure in the week's `focus` or a change's reason, and cite it in `assessment.citations` as `/trends/items/<index>/decoupling_smoothed_pct`.
-Then give the way forward in the session's description: repeat the distance once at a lower effort, under the ceiling the whole way; check the heat, the hills and the fuelling of the runs that drifted; and then take a smaller step.
+Then give the way forward: repeat the distance once at a lower effort, under the ceiling the whole way, and then take a smaller step.
+The description says only the repeat; the heat, hills and fuelling of the runs that drifted go in the week's `focus`.
 
 ### The VO2max outlook
 
@@ -493,7 +499,7 @@ Every week that has not ended carries `expected_vdot` and `expected_garmin_vo2ma
   Say in `estimate_reasoning` why the curves have the shape they have.
 - With `estimate_s` null, `expected_vdot` still starts at `fitness_now.best_efforts_vdot`; say so, and reset the curve from the time trial's result in the revision after it.
 
-Before proposing, read every description back and split any line that holds more than one instruction.
+Before proposing, read every description back: split any line that holds more than one instruction, and cut any line that is a drill, a reason or a lane conversion.
 
 ## 7. Propose
 

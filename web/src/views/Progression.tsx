@@ -5,7 +5,13 @@ import { describeApiError, isNotFoundError } from '../api/errors'
 import { validateProgressionSearch } from '../api/progressionSearch'
 import { queries } from '../api/queries'
 import { ProgressionMark, ProgressionScatter } from '../charts/ProgressionScatter'
-import { MIN_PREDICTION_DISTANCE_M, PREDICTION_BAND_ALPHA, PREDICTION_COLOR_VAR } from '../charts/progressionMath'
+import {
+  MIN_PREDICTION_DISTANCE_M,
+  PREDICTION_BAND_ALPHA,
+  PREDICTION_COLOR_VAR,
+  SLOWEST_RECORD_MARGIN_S_PER_KM,
+  withinRecordRange,
+} from '../charts/progressionMath'
 import { Absent } from '../components/Absent'
 import { About } from '../components/About'
 import { Section } from '../components/Section'
@@ -158,6 +164,9 @@ export function Progression() {
       )
     }
     const data = progressionQuery.data
+    // The chart leaves the slow tail unmarked by the same rule; the note
+    // below still counts every effort, and says how many are not drawn.
+    const { omitted } = withinRecordRange(data.items, data.distance_m)
     return (
       <>
         {/*
@@ -244,7 +253,13 @@ export function Progression() {
            */
           note={`Faster is lower, so improvement descends. ${String(data.effort_count)} efforts, ${String(
             data.eligible_count,
-          )} eligible, ${String(data.record_count)} ${data.record_count === 1 ? 'record' : 'records'}.`}
+          )} eligible, ${String(data.record_count)} ${data.record_count === 1 ? 'record' : 'records'}.${
+            omitted === 0
+              ? ''
+              : ` ${String(omitted)} ${omitted === 1 ? 'effort' : 'efforts'} more than ${String(
+                  SLOWEST_RECORD_MARGIN_S_PER_KM,
+                )} s/km slower than the slowest record ${omitted === 1 ? 'is' : 'are'} left out.`
+          }`}
           divided
         >
           <ProgressionScatter

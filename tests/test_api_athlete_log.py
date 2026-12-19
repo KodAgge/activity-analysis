@@ -38,7 +38,7 @@ def test_no_log_is_no_entries(empty_api_client: TestClient):
 
 def test_entries_are_served_as_stored_within_inclusive_dates(tmp_path: Path):
     paths = Paths(root=tmp_path)
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         # Written after the server started: an entry shows without a recompute or restart.
         _write(paths, "2026-11-01", "2026-11-10", "2026-11-20")
         everything = client.get("/api/athlete-log").json()
@@ -66,7 +66,7 @@ def test_an_unreadable_log_is_503_naming_the_file(tmp_path: Path):
     paths = Paths(root=tmp_path)
     paths.data.mkdir()
     paths.athlete_log.write_text("{")
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         response = client.get("/api/athlete-log")
     assert response.status_code == 503
     assert "athlete_log.json" in response.json()["detail"]

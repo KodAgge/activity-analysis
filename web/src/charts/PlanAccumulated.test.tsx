@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { calendarDayOfDate } from '../format'
 import type { Accumulated } from '../components/plan/planProgressMath'
 import { LOAD_ASSUMPTION, PlanAccumulated } from './PlanAccumulated'
+import { dayX, hoverSvgAt, leaveSvg, readoutRows } from './svgHoverTestUtils'
 
 const day = calendarDayOfDate
 const FIRST = day('2027-01-25')
@@ -94,5 +95,38 @@ describe('PlanAccumulated', () => {
     expect(Math.max(...xs)).toBeLessThan(Math.max(...plannedXs))
     // Start, two steps of two vertices each, end.
     expect(xs).toHaveLength(6)
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('accumulated-distance-readout')
+    const svg = () => within(screen.getByTestId('accumulated-distance')).getByRole('img')
+
+    it('states the totals planned and run by the day under the pointer', () => {
+      draw()
+      hoverSvgAt(svg(), dayX(day('2027-02-02'), FIRST, RACE))
+      expect(readout().querySelector('p')).toHaveTextContent('2 February 2027')
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '18.0 km'], run: ['Run', '18.4 km'] })
+      // The first day, before either line has stepped, reads zeros.
+      hoverSvgAt(svg(), dayX(FIRST, FIRST, RACE))
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '0.0 km'], run: ['Run', '0.0 km'] })
+      leaveSvg(svg())
+      expect(screen.queryByTestId('accumulated-distance-readout')).toBeNull()
+    })
+
+    it('states no run past today, where the run line ends', () => {
+      draw()
+      hoverSvgAt(svg(), dayX(day('2027-02-10'), FIRST, RACE))
+      expect(readoutRows(readout())).toEqual({ planned: ['Planned', '30.0 km'] })
+    })
+
+    it('reads the load view in TRIMP', () => {
+      draw()
+      const load = within(screen.getByTestId('accumulated-load')).getByRole('img')
+      hoverSvgAt(load, dayX(day('2027-01-26'), FIRST, RACE))
+      expect(readoutRows(screen.getByTestId('accumulated-load-readout'))).toEqual({
+        planned: ['Planned', '400 TRIMP'],
+        run: ['Run', '450 TRIMP'],
+      })
+    })
   })
 })

@@ -13,6 +13,7 @@ import {
   durationAxisScale,
   inPaintOrder,
   timeAxisGutter,
+  withinRecordRange,
   pointStyle,
   readoutFlipsBelow,
   scatterLayout,
@@ -61,6 +62,14 @@ describe('scatterLayout', () => {
 
   it('runs time left to right', () => {
     expect(layout.x(day('2025-12-01'))).toBeGreaterThan(layout.x(day('2025-01-01')))
+  })
+
+  it('widens the date axis, and only the date axis, to the extra days', () => {
+    const own = scatterLayout([effort('2025-01-01', 1500)])
+    const wider = scatterLayout([effort('2025-01-01', 1500)], DEFAULT_PLOT_WIDTH, DEFAULT_PLOT_HEIGHT, [], [day('2025-06-01')])
+    expect(wider.xDomain[1] - day('2025-06-01')).toBe(own.xDomain[1] - day('2025-01-01'))
+    expect(wider.xDomain[0]).toBe(own.xDomain[0])
+    expect(wider.yDomain).toEqual(own.yDomain)
   })
 
   it('gives a single effort a drawable position rather than dividing by zero', () => {
@@ -385,5 +394,49 @@ describe('bandPolygon', () => {
       { t: 2, low: 11, high: 21 },
     ]
     expect(bandPolygon(run, (t) => t * 100, (v) => v)).toBe('100,10 200,11 200,21 100,20')
+  })
+})
+
+describe('withinRecordRange', () => {
+  const effort = (elapsed_time_s: number, is_record: boolean) => ({ elapsed_time_s, is_record })
+  // 5 km: the margin is 30 s/km, so 150 s over the slowest record.
+
+  it('cuts efforts more than 30 s/km slower than the slowest record', () => {
+    const efforts = [effort(1500, true), effort(1600, true), effort(1750, false), effort(1751, false)]
+    const { kept, omitted } = withinRecordRange(efforts, 5000)
+    expect(kept.map((e) => e.elapsed_time_s)).toEqual([1500, 1600, 1750])
+    expect(omitted).toBe(1)
+  })
+
+  it('keeps an effort exactly 30 s/km slower', () => {
+    const { kept, omitted } = withinRecordRange([effort(1000, true), effort(1150, false)], 5000)
+    expect(kept).toHaveLength(2)
+    expect(omitted).toBe(0)
+  })
+
+  it('measures from the only record when there is one', () => {
+    const { kept } = withinRecordRange([effort(1000, true), effort(1100, false), effort(1200, false)], 5000)
+    expect(kept.map((e) => e.elapsed_time_s)).toEqual([1000, 1100])
+  })
+
+  it('cuts nothing when every effort is a record', () => {
+    const efforts = [effort(1700, true), effort(1600, true), effort(1500, true)]
+    expect(withinRecordRange(efforts, 5000)).toEqual({ kept: efforts, omitted: 0 })
+  })
+
+  it('keeps every effort when there is no record', () => {
+    const efforts = [effort(1500, false), effort(9000, false)]
+    expect(withinRecordRange(efforts, 5000)).toEqual({ kept: efforts, omitted: 0 })
+  })
+
+  it('scales the margin with the distance', () => {
+    // 400 m: 12 s over the slowest record.
+    const { kept } = withinRecordRange([effort(100, true), effort(112, false), effort(113, false)], 400)
+    expect(kept.map((e) => e.elapsed_time_s)).toEqual([100, 112])
+  })
+
+  it('cuts a slow ineligible effort like any other', () => {
+    const slow = { elapsed_time_s: 5000, is_record: false, is_eligible: false }
+    expect(withinRecordRange([effort(1500, true), slow], 5000).omitted).toBe(1)
   })
 })

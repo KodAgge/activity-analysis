@@ -13,6 +13,7 @@ import type { components } from './api/schema'
  */
 
 type ActivitySummary = components['schemas']['ActivitySummary']
+type ActivityListItem = components['schemas']['ActivityListItem']
 type Health = components['schemas']['Health']
 type Lap = components['schemas']['Lap']
 type TrendPoint = components['schemas']['TrendPoint']
@@ -84,6 +85,15 @@ export function activitySummaryFixture(overrides: Partial<ActivitySummary> = {})
     effort_tags: [],
     ...overrides,
   }
+}
+
+/**
+ * One `/api/activities` row: the summary above and its card's track,
+ * `null` by default - the treadmill case - so a test that draws a route
+ * says which.
+ */
+export function activityListItemFixture(overrides: Partial<ActivityListItem> = {}): ActivityListItem {
+  return { ...activitySummaryFixture(), track: null, ...overrides }
 }
 
 /** A one-kilometre lap with every field present; `lap_index` is the one field a caller must give. */

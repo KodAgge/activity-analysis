@@ -16,8 +16,15 @@ import {
   trajectoryDays,
   volumeSlots,
   vo2maxLadder,
+  heartRateLadder,
+  decouplingLadder,
   weekStride,
   wholeLadder,
+  heldOn,
+  hoverDays,
+  mondayOf,
+  planWeekHeading,
+  pointOn,
 } from './planChartMath'
 import type { BesideItem } from './planChartMath'
 
@@ -41,6 +48,19 @@ describe('wholeLadder', () => {
     expect(wholeLadder(320)).toEqual({ min: 0, max: 400, ticks: [0, 200, 400] })
     expect(wholeLadder(150)).toEqual({ min: 0, max: 160, ticks: [0, 80, 160] })
     expect(wholeLadder(0)).toEqual({ min: 0, max: 2, ticks: [0, 1, 2] })
+  })
+})
+
+describe('heartRateLadder', () => {
+  it('brackets the beats strictly on whole steps, in at most three intervals', () => {
+    expect(heartRateLadder([146, 148.5])).toEqual({ min: 144, max: 150, ticks: [144, 146, 148, 150] })
+    expect(heartRateLadder([139, 152])).toEqual({ min: 130, max: 160, ticks: [130, 140, 150, 160] })
+  })
+})
+
+describe('decouplingLadder', () => {
+  it('brackets the points on half-point steps and up, the durability line among them', () => {
+    expect(decouplingLadder([4.26, 5])).toEqual({ min: 4, max: 5.5, ticks: [4, 4.5, 5, 5.5] })
   })
 })
 
@@ -280,5 +300,45 @@ describe('roundedTopBar', () => {
   it('never rounds more than the bar is tall, so a short bar stays flat-topped', () => {
     expect(roundedTopBar(0, 99, 20, 100)).toBe('M 0 100 V 100 Q 0 99 1 99 H 19 Q 20 99 20 100 V 100 Z')
     expect(roundedTopBar(0, 100, 20, 100)).toBe('M 0 100 V 100 Q 0 100 0 100 H 20 Q 20 100 20 100 V 100 Z')
+  })
+})
+
+describe('the readout helpers', () => {
+  it('reads out every day any series has a point on, once, in order, inside the span', () => {
+    const a = [{ day: 12 }, { day: 10 }]
+    const b = [{ day: 10 }, { day: 11 }, { day: 30 }]
+    expect(hoverDays([a, b], 10, 20)).toEqual([10, 11, 12])
+    expect(hoverDays([[], []], 10, 20)).toEqual([])
+  })
+
+  it("finds a point series' value on its own day only, a held series' on any day from its first to its last", () => {
+    const points = [
+      { day: 10, value: 1 },
+      { day: 14, value: 2 },
+    ]
+    expect(pointOn(points, 14)?.value).toBe(2)
+    expect(pointOn(points, 12)).toBeUndefined()
+    expect(heldOn(points, 12)?.value).toBe(1)
+    expect(heldOn(points, 14)?.value).toBe(2)
+    expect(heldOn(points, 15)).toBeUndefined()
+    expect(heldOn(points, 9)).toBeUndefined()
+  })
+
+  it("reads a double day's later run, as the series' last value of that day", () => {
+    const points = [
+      { day: 10, value: 1 },
+      { day: 14, value: 2 },
+      { day: 14, value: 3 },
+    ]
+    expect(pointOn(points, 14)?.value).toBe(3)
+    expect(heldOn(points, 14)?.value).toBe(3)
+  })
+
+  it("names a day's Monday and a plan week by its label and Monday", () => {
+    // 2026-08-27, a Thursday, is day 20692; its Monday is 24 August.
+    expect(mondayOf(20692)).toBe(20689)
+    expect(mondayOf(20689)).toBe(20689)
+    expect(mondayOf(20695.5)).toBe(20689)
+    expect(planWeekHeading(2, 20689)).toBe('W2 · week of 24 Aug')
   })
 })

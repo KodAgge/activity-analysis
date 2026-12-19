@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { ALL_SPORTS } from '../api/activitySearch'
 import { describeApiError, isNotFoundError } from '../api/errors'
 import type { components } from '../api/schema'
@@ -30,18 +31,21 @@ import {
   weeklyMix,
 } from '../charts/planShapeMath'
 import { AerobicFitness } from '../components/plan/AerobicFitness'
+import { AllPlans } from '../components/plan/AllPlans'
 import { NextSession } from '../components/plan/NextSession'
 import { PlanCard, PlanGrid, PlanSurface } from '../components/plan/PlanCard'
 import { PlanAssessment } from '../components/plan/PlanAssessment'
 import { PlanCalendar } from '../components/plan/PlanCalendar'
 import { PlanCheckpoints } from '../components/plan/PlanCheckpoints'
+import { PlanEfforts } from '../components/plan/PlanEfforts'
 import { PlanGlance } from '../components/plan/PlanGlance'
 import { PlanHeader } from '../components/plan/PlanHeader'
-import { PlanHistory } from '../components/plan/PlanHistory'
 import { PlanQuality } from '../components/plan/PlanQuality'
-import { PlanRow } from '../components/plan/PlanRow'
-import { ROW_LIST, rowClass } from '../components/plan/planRowClasses'
 import { ProposalPanel } from '../components/plan/ProposalPanel'
+import { PlanTabs } from '../components/plan/PlanTabs'
+import type { PlanTabsPlacement } from '../components/plan/PlanTabs'
+import { ALL_PLAN_TABS, PLAN_TAB_LABEL } from '../components/plan/planTabNames'
+import type { PlanTabName } from '../components/plan/planTabNames'
 import { SessionAppendix, SessionDialog, WeekAppendix } from '../components/plan/SessionDetail'
 import type { SessionOrigin } from '../components/plan/SessionDetail'
 import {
@@ -97,10 +101,7 @@ import {
   calendarDayOfDate,
   calendarDayOfLocalDate,
   dayMonthLabel,
-  dayMonthNear,
   goalTitle,
-  planStatusLabel,
-  raceDistanceBadge,
   raceDistanceLabel,
 } from '../format'
 import styles from './Plan.module.css'
@@ -108,6 +109,18 @@ import styles from './Plan.module.css'
 type LoadWeek = components['schemas']['LoadWeek']
 
 export interface PlanProps {
+  /**
+   * Whether the page offers its last tab, every goal's versions. The
+   * snapshot holds one goal and passes false, so `?tab=plans` there opens
+   * Summary and no other goal is asked for.
+   */
+  allPlans?: boolean
+  /**
+   * Where the tab bar stays while the page scrolls: the top in the app,
+   * whose own tab bar is at the bottom, and the screen's bottom in the
+   * snapshot, which has none.
+   */
+  tabsAt?: PlanTabsPlacement
   /**
    * The day the page treats as today: the countdown, the data's age and
    * the next session all hang off it. Defaults to the browser's own clock
@@ -125,27 +138,36 @@ export interface PlanProps {
  * `/plan/$goalId` on one goal. Of that goal it shows `shownVersion`: the
  * version `?version=N` names, else the pending one, else the accepted one.
  *
- * Read-only, like the server behind it: a plan is proposed, accepted and
- * revised through `activity-analysis plan` and the `/training-plan` skill,
- * and every place the page asks for a decision names the command.
+ * A plan is proposed, accepted and revised through `activity-analysis plan`
+ * and the `/training-plan` skill, and every place the page asks for a
+ * decision names the command. The one thing the page writes is how hard
+ * each run felt, which the next revision reads: the runs since the last
+ * revision on their own card (`PlanEfforts`), and a done session's runs in
+ * its dialog.
  *
- * Top to bottom: on a phone, the glance card (`PlanGlance`); the goal
- * with the phase strip, the proposal when one is shown, the calendar,
- * every session's detail in the long PDF only, the next week's sessions
- * in the week PDF only, the next session, the assessment, the aerobic
- * fitness card (heart rate at reference pace and decoupling), the eight
- * weeks before the plan, weekly distance, the
- * distance or load accumulated, the weekly load, the heart-rate mix,
- * fitness and fatigue, the VO2max outlook, the intensity mix, the target
- * paces, the trajectory, the checkpoints, the quality reps, the history
- * and the other goals.
- * The calendar moved up and the overview charts came in at the
- * maintainer's ask on 2026-11-15.
- * Eight of the ten charts stand in pairs, side by side where the column
- * is wide enough for two (`CHART_PAIR_MIN`); the accumulated chart and
- * fitness and fatigue take the full width.
+ * The page is four tabs, asked for by the maintainer on 2026-12-18 because
+ * the one long page had become hard to read on a phone (`PlanTabs`, the
+ * tab in `?tab=`). Over the tabs, on every one: the notice pointing at a
+ * pending version when another is shown, and the proposal panel when the
+ * shown version is the pending one. Then, Summary and Schedule in the
+ * order the long page had their cards, Progression in the order the
+ * maintainer picked on 2026-12-18:
+ *
+ * - Summary: on a phone, the glance card (`PlanGlance`); the header with
+ *   the phase strip and the estimate; the next week's sessions in the week
+ *   PDF only; the runs to rate since the last revision; the next session;
+ *   the assessment; the distance or load accumulated; fitness and fatigue.
+ * - Progression: the trajectory; the VO2max outlook and the aerobic
+ *   fitness card; weekly distance and the weekly load; the heart-rate mix
+ *   and the intensity mix; the eight weeks before the plan.
+ * - Schedule: the calendar; every session's detail in the long PDF only;
+ *   the target paces; the checkpoints; the quality reps.
+ * - All plans, in the app only: every goal's versions (`AllPlans`).
+ *
+ * Six of the chart cards stand in pairs, side by side where the column is
+ * wide enough for two (`CHART_PAIR_MIN`); the rest take the full width.
  */
-export function Plan({ today = new Date() }: PlanProps) {
+export function Plan({ today = new Date(), allPlans = true, tabsAt = 'top' }: PlanProps) {
   const { goalId } = useParams({ strict: false })
   const search: PlanSearch = useSearch({ strict: false })
   const plansQuery = useQuery(queries.plans())
@@ -158,8 +180,19 @@ export function Plan({ today = new Date() }: PlanProps) {
   const plans = plansQuery.data.items
   const id = goalId ?? displayedGoal(plans)?.goal_id
   if (id === undefined) return <NoPlan />
+  const tabs = allPlans ? ALL_PLAN_TABS : ALL_PLAN_TABS.filter((t) => t !== 'plans')
+  const tab: PlanTabName = search.tab !== undefined && tabs.includes(search.tab) ? search.tab : 'summary'
   return (
-    <GoalPlan goalId={id} plans={plans} requested={search.version} openSession={search.session} today={today} />
+    <GoalPlan
+      goalId={id}
+      plans={plans}
+      requested={search.version}
+      openSession={search.session}
+      tab={tab}
+      tabs={tabs}
+      tabsAt={tabsAt}
+      today={today}
+    />
   )
 }
 
@@ -169,16 +202,21 @@ interface GoalPlanProps {
   requested: number | undefined
   /** `?session=`: the session whose detail is open, if the shown version has it. */
   openSession: string | undefined
+  /** `?tab=`: the tab on screen, Summary when absent or not offered. */
+  tab: PlanTabName
+  /** The tabs offered, every one but in the snapshot. */
+  tabs: readonly PlanTabName[]
+  /** Where the tab bar is pinned. */
+  tabsAt: PlanTabsPlacement
   today: Date
 }
 
 /**
  * The narrowest a chart card may be beside another: two to a row across a
  * desktop's content column, and one on a phone, whose column is narrower.
- * Eight of the overview charts stand in four pairs, each pair two views of
- * one question: the weeks before and the weeks of the plan, the load and
- * its heart-rate mix, fitness and intensity, the paces and the time they
- * aim at.
+ * Six of the Progression tab's cards stand in three pairs, each pair two
+ * views of one question: the VO2max outlook and aerobic fitness, distance
+ * and load, the heart-rate mix and the intensity mix.
  */
 const CHART_PAIR_MIN = '26rem'
 
@@ -238,7 +276,7 @@ function zoneMixNote(loadNoteText: string | null, threshold: { data?: { current:
   return null
 }
 
-function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProps) {
+function GoalPlan({ goalId, plans, requested, openSession, tab, tabs, tabsAt, today }: GoalPlanProps) {
   const detailQuery = useQuery(queries.plan(goalId))
   const sessionUrl = useSessionUrl()
   const entry = detailQuery.data === undefined ? null : shownVersion(detailQuery.data, requested)
@@ -285,7 +323,6 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
   const detail = detailQuery.data
   if (entry === null) return <NoPlan />
   const plan = entry.plan
-  const others = plans.filter((p) => p.goal_id !== goalId)
   const { accepted } = currentAndPending(detail)
   // Only a shown proposal marks its changes: on an older version the marks
   // would describe a plan the page is not drawing.
@@ -350,13 +387,22 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
       ? `Garmin's own VO2max could not be loaded: ${describeApiError(fitnessQuery.error)}.`
       : null
 
+  const goal = goalTitle(plan.goal.distance_m, plan.goal.target_time_s)
+  const sessionDialog = opened !== null && (
+    <SessionDialog
+      entry={opened}
+      outcome={outcomes.get(opened.session.id) ?? null}
+      state={states.get(opened.session.id) ?? null}
+      runsByDay={runsByDay}
+      today={today}
+      {...hr}
+      onClose={sessionUrl.close}
+      returnFocus={sessionUrl.origin}
+    />
+  )
+
   return (
-    <div className={styles.plan}>
-      <PlanGlance
-        gap={gap}
-        progress={progress}
-        raceDay={raceDayState(detail.status, result, daysToRace(plan.goal.race_date, today))}
-      />
+    <div className={tabsAt === 'bottom' ? `${styles.plan} ${styles.tabsBelow}` : styles.plan}>
       {pendingNumber !== undefined && pendingNumber !== entry.number && (
         <PlanSurface className={styles.pendingNotice}>
           <span className={styles.pendingTag}>Proposed</span>
@@ -365,153 +411,185 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
           </Link>
         </PlanSurface>
       )}
-      <PlanHeader
-        entry={entry}
-        goalStatus={detail.status}
-        result={result}
-        week={week}
-        today={today}
-        predictedTodayS={latestBestEffortsS(history)}
-        predictedTodayBand={latestBestEffortsBand(history)}
-        zoneBoundaries={zoneBoundaries}
-        progress={progress}
-        against={against}
-      />
       {entry.status === 'proposed' && (
         <ProposalPanel entry={entry} goalId={goalId} archives={archivedByAccepting(plans, goalId)} />
       )}
-      <PlanCalendar
-        version={plan}
-        runsByDay={runsByDay}
-        othersByDay={runsByLocalDay(otherSports)}
-        changed={changed}
-        today={today}
-        runsError={runsQuery.isError ? describeApiError(runsQuery.error) : null}
-        runsLoading={runsLoading}
-        onOpenSession={sessionUrl.open}
-      />
-      <SessionAppendix
-        entries={sessionEntries(plan)}
-        outcomes={outcomes}
-        runsByDay={runsByDay}
-        today={today}
-        {...hr}
-      />
-      {week !== null && (
-        <WeekAppendix
-          entry={week}
+      <PlanTabs current={tab} tabs={tabs} placement={tabsAt} />
+      <TabPanel tab="summary" current={tab} goal={goal}>
+        <PlanGlance
+          gap={gap}
+          progress={progress}
+          raceDay={raceDayState(detail.status, result, daysToRace(plan.goal.race_date, today))}
+        />
+        <PlanHeader
+          entry={entry}
+          goalStatus={detail.status}
+          result={result}
+          week={week}
+          today={today}
+          predictedTodayS={latestBestEffortsS(history)}
+          predictedTodayBand={latestBestEffortsBand(history)}
+          zoneBoundaries={zoneBoundaries}
+          progress={progress}
+          against={against}
+        />
+        {week !== null && (
+          <WeekAppendix
+            entry={week}
+            outcomes={outcomes}
+            runsByDay={runsByDay}
+            today={today}
+            load={{
+              figures: weekLoad(plan, week.week),
+              fitness,
+              weekFromDay: calendarDayOfDate(week.week.start_date),
+              weekToDay: Math.min(calendarDayOfDate(week.week.start_date) + 7, fitness.raceDay),
+              planStartDay: span === null ? fitness.raceDay : calendarDayOfDate(span.from),
+              measuredNote: fitnessNote(loadQuery, span !== null),
+            }}
+            {...hr}
+          />
+        )}
+        <PlanEfforts detail={detail} version={plan} today={today} />
+        <NextSession
+          entry={nextEntry}
+          outcome={next === null ? null : (outcomes.get(next.id) ?? null)}
+          runsByDay={runsByDay}
+          today={today}
+          {...hr}
+        />
+        <PlanAssessment assessment={plan.assessment} />
+        {distanceSoFar !== null && loadSoFar !== null && (
+          <PlanAccumulated
+            distance={distanceSoFar}
+            load={loadSoFar}
+            todayDay={todayDay}
+            distanceNote={runsNote}
+            loadNote={runLoadsNote}
+          />
+        )}
+        {/* Full width: a timeline from six weeks before the plan to the race,
+            whose weekly means need the room more than a pair would. */}
+        <PlanCard
+          className={chartCard.card}
+          title="Fitness and fatigue"
+          note="Weekly means of fitness (CTL), fatigue (ATL) and form, their difference, measured and as the plan's TRIMP is expected to move them."
+          about="The first three figures are the latest whole week measured, per day."
+        >
+          <PlanFitness
+            expected={fitness.expected}
+            measured={fitness.measured}
+            start={fitness.start}
+            raceMorning={fitness.raceMorning}
+            bridgedFrom={fitness.bridgedFrom}
+            planStartDay={span === null ? fitness.raceDay : calendarDayOfDate(span.from)}
+            firstDay={fitness.firstDay}
+            raceDay={fitness.raceDay}
+            measuredNote={fitnessNote(loadQuery, span !== null)}
+            latest={loadNow}
+          />
+        </PlanCard>
+      </TabPanel>
+      <TabPanel tab="progression" current={tab} goal={goal}>
+        {/* Full width, as fitness and fatigue: a timeline to the race. */}
+        <PlanCard
+          className={chartCard.card}
+          title="Trajectory"
+          note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target.`}
+          about="The shaded band is where the best run of the next four weeks fell on two days in three, over the weeks that held a race-like effort, so a move inside it is not yet progress."
+        >
+          <PlanTrajectory
+            expected={expected}
+            history={history}
+            targetS={plan.goal.target_time_s}
+            raceDate={plan.goal.race_date}
+            measuredFrom={measuredStart}
+            checkpoints={checkpointSessions(plan)}
+            measuredNote={measuredNoteText}
+            gap={gap}
+          />
+        </PlanCard>
+        <PlanGrid min={CHART_PAIR_MIN}>
+          <PlanCard
+            className={chartCard.card}
+            title="VO2max outlook"
+            note="Expected by Claude per week, against what was measured."
+            about="VDOT is the race-time equivalent; Garmin's is the watch's own."
+          >
+            <PlanOutlook
+              expected={outlook.expected}
+              measured={outlook.measured}
+              targetVdot={outlook.targetVdot}
+              garmin={fitnessQuery.data?.device.map((d) => ({ date: d.calendar_date, vo2max: d.vo2max })) ?? []}
+              startDate={span?.from ?? plan.goal.race_date}
+              raceDate={plan.goal.race_date}
+              deviceNote={deviceNote}
+              measuredNote={measuredNoteText}
+            />
+          </PlanCard>
+          <AerobicFitness
+            today={today}
+            chartDays={{ firstDay: calendarDayOfDate(measuredStart), lastDay: calendarDayOfDate(plan.goal.race_date) }}
+          />
+        </PlanGrid>
+        <PlanGrid min={CHART_PAIR_MIN}>
+          <PlanCard
+            className={chartCard.card}
+            title="Weekly distance"
+            note="Planned against run, per week of the plan."
+          >
+            <PlanVolume weeks={weeklyDistance(plan, runsByDay, today)} runsNote={runsNote} />
+          </PlanCard>
+          <PlanCard
+            className={chartCard.card}
+            title="Weekly load"
+            note="Planned against the TRIMP of runs and HIIT sessions."
+            about="Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone."
+          >
+            <PlanLoad
+              weeks={weeklyLoad(plan, runLoads, today)}
+              plannedNote={plannedLoadNote(plan)}
+              runsNote={runLoadsNote}
+              thisWeekStart={currentWeekStart(plan, today)}
+            />
+          </PlanCard>
+        </PlanGrid>
+        <PlanGrid min={CHART_PAIR_MIN}>
+          <PlanCard
+            className={chartCard.card}
+            title="Heart-rate mix"
+            note="Minutes in zones 1-2, 3 and 4-5, planned against run."
+          >
+            <PlanZoneMix weeks={weeklyZoneMix(plan, runLoads, today)} runsNote={runZonesNote} />
+          </PlanCard>
+          <PlanCard
+            className={chartCard.card}
+            title="Weekly intensity mix"
+            note="Planned distance per week: easy running, the work of the quality sessions, and the work of the trials and the race."
+          >
+            <PlanIntensity weeks={weeklyMix(plan)} />
+          </PlanCard>
+        </PlanGrid>
+        <LeadIn plan={plan} today={today} />
+      </TabPanel>
+      <TabPanel tab="schedule" current={tab} goal={goal}>
+        <PlanCalendar
+          version={plan}
+          runsByDay={runsByDay}
+          othersByDay={runsByLocalDay(otherSports)}
+          changed={changed}
+          today={today}
+          runsError={runsQuery.isError ? describeApiError(runsQuery.error) : null}
+          runsLoading={runsLoading}
+          onOpenSession={sessionUrl.open}
+        />
+        <SessionAppendix
+          entries={sessionEntries(plan)}
           outcomes={outcomes}
           runsByDay={runsByDay}
           today={today}
-          load={{
-            figures: weekLoad(plan, week.week),
-            fitness,
-            weekFromDay: calendarDayOfDate(week.week.start_date),
-            weekToDay: Math.min(calendarDayOfDate(week.week.start_date) + 7, fitness.raceDay),
-            planStartDay: span === null ? fitness.raceDay : calendarDayOfDate(span.from),
-            measuredNote: fitnessNote(loadQuery, span !== null),
-          }}
           {...hr}
         />
-      )}
-      <NextSession
-        entry={nextEntry}
-        outcome={next === null ? null : (outcomes.get(next.id) ?? null)}
-        runsByDay={runsByDay}
-        today={today}
-        {...hr}
-      />
-      <PlanAssessment assessment={plan.assessment} />
-      <AerobicFitness today={today} />
-      <PlanGrid min={CHART_PAIR_MIN}>
-        <LeadIn plan={plan} today={today} />
-        <PlanCard
-          className={chartCard.card}
-          title="Weekly distance"
-          note="Planned against run, per week of the plan."
-        >
-          <PlanVolume weeks={weeklyDistance(plan, runsByDay, today)} runsNote={runsNote} />
-        </PlanCard>
-      </PlanGrid>
-      {distanceSoFar !== null && loadSoFar !== null && (
-        <PlanAccumulated
-          distance={distanceSoFar}
-          load={loadSoFar}
-          todayDay={todayDay}
-          distanceNote={runsNote}
-          loadNote={runLoadsNote}
-        />
-      )}
-      <PlanGrid min={CHART_PAIR_MIN}>
-        <PlanCard
-          className={chartCard.card}
-          title="Weekly load"
-          note="Planned against the TRIMP of runs and HIIT sessions."
-          about="Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone."
-        >
-          <PlanLoad
-            weeks={weeklyLoad(plan, runLoads, today)}
-            plannedNote={plannedLoadNote(plan)}
-            runsNote={runLoadsNote}
-            thisWeekStart={currentWeekStart(plan, today)}
-          />
-        </PlanCard>
-        <PlanCard
-          className={chartCard.card}
-          title="Heart-rate mix"
-          note="Minutes in zones 1-2, 3 and 4-5, planned against run."
-        >
-          <PlanZoneMix weeks={weeklyZoneMix(plan, runLoads, today)} runsNote={runZonesNote} />
-        </PlanCard>
-      </PlanGrid>
-      {/* Full width: a timeline from six weeks before the plan to the race,
-          whose weekly means need the room more than a pair would. */}
-      <PlanCard
-        className={chartCard.card}
-        title="Fitness and fatigue"
-        note="Weekly means of fitness (CTL), fatigue (ATL) and form, their difference, measured and as the plan's TRIMP is expected to move them."
-        about="The first three figures are the latest whole week measured, per day."
-      >
-        <PlanFitness
-          expected={fitness.expected}
-          measured={fitness.measured}
-          start={fitness.start}
-          raceMorning={fitness.raceMorning}
-          bridgedFrom={fitness.bridgedFrom}
-          planStartDay={span === null ? fitness.raceDay : calendarDayOfDate(span.from)}
-          firstDay={fitness.firstDay}
-          raceDay={fitness.raceDay}
-          measuredNote={fitnessNote(loadQuery, span !== null)}
-          latest={loadNow}
-        />
-      </PlanCard>
-      <PlanGrid min={CHART_PAIR_MIN}>
-        <PlanCard
-          className={chartCard.card}
-          title="VO2max outlook"
-          note="Expected by Claude per week, against what was measured."
-          about="VDOT is the race-time equivalent; Garmin's is the watch's own."
-        >
-          <PlanOutlook
-            expected={outlook.expected}
-            measured={outlook.measured}
-            targetVdot={outlook.targetVdot}
-            garmin={fitnessQuery.data?.device.map((d) => ({ date: d.calendar_date, vo2max: d.vo2max })) ?? []}
-            startDate={span?.from ?? plan.goal.race_date}
-            raceDate={plan.goal.race_date}
-            deviceNote={deviceNote}
-            measuredNote={measuredNoteText}
-          />
-        </PlanCard>
-        <PlanCard
-          className={chartCard.card}
-          title="Weekly intensity mix"
-          note="Planned distance per week: easy running, the work of the quality sessions, and the work of the trials and the race."
-        >
-          <PlanIntensity weeks={weeklyMix(plan)} />
-        </PlanCard>
-      </PlanGrid>
-      <PlanGrid min={CHART_PAIR_MIN}>
         <PlanCard
           className={chartCard.card}
           title="Target paces"
@@ -530,53 +608,59 @@ function GoalPlan({ goalId, plans, requested, openSession, today }: GoalPlanProp
             raceDate={plan.goal.race_date}
           />
         </PlanCard>
-        <PlanCard
-          className={chartCard.card}
-          title="Trajectory"
-          note={`Predicted ${raceDistanceLabel(plan.goal.distance_m)} time this version expects, dashed, against the one measured from best efforts and from ordinary runs, toward the target.`}
-          about="The shaded band is where the best run of the next four weeks fell on two days in three, over the weeks that held a race-like effort, so a move inside it is not yet progress."
-        >
-          <PlanTrajectory
-            expected={expected}
-            history={history}
-            targetS={plan.goal.target_time_s}
-            raceDate={plan.goal.race_date}
-            measuredFrom={measuredStart}
-            checkpoints={checkpointSessions(plan)}
-            measuredNote={measuredNoteText}
-            gap={gap}
-          />
-        </PlanCard>
-      </PlanGrid>
-      <PlanCheckpoints
-        version={plan}
-        states={states}
-        result={result}
-        todayDay={todayDay}
-      />
-      <PlanQuality
-        version={plan}
-        states={states}
-        runs={runs}
-        runsNote={runsNote}
-        onOpenSession={sessionUrl.open}
-      />
-      {/* Each full width: their rows fall into columns of their own on a
-          desktop, so neither card stands short beside the other. */}
-      <PlanHistory goalId={goalId} versions={detail.versions} shownNumber={entry.number} today={today} />
-      {others.length > 0 && <OtherGoals goals={others} today={today} />}
-      {opened !== null && (
-        <SessionDialog
-          entry={opened}
-          outcome={outcomes.get(opened.session.id) ?? null}
-          state={states.get(opened.session.id) ?? null}
-          runsByDay={runsByDay}
-          today={today}
-          {...hr}
-          onClose={sessionUrl.close}
-          returnFocus={sessionUrl.origin}
+        <PlanCheckpoints
+          version={plan}
+          states={states}
+          result={result}
+          todayDay={todayDay}
         />
+        <PlanQuality
+          version={plan}
+          states={states}
+          runs={runs}
+          runsNote={runsNote}
+          onOpenSession={sessionUrl.open}
+        />
+      </TabPanel>
+      {tabs.includes('plans') && (
+        <TabPanel tab="plans" current={tab} goal={goal}>
+          <AllPlans plans={plans} shownGoalId={goalId} shownNumber={entry.number} today={today} />
+        </TabPanel>
       )}
+      {sessionDialog}
+    </div>
+  )
+}
+
+/**
+ * One tab's cards: on screen only the current tab's, the others `hidden`,
+ * and on paper every one, one after the next, so a PDF holds what the page
+ * held before it had tabs (`Plan.module.css`). Every tab stays mounted, so
+ * its queries are made once and a switch draws at once.
+ *
+ * Summary opens with the header's `<h1>`; every other tab names the goal
+ * and itself in an `<h1>` for a screen reader alone, so each tab, a page
+ * of its own in the URL, has a title in its outline.
+ */
+function TabPanel({
+  tab,
+  current,
+  goal,
+  children,
+}: {
+  tab: PlanTabName
+  current: PlanTabName
+  goal: string
+  children: ReactNode
+}) {
+  return (
+    <div className={styles.panel} data-plan-panel={tab} hidden={tab !== current}>
+      {tab !== 'summary' && (
+        <h1 className={styles.srOnly}>
+          {goal}: {PLAN_TAB_LABEL[tab]}
+        </h1>
+      )}
+      {children}
     </div>
   )
 }
@@ -658,34 +742,6 @@ function LeadIn({ plan, today }: { plan: PlanVersion; today: Date }) {
       note="Run distance per week before the plan's first week, by the effort the app tagged each run with."
     >
       <PlanLeadIn weeks={leadInWeeks(runsQuery.data ?? NO_RUNS, span.startDay)} note={note} />
-    </PlanCard>
-  )
-}
-
-/**
- * The goal's siblings, archived or awaiting acceptance, one link each, in
- * the history's row: the race's distance in the badge, the goal in bold
- * over its race date, and its status at the end.
- */
-function OtherGoals({ goals, today }: { goals: PlanSummary[]; today: Date }) {
-  const todayDay = calendarDayOfLocalDate(today)
-  return (
-    <PlanCard title="Other goals">
-      <ul className={ROW_LIST}>
-        {goals.map((g) => (
-          <li key={g.goal_id}>
-            <Link to="/plan/$goalId" params={{ goalId: g.goal_id }} className={rowClass()}>
-              <PlanRow
-                mark={raceDistanceBadge(g.distance_m)}
-                title={goalTitle(g.distance_m, g.target_time_s)}
-                detail={dayMonthNear(calendarDayOfDate(g.race_date), todayDay)}
-                status={g.status}
-                statusLabel={planStatusLabel(g.status)}
-              />
-            </Link>
-          </li>
-        ))}
-      </ul>
     </PlanCard>
   )
 }

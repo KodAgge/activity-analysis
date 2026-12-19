@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { calendarDayOfDate } from '../format'
 import { PlanLeadIn } from './PlanLeadIn'
 import type { LeadInWeek } from './planShapeMath'
+import { chartSvg, hoverSvgAt, readoutNotes, readoutRows, weekCentreX } from './svgHoverTestUtils'
 
 const START = calendarDayOfDate('2026-01-05')
 
@@ -123,5 +124,36 @@ describe('PlanLeadIn', () => {
     expect(container.querySelectorAll('[data-segment]')).toHaveLength(0)
     expect(screen.getByRole('status')).toHaveTextContent('Loading the runs of the weeks before the plan.')
     expect(container.textContent).not.toMatch(/runs a week/i)
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-lead-in-readout')
+
+    it("lists a week's efforts top first with their shares, its runs and its records", () => {
+      render(<PlanLeadIn weeks={WEEKS} note={null} />)
+      hoverSvgAt(chartSvg(/Run distance per week/), weekCentreX(8, 1))
+      expect(readout().querySelector('p')).toHaveTextContent('Week of 12 Jan')
+      expect(readoutRows(readout())).toEqual({
+        unclassified: ['Unclassified', '2.0 km', '12%'],
+        all_out: ['All-out', '5.0 km', '29%'],
+        easy: ['Easy or steady', '10.0 km', '59%'],
+        total: ['In all', '17.0 km', ''],
+      })
+      expect(readoutNotes(readout())[0]).toBe('3 runs')
+      expect(readoutNotes(readout())[1]).toMatch(/^Record over .+ on a 5.0 km run$/)
+    })
+
+    it('says a week off had no runs', () => {
+      render(<PlanLeadIn weeks={WEEKS} note={null} />)
+      hoverSvgAt(chartSvg(/Run distance per week/), weekCentreX(8, 5))
+      expect(readoutRows(readout())).toEqual({})
+      expect(readoutNotes(readout())).toEqual(['No runs'])
+    })
+
+    it('reads nothing out while the runs are not known', () => {
+      render(<PlanLeadIn weeks={WEEKS} note="Loading the runs." />)
+      hoverSvgAt(chartSvg(/Run distance per week/), weekCentreX(8, 1))
+      expect(screen.queryByTestId('plan-lead-in-readout')).toBeNull()
+    })
   })
 })

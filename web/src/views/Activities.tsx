@@ -7,14 +7,18 @@ import type { ActivitySearch } from '../api/activitySearch'
 import { describeApiError } from '../api/errors'
 import { queries } from '../api/queries'
 import type { components } from '../api/schema'
+import { coveringArea } from '../charts/routeMath'
 import { Badge } from '../components/Badge'
+import { MapAttribution } from '../components/MapAttribution'
 import { RangeFilter } from '../components/RangeFilter'
 import { Stat, StatGroup } from '../components/Stat'
+import { TrackThumb } from '../components/TrackThumb'
 import type { Measure } from '../format'
 import { distance, distanceMeasure, duration, formatLocalShort, heartRateMeasure, pace, sportLabel } from '../format'
 import styles from './Activities.module.css'
 
-type ActivitySummary = components['schemas']['ActivitySummary']
+type ActivityListItem = components['schemas']['ActivityListItem']
+type Basemap = components['schemas']['Basemap']
 
 /**
  * `getRouteApi` rather than importing the route object from `router.tsx`:
@@ -90,7 +94,7 @@ interface Field {
    * a sixth added here without a face would be the drift this single list
    * exists to prevent.
    */
-  stat?: (activity: ActivitySummary) => Measure | string
+  stat?: (activity: ActivityListItem) => Measure | string
 }
 
 /**
@@ -489,12 +493,30 @@ function SportIcon({ sport }: { sport: string | null }) {
  * new tab" and a screen reader's link list both need. What it costs is
  * dragging to select a number out of the feed; the detail view, one tap
  * away, is where a run's numbers are read from anyway.
+ *
+ * **The route sits beside the head, not across the card.** Two runs of one
+ * distance on one weekday read the same in every stat, and what tells them
+ * apart is where they went, so each card carries a small map of its route
+ * (`TrackThumb`). Beside the date and the quiet line rather than as a
+ * full-width band, so the four stats keep their rows and their width, and
+ * the card grows only by what the 88 px picture stands taller than the date
+ * and the quiet line: measured at 360 px on the real store, from 197 or 204
+ * px to 247.
  */
-function ActivityCard({ activity }: { activity: ActivitySummary }) {
+function ActivityCard({ activity, basemap }: { activity: ActivityListItem; basemap: Basemap | undefined }) {
   const prKeys = activity.pr_distance_keys
   return (
     <li className={styles.card}>
       <div className={styles.head}>
+        {/* First, because it floats: the date and the quiet line flow
+            beside it, and a line of badges too wide to sit beside it drops
+            below it rather than pushing the card past the screen. */}
+        <TrackThumb
+          className={styles.thumb}
+          activityId={activity.activity_id}
+          track={activity.track}
+          basemap={basemap}
+        />
         <h2 className={styles.when}>
           <Link
             to="/activities/$activityId"
@@ -582,6 +604,9 @@ export function Activities() {
   // browser then moved the scroll to the top on its own, `resetScroll:
   // false` in `patch` notwithstanding.
   const activitiesQuery = useQuery({ ...queries.activities(search), placeholderData: keepPreviousData })
+  // The cards' maps. A failure here costs the maps and nothing else: every
+  // card still draws its trace, so it is not reported.
+  const basemap = useQuery(queries.basemap()).data
 
   function goToOffset(offset: number) {
     navigate({ search: (prev) => ({ ...prev, offset }) })
@@ -926,9 +951,19 @@ export function Activities() {
             aria-busy={activitiesQuery.isPlaceholderData}
           >
             {page.items.map((activity) => (
-              <ActivityCard key={activity.activity_id} activity={activity} />
+              <ActivityCard key={activity.activity_id} activity={activity} basemap={basemap} />
             ))}
           </ul>
+
+          {/* OpenStreetMap's licence asks for its credit wherever its map
+              is shown, and a card is too small to carry one, so the page
+              carries it once, for every card that can have a map. */}
+          {basemap !== undefined &&
+            page.items.some(
+              (activity) =>
+                activity.track !== null &&
+                coveringArea(activity.track.lat_deg, activity.track.lon_deg, basemap.areas) !== null,
+            ) && <MapAttribution html={basemap.attribution} className={styles.attribution} />}
 
           <div className={styles.pager}>
             {/* Which slice of the results is on screen. It sits with the

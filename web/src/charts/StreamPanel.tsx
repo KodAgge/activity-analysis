@@ -229,6 +229,8 @@ export function StreamPanel({
     down: (event: PointerEvent) => void
     move: (event: PointerEvent) => void
     up: (event: PointerEvent) => void
+    cancel: (event: PointerEvent) => void
+    clearTap: () => void
     hoverMove: (event: PointerEvent) => void
     hoverLeave: (event: PointerEvent) => void
     restoreCursor: () => void
@@ -264,7 +266,8 @@ export function StreamPanel({
       previousChart.over.removeEventListener('pointerdown', previousListeners.down)
       previousChart.over.removeEventListener('pointermove', previousListeners.move)
       previousChart.over.removeEventListener('pointerup', previousListeners.up)
-      previousChart.over.removeEventListener('pointercancel', previousListeners.up)
+      previousChart.over.removeEventListener('pointercancel', previousListeners.cancel)
+      previousListeners.clearTap()
       previousChart.over.removeEventListener('pointermove', previousListeners.hoverMove)
       previousChart.over.removeEventListener('pointerleave', previousListeners.hoverLeave)
       previousChart.over.removeEventListener('mouseleave', previousListeners.restoreCursor)
@@ -277,10 +280,27 @@ export function StreamPanel({
     // hover; `touch-action: pan-y` in StreamPanel.module.css keeps a
     // vertical drag scrolling the page rather than being captured here. The
     // moment waits for `TOUCH_SIDEWAYS_SLOP_PX` of sideways travel, so a
-    // plain tap or a scroll swipe that starts on a chart picks nothing.
-    // Only the first finger down is tracked, so a second one can neither
-    // take the moment over nor leave it standing once the first lifts.
+    // scroll swipe that starts on a chart picks nothing: the browser ends
+    // it with a `pointercancel`. A plain tap, a finger lifted within the
+    // slop, reads the second under it, as a tap reads every other chart's
+    // readout, asked for by the maintainer on 2026-12-19; it stays until a
+    // tap outside this chart, where a drag's moment goes when the finger
+    // lifts. Only the first finger down is tracked, so a second one can
+    // neither take the moment over nor leave it standing once the first
+    // lifts.
     let touch: { id: number; x: number; y: number; dragging: boolean } | null = null
+    // While a tap's moment stands: a press anywhere outside this chart clears it.
+    let tapped = false
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && chart.over.contains(event.target)) return
+      clearTap()
+      storeRef.current?.setPointer(null)
+    }
+    const clearTap = () => {
+      if (!tapped) return
+      tapped = false
+      document.removeEventListener('pointerdown', outside, true)
+    }
     const down = (event: PointerEvent) => {
       if (event.pointerType !== 'touch') return
       // Suppresses the compatibility mouse events (mousedown, mousemove,
@@ -308,6 +328,26 @@ export function StreamPanel({
       if (idx !== null) storeRef.current?.setPointer(idx)
     }
     const up = (event: PointerEvent) => {
+      if (event.pointerType !== 'touch' || touch === null || event.pointerId !== touch.id) return
+      const { dragging, x, y } = touch
+      touch = null
+      if (dragging) {
+        clearTap()
+        storeRef.current?.setPointer(null)
+        return
+      }
+      const still = Math.max(Math.abs(event.clientX - x), Math.abs(event.clientY - y)) <= TOUCH_SIDEWAYS_SLOP_PX
+      const idx = still ? pointerIndex(chart, event.offsetX) : null
+      if (idx === null) return
+      storeRef.current?.setPointer(idx)
+      if (!tapped) {
+        tapped = true
+        document.addEventListener('pointerdown', outside, true)
+      }
+    }
+    // The browser took the gesture over, to scroll: it picks nothing, and
+    // a drag's moment goes as it does when the finger lifts.
+    const cancel = (event: PointerEvent) => {
       if (event.pointerType !== 'touch' || touch === null || event.pointerId !== touch.id) return
       const { dragging } = touch
       touch = null
@@ -351,11 +391,11 @@ export function StreamPanel({
     chart.over.addEventListener('pointerdown', down)
     chart.over.addEventListener('pointermove', move)
     chart.over.addEventListener('pointerup', up)
-    chart.over.addEventListener('pointercancel', up)
+    chart.over.addEventListener('pointercancel', cancel)
     chart.over.addEventListener('pointermove', hoverMove)
     chart.over.addEventListener('pointerleave', hoverLeave)
     chart.over.addEventListener('mouseleave', restoreCursor)
-    pointerListenersRef.current = { down, move, up, hoverMove, hoverLeave, restoreCursor }
+    pointerListenersRef.current = { down, move, up, cancel, clearTap, hoverMove, hoverLeave, restoreCursor }
     // `t` is the only thing this closure needs from props - `onChart`'s own
     // identity changing is harmless (`UPlot.tsx` never rebuilds on it), so
     // `t` is a plain dependency rather than another ref to keep current.

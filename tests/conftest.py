@@ -88,12 +88,14 @@ def ingested_store(tmp_path: Path, all_fit_fixtures: list[Path]) -> Paths:
 def api_client(ingested_store: Paths) -> Iterator[TestClient]:
     # As a context manager deliberately: that is what runs the lifespan, and
     # without it ``app.state.store`` never exists.
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         yield client
 
 
 @pytest.fixture
 def empty_api_client(tmp_path: Path) -> Iterator[TestClient]:
     """A store that has never been ingested into. Not an error state."""
-    with TestClient(create_app(Paths(root=tmp_path / "never-used"))) as client:
+    with TestClient(
+        create_app(Paths(root=tmp_path / "never-used")), base_url="http://localhost"
+    ) as client:
         yield client

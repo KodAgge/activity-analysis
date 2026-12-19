@@ -1,0 +1,43 @@
+/* The runs to rate, `PlanEfforts.tsx`: one row per run, its line over its control. */
+.list {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.row + .row {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--grid);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  margin: 0;
+}
+
+.run {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
+}
+
+.session {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  font-variant-numeric: proportional-nums;
+}
+
+.count {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}

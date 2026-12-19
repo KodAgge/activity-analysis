@@ -104,3 +104,43 @@ export function changeWords(nowBpm: number, earlierBpm: number): string {
   return `${String(Math.abs(change))} bpm ${change < 0 ? 'lower' : 'higher'} now`
 }
 
+/**
+ * How far apart two runs' readings may lie and still be joined by a line:
+ * each series' own smoothing window, 42 days for heart rate and 90 for
+ * decoupling. Across a longer gap the straight segment is not a value the
+ * mean held day by day, as `progressionMath.breakAtGaps` says of the
+ * predictions.
+ */
+export const HEART_RATE_WINDOW_DAYS = 42
+export const DECOUPLING_WINDOW_DAYS = 90
+
+/** The aerobic fitness chart's two series, each as the unbroken lines it is drawn in. */
+export interface AerobicSeries {
+  heartRate: Reading[][]
+  decoupling: Reading[][]
+}
+
+/**
+ * The card's two series over the chart's days, `[firstDay, lastDay]`, as
+ * the stored smoothed values `aerobicFitness` reads its figures from, each
+ * broken into lines at gaps longer than its window. Decoupling is the
+ * long runs' alone, as the Trends view draws it: at any other run the
+ * mean is not defined, not missing.
+ */
+export function aerobicSeries(items: TrendPoint[], firstDay: number, lastDay: number): AerobicSeries {
+  const lines = (field: SmoothedField, windowDays: number): Reading[][] => {
+    const inSpan = readings(items, field).filter((r) => r.day >= firstDay && r.day <= lastDay)
+    const out: Reading[][] = []
+    for (const reading of inSpan) {
+      const line = out.at(-1)
+      const last = line?.at(-1)
+      if (line === undefined || last === undefined || reading.day - last.day > windowDays) out.push([reading])
+      else line.push(reading)
+    }
+    return out
+  }
+  return {
+    heartRate: lines('hr_at_median_smoothed_bpm', HEART_RATE_WINDOW_DAYS),
+    decoupling: lines('decoupling_smoothed_pct', DECOUPLING_WINDOW_DAYS),
+  }
+}

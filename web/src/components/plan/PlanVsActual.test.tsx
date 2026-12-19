@@ -38,11 +38,11 @@ function lap(index: number, distance: number, seconds: number, maxHr: number) {
   return lapFixture({ lap_index: index, distance_m: distance, elapsed_time_s: seconds, max_hr_bpm: maxHr })
 }
 
-function renderCard(runs = [RUN], runLoads: RunLoad[] = []) {
+function renderCard(runs = [RUN], runLoads: RunLoad[] = [], session = SESSION) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <PlanVsActual session={SESSION} runs={runs} runLoads={runLoads} />
+      <PlanVsActual session={session} runs={runs} runLoads={runLoads} />
     </QueryClientProvider>,
   )
 }
@@ -111,6 +111,28 @@ describe('PlanVsActual', () => {
     expect(screen.getByText(/^2 runs on this day: they are compared as a whole/)).toBeInTheDocument()
     expect(screen.queryByRole('table')).toBeNull()
     expect(getMock).not.toHaveBeenCalledWith('/api/activities/{activity_id}/laps', expect.anything())
+  })
+
+  it('says no lap was pressed when a step change falls between auto-laps', async () => {
+    // 12.5 km then 3.5 km, run without a press: 16 auto-laps and a tail.
+    const long = {
+      ...SESSION,
+      kind: 'long',
+      steps: [
+        { role: 'work', repeat: 1, distance_m: 12500 },
+        { role: 'work', repeat: 1, distance_m: 3500 },
+      ],
+    } as unknown as Session
+    const laps = Array.from({ length: 16 }, (_, i) => lap(i, 1000, 360, 160))
+    laps.push(lapFixture({ lap_index: 16, trigger: 'session_end', distance_m: 44, elapsed_time_s: 15 }))
+    getMock.mockResolvedValue(jsonResult({ activity_id: 'run', laps }))
+    renderCard([RUN], [], long)
+    expect(
+      await screen.findByText(
+        "No lap was pressed between the planned steps, so this run's 17 laps cannot be lined up with them and it is compared as a whole.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
   })
 
   it('says the run is compared whole when its laps cannot be loaded', async () => {

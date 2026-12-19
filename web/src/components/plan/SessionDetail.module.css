@@ -218,6 +218,21 @@
   gap: var(--space-3);
 }
 
+/* One run's effort control in the dialog's How it felt card, under the
+   run's name when the session counts more than one. */
+.effort {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.effortRun {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: proportional-nums;
+}
+
 /* The dialog's workout card: the head and the profile on one surface. */
 .workout {
   display: flex;

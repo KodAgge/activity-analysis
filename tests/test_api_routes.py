@@ -125,7 +125,7 @@ def store_with_route(ingested_store: Paths, route_ids: list[str]) -> Paths:
 
 @pytest.fixture
 def route_client(store_with_route: Paths) -> Iterator[TestClient]:
-    with TestClient(create_app(store_with_route)) as client:
+    with TestClient(create_app(store_with_route), base_url="http://localhost") as client:
         yield client
 
 
@@ -176,7 +176,7 @@ def test_a_route_with_no_eligible_run_has_no_record_at_all(
     runs["is_record"] = False
     write_route_runs(ingested_store, runs)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         listed = client.get("/api/routes").json()[0]
         detail = client.get(f"/api/routes/{ROUTE_ID}").json()["route"]
     for route in (listed, detail):
@@ -223,7 +223,7 @@ def test_the_list_orders_by_run_count_then_name(ingested_store: Paths) -> None:
             ]
         ),
     )
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         names = [r["name"] for r in client.get("/api/routes").json()]
     assert names == [
         "Jönköping 8.0 km",

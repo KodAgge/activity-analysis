@@ -1491,8 +1491,83 @@ describe('StreamPanel', () => {
       })
 
       expect(down.defaultPrevented).toBe(true)
-      // A plain tap, with no sideways travel yet, picks nothing.
+      // A finger down, not yet lifted, picks nothing: it may still be a swipe.
       expect(store.getSnapshot().pointer).toBeNull()
+    })
+
+    it('reads the second under a tap, and keeps it until a press outside the chart', () => {
+      const t = [0, 1, 2]
+      const values = [140, 141, 142]
+      const store = renderWithMoment(
+        <StreamPanel channel="hr" t={t} values={values} paused={FLAT(3)} outage={FLAT(3)} average={null} />,
+      )
+      const instance = lastInstance()
+
+      // posToIdx is mocked as round(left / 10): 20 lands on index 2.
+      act(() => instance.over.dispatchEvent(touchEvent('pointerdown', 20, 100, 20)))
+      expect(store.getSnapshot().pointer).toBeNull()
+      // A finger lifted within the slop is a tap.
+      act(() => instance.over.dispatchEvent(touchEvent('pointerup', 22, 101, 22)))
+      expect(store.getSnapshot().pointer).toBe(2)
+      expect(screen.getByText(/^142/)).toHaveAttribute('aria-hidden', 'true')
+
+      // A second tap on the chart moves it.
+      act(() => instance.over.dispatchEvent(touchEvent('pointerdown', 10, 100, 10)))
+      expect(store.getSnapshot().pointer).toBe(2)
+      act(() => instance.over.dispatchEvent(touchEvent('pointerup', 10, 100, 10)))
+      expect(store.getSnapshot().pointer).toBe(1)
+
+      // A press anywhere else on the page clears it.
+      act(() => {
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }))
+      })
+      expect(store.getSnapshot().pointer).toBeNull()
+    })
+
+    it('reads nothing from a finger that travelled past the slop before lifting, or that the browser took to scroll', () => {
+      const t = [0, 1, 2]
+      const values = [140, 141, 142]
+      const store = renderWithMoment(
+        <StreamPanel channel="hr" t={t} values={values} paused={FLAT(3)} outage={FLAT(3)} average={null} />,
+      )
+      const instance = lastInstance()
+
+      // Mostly vertical travel, never a drag, lifted past the slop: a flick, not a tap.
+      act(() => instance.over.dispatchEvent(touchEvent('pointerdown', 10, 100, 10)))
+      act(() => instance.over.dispatchEvent(touchEvent('pointermove', 11, 110, 11)))
+      act(() => instance.over.dispatchEvent(touchEvent('pointerup', 11, 110, 11)))
+      expect(store.getSnapshot().pointer).toBeNull()
+
+      // A finger the browser took over to scroll ends in a cancel, never an up.
+      act(() => instance.over.dispatchEvent(touchEvent('pointerdown', 10, 100, 10)))
+      act(() => instance.over.dispatchEvent(touchEvent('pointercancel', 10, 100, 10)))
+      expect(store.getSnapshot().pointer).toBeNull()
+    })
+
+    it('lets a drag take over from a tap, and clears both when the dragging finger lifts', () => {
+      const t = [0, 1, 2]
+      const values = [140, 141, 142]
+      const store = renderWithMoment(
+        <StreamPanel channel="hr" t={t} values={values} paused={FLAT(3)} outage={FLAT(3)} average={null} />,
+      )
+      const instance = lastInstance()
+
+      act(() => instance.over.dispatchEvent(touchEvent('pointerdown', 0, 100, 0)))
+      act(() => instance.over.dispatchEvent(touchEvent('pointerup', 0, 100, 0)))
+      expect(store.getSnapshot().pointer).toBe(0)
+
+      act(() => instance.over.dispatchEvent(touchEvent('pointerdown', 10, 100, 10)))
+      act(() => instance.over.dispatchEvent(touchEvent('pointermove', 20, 100, 20)))
+      expect(store.getSnapshot().pointer).toBe(2)
+      act(() => instance.over.dispatchEvent(touchEvent('pointerup', 20, 100, 20)))
+      expect(store.getSnapshot().pointer).toBeNull()
+
+      // The tap's outside listener went with it: a press elsewhere now does nothing to a later moment.
+      act(() => store.setPointer(1))
+      act(() => {
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }))
+      })
+      expect(store.getSnapshot().pointer).toBe(1)
     })
 
     it('picks the moment from a touch drag once it has moved sideways more than vertically', () => {

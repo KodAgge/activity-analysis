@@ -18,6 +18,8 @@ from activity_analysis.plan.models import (
     EXPECTED_VDOT_START_TOLERANCE,
     RUNNING_KINDS,
     ZONE_MINUTES_TOLERANCE,
+    Checkpoint,
+    Outcome,
     PlanDraft,
     PlanVersion,
     Session,
@@ -53,6 +55,42 @@ def resolve_pointer(document: Any, pointer: str) -> Any:
 
 def _sessions(draft: PlanDraft) -> dict[str, Session]:
     return {s.id: s for week in draft.weeks for s in week.sessions}
+
+
+#: The verdicts under which a checkpoint was not run at its distance, so it has no time.
+_UNTIMED_VERDICTS = frozenset({"partial", "missed", "moved", "replaced"})
+
+
+def checkpoints_without_result(
+    plan: PlanDraft, data_through: date | None
+) -> list[tuple[Checkpoint, Session, Outcome | None]]:
+    """Each checkpoint still owed a ``result_time_s``, with its session and its outcome.
+
+    That is a checkpoint without a result whose session is dated on or before
+    ``data_through`` and has no outcome saying it was not run at its distance:
+    an outcome of ``done``, or none yet. The Checkpoints card shows "Run, no
+    time" for such a checkpoint until a revision records its time. Nothing is
+    owed before any run, with ``data_through`` null, and nothing by a
+    checkpoint that is the race itself, whose time is the goal's ``result``,
+    as the card reads it.
+    """
+    if data_through is None:
+        return []
+    sessions = _sessions(plan)
+    outcomes = {o.session_id: o for o in plan.outcomes}
+    owed: list[tuple[Checkpoint, Session, Outcome | None]] = []
+    for checkpoint in plan.checkpoints:
+        session = sessions.get(checkpoint.session_id)
+        outcome = outcomes.get(checkpoint.session_id)
+        if (
+            checkpoint.result_time_s is None
+            and session is not None
+            and session.date <= data_through
+            and not (session.kind == "race" and session.date == plan.goal.race_date)
+            and (outcome is None or outcome.verdict not in _UNTIMED_VERDICTS)
+        ):
+            owed.append((checkpoint, session, outcome))
+    return owed
 
 
 def _garmin_vo2max_known(context: Mapping[str, Any]) -> bool:
@@ -385,6 +423,13 @@ def check_draft(
             problems.append(
                 f"checkpoint {checkpoint.session_id} gives a result, but its session is dated "
                 f"{session.date}, which is not in the past of the data"
+            )
+    for checkpoint, session, outcome in checkpoints_without_result(draft, data_through):
+        if outcome is not None:
+            problems.append(
+                f"checkpoint {checkpoint.session_id} was run on {session.date}, by its outcome "
+                "done, but gives no result_time_s; record the time it was run in, at the "
+                "distance of its target"
             )
     # A change may also name a session the accepted version had and the draft removes.
     removable = set(_sessions(previous)) if previous is not None else set()

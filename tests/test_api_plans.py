@@ -46,7 +46,7 @@ def paths(tmp_path: Path) -> Paths:
 
 @pytest.fixture
 def client(paths: Paths) -> Iterator[TestClient]:
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         yield client
 
 

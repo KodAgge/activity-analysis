@@ -20,6 +20,15 @@ import type { SnapshotData } from './snapshotData'
  * fragment, so the phone's back button still closes it. Any other route,
  * an activity a run chip links to or another goal, is the
  * not-in-snapshot page.
+ *
+ * The page's tabs are `?tab=` in the fragment too, so the phone's back
+ * button steps back through them. The snapshot offers Summary, Progression
+ * and Schedule: the last tab, every goal's versions, needs every goal,
+ * so `Plan`, drawn with `allPlans={false}`, opens a `?tab=plans` on Summary.
+ *
+ * The page holds the requests of `snapshot.version` only,
+ * so a `?version=N` for another is dropped from the fragment, and the page
+ * shows what it does for a number no version has: the version it opens on.
  */
 export function createSnapshotRouter(snapshot: SnapshotData, history: RouterHistory = createHashHistory()) {
   const goalId = snapshot.goal_id
@@ -56,6 +65,11 @@ export function createSnapshotRouter(snapshot: SnapshotData, history: RouterHist
     getParentRoute: () => rootRoute,
     path: '/plan/$goalId',
     validateSearch: validatePlanSearch,
+    beforeLoad: ({ search, params }) => {
+      if (search.version === undefined || search.version === snapshot.version) return
+      const { version: _dropped, ...rest } = search
+      throw redirect({ to: '/plan/$goalId', params: { goalId: params.goalId }, search: rest, replace: true })
+    },
     component: () => <SnapshotPlan goalId={goalId} />,
   })
 

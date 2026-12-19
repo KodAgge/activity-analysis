@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { calendarDayOfDate } from '../../format'
 import { bareTrendPoint, errorResult, jsonResult, trendsResult } from '../../testFixtures'
 import type { ApiGetResult } from '../../testFixtures'
 import { AerobicFitness } from './AerobicFitness'
@@ -21,11 +22,14 @@ function answer(result: ApiGetResult): void {
   )
 }
 
+/** The chart's axis: from 1 October to a race on 10 January. */
+const CHART_DAYS = { firstDay: calendarDayOfDate('2026-10-01'), lastDay: calendarDayOfDate('2027-01-10') }
+
 function renderCard() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <AerobicFitness today={new Date(2026, 11, 5)} />
+      <AerobicFitness today={new Date(2026, 11, 5)} chartDays={CHART_DAYS} />
     </QueryClientProvider>,
   )
 }
@@ -106,5 +110,49 @@ describe('AerobicFitness', () => {
     expect(
       await screen.findByText(/The heart rate at reference pace could not be loaded: the derived layer is being rebuilt/),
     ).toBeInTheDocument()
+  })
+
+  it('charts the two series over the plan, leaving out the runs before its axis', async () => {
+    answer(
+      jsonResult(
+        trendsResult(
+          [
+            hr('2026-09-08', 150.4),
+            hr('2026-11-03', 146),
+            longRun('2026-11-22', 4.26),
+            hr('2026-11-24', 145),
+            hr('2026-12-01', 143.6),
+          ],
+          MEDIAN_MPS,
+        ),
+      ),
+    )
+    const { container } = renderCard()
+    const chart = await screen.findByRole('img', { name: /^Aerobic fitness from 1 Oct to 10 Jan/ })
+    // 8 September is before the axis, so the line runs from 3 November.
+    expect(chart).toHaveAccessibleName(
+      'Aerobic fitness from 1 Oct to 10 Jan: heart rate at the median reference pace, 42-day mean, 146 bpm on 3 Nov to 144 bpm on 1 Dec; long-run decoupling, 90-day mean, +4.3% on 22 Nov.',
+    )
+    const heartRate = container.querySelector('[data-panel="heart-rate"] polyline[data-mark="measured"]')
+    expect(heartRate?.getAttribute('points')?.split(' ')).toHaveLength(3)
+    // One long run is a dot, under the 5% durability line it is read against.
+    const decoupling = container.querySelector('[data-panel="decoupling"]')
+    expect(decoupling?.querySelectorAll('circle[data-mark="measured"]')).toHaveLength(1)
+    expect(decoupling?.querySelector('[data-mark="reference"]')).not.toBeNull()
+    expect(within(chart).getByText('5% durability')).toBeInTheDocument()
+  })
+
+  it('says over the chart that no run of these weeks has a reading, when only earlier runs do', async () => {
+    answer(jsonResult(trendsResult([hr('2026-08-01', 150), hr('2026-09-01', 148)], MEDIAN_MPS)))
+    renderCard()
+    expect(await screen.findByText('No run over these weeks has heart rate at reference pace.')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /^Aerobic fitness from/ })).toBeNull()
+  })
+
+  it('draws no chart when no run has heart rate at reference pace at all, which the card already says', async () => {
+    answer(jsonResult(trendsResult([bareTrendPoint('2026-12-01', { cadence_at_median_smoothed_spm: 172 })])))
+    renderCard()
+    expect(await screen.findByText('No run has heart rate at reference pace yet.')).toBeInTheDocument()
+    expect(screen.queryByText('No run over these weeks has heart rate at reference pace.')).toBeNull()
   })
 })

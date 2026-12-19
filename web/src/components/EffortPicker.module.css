@@ -1,0 +1,120 @@
+/*
+ * The effort control, `EffortPicker.tsx`: ten values, the scale's two ends
+ * under them, and a note row. A container, so the values set themselves by
+ * the control's own width rather than the screen's.
+ */
+.picker {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-2);
+  max-inline-size: 32rem;
+}
+
+/* Ten across; two rows of five below 30rem, where ten would each be under
+   2.75rem (44px) wide, too narrow for a thumb: every phone gets the two
+   rows, a desktop column or dialog the one. Every value is at least
+   2.75rem tall too, the touch target the app's controls keep. */
+.values {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+@container (width < 30rem) {
+  .values {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.value {
+  min-block-size: 2.75rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+  font-variant-numeric: proportional-nums;
+  cursor: pointer;
+}
+
+.value:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+/* The logged value, marked as a chosen segment is in `Segmented`: accent
+   ink, an inset accent ring and an accent tint, none of which resizes it. */
+.value[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+  color: var(--accent);
+  font-weight: var(--weight-bold);
+}
+
+.value:focus-visible,
+.action:focus-visible,
+.note:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.value:disabled {
+  cursor: progress;
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+}
+
+.noteRow {
+  display: flex;
+  gap: var(--space-2);
+  align-items: stretch;
+}
+
+.note {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.action {
+  flex: none;
+  min-block-size: 2.75rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.status,
+.failure {
+  margin: 0;
+  font-size: var(--text-caption);
+}
+
+.status {
+  min-block-size: 1lh;
+  color: var(--ink-dim);
+}
+
+.failure {
+  color: var(--accent);
+}

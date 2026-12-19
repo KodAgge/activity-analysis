@@ -202,6 +202,70 @@ describe('ProgressionScatter', () => {
     expect(points).toHaveLength(3)
   })
 
+  it('marks no effort more than 30 s/km slower than the slowest record, and keeps one exactly at the margin', async () => {
+    // 30 s/km over 5 km is 150 s: the slowest record is 26:00, so 28:30 is kept and 28:31 is not.
+    const { container } = renderScatter([
+      ...LADDER,
+      point({ activity_id: 'edge', start_time_utc: '2024-07-01T08:00:00Z', elapsed_time_s: 1710, is_record: false }),
+      point({ activity_id: 'slow', start_time_utc: '2024-08-01T08:00:00Z', elapsed_time_s: 1711, is_record: false }),
+      point({
+        activity_id: 'slow-treadmill',
+        start_time_utc: '2024-08-15T08:00:00Z',
+        elapsed_time_s: 2400,
+        is_eligible: false,
+        is_record: false,
+        ineligible_reason: 'treadmill: distance is from an uncalibrated footpod',
+      }),
+    ])
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(circles(container).map((c) => c.getAttribute('data-activity-id')).sort()).toEqual(
+      ['edge', 'fastest', 'first', 'slower', 'treadmill'],
+    )
+  })
+
+  it('keeps the date axis, the staircase and the predictions out to the newest effort when every recent one is left unmarked', async () => {
+    const record = point({ activity_id: 'record', start_time_utc: '2024-03-01T08:00:00Z', elapsed_time_s: 1500 })
+    const easy = (id: string, when: string) =>
+      point({ activity_id: id, start_time_utc: when, elapsed_time_s: 2100, is_record: false })
+    const predictions = (['2024-09-01', '2024-10-01', '2024-11-01'] as const).map((day, i) => ({
+      activity_id: `p${String(i)}`,
+      start_time_utc: `${day}T08:00:00Z`,
+      utc_offset_s: null,
+      best_efforts_vdot: null,
+      best_efforts_s: 1490,
+      best_efforts_low_s: null,
+      best_efforts_high_s: null,
+      ordinary_runs_s: 1520,
+      ordinary_runs_low_s: null,
+      ordinary_runs_high_s: null,
+    }))
+    const { container } = renderInRouter(
+      <ProgressionScatter
+        points={[record, easy('easy-1', '2024-10-15T08:00:00Z'), easy('easy-2', '2024-12-01T08:00:00Z')]}
+        distanceM={5000}
+        predictions={predictions}
+        showIneligible
+        ariaLabel="5 km progression"
+      />,
+    )
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(circles(container).map((c) => c.getAttribute('data-activity-id'))).toEqual(['record'])
+    const recordCircle = circleFor(container, 'record')
+    // The left-out efforts at 35:00 do not stretch the ladder up to them.
+    const ladder = Array.from(container.querySelectorAll('text'))
+      .map((t) => /^(\d+):(\d\d)$/.exec(t.textContent ?? ''))
+      .flatMap((m) => (m === null ? [] : [Number(m[1]) * 60 + Number(m[2])]))
+    expect(ladder.length).toBeGreaterThan(0)
+    expect(Math.max(...ladder)).toBeLessThan(2100)
+    for (const model of ['best_efforts', 'ordinary_runs']) {
+      expect(container.querySelector(`polyline[data-series="${model}"]`)?.getAttribute('points')?.split(' ')).toHaveLength(3)
+    }
+    // The record's best still holds out to the newest effort, months to its right.
+    const stair = container.querySelector('[data-testid="staircase"]')
+    const lastX = Number((stair?.getAttribute('points') ?? '').trim().split(' ').at(-1)?.split(',')[0])
+    expect(lastX).toBeGreaterThan(Number(recordCircle.getAttribute('cx')) + 100)
+  })
+
   it('draws an ineligible effort in a distinct muted style and never as a record, even when it is the fastest', async () => {
     // The treadmill effort above is 1300 s, faster than every record. A
     // chart that marked records from the times would crown it.

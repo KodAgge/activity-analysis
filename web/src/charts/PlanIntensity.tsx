@@ -1,11 +1,14 @@
 import { useId } from 'react'
 import { Absent } from '../components/Absent'
 import { kindSlotClass } from '../components/plan/sessionMarks'
-import { distance } from '../format'
+import { calendarDayOfDate, distance } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutContent } from './ChartReadout'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
+  PLAN_CHART_HEIGHT_PX,
   distanceLadder,
   linearScale,
+  planWeekHeading,
   plotBox,
   weekStride,
 } from './planChartMath'
@@ -14,6 +17,8 @@ import type { MixWeek } from './planShapeMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
+import { shareOf } from './zoneAreaMath'
 import styles from './PlanIntensity.module.css'
 
 export interface PlanIntensityProps {
@@ -36,13 +41,6 @@ const SEGMENTS: readonly { segment: Segment; label: string; slot: string; of: (w
 
 const WEEK_LABEL_DY = 16
 /**
- * Taller than `PLAN_CHART_HEIGHT_PX`: on a desktop the chart stands beside
- * the VO2max outlook's two panels and shares their plot row, so it takes
- * their height rather than leaving a band of white over its key.
- */
-const INTENSITY_HEIGHT_PX = 240
-
-/**
  * The stat row over the bars: the detailed weeks' planned kilometres of
  * each intensity, in the key's own words. An outline week has no split,
  * so it counts in none of them.
@@ -59,6 +57,40 @@ function mixStats(weeks: MixWeek[]): PlanChartStat[] {
 const LADDER_LABEL_DX = 6
 
 /**
+ * A week's readout, as the time in zone chart's: each intensity top first
+ * in the key's swatch with its distance and share of the week, and the
+ * week's distance in all. An outline week is its one hatched bar.
+ */
+function mixReadout(week: MixWeek): Omit<ReadoutContent, 'heading'> {
+  if (week.outlineM !== null) {
+    return {
+      rows: [
+        {
+          key: 'outline',
+          name: 'Not yet detailed',
+          swatch: <span className={`${styles.swatch} ${styles.swatchOutline}`} />,
+          value: distance(week.outlineM, 1),
+        },
+      ],
+    }
+  }
+  const all = SEGMENTS.reduce((sum, seg) => sum + seg.of(week), 0)
+  return {
+    rows: [...SEGMENTS].reverse().map((seg) => {
+      const share = shareOf(seg.of(week), all)
+      return {
+        key: seg.segment,
+        name: seg.label,
+        swatch: <span className={`${styles.swatch} ${seg.slot}`} />,
+        value: distance(seg.of(week), 1),
+        extra: share === null ? '' : `${String(share)}%`,
+      }
+    }),
+    total: { key: 'total', name: 'In all', value: distance(all, 1), extra: '' },
+  }
+}
+
+/**
  * The plan's planned distance per week, split by intensity: one stacked
  * bar per week of easy running, the work of the quality sessions, and the
  * work of the time trials and the race, as `planShapeMath.sessionMix`
@@ -72,10 +104,11 @@ const LADDER_LABEL_DX = 6
 export function PlanIntensity({ weeks }: PlanIntensityProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const hatchId = `plan-intensity-hatch-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`
+  const hoverAt = useSvgHover()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
 
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
-  const height = INTENSITY_HEIGHT_PX
+  const height = PLAN_CHART_HEIGHT_PX
   const plot = plotBox(width, height)
   const totals = weeks.map((w) => w.outlineM ?? w.easyM + w.qualityM + w.raceM)
   const ladder = distanceLadder(Math.max(...totals))
@@ -92,12 +125,19 @@ export function PlanIntensity({ weeks }: PlanIntensityProps) {
     )
     return `${head}, ${parts.join(', ')}.`
   })
+  const { hover, x: hoverX, panelProps } = hoverAt(
+    slots.map((s) => s.centre),
+    plot.left,
+    plot.right,
+  )
+  const hovered = hover === null ? undefined : weeks[hover.index]
+
   const label = `Weekly intensity mix, planned distance per week by intensity. ${described.join(' ')}`
 
   return (
     <div className={styles.chart} data-chart="">
       <PlanChartStats stats={mixStats(weeks)} />
-      <div className={styles.panel} ref={panelRef} data-part="panel">
+      <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           <defs>
             <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -159,7 +199,17 @@ export function PlanIntensity({ weeks }: PlanIntensityProps) {
               </g>
             )
           })}
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hovered !== undefined && (
+          <ChartReadout
+            heading={planWeekHeading(hover.index + 1, calendarDayOfDate(hovered.startDate))}
+            {...mixReadout(hovered)}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-intensity-readout"
+          />
+        )}
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">
         {SEGMENTS.map((s) => (

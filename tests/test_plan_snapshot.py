@@ -32,6 +32,7 @@ from activity_analysis.plan.snapshot import (
     goal_requests,
     js_number,
     laps_requests,
+    opened_version,
     plan_requests,
     plan_span_request,
     render_page,
@@ -116,11 +117,10 @@ def _span_runs(plan: dict[str, Any], runs: list[dict[str, Any]]) -> list[dict[st
 def test_the_requests_are_the_contract_the_plan_view_is_held_to() -> None:
     """``planRequests.test.tsx`` holds the Plan view to the same list."""
     detail = CONTRACT["detail"]
-    laps = [
-        r
-        for v in detail["versions"]
-        for r in laps_requests(v["plan"], _span_runs(v["plan"], CONTRACT["runs"]))
-    ]
+    version = opened_version(detail)
+    assert version is not None
+    assert version["number"] == CONTRACT["version"]
+    laps = laps_requests(version["plan"], _span_runs(version["plan"], CONTRACT["runs"]))
     computed = [
         "/api/plans",
         request_key(f"/api/plans/{detail['goal_id']}"),
@@ -128,6 +128,53 @@ def test_the_requests_are_the_contract_the_plan_view_is_held_to() -> None:
         *first_page_keys(list(dict.fromkeys(laps))),
     ]
     assert computed == CONTRACT["requests"]
+
+
+def _goal(*statuses: str) -> dict[str, Any]:
+    """A goal's detail with one version of the contract's first plan per status, numbered from 1."""
+    plan = CONTRACT["detail"]["versions"][0]["plan"]
+    versions = [{"number": n, "status": s, "plan": plan} for n, s in enumerate(statuses, 1)]
+    return {"goal_id": GOAL, "status": "active", "versions": versions}
+
+
+@pytest.mark.parametrize(
+    ("statuses", "opened"),
+    [
+        # A goal with one version: that one, accepted or still pending.
+        (("accepted",), 1),
+        (("proposed",), 1),
+        # A pending version: the one the page opens on, the older accepted one left out.
+        (("accepted", "proposed"), 2),
+        (("superseded", "accepted", "proposed"), 3),
+        # A closed goal: its accepted version, the superseded and rejected ones left out.
+        (("superseded", "accepted", "rejected"), 2),
+        (("superseded", "accepted", "withdrawn", "rejected"), 2),
+        # Nothing accepted or pending: the newest, as planMath.shownVersion falls back.
+        (("rejected", "withdrawn"), 2),
+        ((), None),
+    ],
+)
+def test_the_page_embeds_only_the_version_it_opens_on(
+    statuses: tuple[str, ...], opened: int | None
+) -> None:
+    """``planMath.shownVersion`` with no ``?version=N``."""
+    version = opened_version(_goal(*statuses))
+    assert (None if version is None else version["number"]) == opened
+
+
+def test_the_requests_of_a_version_the_page_does_not_embed_are_not_asked_for() -> None:
+    detail = _goal("superseded", "accepted")
+    # An older version over other weeks, so it asks for other spans.
+    older = json.loads(json.dumps(detail["versions"][0]["plan"]))
+    older["weeks"] = older["weeks"][1:]
+    detail["versions"][0]["plan"] = older
+    assert set(plan_requests(older)) - set(plan_requests(detail["versions"][1]["plan"]))
+    assert set(goal_requests(detail)) == {
+        Request("/api/threshold"),
+        Request("/api/fitness"),
+        Request("/api/trends"),
+        *plan_requests(detail["versions"][1]["plan"]),
+    }
 
 
 def _run(activity_id: str, start: str, offset: int | None = 3600) -> dict[str, Any]:
@@ -240,6 +287,9 @@ def test_the_page_embeds_every_response_the_plan_view_reads(planned: Paths, temp
     expected = ["/api/plans", f"/api/plans/{GOAL}", *first_page_keys(goal_requests(detail))]
     assert sorted(responses) == sorted(expected)
     assert [v["number"] for v in detail["versions"]] == [1, 2]
+    # Version 2 is pending, so it is the one the page opens on: the page
+    # holds nothing of version 1 but its place in the detail.
+    assert data["version"] == 2
     for key, response in responses.items():
         # The threshold is a 200 with no estimate on an empty store; every
         # status is whatever the server answered, kept with the body.
@@ -352,6 +402,24 @@ def test_nothing_embedded_holds_a_position(
     # `populations`, which holds no position.
     positional = r"(^|_)(lat|lon|lng|latitude|longitude)(_|$)|position|coordinates|geometry|place"
     assert not {k for k in found if re.search(positional, k)}
+
+
+def test_no_embedded_activity_carries_a_track(
+    ingested_store: Paths, tmp_path: Path, template: Path
+) -> None:
+    """Every fixture run has a stored track, and none reaches the page."""
+    _propose_e2e_plan(ingested_store)
+    responses = _data(write_snapshot(ingested_store, tmp_path / "plan.html").read_text())[
+        "responses"
+    ]
+    rows = [
+        item
+        for key, response in responses.items()
+        if key.startswith("/api/activities?")
+        for item in response["body"]["items"]
+    ]
+    assert rows
+    assert all(row.get("track") is None for row in rows)
 
 
 # The command ------------------------------------------------------------------

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { calendarDayOfDate } from '../format'
 import { NO_EXPECTED_LOAD, PlanFitness } from './PlanFitness'
 import type { PlanFitnessProps } from './PlanFitness'
+import { dayX, hoverSvgAt, readoutNotes, readoutRows } from './svgHoverTestUtils'
 
 const day = calendarDayOfDate
 
@@ -105,5 +106,42 @@ describe('PlanFitness', () => {
   it('stands absent with neither series', () => {
     render(<PlanFitness {...PROPS} expected={[]} measured={[]} start={null} raceMorning={null} measuredNote="Loading." />)
     expect(screen.getByRole('note')).toHaveTextContent('No measured or expected fitness and fatigue over this plan. Loading.')
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-fitness-readout')
+    const svg = () => screen.getByRole('img', { name: /Fitness and fatigue/ })
+
+    it("names the week under the pointer and states each series' weekly means there", () => {
+      render(<PlanFitness {...PROPS} />)
+      hoverSvgAt(svg(), dayX(day('2027-01-07'), PROPS.firstDay, PROPS.raceDay))
+      expect(readout().querySelector('p')).toHaveTextContent('Week of 4 Jan')
+      expect(readoutRows(readout())).toEqual({
+        'measured-ctl': ['Fitness (CTL)', '52.0', 'measured'],
+        'measured-atl': ['Fatigue (ATL)', '60.0', 'measured'],
+        'measured-form': ['Form', '-8.0', 'measured'],
+      })
+      expect(readoutNotes(readout())).toEqual(['Weekly means'])
+    })
+
+    it('states the measured and the expected means of a week that has both, measured first', () => {
+      render(<PlanFitness {...PROPS} />)
+      hoverSvgAt(svg(), dayX(day('2027-02-11'), PROPS.firstDay, PROPS.raceDay))
+      expect(Object.keys(readoutRows(readout()))).toEqual([
+        'measured-ctl',
+        'measured-atl',
+        'measured-form',
+        'expected-ctl',
+        'expected-atl',
+        'expected-form',
+      ])
+      expect(readoutRows(readout())['expected-form']).toEqual(['Form', '-22.0', 'expected'])
+    })
+
+    it('reads a single expected week anywhere over the plot', () => {
+      render(<PlanFitness {...PROPS} measured={[]} expected={PROPS.expected.slice(2)} />)
+      hoverSvgAt(svg(), 60)
+      expect(readoutRows(readout())['expected-form']).toEqual(['Form', '+5.0', 'expected'])
+    })
   })
 })

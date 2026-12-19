@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -152,3 +154,63 @@ def test_two_efforts_for_one_run_are_refused_on_read(tmp_path: Path):
     paths.athlete_log.write_text(json.dumps({"default": {"efforts": [effort, effort]}}))
     with pytest.raises(AthleteLogError, match="same activity"):
         athlete_log.read_all(paths)
+
+
+def test_an_effort_note_over_the_limit_is_refused_once_trimmed():
+    limit = athlete_log.MAX_EFFORT_NOTE_LENGTH
+    log, effort = athlete_log.set_effort(
+        AthleteLog(), activity_id="a", rpe=5, note=f"  {'x' * limit}  ", now=NOW
+    )
+    assert effort.note == "x" * limit
+    with pytest.raises(AthleteLogError, match=f"at most {limit} characters"):
+        athlete_log.set_effort(log, activity_id="a", rpe=5, note="x" * (limit + 1), now=NOW)
+
+
+def test_a_stored_note_over_the_limit_still_reads(tmp_path: Path):
+    """The limit refuses a new note; a longer one stored before it is not an unreadable log."""
+    paths = Paths(root=tmp_path)
+    paths.data.mkdir()
+    long_note = "x" * (athlete_log.MAX_EFFORT_NOTE_LENGTH + 10)
+    effort = {"activity_id": "a", "rpe": 5, "note": long_note, "recorded_at": NOW.isoformat()}
+    paths.athlete_log.write_text(json.dumps({DEFAULT_ATHLETE_ID: {"efforts": [effort]}}))
+    assert athlete_log.read(paths, DEFAULT_ATHLETE_ID).efforts[0].note == long_note
+
+
+def test_concurrent_updates_each_keep_the_others_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The server writes from a thread pool, so two efforts set at once must both be stored.
+
+    Each read is slowed so every thread would read before any writes, which
+    without the lock drops all but the last thread's effort.
+    """
+    paths = Paths(root=tmp_path)
+    read = athlete_log.read
+
+    def slow_read(p: Paths, athlete_id: str) -> AthleteLog:
+        log = read(p, athlete_id)
+        time.sleep(0.05)
+        return log
+
+    monkeypatch.setattr(athlete_log, "read", slow_read)
+    runs = [f"run-{i}" for i in range(6)]
+    with ThreadPoolExecutor(max_workers=len(runs)) as pool:
+        list(
+            pool.map(
+                lambda run: athlete_log.log_effort(
+                    paths, DEFAULT_ATHLETE_ID, activity_id=run, rpe=5, note=None, now=NOW
+                ),
+                runs,
+            )
+        )
+    stored = read(paths, DEFAULT_ATHLETE_ID)
+    assert sorted(e.activity_id for e in stored.efforts) == runs
+
+
+def test_an_update_that_raises_stores_nothing(tmp_path: Path):
+    paths = Paths(root=tmp_path)
+    athlete_log.log_effort(paths, DEFAULT_ATHLETE_ID, activity_id="a", rpe=5, note=None, now=NOW)
+    before = paths.athlete_log.read_bytes()
+    with pytest.raises(AthleteLogError):
+        athlete_log.forget_effort(paths, DEFAULT_ATHLETE_ID, "b")
+    assert paths.athlete_log.read_bytes() == before

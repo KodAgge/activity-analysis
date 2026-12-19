@@ -698,4 +698,4 @@ def serve(
         )
     if open_browser:
         _open_once_listening(host, port)
-    uvicorn.run(create_app(paths, frontend=build), host=host, port=port)
+    uvicorn.run(create_app(paths, frontend=build, host=host), host=host, port=port)

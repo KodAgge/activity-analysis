@@ -822,6 +822,17 @@ test('the overview draws time in zone over time, grouped by the week, month or y
   await zones.getByText('Year', { exact: true }).click()
   await expect(page).toHaveURL(/[?&]zones=year/)
   await expect(zones.getByRole('img')).toHaveAccessibleName(/over 1 year/)
+  // The readout every chart without one of its own shares, `ChartReadout`:
+  // the year, each zone top first with its time and share, and the total.
+  const plot = await zones.locator('.u-over').boundingBox()
+  if (plot === null) throw new Error('no plot')
+  await page.mouse.move(plot.x + plot.width / 2, plot.y + plot.height / 2)
+  const readout = zones.getByTestId('zone-area-readout')
+  await expect(readout.locator('p').first()).toHaveText(/^2026/)
+  await expect(readout.locator('[data-row]')).toHaveCount(7)
+  await expect(readout.locator('[data-row="total"]')).toContainText('In all')
+  await page.mouse.move(0, 0)
+  await expect(readout).toHaveCount(0)
 
   await zones.getByText('Month', { exact: true }).click()
   await zones.getByText('%', { exact: true }).click()

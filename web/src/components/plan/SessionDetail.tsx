@@ -1,7 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { effortsByRun } from '../../api/efforts'
+import { describeApiError } from '../../api/errors'
+import { queries } from '../../api/queries'
 import type { components } from '../../api/schema'
+import { WritesContext } from '../../api/writes'
 import {
   calendarDayOfDate,
   calendarDayOfLocalDate,
@@ -21,6 +26,8 @@ import {
   weekdayDayMonthNear,
 } from '../../format'
 import { SessionProfile } from '../../charts/SessionProfile'
+import { EffortPicker } from '../EffortPicker'
+import { EffortAbout } from '../RunEffort'
 import { isHard, stepSpeed } from '../../charts/sessionProfileMath'
 import { PlanCard, PlanSurface } from './PlanCard'
 import { PlanProse } from './PlanProse'
@@ -83,6 +90,11 @@ export interface SessionDetailProps {
    */
   actual?: ReactNode
   /**
+   * How hard the session's runs felt, set after how the run went: the
+   * dialog's `SessionEffort` for a done session. None elsewhere.
+   */
+  effort?: ReactNode
+  /**
    * Whether the body holds the steps. `NextSession` sets them on a card of
    * their own, `StepTable`, as the dialog sets them on a surface of their
    * own, so the page and the dialog are one layout.
@@ -126,6 +138,7 @@ export function SessionDetail({
   withDescription = true,
   withSteps = true,
   actual = null,
+  effort = null,
 }: SessionDetailProps) {
   const { session, phase } = entry
   const Title = headingLevel === 2 ? 'h2' : 'h3'
@@ -232,6 +245,12 @@ export function SessionDetail({
       {actual !== null && (
         <Part framed={framed} className={styles.actualPart}>
           {actual}
+        </Part>
+      )}
+      {effort !== null && (
+        <Part framed={framed}>
+          <Sub className={styles.sub}>How it felt</Sub>
+          {effort}
         </Part>
       )}
       {steps}
@@ -586,7 +605,8 @@ export type SessionOrigin = 'calendar' | 'quality'
  * `onClose` once; the view then drops `?session=` and unmounts it, and
  * focus goes back to the session's button in the Quality reps card when
  * `returnFocus` says it was opened there, else to its button in the
- * calendar, which a shared link's session goes back to as well. The
+ * calendar, which a shared link's session goes back to as well, or to
+ * the current tab when neither is on screen (`focusSessionButton`). The
  * browser's back button removes it without a `close` event, so it is
  * unmounted all the same.
  */
@@ -600,6 +620,7 @@ export function SessionDialog({ onClose, returnFocus, ...detail }: SessionDialog
   const titleId = useId()
   const id = detail.entry.session.id
   const [keyboard, setKeyboard] = useState(() => keyboardLast)
+  const writes = useContext(WritesContext)
 
   useEffect(() => {
     const dialog = ref.current
@@ -647,9 +668,43 @@ export function SessionDialog({ onClose, returnFocus, ...detail }: SessionDialog
               <PlanVsActual session={detail.entry.session} runs={compared} runLoads={detail.runLoads} />
             ) : null
           }
+          effort={writes && compared.length > 0 ? <SessionEffort runs={compared} /> : null}
         />
       </div>
     </dialog>
+  )
+}
+
+/**
+ * How hard each run a done session counts felt, one effort control per
+ * run, named by its time and distance when the session counts more than
+ * one. Read from the same efforts query as the page's batch card, so a
+ * value set in one shows in the other.
+ */
+function SessionEffort({ runs }: { runs: ActivitySummary[] }) {
+  const effortsQuery = useQuery(queries.efforts())
+  if (effortsQuery.isPending) return <p className={styles.note}>Loading the effort…</p>
+  if (effortsQuery.isError) {
+    return <p role="alert">Could not load the effort: {describeApiError(effortsQuery.error)}</p>
+  }
+  const efforts = effortsByRun(effortsQuery.data.items)
+  return (
+    <>
+      {runs.map((run) => {
+        const named = `${formatLocalShort(run.start_time_utc, run.utc_offset_s)} · ${distance(run.distance_m, 1)}`
+        return (
+          <div key={run.activity_id} className={styles.effort}>
+            {runs.length > 1 && <p className={styles.effortRun}>{named}</p>}
+            <EffortPicker
+              activityId={run.activity_id}
+              effort={efforts.get(run.activity_id) ?? null}
+              label={runs.length > 1 ? `How hard the run of ${named} felt` : 'How hard the run felt'}
+            />
+          </div>
+        )
+      })}
+      <EffortAbout />
+    </>
   )
 }
 
@@ -669,11 +724,21 @@ if (typeof document !== 'undefined') {
 /**
  * Focuses a session's button in the Quality reps card for `quality`, if
  * the card draws one, else its button in the calendar, if that draws one.
+ * Both are on the Plan view's Schedule tab, so a session opened over
+ * another tab, from a link without `?tab=`, finds them in a `hidden` panel
+ * where `focus()` does nothing and focus would fall to `<body>`; focus
+ * goes to the tab bar's current tab instead, the top of what is on screen.
  */
 function focusSessionButton(id: string, from: SessionOrigin): void {
+  const shown = (element: HTMLElement) => element.closest('[hidden]') === null
   const find = (attribute: string) =>
-    Array.from(document.querySelectorAll<HTMLElement>(`[${attribute}]`)).find((b) => b.getAttribute(attribute) === id)
-  const button = (from === 'quality' ? find('data-quality-session-id') : undefined) ?? find('data-session-id')
+    Array.from(document.querySelectorAll<HTMLElement>(`[${attribute}]`)).find(
+      (b) => b.getAttribute(attribute) === id && shown(b),
+    )
+  const button =
+    (from === 'quality' ? find('data-quality-session-id') : undefined) ??
+    find('data-session-id') ??
+    document.querySelector<HTMLElement>('[data-plan-tab][aria-current="page"]')
   button?.focus()
 }
 

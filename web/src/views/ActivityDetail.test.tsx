@@ -329,11 +329,13 @@ interface MockOpts {
   streams?: ApiGetResult
   health?: Health
   basemap?: ApiGetResult
+  efforts?: ApiGetResult
 }
 
 function mockApi(opts: MockOpts = {}) {
   vi.mocked(api.GET).mockImplementation((path) => {
     if (path === '/api/activities/{activity_id}') return Promise.resolve(jsonResult(opts.detail ?? detailFixture()))
+    if (path === '/api/efforts') return Promise.resolve(opts.efforts ?? jsonResult({ items: [] }))
     if (path === '/api/activities/{activity_id}/streams') {
       return Promise.resolve(opts.streams ?? jsonResult(streamsFixture()))
     }
@@ -1023,6 +1025,37 @@ describe('ActivityDetail', () => {
         consoleError.mockRestore()
       }
     })
+  })
+
+  it('asks how the run felt under the header, with the logged effort pressed', async () => {
+    mockApi({
+      efforts: jsonResult({
+        items: [{ activity_id: '6116b2e90f551a6c', rpe: 6, note: 'windy', recorded_at: '2026-08-29T08:00:00Z' }],
+      }),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    const region = await screen.findByRole('region', { name: 'How it felt' })
+    const values = await within(region).findByRole('group', { name: 'How hard the run felt, 1 to 10' })
+    expect(within(values).getByRole('button', { pressed: true })).toHaveTextContent('6')
+    expect(within(region).getByRole('textbox')).toHaveValue('windy')
+    expect(within(region).getByText('What the numbers mean')).toBeInTheDocument()
+  })
+
+  it("states the server's reason when the efforts cannot be read", async () => {
+    mockApi({ efforts: errorResult('the log does not validate', 503) })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    const region = await screen.findByRole('region', { name: 'How it felt' })
+    expect(await within(region).findByRole('alert')).toHaveTextContent('Could not load the effort: the log does not validate')
+  })
+
+  it('asks nothing of an activity that is not a run', async () => {
+    mockApi({ detail: detailFixture({ summary: summaryFixture({ sport: 'walking', recorded_sport: 'running' }) }) })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    await screen.findByRole('heading', { level: 1 })
+    expect(screen.queryByRole('region', { name: 'How it felt' })).toBeNull()
   })
 
   it('titles the run by its local day and puts the time and the place in the byline under it', async () => {

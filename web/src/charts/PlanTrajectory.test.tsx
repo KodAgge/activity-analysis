@@ -5,6 +5,7 @@ import { calendarDayOfDate } from '../format'
 import { PlanTrajectory } from './PlanTrajectory'
 import type { PlanTrajectoryProps } from './PlanTrajectory'
 import { trajectoryLayout } from './planChartMath'
+import { hoverSvgAt, readoutRows } from './svgHoverTestUtils'
 
 type HistoryPoint = components['schemas']['PredictionHistoryPoint']
 
@@ -349,5 +350,36 @@ describe('PlanTrajectory gap to the plan', () => {
     unmount()
     const bare = render(<PlanTrajectory {...BASE} expected={[]} gap={gap} />)
     expect(bare.container.querySelector('[data-mark="gap"]')).toBeNull()
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-trajectory-readout')
+    const svg = () => screen.getByRole('img', { name: /Predicted time/ })
+    /** Where a date is on the plot, which runs from the first expected point to the race. */
+    function at(date: string, withCheckpoints: boolean): number {
+      const { plot } = trajectoryLayout(600, 8, withCheckpoints)
+      const first = calendarDayOfDate('2027-02-05')
+      const last = calendarDayOfDate('2027-03-13')
+      return plot.left + ((calendarDayOfDate(date) - first) / (last - first)) * (plot.right - plot.left)
+    }
+
+    it("states each line's time on a run's day, and the target", () => {
+      render(<PlanTrajectory {...BASE} />)
+      hoverSvgAt(svg(), at('2027-02-09', false))
+      expect(readout().querySelector('p')).toHaveTextContent('9 February 2027')
+      expect(readoutRows(readout())).toEqual({
+        best_efforts: ['Best efforts', '25:55'],
+        ordinary_runs: ['Ordinary runs', '27:30'],
+        target: ['Target', '25:00'],
+      })
+    })
+
+    it("states the expected time on the plan's days, and a checkpoint as its label says it", () => {
+      render(<PlanTrajectory {...BASE} checkpoints={CHECKPOINTS} />)
+      hoverSvgAt(svg(), at('2027-02-14', true))
+      expect(readoutRows(readout())).toEqual({ expected: ['Expected by the plan', '25:50'], target: ['Target', '25:00'] })
+      hoverSvgAt(svg(), at('2027-02-27', true))
+      expect(readoutRows(readout())).toEqual({ target: ['Target', '25:00'], 'checkpoint-tt': ['Checkpoint', '3 km TT 11:30'] })
+    })
   })
 })

@@ -70,6 +70,21 @@ describe('queries.activities', () => {
     const opts = queries.activities(asLeakedSearch({ offset: -5 }))
     expect(opts.queryKey).toEqual(['/api/activities', { sport: 'running', offset: 0 }])
   })
+
+  it('asks for the tracks the cards draw, which the URL never carries', async () => {
+    vi.mocked(api.GET)
+      .mockReset()
+      .mockResolvedValueOnce({
+        data: { total: 0, limit: 50, offset: 0, items: [] },
+        error: undefined,
+        response: new Response(),
+      } as Awaited<ReturnType<typeof api.GET>>)
+    const opts = queries.activities({ sport: 'cycling' })
+    await invokeQueryFn(opts)
+    expect(vi.mocked(api.GET).mock.calls.map((c) => (c[1] as { params: { query: unknown } }).params.query)).toEqual([
+      { sport: 'cycling', tracks: true },
+    ])
+  })
 })
 
 describe('queries.everyActivity', () => {

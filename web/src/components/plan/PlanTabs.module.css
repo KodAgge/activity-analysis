@@ -1,0 +1,144 @@
+/*
+ * The plan page's tab bar: one row of joined segments on a card's raised
+ * surface and shadow, the tab on screen filled in ink with `--raised`
+ * text, as `PlanRow`'s in-force pill is, so the current tab reads without
+ * colour; the others are `--ink-dim` on `--raised`, 5.13:1.
+ *
+ * Each segment is at least as wide as its word and the four share what is
+ * left (`flex: 1 1 auto`), so no label is cut and nothing scrolls. The
+ * words are `--text-label`, as the glance card names its figures: measured
+ * in Chromium, the four at `--text-small`, the current one bold, take
+ * 263 px, which leaves a 320 px phone's 274 px of track 11 px for eight
+ * paddings. At `--text-label` they take about 240 px, which leaves room
+ * for 4 px a side at 320 px, and 8 px from 24rem up; `plan.spec.ts`
+ * measures the bar at 320 and 360 px.
+ */
+.tabs {
+  min-width: 0;
+}
+
+/*
+ * Pinned, asked for by the maintainer on 2026-12-18 so a tab is one tap
+ * away anywhere down a long tab: at the top in the app, where the bottom
+ * of the screen is the app's own tab bar, and at the bottom of the
+ * screen in the snapshot, which has no other bar and is read on a phone,
+ * where the bottom is under the thumb.
+ *
+ * `z-index: 10` puts the bar over the plan's cards, whose own layers go
+ * to 3, and under the app's tab bar and its More sheet, 20 and 21; the
+ * session dialog is a modal `<dialog>`, in the top layer over both.
+ *
+ * A jump to an element, a focused control scrolled into view or
+ * `scrollIntoView`, stops clear of the bar rather than under it (WCAG
+ * 2.4.11, focus not obscured): while the bar is on the page, the page's
+ * scroll padding on its side is the bar's offset, its 48 px, a 40 px tab
+ * in the track's 4 px padding, and a step of air.
+ */
+.top {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + var(--space-2));
+  z-index: 10;
+}
+
+:global(html):has(.top) {
+  scroll-padding-top: calc(
+    env(safe-area-inset-top, 0px) + var(--space-2) + var(--space-10) + 2 * var(--space-1) + var(--space-2)
+  );
+}
+
+/*
+ * Fixed rather than sticky: sticky at the bottom pins only an element
+ * that comes after what scrolls past it, and the tabs come first in the
+ * reading order, before the tab they name. So the page makes the room:
+ * the Plan view pads its end by the same height (`.tabsBelow` in
+ * `Plan.module.css`), so the last card scrolls clear of the bar. Inset on
+ * a phone as the plan's cards are, 16 px, and from 60rem centred on the
+ * screen as wide as the snapshot's content column, which its shell centres
+ * in the same `--gutter`. A fixed box's `100%` is the viewport less its
+ * scrollbar, where `100vw` would count the scrollbar.
+ */
+.bottom {
+  position: fixed;
+  right: var(--space-4);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3));
+  left: var(--space-4);
+  z-index: 10;
+}
+
+@media (min-width: 60rem) {
+  .bottom {
+    right: auto;
+    left: 50%;
+    width: min(var(--content-max), 100% - 2 * var(--gutter));
+    translate: -50% 0;
+  }
+}
+
+:global(html):has(.bottom) {
+  scroll-padding-bottom: calc(
+    env(safe-area-inset-bottom, 0px) + var(--space-3) + var(--space-10) + 2 * var(--space-1) + var(--space-2)
+  );
+}
+
+.list {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  box-shadow: 0 2px 12px var(--shadow);
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: max-content;
+}
+
+/* A 40 px row, the plan page's row height for a tap target. */
+.tab {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--space-10);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.current,
+.current:hover {
+  background: var(--ink);
+  color: var(--raised);
+  font-weight: var(--weight-bold);
+}
+
+@media (min-width: 24rem) {
+  .tab {
+    padding: 0 var(--space-2);
+  }
+}
+
+/* Paper prints every tab, one after the next, so it has no tabs to pick. */
+@media print {
+  .tabs {
+    display: none;
+  }
+}

@@ -197,8 +197,11 @@ export function scatterLayout(
   panelWidthPx: number = DEFAULT_PLOT_WIDTH,
   panelHeightPx: number = DEFAULT_PLOT_HEIGHT,
   extraTimesS: readonly number[] = [],
+  extraDays: readonly number[] = [],
 ): ScatterLayout {
-  const days = efforts.map((e) => e.t)
+  // `extraDays` widen the date axis only: an effort left off the panel still
+  // dates the history, but it never stretches the ladder.
+  const days = [...efforts.map((e) => e.t), ...extraDays]
   // `extraTimesS` widen the ladder only: lines drawn over the efforts must
   // sit inside a labelled band, but they never move the date axis.
   const times = [...efforts.map((e) => e.valueS), ...extraTimesS]
@@ -415,6 +418,40 @@ export function diamondPath(cx: number, cy: number, r: number): string {
   const a = r * DIAMOND_HALF_DIAGONAL_PER_RADIUS
   const at = (x: number, y: number) => `${String(x)} ${String(y)}`
   return `M ${at(cx, cy - a)} L ${at(cx + a, cy)} L ${at(cx, cy + a)} L ${at(cx - a, cy)} Z`
+}
+
+/**
+ * How much slower than its slowest record an effort may be and still be
+ * drawn, in seconds per kilometre. Without the cut the ladder stretches to
+ * hold every slow run and the records, the fastest efforts, bunch at the
+ * foot of the panel.
+ */
+export const SLOWEST_RECORD_MARGIN_S_PER_KM = 30
+
+/**
+ * The efforts the Progression chart draws, and how many it leaves out.
+ *
+ * An effort is left out when it is more than `SLOWEST_RECORD_MARGIN_S_PER_KM`
+ * slower than the slowest effort marked as a record at this distance. Every
+ * effort here covers the same distance, so comparing elapsed times is
+ * comparing paces, and the margin is turned into seconds once, with the
+ * distance. An effort exactly at the margin is kept. Eligibility does not
+ * matter to the cut: a slow ineligible effort goes too.
+ *
+ * With no record there is nothing to measure against and every effort is kept.
+ * Which efforts are records is the analysis layer's decision, read here
+ * from `is_record` and never re-decided.
+ */
+export function withinRecordRange<T extends { elapsed_time_s: number; is_record: boolean }>(
+  efforts: readonly T[],
+  distanceM: number,
+): { kept: T[]; omitted: number } {
+  const records = efforts.filter((e) => e.is_record)
+  if (records.length === 0) return { kept: [...efforts], omitted: 0 }
+  const slowestRecordS = Math.max(...records.map((e) => e.elapsed_time_s))
+  const limitS = slowestRecordS + (SLOWEST_RECORD_MARGIN_S_PER_KM * distanceM) / 1000
+  const kept = efforts.filter((e) => e.elapsed_time_s <= limitS)
+  return { kept, omitted: efforts.length - kept.length }
 }
 
 /** `MIN_PREDICTION_DISTANCE_M` in the API: the shortest distance a prediction is made at. */

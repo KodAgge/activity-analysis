@@ -102,3 +102,26 @@ export function buildAreasStyle(
     layers: interleaved,
   }
 }
+
+/**
+ * The style an activity card's thumbnail is rendered in: `buildStyle`'s, with
+ * every symbol layer dropped, and with them the glyphs and the sprite.
+ *
+ * At 88 px a label is either unreadable or covers the route, and a card is
+ * told apart by the shape of the run and the streets and water around it.
+ * Dropping the symbols also drops the font and sprite requests, so a
+ * thumbnail needs nothing from the server but the archive's tiles.
+ */
+export function buildThumbnailStyle(
+  areaId: string,
+  flavour: MapFlavour,
+  origin: string,
+  attribution: string,
+): StyleSpecification {
+  const full = buildStyle(areaId, flavour, origin, attribution)
+  return {
+    version: full.version,
+    sources: full.sources,
+    layers: full.layers.filter((layer) => layer.type !== 'symbol'),
+  }
+}

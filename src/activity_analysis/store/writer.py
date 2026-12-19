@@ -13,6 +13,7 @@ from activity_analysis.models import (
     ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_SCHEMA,
     ACTIVITY_TAG_SCHEMA,
+    ACTIVITY_TRACK_SCHEMA,
     AGE_GRADE_SCHEMA,
     ATHLETE_DETAILS_SCHEMA,
     ATHLETE_FIT_SCHEMA,
@@ -211,6 +212,19 @@ def read_streams(paths: Paths, activity_id: str) -> pd.DataFrame:
     return _read(paths.stream_path(activity_id), STREAM_SCHEMA)
 
 
+def read_stream_positions(paths: Paths, activity_id: str) -> pd.DataFrame:
+    """One activity's recorded ``lat_deg`` and ``lon_deg`` alone.
+
+    Two columns rather than the whole stream, because the one caller reads
+    every activity's, thousands of files, and wants nothing else from them.
+    """
+    path = paths.stream_path(activity_id)
+    if not path.exists():
+        return empty_frame(STREAM_SCHEMA)[["lat_deg", "lon_deg"]]
+    frame: pd.DataFrame = pd.read_parquet(path, columns=["lat_deg", "lon_deg"])
+    return frame
+
+
 def write_derived_stream(paths: Paths, activity_id: str, frame: pd.DataFrame) -> None:
     paths.derived_streams_dir.mkdir(parents=True, exist_ok=True)
     frame[GRID_SCHEMA.names].to_parquet(
@@ -333,6 +347,14 @@ def write_territory_regions(paths: Paths, frame: pd.DataFrame) -> None:
 
 def read_territory_regions(paths: Paths) -> pd.DataFrame:
     return _read(paths.territory_regions_parquet, TERRITORY_REGION_SCHEMA)
+
+
+def write_activity_tracks(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.activity_tracks_parquet, ACTIVITY_TRACK_SCHEMA, frame)
+
+
+def read_activity_tracks(paths: Paths) -> pd.DataFrame:
+    return _read(paths.activity_tracks_parquet, ACTIVITY_TRACK_SCHEMA)
 
 
 def write_territory_parts(paths: Paths, frame: pd.DataFrame) -> None:

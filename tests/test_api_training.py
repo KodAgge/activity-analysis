@@ -59,7 +59,7 @@ LAST_DAY = date(2026, 6, 7)
 def _client_on(paths: Paths, today: date) -> TestClient:
     app = create_app(paths)
     app.dependency_overrides[local_today] = lambda: today
-    return TestClient(app)
+    return TestClient(app, base_url="http://localhost")
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def test_threshold_current_has_four_boundaries(client: TestClient) -> None:
 def test_threshold_is_null_on_an_empty_store(tmp_path: Path) -> None:
     paths = Paths(root=tmp_path)
     paths.ensure()
-    with TestClient(create_app(paths)) as client:
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
         response = client.get("/api/threshold")
         assert response.status_code == 200
         assert response.json() == {"current": None}

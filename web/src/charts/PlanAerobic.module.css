@@ -1,0 +1,93 @@
+/*
+ * The aerobic fitness chart, sized as `PlanOutlook.module.css` sizes the
+ * outlook: the card's width, and the height its measured viewBox gives it,
+ * two panels and a date axis tall.
+ */
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* `PlanOutlook.module.css`'s `.note`. */
+.note {
+  margin: 0;
+  color: var(--ink-dim);
+}
+
+.panel {
+  /* The hover readout's containing block, `ChartReadout`. */
+  position: relative;
+  width: 100%;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rule {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.axisLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-label);
+  /* Proportional: tabular figures space out the period, `4 .5%`. */
+  font-variant-numeric: proportional-nums;
+}
+
+.caption {
+  fill: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+/* Heart rate at the median reference pace in the Trends view's colour for
+   that pace, so the two pages draw the one series alike. */
+.heartRate {
+  fill: none;
+  stroke: var(--pace-2);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.heartRateDot {
+  fill: var(--pace-2);
+}
+
+/* Decoupling in ink: Trends draws it in the first series hue, which on
+   this page is the intervals' red and so says a session kind. */
+.decoupling {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.decouplingDot {
+  fill: var(--ink);
+}
+
+/* The 5% durability line, dashed in the planned outlines' tone. */
+.reference {
+  stroke: var(--ink-dim);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.referenceLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-label);
+  font-variant-numeric: proportional-nums;
+  paint-order: stroke;
+  stroke: var(--plan-surface, var(--page));
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}

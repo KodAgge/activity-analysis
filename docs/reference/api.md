@@ -1,7 +1,7 @@
 # The API
 
 The HTTP read layer over the canonical and derived stores.
-Phase 3a. FastAPI, read-only, bound to localhost.
+Phase 3a. FastAPI, bound to localhost, and read-only but for two routes that set and remove a run's perceived effort ("Run efforts" below).
 
 Start it with:
 
@@ -12,6 +12,14 @@ uv run activity-analysis serve --port 9000
 
 There is no authentication, so the default bind is loopback and that is the premise the rest of this file rests on.
 `--host` can override it, and `serve` echoes a warning when the resolved host is not a loopback address: the store is one athlete's real GPS traces, and anyone who can reach the port can read all of them.
+
+## Which hosts are served
+
+`create_app` refuses with 400, `Invalid host header`, every request whose `Host` header names neither the address `serve` binds nor `localhost`, `127.0.0.1` or `::1`, whatever the port, before any route runs.
+A page on another domain that rebinds its name to 127.0.0.1 is same-origin with the server, so the browser lets it read every answer and send the effort writes with no preflight, but its requests carry its own domain as `Host`.
+`--host 192.168.1.5` adds that address; a wildcard bind, `0.0.0.0` or `::`, is reached by whatever address the network gives the machine, so it accepts any name, as it accepts any client.
+`tests/test_api_hosts.py` sends both kinds of request.
+The Vite dev server's proxy, a string target in `web/vite.config.ts`, sets `changeOrigin`, so it sends its target's `127.0.0.1` as `Host` and `npm run dev` and the Playwright suite pass the check.
 
 Interactive documentation is at `/docs` and the OpenAPI schema at `/openapi.json`.
 When a frontend build exists, `serve` also mounts it at `/` after every API route, so it never shadows one; see "Develop it with" in `docs/reference/frontend.md`.
@@ -77,8 +85,9 @@ Under this exception the API may also take the 7-day distance over the stored ta
 Nothing else may be appended or recomputed on read: a value that needs canonical data, or any other stored metric, belongs in `recompute`.
 Every decayed value is flagged and carries the warning that it assumes no training, so fatigue is understated if a run since the last loaded one has not been loaded.
 
-**The server never writes to `data/`.**
-Ingestion and `recompute` stay in the CLI.
+**The server writes nothing in `data/` but a run's perceived effort.**
+`PUT /api/activities/{id}/effort` and `DELETE /api/activities/{id}/effort` are the only routes that write, and they write only that run's effort in `data/athlete_log.json`; every other route is a `GET`, which `tests/test_api_efforts.py` checks against the OpenAPI document.
+Ingestion, `recompute`, plans and the log's body entries stay in the CLI.
 
 ## Endpoints
 
@@ -112,6 +121,9 @@ Ingestion and `recompute` stay in the CLI.
 | `GET /api/plans` | every training plan goal, newest first: its status, distance, target time and race date, and its accepted and pending version numbers |
 | `GET /api/plans/{goal_id}` | one goal with every version, oldest first, each with its status and the whole plan; 404 for an unknown goal |
 | `GET /api/athlete-log` | the athlete's logged niggles, injuries and resolved sites, oldest first, within local dates |
+| `GET /api/efforts` | every run's logged perceived effort, RPE 1 to 10 with its note |
+| `PUT /api/activities/{id}/effort` | sets how hard a run felt, replacing any effort it had; writes |
+| `DELETE /api/activities/{id}/effort` | removes a run's effort; writes |
 
 ### `GET /api/activities`
 
@@ -129,6 +141,17 @@ Ingestion and `recompute` stay in the CLI.
 | `order` | `desc` | |
 | `limit` | 50 | Capped at 200. |
 | `offset` | 0 | |
+| `tracks` | `false` | True serves each row's `track`; false serves every `track` as null. See below. |
+
+**With `tracks=true`, each row carries its card's `track`, `{lat_deg, lon_deg}` or null**, the activity's `activity_tracks` row as `recompute` stored it: at most 200 recorded positions, simplified for an 88 px thumbnail (`docs/reference/math/tracks.md`).
+Null for an activity with no track, every treadmill run among them, and for every row on a store not recomputed since `ANALYSIS_VERSION` 29.
+**The track is opt-in, and only the Activities browser asks for it.**
+`plan snapshot` stores the `/api/activities` pages it reads unchanged in a file that `ingest` and `plan accept` rewrite into a cloud-synced folder, and that file must not carry positions; a track starts where the run started, which is usually the athlete's home.
+The Plan view, which pages the same endpoint across a plan's span, draws no map either, so neither asks and neither downloads the tracks.
+The browser's URL never holds `tracks`: `queries.activities` sets it on the request, not the user.
+It is drawing data, never a measurement: distances come from the row's own `distance_m`.
+Only the list carries it; `GET /api/activities/{id}`'s `summary` does not, since the detail view draws from the whole grid.
+Measured 2026-12-19 on the real store, a page of 50 running rows is 21.4 kB gzipped with tracks against 4.2 kB without, 94 kB against 27 kB raw.
 
 **`total` counts the same rows the page returns.**
 It is taken over the same joined FROM clause, not over `activities` alone.
@@ -659,7 +682,7 @@ Excluded from the OpenAPI schema for the same reason as the archive route: MapLi
 
 The training plans `activity-analysis plan` wrote under `data/plans/`; `docs/reference/plans.md` has how a plan is written, checked and stored.
 **This router computes nothing, and it reads the plans as files, never through DuckDB**, like the basemap.
-It is read-only like every route here: proposing, accepting and rejecting stay in the CLI.
+It is read-only: proposing, accepting and rejecting stay in the CLI.
 
 `items` is one entry per goal, newest first by when its first version was written: `goal_id`, the goal's `status`, `distance_m`, `target_time_s` and `race_date`, and `accepted_version` and `pending_version`, each a version number or null.
 The distance, target and race date come from the goal's pending version, else its accepted one, else its newest, since a revision may change the goal and a rejected or withdrawn one never described it.
@@ -684,13 +707,39 @@ The context file each version was written from, `v<NNN>.context.json`, which its
 
 The body entries `activity-analysis log` wrote to `data/athlete_log.json`, which Trends marks on its training load chart; `docs/reference/derived-layer.md`, "The athlete log", has the file.
 **This router computes nothing, and it reads the file on every request, never through DuckDB**, like the plans, so an entry shows from the next request after it was logged, with no recompute and no restart.
-It is read-only: logging stays in the CLI.
+It is read-only: body entries are logged in the CLI.
 
 `entries` holds the entries dated from `from` through `to`, both inclusive local dates and both optional, oldest first, each as `src/activity_analysis/athlete_log.py`'s `BodyEntry` stores it: `id`, `date`, `site`, `status` (`niggle`, `injury` or `resolved`), `severity` from 0 to 10, `note` or null, and `recorded_at` in UTC.
 The log is `athlete_log.served_athlete`'s, the athlete every `log` command writes by default; `docs/reference/plans.md`, "The athlete log", has the rule.
 An empty list when nothing is logged and the file does not exist.
-The runs' perceived efforts in the same file are not served, since no view shows them; `plan context` carries each recent run's.
+The runs' perceived efforts in the same file are served by `GET /api/efforts`, below, since they are keyed by run rather than dated.
 A file that is unreadable or does not validate is 503 naming it, as an unreadable plan is.
+
+### Run efforts
+
+How hard each run felt, RPE 1 (very easy) to 10 (maximal) with an optional note, in the same file as the body entries, `src/activity_analysis/api/routers/efforts.py`.
+The `/training-plan` skill asks for it at each revision and `plan context` carries it as each recent run's `rpe` and `rpe_note`; the activity page and the Plan view set it (`docs/reference/frontend.md`, "Perceived effort").
+Read as a file on every request, never through DuckDB, so a value set shows from the next request with no recompute.
+
+`GET /api/efforts` answers `items`, every logged effort in the order logged, each as `athlete_log.py`'s `RunEffort` stores it: `activity_id`, `rpe`, `note` or null, and `recorded_at` in UTC.
+An empty list when nothing is logged.
+
+`PUT /api/activities/{id}/effort` takes `{"rpe": 1 to 10, "note": text or null}`, stores it, replacing any effort the run had, and answers the stored `RunEffort`.
+`DELETE /api/activities/{id}/effort` removes it and answers 204.
+**Both call the functions `activity-analysis log effort` calls**, `athlete_log.log_effort` and `athlete_log.forget_effort`, through `athlete_log.update`, so a value set in the app is stored exactly as one set by the CLI: the note trimmed, a blank note stored as null, at most `MAX_EFFORT_NOTE_LENGTH` (500) characters once trimmed, and at most one effort per run.
+`update` holds a lock across its read and write, so two writes from the server's thread pool cannot drop each other's change; a `log` command running in the same instant is a second process the lock does not cover.
+
+| status | when |
+| --- | --- |
+| 404 | `PUT` for an activity that is not the served athlete's; `DELETE` for a run with no effort. `DELETE` takes the id of a run no longer stored, as `log effort ID --clear` does, so an effort left behind by a re-ingest can be removed. |
+| 422 | an `rpe` outside 1 to 10 or not a whole number, a missing `rpe`, a field the body does not define, or a note over the limit once trimmed. Nothing is written. |
+| 503 | the log file is unreadable or does not validate; it is left as it is. |
+
+**No route checks who is asking.**
+The server binds to loopback by default and has no authentication, as for every read.
+A page on another origin cannot send a `PUT` or `DELETE` without a CORS preflight, which the server never answers, but a page that rebinds its own domain to 127.0.0.1 sends them as its own origin, with no preflight.
+What stops it is the `Host` check in "Which hosts are served", above: such a request names the page's domain and is refused before any route runs.
+Serving beyond loopback with `--host` exposes the writes as it exposes the reads.
 
 ## Connection model
 
@@ -719,6 +768,7 @@ Rebuilding the views after a publish costs one `connect()`, 390 ms there, paid o
 The next request reads it whole.
 
 The web app caches every response until the page is reloaded (`staleTime: Infinity` in `web/src/main.tsx`), so a reload is what shows a recompute in an open tab.
+An effort the page sets is the exception: `web/src/api/efforts.ts` sets the efforts query to the server's answer and invalidates it after each write.
 
 Measured against the real store, 1944 activities and 817089 grid rows:
 

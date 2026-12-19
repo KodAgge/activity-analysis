@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { About } from '../components/About'
 import { Segmented } from '../components/Segmented'
 import { PlanCard } from '../components/plan/PlanCard'
-import type { Accumulated, StepPoint } from '../components/plan/planProgressMath'
-import { dayMonthLabel, distance as distanceText } from '../format'
+import { totalThrough, type Accumulated, type StepPoint } from '../components/plan/planProgressMath'
+import { calendarDayLabel, dayMonthLabel, distance as distanceText } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
   PLAN_CHART_HEIGHT_PX,
@@ -17,6 +18,7 @@ import type { Ladder } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanAccumulated.module.css'
 
 export type AccumulatedView = 'distance' | 'load'
@@ -169,6 +171,7 @@ function stepPath(steps: readonly StepPoint[], fromDay: number, toDay: number, x
  */
 function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplanned = null }: AccumulatedChartProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
   const height = PLAN_CHART_HEIGHT_PX
   const plot = plotBox(width, height)
@@ -192,6 +195,32 @@ function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplan
     ...(todayShown ? [`${unit.spoken(series.plannedByToday)} planned by today`] : []),
     ...(showRun && series.runSoFar !== null ? [`${unit.spoken(series.runSoFar)} run so far`] : []),
   ]
+  // Every day of the span reads out: the lines step on any of them.
+  const days = Array.from({ length: Math.max(0, raceDay - firstDay) + 1 }, (_, i) => firstDay + i)
+  const { hover, x: hoverX, panelProps } = hoverAt(days.map(x), plot.left, plot.right)
+  const hoveredDay = hover === null ? undefined : days[hover.index]
+  const readoutRows: ReadoutRow[] =
+    hoveredDay === undefined
+      ? []
+      : [
+          {
+            key: 'planned',
+            name: 'Planned',
+            swatch: <span className={`${styles.swatch} ${styles.swatchPlanned}`} />,
+            value: unit.spoken(totalThrough(series.planned, hoveredDay)),
+          },
+          ...(showRun && hoveredDay <= runEnd
+            ? [
+                {
+                  key: 'run',
+                  name: 'Run',
+                  swatch: <span className={`${styles.swatch} ${styles.swatchRun}`} />,
+                  value: unit.spoken(totalThrough(run, hoveredDay)),
+                },
+              ]
+            : []),
+        ]
+
   const label = [
     `Accumulated ${unit.name}, planned against run, ${dayMonthLabel(firstDay)} to ${dayMonthLabel(raceDay)}: ${figures.join(', ')}.`,
     runsNote ?? '',
@@ -208,7 +237,7 @@ function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplan
           {runsNote}
         </p>
       )}
-      <div className={styles.panel} ref={panelRef} data-part="panel">
+      <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
             <g key={t}>
@@ -256,7 +285,17 @@ function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplan
           <text className={styles.axisLabel} x={plot.right} y={plot.bottom + DATE_LABEL_DY} textAnchor="end">
             {lastLabel}
           </text>
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hoveredDay !== undefined && (
+          <ChartReadout
+            heading={calendarDayLabel(hoveredDay)}
+            rows={readoutRows}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId={`accumulated-${unit.name}-readout`}
+          />
+        )}
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">
         <li>

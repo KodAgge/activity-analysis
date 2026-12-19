@@ -34,6 +34,17 @@
   gap: var(--plan-gap);
 }
 
+/*
+ * Room at the end for the tab bar pinned to the screen's bottom in the
+ * snapshot (`PlanTabs.module.css`'s `.bottom`): its 48 px and its offset,
+ * so the last card scrolls clear of it. Not on paper, which has no bar.
+ */
+@media screen {
+  .tabsBelow {
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3) + var(--space-10) + 2 * var(--space-1));
+  }
+}
+
 @media screen and (max-width: 59.99rem) {
   .plan {
     margin-inline: calc(var(--space-4) - var(--gutter));
@@ -44,6 +55,34 @@
   .plan {
     --plan-gap: var(--space-6);
   }
+}
+
+/*
+ * One tab's cards, under the tab bar, with the page's own gap between
+ * them. `hidden` has to be restated: the UA's `display: none` for it loses
+ * to any author `display`. On paper every tab prints, below.
+ */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--plan-gap);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+/* A tab's title for a screen reader alone, where the header's is not on screen. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .dim {
@@ -127,9 +166,19 @@
     break-inside: avoid;
   }
 
-  /* The week PDF is the header and the next week's sessions: every other
-     part of the page is left off the paper (`printPlan`'s `week` mode). */
-  :global(:root[data-plan-print='week']) .plan > :not([data-plan-week]) {
+  /* Every tab prints, one after the next in the bar's order, so the PDFs
+     hold what they held before the page had tabs: the screen's tab is
+     only where the reader was. */
+  .panel[hidden] {
+    display: flex;
+  }
+
+  /* The week PDF is the header and the next week's sessions, both on
+     Summary: every other part of the page is left off the paper
+     (`printPlan`'s `week` mode). */
+  :global(:root[data-plan-print='week']) .plan > :not([data-plan-week], .panel),
+  :global(:root[data-plan-print='week']) .panel > :not([data-plan-week]),
+  :global(:root[data-plan-print='week']) .panel:not([data-plan-panel='summary']) {
     display: none;
   }
 

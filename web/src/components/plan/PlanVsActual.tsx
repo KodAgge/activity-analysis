@@ -94,6 +94,8 @@ function notLinedUp(reason: Exclude<Alignment, { lined: true }>['reason'], lapCo
       return `This run's ${String(lapCount)} laps fit the planned reps in more than one way, so it is compared as a whole.`
     case 'no-fit':
       return `This run's ${String(lapCount)} laps do not line up with the planned steps, so it is compared as a whole. Lap each rep and each recovery to see them step by step.`
+    case 'unmarked-change':
+      return `No lap was pressed between the planned steps, so this run's ${String(lapCount)} laps cannot be lined up with them and it is compared as a whole.`
   }
 }
 

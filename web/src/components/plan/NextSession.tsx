@@ -24,6 +24,10 @@ export interface NextSessionProps extends Pick<SessionDetailProps, 'zoneBoundari
  * the workout card, the head and the profile, as Runna's ends at its
  * stats; the steps and Claude's description follow on cards of their own,
  * as the dialog sets them, so the page and the dialog are one layout.
+ * The description's card folds its text into a native `<details>`, closed
+ * by default as `PlanAssessment` keeps its reasoning, since a quality
+ * session's description runs to a dozen sentences; the session dialog
+ * keeps it open. On paper it prints open, in every print mode.
  */
 export function NextSession({ entry, outcome, runsByDay, today, ...hr }: NextSessionProps) {
   const description = entry?.session.description.trim() ?? ''
@@ -56,7 +60,12 @@ export function NextSession({ entry, outcome, runsByDay, today, ...hr }: NextSes
       )}
       {entry !== null && description !== '' && (
         <PlanCard title="Description" note={`${entry.session.title}, as Claude wrote it.`}>
-          <PlanProse text={entry.session.description} variant="notes" />
+          <details className={styles.fold}>
+            <summary className={styles.summary}>Read the description</summary>
+            <div className={styles.body}>
+              <PlanProse text={entry.session.description} variant="notes" />
+            </div>
+          </details>
         </PlanCard>
       )}
     </>

@@ -203,7 +203,7 @@ This is the same "the first eligible effort is a record" rule [tags.md](tags.md)
 ## What is deliberately not modelled
 
 - **Timing between two fixed points on a route.** The most direct comparison, and it would count a longer run that contains the route, but it needs a canonical route line and passage detection, neither of which exists. Pace over the whole run needs neither, so a run that extends past the loop is measured over its extra ground too.
-- **Renaming a route.** The API is read-only; a name the athlete chooses needs a write path, and a rule for surviving `recompute`, which rewrites `routes.parquet` from scratch.
+- **Renaming a route.** The API writes nothing but a run's perceived effort; a name the athlete chooses needs a write path, and a rule for surviving `recompute`, which rewrites `routes.parquet` from scratch.
 - **Other sports.** The input is running activities only, like every other analysis stage in this pipeline.
 - **Gradient, weather and footwear.** A route holds terrain fixed by construction, not the conditions on the day; route records narrow the comparison to the ground, not to everything else that varies run to run.
 

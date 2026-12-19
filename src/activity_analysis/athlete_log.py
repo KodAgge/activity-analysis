@@ -1,8 +1,10 @@
 """The athlete's own log: niggles, injuries, and how hard each run felt.
 
 Written by ``activity-analysis log`` into ``data/athlete_log.json``, which the
-``/training-plan`` skill fills at each revision. Read as a file by
-``plan context`` and by ``GET /api/athlete-log``, never through DuckDB.
+``/training-plan`` skill fills at each revision, and a run's effort also by
+the app, through ``PUT`` and ``DELETE /api/activities/{id}/effort``. Read as a
+file by ``plan context``, ``GET /api/athlete-log`` and ``GET /api/efforts``,
+never through DuckDB.
 
 It sits beside the canonical layer, as ``data/athlete.json`` and
 ``data/plans/`` do, rather than in it: every canonical table can be read
@@ -21,7 +23,9 @@ One JSON object keyed by athlete id, each value holding two lists:
   per activity.
 
 The models are the one definition: the CLI writes through them, the readers
-parse with them and the API serves them. The log is health data: it stays in
+parse with them and the API serves them. Every write goes through ``update``,
+which the CLI and the API share, so a change made in the app and one made by
+``log`` are stored the same way. The log is health data: it stays in
 the store and the plan snapshot never carries it.
 """
 
@@ -29,6 +33,8 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
+from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal, Self
@@ -64,9 +70,23 @@ MAX_SITE_LENGTH = 60
 #: The earliest date an entry may carry; a typo such as 1026 for 2026 is refused.
 EARLIEST_DATE = date(1900, 1, 1)
 
+#: The longest note an effort may carry: a short line in the athlete's words,
+#: which the app's note field and ``log effort --note`` both write. Checked
+#: when an effort is set, not when the file is read, so a longer note stored
+#: before the limit still reads.
+MAX_EFFORT_NOTE_LENGTH = 500
+
 
 class AthleteLogError(ValueError):
     """An entry that cannot be stored, or a log file that cannot be read; the message says which."""
+
+
+class AthleteLogUnreadable(AthleteLogError):
+    """The log file exists but cannot be read or does not validate.
+
+    Apart from the other errors, which refuse one change, because the API
+    answers it as a broken store, 503, rather than as a refused request.
+    """
 
 
 def normalise_site(value: str) -> str:
@@ -156,11 +176,11 @@ def read_all(paths: Paths) -> dict[str, AthleteLog]:
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as error:
-        raise AthleteLogError(f"{path} cannot be read: {error}") from error
+        raise AthleteLogUnreadable(f"{path} cannot be read: {error}") from error
     try:
         return _FILE.validate_json(text)
     except ValidationError as error:
-        raise AthleteLogError(f"{path} does not validate: {error}") from error
+        raise AthleteLogUnreadable(f"{path} does not validate: {error}") from error
 
 
 def read(paths: Paths, athlete_id: str) -> AthleteLog:
@@ -211,6 +231,46 @@ def write(paths: Paths, athlete_id: str, log: AthleteLog) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+#: Serialises ``update`` within one process. The server answers requests on
+#: a thread pool, so two effort writes from the app could otherwise both read
+#: the file before either writes it, and the second would drop the first's
+#: change. A ``log`` command and the server are two processes this does not
+#: cover; they would need to write within the same few milliseconds.
+_UPDATE_LOCK = threading.Lock()
+
+
+def update[T](
+    paths: Paths, athlete_id: str, change: Callable[[AthleteLog], tuple[AthleteLog, T]]
+) -> T:
+    """Read one athlete's log, apply ``change`` and store what it returns.
+
+    ``change`` returns the updated log and a value handed back to the caller,
+    such as the entry it added. Every writer goes through here, the ``log``
+    commands and the API's effort routes alike, so one change is one read and
+    one write under one lock. A ``change`` that raises stores nothing.
+    """
+    with _UPDATE_LOCK:
+        updated, result = change(read(paths, athlete_id))
+        write(paths, athlete_id, updated)
+    return result
+
+
+def log_effort(
+    paths: Paths, athlete_id: str, *, activity_id: str, rpe: int, note: str | None, now: datetime
+) -> RunEffort:
+    """Store how hard a run felt, replacing any effort it had, and return what was stored."""
+    return update(
+        paths,
+        athlete_id,
+        lambda log: set_effort(log, activity_id=activity_id, rpe=rpe, note=note, now=now),
+    )
+
+
+def forget_effort(paths: Paths, athlete_id: str, activity_id: str) -> None:
+    """Remove a run's effort; an ``AthleteLogError`` when it has none."""
+    update(paths, athlete_id, lambda log: (clear_effort(log, activity_id), None))
 
 
 def validate_date(value: date, *, today: date) -> date:
@@ -277,7 +337,12 @@ def set_effort(
     """``log`` with the run's effort set, replacing any it had, and that effort."""
     if not 1 <= rpe <= 10:
         raise AthleteLogError(f"RPE runs from 1 to 10, not {rpe}")
-    effort = RunEffort(activity_id=activity_id, rpe=rpe, note=_clean_note(note), recorded_at=now)
+    cleaned = _clean_note(note)
+    if cleaned is not None and len(cleaned) > MAX_EFFORT_NOTE_LENGTH:
+        raise AthleteLogError(
+            f"a note is at most {MAX_EFFORT_NOTE_LENGTH} characters, not {len(cleaned)}"
+        )
+    effort = RunEffort(activity_id=activity_id, rpe=rpe, note=cleaned, recorded_at=now)
     efforts = [effort if e.activity_id == activity_id else e for e in log.efforts]
     if log.effort_for(activity_id) is None:
         efforts.append(effort)

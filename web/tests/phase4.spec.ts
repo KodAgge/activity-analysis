@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { distanceKeyLabel } from '../src/format'
+import { withinRecordRange } from '../src/charts/progressionMath'
 
 /**
  * `/trends` over the whole history. The view's default is the last 12
@@ -83,8 +84,18 @@ async function loadDecay(
   return (await (await page.request.get('/api/training-load?runs=false')).json()) as never
 }
 
+/**
+ * The efforts `/progression` draws, with the API's own counts alongside:
+ * `items` leaves out what the view leaves out, by the view's own rule.
+ */
 async function progressionRows(page: Page, key: string): Promise<{ items: { activity_id: string; is_record: boolean; is_eligible: boolean; elapsed_time_s: number }[]; effort_count: number; eligible_count: number }> {
-  return (await (await page.request.get(`/api/progression/${key}`)).json()) as never
+  const body = (await (await page.request.get(`/api/progression/${key}`)).json()) as {
+    items: { activity_id: string; is_record: boolean; is_eligible: boolean; elapsed_time_s: number }[]
+    distance_m: number
+    effort_count: number
+    eligible_count: number
+  }
+  return { ...body, items: withinRecordRange(body.items, body.distance_m).kept }
 }
 
 /** The distances `/api/records` lists, shortest first - the picker's own source. */
@@ -697,15 +708,16 @@ test('/progression renders its records in the accent colour, lower than slower e
 test('the ineligible toggle changes the number of rendered points', async ({ page }) => {
   const five = await progressionRows(page, '5k')
   test.skip(five.items.length === 0, needsRows(['/api/progression/5k']))
-  expect(five.effort_count).toBeGreaterThan(five.eligible_count)
+  const drawnEligible = five.items.filter((p) => p.is_eligible).length
+  expect(five.items.length).toBeGreaterThan(drawnEligible)
 
   await openSettled(page, '/progression?distance=5k')
   const points = page.locator('circle[data-activity-id]')
-  await expect(points).toHaveCount(five.effort_count)
+  await expect(points).toHaveCount(five.items.length)
 
   await page.getByRole('checkbox', { name: 'Show ineligible efforts' }).uncheck()
 
-  await expect(points).toHaveCount(five.eligible_count)
+  await expect(points).toHaveCount(drawnEligible)
   await expect(page.locator('circle[data-eligible="false"]')).toHaveCount(0)
 })
 

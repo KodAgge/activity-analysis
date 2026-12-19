@@ -20,6 +20,7 @@ import { Stat, StatGroup } from '../components/Stat'
 import { ReclassificationNote } from '../components/ReclassificationNote'
 import { DistanceCorrectionNote } from '../components/DistanceCorrectionNote'
 import { RecordNote } from '../components/RecordNote'
+import { EffortAbout, RunEffort } from '../components/RunEffort'
 import { Tag } from '../components/Tag'
 import { MomentProvider } from '../moment/MomentProvider'
 import {
@@ -582,6 +583,19 @@ export function ActivityDetail() {
               <Stat label="Ascent" share="third" value={ascent(summary.ascent_m)} />
             </StatGroup>
           </header>
+
+          {/*
+            * How hard the run felt, first under the header: the one thing on
+            * the page the athlete writes, asked for by the training plan at
+            * each revision. Runs only, the sport the plan reads.
+            */}
+          {summary.sport === 'running' && (
+            <section className={`${styles.section} ${styles.divided}`} aria-labelledby="section-effort">
+              <h2 id="section-effort">How it felt</h2>
+              <RunEffort activityId={activityId} label="How hard the run felt, 1 to 10" />
+              <EffortAbout />
+            </section>
+          )}
 
           {derived === null ? (
             <Absent

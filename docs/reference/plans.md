@@ -12,7 +12,7 @@ The skill is not in the wheel: an installed copy of the app has the `plan` comma
 2. **`/training-plan` in Claude Code.** The skill runs `plan context`, reads it, and starts a new goal, revises the active one, or closes one whose race has passed.
 3. **A new goal.** Claude interviews the athlete one question at a time: distance, target time, race date, surface, runs a week, which days, track access, injuries and other sports.
    Injuries and niggles go in the athlete log, below.
-4. **A revision.** Claude first asks about niggles and how each run since the last revision felt, logs the answers, see "The athlete log" below, then judges every past session against the runs around its day, records each as an outcome, and changes what the evidence supports, with a reason per change.
+4. **A revision.** Claude first asks about niggles and how each run since the last revision felt, of the runs the athlete has not rated in the app, logs the answers, see "The athlete log" below, then judges every past session against the runs around its day, records each as an outcome, and changes what the evidence supports, with a reason per change.
 5. **Check and propose.** Claude writes a draft, runs `plan check` to see what `propose` would print, including the fitness, fatigue and form the plan is expected to reach, revises the draft until it holds, and runs `plan propose`, which checks it and stores it as the goal's proposed version.
 6. **Accept or reject.** The athlete decides in the conversation, after looking at the proposal in the Plan view, and Claude runs `plan accept` or `plan reject`.
 
@@ -146,6 +146,11 @@ The schema refuses a malformed file.
     Checks 22 to 24 skip what checks 8 and 14 freeze, sessions dated and weeks ended on or before `data_through` in a revision, since a version stored before them may state a distance its steps contradict.
     A closing version, one with a `result`, is exempt from checks 16 to 24.
 25. A checkpoint's `result_time_s` is set only when its session is dated on or before `data_through`, and, against the accepted version, every checkpoint result it had is in the draft unchanged: earlier results are kept, as outcomes are by check 13.
+26. A checkpoint whose outcome is `done` has a `result_time_s`.
+    Without it the Plan view's Checkpoints card shows `Run, no time` until a later revision records one.
+    An outcome of `partial`, `missed`, `moved` or `replaced` is exempt, since the checkpoint was not run at its distance, and so is a checkpoint that is the race itself, a `race` session on the race date, whose time is the `result`, as the card reads it.
+    A closing version is not exempt: it records every trial's time as well as the race's.
+    The check reads the draft alone, so a version accepted before `result_time_s` existed, 2026-12-05, which judged a checkpoint done without one, is refused at its next revision until the draft records the time; the context's `plan.checkpoints_without_result` lists such checkpoints.
 
 Checks 8, 10, 13, 14 and the second half of 25 compare against the goal's `accepted` version, and check 11's window and check 12's allowance for a removed session depend on it, so they do not apply to a goal never accepted, and a pending version is never the reference.
 
@@ -254,7 +259,8 @@ When `freshness.days_since_resting_hr` is over 28, or a recent run has `rest_fro
 ## The athlete log
 
 The athlete's niggles, injuries and resolved sites, and how hard each run felt, are kept in `data/athlete_log.json` across goals, written by `activity-analysis log`; `docs/reference/derived-layer.md`, "The athlete log", has the file and why it sits beside the canonical layer.
-The skill's check-in at each revision asks for both, one question at a time, and logs the answers; the interview reads the log for open sites before asking about injuries.
+A run's effort can also be set in the app, on the run's page, in a done session's dialog and on the Plan view's "How the runs felt" card, which lists the runs since the goal's newest version and every earlier run of the last 28 days that still have no effort, and drops each once it is rated; the app writes it through the same function `log effort` calls (`docs/reference/api.md`, "Run efforts").
+The skill's check-in at each revision asks about niggles, and about the effort of each run since the last revision that has none yet, one question at a time, and logs the answers; the interview reads the log for open sites before asking about injuries.
 
 | Command | Does |
 | --- | --- |
@@ -295,7 +301,7 @@ It introduces no metric: every figure is read through the query and analysis fun
 | `records` | The all-time record at each prediction distance, as `/api/records` serves it, plus `local_date` and `fitness_then`. |
 | `fitness_now` | `hr_vo2max_smoothed`, `best_efforts_vdot`, `vdot` and `garmin_vo2max` in force on `generated_for`. `best_efforts_vdot` is the prediction series' smoothed value, null when the series has none, and is where `expected_vdot` starts. `anchor` no longer exists: predictions are no longer converted from one effort. |
 | `trends` | `/api/trends`' payload, with points from 84 days before `generated_for` through it. |
-| `plan` | The active goal, else the newest goal with a pending version: `goal_id`, `accepted`, `pending`, and `pending_new_goal`, another goal's first version awaiting a verdict. Null when there is neither. |
+| `plan` | The active goal, else the newest goal with a pending version: `goal_id`, `accepted`, `pending`, `pending_new_goal`, another goal's first version awaiting a verdict, and `checkpoints_without_result`. Null when there is neither. `checkpoints_without_result` lists the accepted version's checkpoints still owed a `result_time_s`: no result, the session dated on or before `freshness.newest_run_local_date`, an outcome of `done` or none yet, and not the race itself, each with `session_id`, `date`, `kind`, `target_time_s`, `outcome`, the verdict or null, and `activity_ids`, the outcome's runs, empty without one. A revision that judges one `done` must record its time, check 26 in "What `propose` checks"; empty when none is owed, or nothing is accepted. |
 | `athlete_log` | `entries`: every niggle, injury and resolved site in the athlete log dated on or before `generated_for`, of every goal, oldest first, each as the file holds it: `id`, `date`, `site`, `status`, `severity`, `note` and `recorded_at`. Across goals because an injury written in an archived goal's `constraints.notes` left the context with that goal. |
 
 `fitness_then` and `fitness_now` hold the latest `fitness_series` row's `hr_vo2max_smoothed` and `vdot` on or before the date, `vdot` being that run's own and null when it held no eligible effort, and `garmin_vo2max`, Garmin's value on the latest day on or before it, unrounded, where the watch shows it as a whole number.
@@ -309,7 +315,7 @@ Measured on the real store on 2026-11-17, with `laps` added: the 42 recent runs 
 `/plan` opens on the active goal, else the first goal with a pending version, else the newest, and `/plan/$goalId` on one goal.
 Of that goal it shows the version `?version=N` names, else the pending one, else the accepted one, else the newest.
 It draws the goal and Claude's estimate, a pending version's changes, the assessment, the next session, a calendar of the sessions beside the runs done each day, each session done, missed or to come, a done session's run against its plan, each session as a workout profile, the sessions done and the kilometres run so far, weekly distance planned against run, distance or load accumulated over the plan, measured and expected fitness, fatigue and form, the best-effort prediction across versions with the gap to the expected line, the checkpoints against their targets, how many quality reps ran inside their target pace range week by week, and the version history.
-It is read-only: where it asks for a decision, it names `/training-plan` or `plan accept`.
+Where it asks for a decision, it names `/training-plan` or `plan accept`; the one thing it writes is how hard each run felt, on the "How the runs felt" card and in a done session's dialog, which the next revision reads.
 It prints as a PDF of the page, of the page with every session, or of the next week's sessions alone, and copies the next week as plain text, for taking the week along after a Sunday revision.
 `docs/reference/frontend.md`, "The views", has each section and why it is drawn as it is.
 
@@ -319,11 +325,14 @@ The server binds to loopback, so a phone cannot reach the Plan view.
 `plan snapshot` writes it as one HTML file instead: the app's own Plan view, its script, styles and fonts inlined, with the API responses it reads embedded.
 It opens from a file with no server and no network, and it is stale by design: it shows the store as it was when written, under a line saying `Snapshot written 16 November 2026, 21:04 · runs through 15 November 2026`, the second date being the newest activity in the store.
 Today is the phone's own day, so the next session, the countdown and the next week move on while the runs stay as they were.
-Everything on the page works as in the app, the session details, the charts, the PDFs and `Copy as text`, except the links to an activity or another goal, which open a page saying the snapshot holds the plan only.
+Everything on the page works as in the app, the tabs, the session details, the charts, the PDFs and `Copy as text`, except that it leaves out the All plans tab, since it holds one goal, and a link to an activity opens a page saying the snapshot holds the plan only.
 
 It holds one goal: the active one, else the first goal with a pending version, so a first plan reaches the phone before it is accepted, else the newest.
 That is the goal `/plan` opens in the app, by the same rule, `displayedGoalContract.json` holding both to the same cases.
-It embeds the responses for every version of that goal, so the history's links work, and nothing else; none of the endpoints the Plan view reads carries a position or a trace.
+It embeds the responses for the one version the page opens on, `opened_version`: the pending version, else the accepted one, else the newest.
+The goal's detail still carries every version's plan, but the runs, load and laps the other versions' weeks would ask for are not embedded.
+A `?version=N` for another version, or for a number no version has, is dropped from the fragment, and the page shows the version it opens on, as the app does for a number no version has; the All plans tab, whose links name the older versions, is not in the file.
+Nothing else is embedded; none of the endpoints the Plan view reads carries a position or a trace.
 A done session's detail compares its run with the plan step by step from the run's laps, so the snapshot embeds `GET /api/activities/{id}/laps` for every run a session would line up, `laps_requests`, which mirrors `planActualMath.lapsRunId`: the one run a session counts, when it has a work or recovery step.
 Besides the plan, the page carries the load the app measures from heart rate: each done session's TRIMP in its dialog, this week's TRIMP against its plan and the weekly TRIMP planned against run, the planned and run minutes in each zone group, the latest whole week's fitness, fatigue and form, and the weekly means of all three measured against the plan's expected ones, with fitness and form on race morning.
 It also carries the predicted time at the goal distance with the best-efforts band, on the estimate card and the trajectory.
@@ -364,8 +373,8 @@ An `ingest --no-recompute` that stored anything writes none, since the derived l
 `plan/snapshot.py` calls the FastAPI application in-process through ASGI, with no socket, for exactly the requests the Plan view will make, and replaces the template's placeholder with them.
 Which requests those are is the view's own logic, the threshold, the VO2max and the efficiency trend once each, the runs over the plan's weeks and the eight before, the training load from the fitness chart's first day, the history at the goal distance and the laps of each run a done session is compared with, so `plan_requests` and `laps_requests` mirror it.
 The plan's own span is asked for every sport, since the calendar draws the other sports as small cards, and the weeks before it for running only; an activity summary carries no position or trace, so neither reaches the page.
-The laps depend on the runs, so `snapshot.py` asks for them after the runs, from the runs it collected over each version's span, `runs_only`.
-`web/src/snapshot/requestContract.json` holds both sides to one list: `tests/test_plan_snapshot.py` computes it in Python, and `planRequests.test.tsx` records what the Plan view asks for on the same goal, with each session's detail opened in turn; the contract's `runs` answer `/api/activities` on both sides.
+The laps depend on the runs, so `snapshot.py` asks for them after the runs, from the runs it collected over the embedded version's span, `runs_only`.
+`web/src/snapshot/requestContract.json` holds both sides to one list, for the version it names in `version`: `tests/test_plan_snapshot.py` computes it in Python, and `planRequests.test.tsx` records what the Plan view asks for on the same goal, with each session's detail opened in turn; the contract's `runs` answer `/api/activities` on both sides.
 A change to what the view reads fails the Vitest test until `plan_requests` or `laps_requests` follows it.
 
 ## Traps

@@ -24,7 +24,11 @@ from activity_analysis.plan.models import (
     planned_trimp,
 )
 from activity_analysis.plan.render import render_version
-from activity_analysis.plan.validate import check_draft, resolve_pointer
+from activity_analysis.plan.validate import (
+    check_draft,
+    checkpoints_without_result,
+    resolve_pointer,
+)
 
 CONTEXT: dict[str, Any] = {
     "predictions": {"items": [{}]},
@@ -342,6 +346,122 @@ def test_check_refuses_dropping_or_changing_an_earlier_checkpoint_result() -> No
     changed = recorded.model_copy(update={"result_time_s": 710.0})
     assert message in _check(five_week_draft(checkpoints=[changed]), previous, through)
     assert _check(five_week_draft(checkpoints=[recorded]), previous, through) == []
+
+
+#: The trial's day: the Thursday of week 1, where ``five_week_draft`` has its intervals.
+TRIAL_DATE = FIRST_MONDAY + timedelta(days=3)
+
+
+def trial_draft(**overrides: Any) -> PlanDraft:
+    """``five_week_draft`` with week 1's intervals made a 3 km time trial the checkpoint names."""
+    data = five_week_draft().model_dump()
+    trial = data["weeks"][0]["sessions"][1]
+    assert trial["date"] == TRIAL_DATE
+    trial.update(
+        id="w1-time-trial",
+        kind="time_trial",
+        title="3 km time trial",
+        planned_distance_m=None,
+        steps=[
+            {"role": "warmup", "distance_m": 2000.0},
+            {"role": "work", "distance_m": 3000.0},
+            {"role": "cooldown", "distance_m": 1600.0},
+        ],
+    )
+    data["checkpoints"] = [
+        {"session_id": "w1-time-trial", "description": "3 km trial", "target_time_s": 690.0}
+    ]
+    data.update(overrides)
+    return PlanDraft.model_validate(data)
+
+
+def test_check_refuses_a_checkpoint_run_as_done_without_its_time() -> None:
+    done = [Outcome(session_id="w1-time-trial", verdict="done", activity_ids=["run"])]
+    problems = _check(trial_draft(outcomes=done), through=TRIAL_DATE)
+    assert problems == [
+        "checkpoint w1-time-trial was run on 2027-02-11, by its outcome done, but gives no "
+        "result_time_s; record the time it was run in, at the distance of its target"
+    ]
+    timed = trial_draft(outcomes=done).model_dump()
+    timed["checkpoints"][0]["result_time_s"] = 701.0
+    assert _check(PlanDraft.model_validate(timed), through=TRIAL_DATE) == []
+
+
+@pytest.mark.parametrize("verdict", ["partial", "missed", "moved", "replaced"])
+def test_check_takes_a_checkpoint_not_run_at_its_distance_without_a_time(verdict: str) -> None:
+    outcome = [Outcome(session_id="w1-time-trial", verdict=verdict)]
+    assert _check(trial_draft(outcomes=outcome), through=TRIAL_DATE) == []
+    assert checkpoints_without_result(trial_draft(outcomes=outcome), TRIAL_DATE) == []
+
+
+def test_checkpoints_without_result_are_the_past_untimed_ones_not_judged_untimed() -> None:
+    draft = trial_draft()
+    # Before the trial's day nothing is owed, and nothing is before any run.
+    assert checkpoints_without_result(draft, TRIAL_DATE - timedelta(days=1)) == []
+    assert checkpoints_without_result(draft, None) == []
+    # On it, a checkpoint with no outcome yet is owed, though check_draft lets it
+    # pass: the revision that judges the session must also time it.
+    [(checkpoint, session, outcome)] = checkpoints_without_result(draft, TRIAL_DATE)
+    assert (checkpoint.session_id, session.date, outcome) == ("w1-time-trial", TRIAL_DATE, None)
+    assert _check(draft, through=TRIAL_DATE) == []
+
+
+def test_a_checkpoint_naming_an_unknown_session_is_owed_nothing() -> None:
+    data = trial_draft().model_dump()
+    data["checkpoints"][0]["session_id"] = "nope"
+    draft = PlanDraft.model_validate(data)
+    assert checkpoints_without_result(draft, TRIAL_DATE) == []
+    # Check 12 reports it instead, once.
+    assert [p for p in _check(draft, through=TRIAL_DATE) if "nope" in p] == [
+        "checkpoint names session nope, which is not in the plan"
+    ]
+
+
+def test_a_partial_checkpoint_may_still_carry_a_time() -> None:
+    partial = [Outcome(session_id="w1-time-trial", verdict="partial")]
+    timed = trial_draft(outcomes=partial).model_dump()
+    timed["checkpoints"][0]["result_time_s"] = 701.0
+    assert _check(PlanDraft.model_validate(timed), through=TRIAL_DATE) == []
+
+
+def test_a_closing_version_must_still_time_a_trial_judged_done() -> None:
+    done = [Outcome(session_id="w1-time-trial", verdict="done", activity_ids=["run"])]
+    result = RaceResult(time_s=1490.0, achieved=True)
+    problems = _check(trial_draft(outcomes=done, result=result), through=RACE_DATE)
+    assert [p for p in problems if "result_time_s" in p] == [
+        "checkpoint w1-time-trial was run on 2027-02-11, by its outcome done, but gives no "
+        "result_time_s; record the time it was run in, at the distance of its target"
+    ]
+
+
+def test_a_checkpoint_that_is_the_race_takes_its_time_from_the_result() -> None:
+    race = Outcome(session_id="w5-race", verdict="done", activity_ids=["race"])
+    checkpoint = Checkpoint(session_id="w5-race", description="The race", target_time_s=1500.0)
+    draft = five_week_draft(
+        outcomes=[race],
+        checkpoints=[checkpoint],
+        result=RaceResult(time_s=1490.0, achieved=True),
+    )
+    assert checkpoints_without_result(draft, RACE_DATE) == []
+    assert not [p for p in _check(draft, through=RACE_DATE) if "result_time_s" in p]
+
+
+def test_a_revision_must_time_a_trial_its_accepted_version_judged_done_without_one() -> None:
+    """The case behind "Run, no time" on the Plan view's Checkpoints card.
+
+    The accepted version was written on the trial's own day, before
+    ``result_time_s`` existed: it judged the trial done, with the time only
+    in the outcome's prose. A revision that copies it as it stands is refused;
+    one that records the time passes.
+    """
+    done = [Outcome(session_id="w1-time-trial", verdict="done", activity_ids=["run"])]
+    previous = _version(trial_draft(outcomes=done))
+    later = TRIAL_DATE + timedelta(days=2)
+    problems = _check(trial_draft(outcomes=done), previous, later)
+    assert any("checkpoint w1-time-trial was run on 2027-02-11" in p for p in problems)
+    timed = trial_draft(outcomes=done).model_dump()
+    timed["checkpoints"][0]["result_time_s"] = 701.0
+    assert _check(PlanDraft.model_validate(timed), previous, later) == []
 
 
 def test_check_refuses_a_goal_change_not_flagged_and_a_new_goal_id() -> None:

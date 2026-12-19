@@ -629,6 +629,27 @@ TERRITORY_PART_SCHEMA = pa.schema(
 )
 
 
+#: Derived. One row per activity, of any sport, whose canonical stream holds
+#: a track: at least two finite fixes that move. Simplified for the activity
+#: browser's thumbnails by ``analysis.tracks``; an activity with no row has no
+#: track to draw.
+ACTIVITY_TRACK_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        #: The kept positions in recorded order, in degrees, rounded to
+        #: ``analysis.tracks.COORDINATE_DECIMALS`` places. The two lists are
+        #: the same length.
+        ("lat_deg", pa.list_(pa.float64())),
+        ("lon_deg", pa.list_(pa.float64())),
+        #: The finite fixes the simplification read.
+        ("recorded_points", pa.int32()),
+        #: The tolerance the kept positions are within, in metres.
+        ("tolerance_m", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+
 #: One row per run whose distance ``recompute`` corrected to the official
 #: distance the athlete gave; see ``analysis.official_distance``. Every
 #: distance and speed stored for the run is the corrected one, and this row

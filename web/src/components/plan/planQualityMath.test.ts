@@ -250,6 +250,7 @@ describe('repsInRangeWords', () => {
 describe('unjudgedWords', () => {
   it('says each reason in words', () => {
     expect(unjudgedWords('no-fit')).toBe('its laps do not line up with the planned reps')
+    expect(unjudgedWords('unmarked-change')).toBe('no lap was pressed between the planned steps')
     expect(unjudgedWords('several-runs')).toBe('run as several activities, compared as a whole')
   })
 })

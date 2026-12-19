@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { validatePlanSearch } from '../api/planSearch'
 import type { components } from '../api/schema'
@@ -13,8 +13,8 @@ type PlanDetail = S['PlanDetail']
 type PlanVersion = S['PlanVersion']
 type Session = S['Session']
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }))
-vi.mock('../api/client', () => ({ api: { GET: getMock } }))
+const { getMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn() }))
+vi.mock('../api/client', () => ({ api: { GET: getMock, PUT: putMock } }))
 
 /*
  * A synthetic 5 km goal, built like `tests/test_plan_models.py`'s
@@ -223,7 +223,8 @@ const NO_TRENDS = trendsResult([])
  * as one page, a run with no sport given counting as running; `/api/training-load` answers `loads` and `weeks`,
  * `/api/threshold` `threshold`, `/api/predictions/history` `history` at
  * whatever distance is asked, `/api/fitness` no VO2max at all, and
- * `/api/trends` `trends`, no fitted run by default.
+ * `/api/trends` `trends`, no fitted run by default, and `/api/efforts`
+ * `efforts`, none by default.
  */
 function mockPlans(
   plans: PlanSummary[],
@@ -235,16 +236,19 @@ function mockPlans(
     threshold = THRESHOLD,
     history = [],
     trends = NO_TRENDS,
+    efforts = [],
   }: {
     loads?: S['RunLoad'][]
     weeks?: S['LoadWeek'][]
     threshold?: S['Threshold']
     history?: S['PredictionHistoryPoint'][]
     trends?: S['Trends']
+    efforts?: S['RunEffort'][]
   } = {},
 ): void {
   getMock.mockImplementation((path: string, init?: MockInit) => {
     const ok = (data: unknown) => Promise.resolve({ data, error: undefined, response: new Response() })
+    if (path === '/api/efforts') return ok({ items: efforts })
     if (path === '/api/training-load') return ok({ days: [], weeks, runs: loads })
     if (path === '/api/predictions/history') {
       return ok({ distance_m: init?.params?.query?.distance_m, points: history })
@@ -312,7 +316,7 @@ function renderPlan(path: string, today: Date) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { ...result, router }
+  return { ...result, router, queryClient }
 }
 
 /**
@@ -337,6 +341,19 @@ async function findHeader(): Promise<HTMLElement> {
  */
 function targetText(text: string) {
   return (_: string, el: Element | null) => el?.tagName === 'DD' && el.textContent === text
+}
+
+/** Switches the page to one of its tabs through the tab bar's link, as a reader would. */
+function openTab(name: 'Summary' | 'Progression' | 'Schedule' | 'All plans'): void {
+  const tabs = screen.getByRole('navigation', { name: 'Plan pages' })
+  fireEvent.click(within(tabs).getByRole('link', { name }))
+}
+
+/** The `<h2>` titles of one tab's cards, in order, whether or not the tab is on screen. */
+function tabTitles(container: HTMLElement, tab: string): string[] {
+  const panel = container.querySelector(`[data-plan-panel="${tab}"]`)
+  if (panel === null) throw new Error(`no ${tab} tab`)
+  return Array.from(panel.querySelectorAll('h2')).map((h) => h.textContent ?? '')
 }
 
 async function findSection(title: string): Promise<HTMLElement> {
@@ -458,7 +475,7 @@ describe('Plan', () => {
     expect(within(header).getByText("Claude's estimate").nextSibling).toHaveTextContent('Set by the race on 13 March')
   })
 
-  it('a plan with a checkpoint closes its charts on the checkpoints card, after the trajectory', async () => {
+  it('a plan with a checkpoint lists it on the Schedule tab, after the target paces', async () => {
     const trial = planVersion({
       number: 1,
       checkpoints: [{ session_id: 'w2-easy', description: '3 km time trial', target_time_s: 690 }],
@@ -471,11 +488,11 @@ describe('Plan', () => {
       })),
     }
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
-    const { container } = renderPlan('/plan', new Date(2027, 1, 12))
+    const { container } = renderPlan('/plan?tab=schedule', new Date(2027, 1, 12))
 
     const card = await findSection('Checkpoints')
-    const titles = Array.from(container.querySelectorAll('h2')).map((h) => h.textContent ?? '')
-    expect(titles.indexOf('Checkpoints')).toBe(titles.indexOf('Trajectory') + 1)
+    const titles = tabTitles(container, 'schedule')
+    expect(titles.indexOf('Checkpoints')).toBe(titles.indexOf('Target paces') + 1)
     expect(within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent)).toEqual([
       expect.stringContaining('Time trial'),
       expect.stringContaining('Race, 5 km'),
@@ -618,10 +635,13 @@ describe('Plan', () => {
     const proposed = planVersion({ number: 1, goalId: newGoal, distanceM: 10000, targetS: 2700, raceDate: '2028-04-08' })
     mockPlans(
       [
-        summary({ goal_id: newGoal, status: 'proposed', accepted_version: null, pending_version: 1 }),
+        summary({ goal_id: newGoal, status: 'proposed', accepted_version: null, pending_version: 1, distance_m: 10000, target_time_s: 2700, race_date: '2028-04-08' }),
         summary({ pending_version: null }),
       ],
-      [detail([{ number: 1, status: 'proposed', plan: proposed }], { goal_id: newGoal, status: 'proposed' })],
+      [
+        detail([{ number: 1, status: 'proposed', plan: proposed }], { goal_id: newGoal, status: 'proposed' }),
+        detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }]),
+      ],
     )
     renderPlan(`/plan/${newGoal}`, new Date(2027, 1, 19))
 
@@ -630,9 +650,10 @@ describe('Plan', () => {
     expect(panel).toHaveTextContent(`Accepting it archives ${GOAL_ID}.`)
     // The race is in another year, so its date carries the year.
     expect(await findHeader()).toHaveTextContent('8 April 2028')
-    // The active goal is one link away.
-    const others = await findSection('Other goals')
-    expect(within(others).getByRole('link')).toHaveAttribute('href', `/plan/${GOAL_ID}`)
+    // The active goal is on the All plans tab, one link away.
+    openTab('All plans')
+    const active = await findSection('5 km under 25:00')
+    expect(await within(active).findByRole('link')).toHaveAttribute('href', `/plan/${GOAL_ID}?version=1`)
   })
 
   it("/plan opens the active goal while another goal's proposal waits, and points at the proposal", async () => {
@@ -640,7 +661,7 @@ describe('Plan', () => {
     const proposed = planVersion({ number: 1, goalId: newGoal, distanceM: 10000, targetS: 2700, raceDate: '2028-04-08' })
     mockPlans(
       [
-        summary({ goal_id: newGoal, status: 'proposed', accepted_version: null, pending_version: 1, distance_m: 10000, target_time_s: 2700 }),
+        summary({ goal_id: newGoal, status: 'proposed', accepted_version: null, pending_version: 1, distance_m: 10000, target_time_s: 2700, race_date: '2028-04-08' }),
         summary({ pending_version: null }),
       ],
       [
@@ -651,11 +672,16 @@ describe('Plan', () => {
     renderPlan('/plan', new Date(2027, 1, 19))
 
     expect(await screen.findByRole('heading', { level: 1, name: '5 km under 25:00' })).toBeInTheDocument()
-    const others = await findSection('Other goals')
-    expect(within(others).getByRole('link', { name: /10 km under 45:00/ })).toHaveAttribute('href', `/plan/${newGoal}`)
+    openTab('All plans')
+    const proposal = await findSection('10 km under 45:00')
+    expect(proposal).toHaveTextContent('Race on 8 April 2028 · Proposed')
+    expect(await within(proposal).findByRole('link', { name: /Version 1/ })).toHaveAttribute(
+      'href',
+      `/plan/${newGoal}?version=1`,
+    )
   })
 
-  it("another goal's badge states its distance as its title does, to the tenth of a kilometre", async () => {
+  it("another goal's card is titled as its header is, to the tenth of a kilometre, and says why its versions are missing", async () => {
     const archived = '1500m-2026-09-12'
     mockPlans(
       [
@@ -671,11 +697,14 @@ describe('Plan', () => {
       ],
       [detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }])],
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=plans', new Date(2027, 1, 19))
 
-    const link = within(await findSection('Other goals')).getByRole('link')
-    expect(link).toHaveTextContent('1.5 km under 4:30')
-    expect(link.querySelector('[aria-hidden="true"]')).toHaveTextContent(/^1\.5k$/)
+    const card = await findSection('1.5 km under 4:30')
+    expect(card).toHaveTextContent('Race on 12 September 2026 · Archived')
+    // The mock has no versions for it: the card states the server's reason.
+    expect(await within(card).findByRole('alert')).toHaveTextContent(
+      'The versions of this plan could not be loaded: no plan named that.',
+    )
   })
 
   it('with no plans the page says how to start one', async () => {
@@ -723,7 +752,7 @@ describe('Plan', () => {
       distance_m: 7100,
     } as S['ActivitySummary']
     mockPlans([summary()], [REVISED], [ran])
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
     // Filed under Tuesday 9 February, whose session it does, so it is drawn
@@ -751,7 +780,7 @@ describe('Plan', () => {
     getMock.mockImplementation((path: string, init?: unknown) =>
       path === '/api/activities' ? new Promise(() => {}) : answer(path, init),
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
     expect(within(calendar).getByRole('status')).toHaveTextContent('Loading the runs done on these days.')
@@ -766,7 +795,7 @@ describe('Plan', () => {
     getMock.mockImplementation((path: string, init?: unknown) =>
       path === '/api/activities' ? new Promise(() => {}) : answer(path, init),
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const volume = await findSection('Weekly distance')
     expect(within(volume).getByRole('status')).toHaveTextContent('Loading the runs done on these days.')
@@ -782,7 +811,7 @@ describe('Plan', () => {
       { activity_id: 'b', start_time_utc: '2027-02-16T06:30:00Z', utc_offset_s: 3600, distance_m: 5000 },
     ] as S['ActivitySummary'][]
     mockPlans([summary()], [REVISED], runs)
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const volume = await findSection('Weekly distance')
     // Week 1 plans the intervals, 2.5 km, 6 × 800 m and five 90 s recoveries at
@@ -813,7 +842,7 @@ describe('Plan', () => {
       { activity_id: 'b', start_time_utc: '2027-02-16T06:30:00Z', utc_offset_s: 3600, distance_m: 5000 },
     ] as S['ActivitySummary'][]
     mockPlans([summary()], [REVISED], activities)
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
     expect(await within(calendar).findByRole('link', { name: 'Indoor cycling 45:00 · 128 bpm' })).toHaveAttribute(
@@ -821,6 +850,7 @@ describe('Plan', () => {
       '/activities/ride',
     )
     expect(within(calendar).getByRole('button', { name: /^Tuesday 9 February/ })).not.toHaveTextContent('Done')
+    openTab('Progression')
     const volume = await findSection('Weekly distance')
     const chart = await within(volume).findByRole('img', { name: /W1: 21\.5 km planned, 0\.0 km run/ })
     expect(chart.getAttribute('aria-label')).toContain('W2: 13.2 km planned, 5.0 km run')
@@ -836,7 +866,7 @@ describe('Plan', () => {
       { number: 2, status: 'proposed', plan: PENDING_V2, expected_prediction: expected },
     ])
     mockPlans([summary()], [revised], [], { history: HISTORY })
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const section = await findSection('Trajectory')
     expect(section).toHaveTextContent('5 km')
@@ -861,7 +891,7 @@ describe('Plan', () => {
     getMock.mockImplementation((path: string, init?: unknown) =>
       path === '/api/predictions/history' ? new Promise(() => {}) : answer(path, init),
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const section = await findSection('Trajectory')
     expect(within(section).getByRole('status')).toHaveTextContent('Loading the measured predictions.')
@@ -880,7 +910,7 @@ describe('Plan', () => {
         ? Promise.resolve({ data: undefined, error: { detail: 'store unreadable' }, response: new Response(null, { status: 503 }) })
         : answer(path, init),
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const section = await findSection('Trajectory')
     await waitFor(() =>
@@ -892,7 +922,7 @@ describe('Plan', () => {
     const plan = planVersion({ number: 1, distanceM: 800, targetS: 150 })
     const expected = [{ local_date: '2027-02-21', time_s: 160 }]
     mockPlans([summary({ pending_version: null, distance_m: 800 })], [detail([{ number: 1, status: 'accepted', plan, expected_prediction: expected }])])
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const section = await findSection('Trajectory')
     expect(within(section).getByRole('img').getAttribute('aria-label')).toContain('expected 25:20 on 5 Feb to 2:40 on 21 Feb')
@@ -904,7 +934,7 @@ describe('Plan', () => {
     const plan = planVersion({ number: 1, distanceM: 160934, targetS: 86400 })
     const expected = [{ local_date: '2027-02-21', time_s: 90000 }]
     mockPlans([summary({ pending_version: null, distance_m: 160934 })], [detail([{ number: 1, status: 'accepted', plan, expected_prediction: expected }])])
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const section = await findSection('Trajectory')
     expect(within(section).queryByRole('status')).toBeNull()
@@ -916,7 +946,7 @@ describe('Plan', () => {
     mockPlans([summary({ pending_version: null, distance_m: 7500 })], [detail([{ number: 1, status: 'accepted', plan }])], [], {
       history: HISTORY,
     })
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const section = await findSection('Trajectory')
     await within(section).findByRole('img', { name: /best efforts/ })
@@ -925,14 +955,14 @@ describe('Plan', () => {
 
   it('the calendar marks the sessions a shown proposal changes, and only then', async () => {
     mockPlans([summary()], [REVISED])
-    const { unmount } = renderPlan('/plan', new Date(2027, 1, 19))
+    const { unmount } = renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
     const changedDay = within(calendar).getByText('Easy, shorter').closest('li')
     expect(changedDay).toHaveTextContent('Changed in this proposal')
     unmount()
 
-    renderPlan(`/plan/${GOAL_ID}?version=1`, new Date(2027, 1, 19))
+    renderPlan(`/plan/${GOAL_ID}?version=1&tab=schedule`, new Date(2027, 1, 19))
     expect(await findSection('Calendar')).not.toHaveTextContent('Changed in this proposal')
   })
 
@@ -992,49 +1022,172 @@ describe('Plan', () => {
     expect(within(glance).getByText('Run so far').parentElement).toHaveTextContent(run)
   })
 
-  it('reads top to bottom: the header with its phases, calendar, next session, its steps and its description, assessment, aerobic fitness, then the charts', async () => {
+  it('splits the page into four tabs, each reading top to bottom in the order the long page had', async () => {
     mockPlans([summary()], [REVISED])
     const { container } = renderPlan('/plan', new Date(2027, 1, 19))
 
-    await findSection('Trajectory')
-    const titles = Array.from(container.querySelectorAll('h2')).map((h) => h.textContent ?? '')
+    await findSection('Fitness and fatigue')
     // The session details and the next week are on paper only.
-    expect(titles.filter((t) => t !== 'Session details' && !t.startsWith('Week of '))).toEqual([
+    const shown = (titles: string[]) => titles.filter((t) => t !== 'Session details' && !t.startsWith('Week of '))
+    // The proposal stands over the tabs, on every one.
+    const proposal = await findSection('Proposed: version 2')
+    const tabs = screen.getByRole('navigation', { name: 'Plan pages' })
+    expect(proposal.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Summary',
+      'Progression',
+      'Schedule',
+      'All plans',
+    ])
+    expect(shown(tabTitles(container, 'summary'))).toEqual([
       'Estimated 5 km time',
-      'Proposed: version 2',
-      'Calendar',
       'Next session',
       'Steps',
       'Description',
       'Assessment',
-      'Aerobic fitness',
-      'The 8 weeks before the plan',
-      'Weekly distance',
       'Accumulated',
+      'Fitness and fatigue',
+    ])
+    expect(shown(tabTitles(container, 'progression'))).toEqual([
+      'Trajectory',
+      'VO2max outlook',
+      'Aerobic fitness',
+      'Weekly distance',
       'Weekly load',
       'Heart-rate mix',
-      'Fitness and fatigue',
-      'VO2max outlook',
       'Weekly intensity mix',
-      'Target paces',
-      'Trajectory',
-      'Quality reps',
-      'History',
+      'The 8 weeks before the plan',
     ])
-    // The phase strip is in the header, under the goal, and before the proposal.
+    expect(shown(tabTitles(container, 'schedule'))).toEqual(['Calendar', 'Target paces', 'Quality reps'])
+    expect(tabTitles(container, 'plans')).toEqual(['5 km under 25:00'])
+    // The phase strip is in the header, under the goal.
     const phases = screen.getByRole('img', { name: /^Plan phases/ })
     const header = await findHeader()
     const title = within(header).getByRole('heading', { level: 1 })
-    const proposal = await findSection('Proposed: version 2')
     expect(header).toContainElement(phases)
     expect(title.compareDocumentPosition(phases) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(phases.compareDocumentPosition(proposal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('opens on Summary, marks the tab on screen, and keeps each tab in the URL with the version', async () => {
+    mockPlans([summary()], [REVISED])
+    const { router } = renderPlan(`/plan/${GOAL_ID}?version=1`, new Date(2027, 1, 19))
+
+    await findHeader()
+    const tabs = screen.getByRole('navigation', { name: 'Plan pages' })
+    expect(within(tabs).getByRole('link', { name: 'Summary' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('heading', { level: 2, name: 'Calendar' })).toBeNull()
+
+    openTab('Schedule')
+    expect(await findSection('Calendar')).toBeInTheDocument()
+    expect(router.state.location.search).toEqual({ version: 1, tab: 'schedule' })
+    expect(within(tabs).getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page')
+    expect(within(tabs).getByRole('link', { name: 'Summary' })).not.toHaveAttribute('aria-current')
+    // The header is off screen; the tab names the goal for a screen reader.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('5 km under 25:00: Schedule')
+    expect(screen.queryByRole('heading', { level: 2, name: 'Assessment' })).toBeNull()
+
+    // Back returns to Summary, as to the page before.
+    router.history.back()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Assessment' })).toBeInTheDocument()
+    expect(router.state.location.search).toEqual({ version: 1 })
+  })
+
+  it('opens Summary for a tab the URL names but the page does not have', async () => {
+    mockPlans([summary()], [REVISED])
+    // A route without the redirect the app's router has, so the view's own fallback is what is tested.
+    renderPlan('/plan?tab=history', new Date(2027, 1, 19))
+
+    await findHeader()
+    expect(
+      within(screen.getByRole('navigation', { name: 'Plan pages' })).getByRole('link', { name: 'Summary' }),
+    ).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('lists every goal on the All plans tab, the newest version first and the older ones folded under it', async () => {
+    const tenK = '10k-2026-10-10'
+    const tenKV1 = planVersion({ number: 1, goalId: tenK, distanceM: 10000, targetS: 2700, raceDate: '2026-10-10' })
+    mockPlans(
+      [
+        summary(),
+        summary({ goal_id: tenK, status: 'closed', distance_m: 10000, target_time_s: 2700, race_date: '2026-10-10', pending_version: null }),
+      ],
+      [REVISED, detail([{ number: 1, status: 'accepted', plan: tenKV1 }], { goal_id: tenK, status: 'closed' })],
+    )
+    renderPlan('/plan?tab=plans', new Date(2027, 1, 19))
+
+    const shown = await findSection('5 km under 25:00')
+    const newest = await within(shown).findByRole('link', { name: /Version 2/ })
+    expect(newest).toHaveAttribute('href', `/plan/${GOAL_ID}?version=2`)
+    expect(newest).toHaveTextContent('Proposed')
+    expect(newest).toHaveTextContent('Target moved to 25:15')
+    // The version on screen, the pending one, is marked.
+    expect(newest).toHaveAttribute('aria-current', 'page')
+    const older = within(shown).getByText('1 older version').closest('details')
+    expect(older).not.toHaveAttribute('open')
+    const first = within(older as HTMLElement).getByRole('link', { hidden: true })
+    expect(first).toHaveAttribute('href', `/plan/${GOAL_ID}?version=1`)
+    expect(first).toHaveTextContent('Accepted')
+
+    // A goal with one version has nothing to fold.
+    const closed = await findSection('10 km under 45:00')
+    expect(closed).toHaveTextContent('Race on 10 October 2026 · Closed')
+    expect(await within(closed).findByRole('link', { name: /Version 1/ })).toHaveTextContent('The first plan')
+    expect(within(closed).queryByText(/older version/)).toBeNull()
+  })
+
+  it('opens the fold when the version on screen is an older one', async () => {
+    mockPlans([summary()], [REVISED])
+    renderPlan(`/plan/${GOAL_ID}?version=1&tab=plans`, new Date(2027, 1, 19))
+
+    const card = await findSection('5 km under 25:00')
+    await within(card).findByRole('link', { name: /Version 2/ })
+    expect(within(card).getByText('1 older version').closest('details')).toHaveAttribute('open')
+    expect(within(card).getByRole('link', { name: /Version 1/ })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('opens the tabs of a finished goal, its result on Summary and nothing left to run', async () => {
+    const closedV1: PlanVersion = { ...ACCEPTED_V1, result: { time_s: 1490, achieved: true, note: 'Ran it.' } }
+    mockPlans([summary({ status: 'closed', pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: closedV1 }], { status: 'closed' })])
+    renderPlan('/plan', new Date(2027, 2, 20))
+
+    expect(await findHeader()).toHaveTextContent('Achieved')
+    expect(await findSection('Next session')).toHaveTextContent('No session is left in this plan.')
+    openTab('Schedule')
+    expect(await findSection('Calendar')).toBeInTheDocument()
+    openTab('Progression')
+    expect(await findSection('Trajectory')).toBeInTheDocument()
+  })
+
+  it('shows a goal only proposed with its proposal over the tabs, and every tab under it', async () => {
+    const newGoal = '10k-2028-04-08'
+    const proposed = planVersion({ number: 1, goalId: newGoal, distanceM: 10000, targetS: 2700, raceDate: '2028-04-08' })
+    mockPlans(
+      [summary({ goal_id: newGoal, status: 'proposed', accepted_version: null, pending_version: 1, distance_m: 10000, target_time_s: 2700, race_date: '2028-04-08' })],
+      [detail([{ number: 1, status: 'proposed', plan: proposed }], { goal_id: newGoal, status: 'proposed' })],
+    )
+    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
+
+    const panel = await findSection('Proposed: version 1')
+    expect(panel).toHaveTextContent('A first plan')
+    expect(await findSection('Calendar')).toBeInTheDocument()
+    openTab('All plans')
+    const card = await findSection('10 km under 45:00')
+    expect(await within(card).findByRole('link', { name: /Version 1/ })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 2, name: 'Proposed: version 1' })).toBeInTheDocument()
+  })
+
+  it('draws no tabs with no plan at all', async () => {
+    mockPlans([], [])
+    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
+
+    expect(await screen.findByRole('note')).toHaveTextContent('No training plan yet.')
+    expect(screen.queryByRole('navigation', { name: 'Plan pages' })).toBeNull()
   })
 
   it("draws the runs' load over the plan's span, and labels a heart rate target with the current zones", async () => {
     const load = runLoad('run-a', '2027-02-09', 120)
     mockPlans([summary()], [REVISED], [], { loads: [load] })
-    renderPlan('/plan?session=w1-long', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression&session=w1-long', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
@@ -1074,7 +1227,7 @@ describe('Plan', () => {
         ? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: new Response(null, { status: 500 }) })
         : answer?.(path, init),
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
@@ -1083,7 +1236,7 @@ describe('Plan', () => {
   it('draws the run TRIMP without a threshold estimate, and says the heart-rate mix has no zones', async () => {
     const loads = [runLoad('run-a', '2027-02-09', 120)]
     mockPlans([summary()], [REVISED], [], { loads, threshold: { current: null } })
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
@@ -1165,7 +1318,7 @@ describe('Plan', () => {
       provenance: { ...ACCEPTED_V1.provenance, trimp_per_minute: [1, 1.5, 2, 2.5, 3] },
     }
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: stamped }])])
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
     expect(within(weekly).getByText('Planned against the TRIMP of runs and HIIT sessions.')).toBeVisible()
@@ -1190,7 +1343,7 @@ describe('Plan', () => {
       [],
       { loads: [runLoad('run-a', '2027-02-09', 120)] },
     )
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
@@ -1202,7 +1355,7 @@ describe('Plan', () => {
     mockPlans([summary()], [REVISED], [], {
       loads: [runLoad('run-a', '2027-02-09', 120), runLoad('run-b', '2027-02-16', null)],
     })
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
     const weekly = await findSection('Weekly load')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(1))
@@ -1227,7 +1380,7 @@ describe('Plan', () => {
       run('c', '2027-02-03', 5000, ['all_out'], ['5k']),
     ]
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }])], runs)
-    renderPlan('/plan', new Date(2027, 1, 6))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 6))
 
     const leadIn = await findSection('Your last 8 weeks')
     const requested = getMock.mock.calls
@@ -1261,6 +1414,11 @@ describe('Plan', () => {
     const description = await findSection('Description')
     expect(description).toHaveTextContent('13 km easy, as Claude wrote it.')
     expect(description).toHaveTextContent('Keep it conversational, then strides.')
+    // Folded, closed by default, and opened by its summary.
+    const fold = description.querySelector('details')
+    expect(fold).not.toBeNull()
+    expect(fold?.open).toBe(false)
+    expect(within(description).getByText('Read the description').tagName).toBe('SUMMARY')
     expect(next).not.toHaveTextContent('Keep it conversational, then strides.')
     expect(next).toHaveTextContent('13 km')
     // Its steps on the card between them, as the dialog sets them.
@@ -1270,23 +1428,6 @@ describe('Plan', () => {
     expect(steps).toHaveTextContent('5:50-6:15/km')
     expect(steps).toHaveTextContent('4 × 20 s')
     expect(steps).toHaveTextContent('150-170 bpm')
-  })
-
-  it('history lists every version newest first, each linking to itself', async () => {
-    mockPlans([summary()], [REVISED])
-    renderPlan('/plan', new Date(2027, 1, 19))
-
-    const history = await findSection('History')
-    const links = within(history).getAllByRole('link')
-    expect(links.map((a) => a.getAttribute('href'))).toEqual([
-      `/plan/${GOAL_ID}?version=2`,
-      `/plan/${GOAL_ID}?version=1`,
-    ])
-    expect(links[0]).toHaveTextContent('Version 2')
-    expect(links[0]).toHaveTextContent('Proposed')
-    expect(links[0]).toHaveTextContent('Target moved to 25:15')
-    expect(links[1]).toHaveTextContent('Accepted')
-    expect(links[0]).toHaveAttribute('aria-current', 'page')
   })
 
   it('an unknown goal id is stated, not an error', async () => {
@@ -1327,20 +1468,33 @@ describe('Plan session detail', () => {
 
   it('the close button closes it and gives focus to the session in the calendar', async () => {
     mockPlans([summary()], [REVISED])
-    const { router } = renderPlan('/plan?session=w1-intervals', TODAY)
+    const { router } = renderPlan('/plan?tab=schedule&session=w1-intervals', TODAY)
 
     const dialog = await screen.findByRole('dialog', { name: '6 × 800 m' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(router.state.location.search).toEqual({})
+    expect(router.state.location.search).toEqual({ tab: 'schedule' })
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Thursday 11 February, Intervals/ }))
+  })
+
+  it('one opened over Summary by a link without a tab gives focus to the Summary tab on closing', async () => {
+    // Its button in the calendar is on the Schedule tab, in a hidden panel,
+    // where focus() does nothing: before the fallback focus fell to <body>.
+    mockPlans([summary()], [REVISED])
+    renderPlan('/plan?session=w1-intervals', TODAY)
+
+    const dialog = await screen.findByRole('dialog', { name: '6 × 800 m' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const tabs = screen.getByRole('navigation', { name: 'Plan pages' })
+    expect(document.activeElement).toBe(within(tabs).getByRole('link', { name: 'Summary' }))
   })
 
   it('one opened from the Quality reps card gives focus back to its row there on closing', async () => {
     // The intervals run on their day, so the card lists them.
     const run = { activity_id: 'r', start_time_utc: '2027-02-11T06:30:00Z', utc_offset_s: 3600, distance_m: 9000 }
     mockPlans([summary()], [REVISED], [run] as S['ActivitySummary'][])
-    renderPlan('/plan?version=1', new Date(2027, 1, 19))
+    renderPlan('/plan?version=1&tab=schedule', new Date(2027, 1, 19))
 
     const card = await findSection('Quality reps')
     const opener = await within(card).findByRole('button', { name: /6 × 800 m/ })
@@ -1355,7 +1509,7 @@ describe('Plan session detail', () => {
   it('one opened from the calendar after one from the card gives focus back to the calendar', async () => {
     const run = { activity_id: 'r', start_time_utc: '2027-02-11T06:30:00Z', utc_offset_s: 3600, distance_m: 9000 }
     mockPlans([summary()], [REVISED], [run] as S['ActivitySummary'][])
-    renderPlan('/plan?version=1', new Date(2027, 1, 19))
+    renderPlan('/plan?version=1&tab=schedule', new Date(2027, 1, 19))
 
     const card = await findSection('Quality reps')
     fireEvent.click(await within(card).findByRole('button', { name: /6 × 800 m/ }))
@@ -1371,22 +1525,22 @@ describe('Plan session detail', () => {
 
   it('a session clicked in the calendar opens, is named in the URL, and closing goes back', async () => {
     mockPlans([summary()], [REVISED])
-    const { router } = renderPlan('/plan?version=1', TODAY)
+    const { router } = renderPlan('/plan?version=1&tab=schedule', TODAY)
 
     fireEvent.click(await screen.findByRole('button', { name: /^Thursday 11 February, Intervals/ }))
     const dialog = await screen.findByRole('dialog', { name: '6 × 800 m' })
-    expect(router.state.location.search).toEqual({ version: 1, session: 'w1-intervals' })
+    expect(router.state.location.search).toEqual({ version: 1, tab: 'schedule', session: 'w1-intervals' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // Back to the entry it was opened from, so the browser's back button
     // does not reopen it.
-    await waitFor(() => expect(router.state.location.search).toEqual({ version: 1 }))
+    await waitFor(() => expect(router.state.location.search).toEqual({ version: 1, tab: 'schedule' }))
     expect(router.history.canGoBack()).toBe(false)
   })
 
   it('the browser going back closes it', async () => {
     mockPlans([summary()], [REVISED])
-    const { router } = renderPlan('/plan', TODAY)
+    const { router } = renderPlan('/plan?tab=schedule', TODAY)
 
     fireEvent.click(await screen.findByRole('button', { name: /^Thursday 11 February, Intervals/ }))
     await screen.findByRole('dialog', { name: '6 × 800 m' })
@@ -1396,7 +1550,7 @@ describe('Plan session detail', () => {
 
   it('an unknown session id opens nothing', async () => {
     mockPlans([summary()], [REVISED])
-    renderPlan('/plan?session=w9-nothing', TODAY)
+    renderPlan('/plan?tab=schedule&session=w9-nothing', TODAY)
 
     await findSection('Calendar')
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -1415,7 +1569,7 @@ describe('Plan session detail', () => {
 
   it('the print appendix gives every detailed session in date order', async () => {
     mockPlans([summary()], [REVISED])
-    renderPlan('/plan', TODAY)
+    renderPlan('/plan?tab=schedule', TODAY)
 
     const appendix = await findSection('Session details')
     expect(within(appendix).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
@@ -1472,5 +1626,159 @@ describe("Plan: Claude's structured prose", () => {
     const proposal = await findSection('Proposed: version 2')
     const why = within(proposal).getByRole('list', { name: 'Why' })
     expect(within(why).getAllByRole('listitem')).toHaveLength(2)
+  })
+})
+
+describe('Plan efforts', () => {
+  // Monday 22 February. The newest version, 2, read runs up to 18 February.
+  const TODAY = new Date(2027, 1, 22)
+  const ran = (id: string, utc: string, distanceM = 8000) =>
+    ({ activity_id: id, start_time_utc: utc, utc_offset_s: 3600, distance_m: distanceM }) as S['ActivitySummary']
+  const RUNS = [
+    ran('before', '2027-02-16T07:00:00Z'),
+    ran('fri', '2027-02-19T07:00:00Z', 6000),
+    ran('sun', '2027-02-21T08:00:00Z', 13000),
+  ]
+  const logged = (id: string, rpe: number, recordedAt = '2027-02-21T12:00:00Z'): S['RunEffort'] => ({
+    activity_id: id,
+    rpe,
+    note: null,
+    recorded_at: recordedAt,
+  })
+  /** Logged at the check-in version 2 was written after, at noon UTC on 18 February. */
+  const atCheckIn = (id: string, rpe: number) => logged(id, rpe, '2027-02-18T09:00:00Z')
+
+  beforeEach(() => {
+    putMock.mockReset()
+  })
+
+  it('lists each run since the last revision still without an effort with the session of its day, and counts them', async () => {
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3), logged('sun', 4)] })
+    renderPlan('/plan', TODAY)
+
+    const card = await findSection('How the runs felt')
+    expect(card).toHaveTextContent(
+      'The runs without an effort since the last revision, which read up to Thursday 18 February, and earlier ones of the last 28 days.',
+    )
+    expect(within(card).getByText('1 to rate')).toBeInTheDocument()
+    const rows = within(card).getAllByRole('listitem')
+    expect(rows.map((r) => within(r).getAllByRole('link')[0]?.textContent)).toEqual(['Friday 19 February, 08:00 · 6.0 km'])
+    expect(within(card).queryByRole('group', { name: 'How hard Sunday 21 February felt' })).toBeNull()
+    expect(within(card).getByText('What the numbers mean')).toBeInTheDocument()
+  })
+
+  it('also lists a run the last check-in left without an effort', async () => {
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [logged('sun', 4)] })
+    renderPlan('/plan', TODAY)
+
+    const card = await findSection('How the runs felt')
+    expect(within(card).getByText('2 to rate')).toBeInTheDocument()
+    const rows = within(card).getAllByRole('listitem')
+    expect(rows.map((r) => within(r).getAllByRole('link')[0]?.textContent)).toEqual([
+      'Tuesday 16 February, 08:00 · 8.0 km',
+      'Friday 19 February, 08:00 · 6.0 km',
+    ])
+    expect(within(card).getByRole('group', { name: 'How hard Tuesday 16 February felt' })).toBeInTheDocument()
+  })
+
+  it('stores a tapped value for the run, through the effort route', async () => {
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3)] })
+    // The server holds the effort from then on, which the refetch after the write reads.
+    putMock.mockImplementation(() => {
+      mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3), logged('fri', 6)] })
+      return Promise.resolve({ data: logged('fri', 6), error: undefined, response: new Response() })
+    })
+    renderPlan('/plan', TODAY)
+
+    const card = await findSection('How the runs felt')
+    expect(within(card).getByText('2 to rate')).toBeInTheDocument()
+    const friday = within(card).getByRole('group', { name: 'How hard Friday 19 February felt' })
+    fireEvent.click(within(friday).getByRole('button', { name: '6' }))
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith('/api/activities/{activity_id}/effort', {
+        params: { path: { activity_id: 'fri' } },
+        body: { rpe: 6, note: null },
+      }),
+    )
+    expect(await within(card).findByText('1 to rate')).toBeInTheDocument()
+  })
+
+  it('drops a run from the card when its effort is saved, and the card with the last one', async () => {
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3), logged('fri', 3)] })
+    putMock.mockImplementation(() => {
+      mockPlans([summary()], [REVISED], RUNS, {
+        efforts: [atCheckIn('before', 3), logged('fri', 3), logged('sun', 6)],
+      })
+      return Promise.resolve({ data: logged('sun', 6), error: undefined, response: new Response() })
+    })
+    renderPlan('/plan', TODAY)
+
+    const card = await findSection('How the runs felt')
+    expect(within(card).getByText('1 to rate')).toBeInTheDocument()
+    const sunday = within(card).getByRole('group', { name: 'How hard Sunday 21 February felt' })
+    fireEvent.click(within(sunday).getByRole('button', { name: '6' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'How the runs felt' })).toBeNull())
+    expect(screen.queryByText('All rated')).toBeNull()
+  })
+
+  it('draws no card for a finished goal, though its runs have no effort', async () => {
+    mockPlans([summary({ status: 'closed' })], [{ ...REVISED, status: 'closed' }], RUNS)
+    const { queryClient } = renderPlan('/plan', TODAY)
+    await findSection('Next session')
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(screen.queryByRole('heading', { name: 'How the runs felt' })).toBeNull()
+  })
+
+  it('keeps a run listed, with the error, when saving its effort fails', async () => {
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3), logged('fri', 3)] })
+    putMock.mockResolvedValue({ data: undefined, error: { detail: 'The log is locked' }, response: new Response(null, { status: 500 }) })
+    renderPlan('/plan', TODAY)
+
+    const card = await findSection('How the runs felt')
+    const sunday = within(card).getByRole('group', { name: 'How hard Sunday 21 February felt' })
+    fireEvent.click(within(sunday).getByRole('button', { name: '6' }))
+    expect(await within(card).findByRole('alert')).toBeInTheDocument()
+    expect(within(card).getByText('1 to rate')).toBeInTheDocument()
+    expect(within(card).getByRole('group', { name: 'How hard Sunday 21 February felt' })).toBeInTheDocument()
+  })
+
+  it("asks how a done session's run felt in its dialog", async () => {
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [logged('sun', 4)] })
+    putMock.mockResolvedValue({ data: logged('sun', 5), error: undefined, response: new Response() })
+    renderPlan('/plan?session=w2-long', TODAY)
+
+    const dialog = await screen.findByRole('dialog', { name: '13 km easy' })
+    const felt = await within(dialog).findByRole('group', { name: 'How hard the run felt' })
+    expect(within(dialog).getByRole('heading', { name: 'How it felt' })).toBeInTheDocument()
+    expect(within(felt).getByRole('button', { pressed: true })).toHaveTextContent('4')
+    fireEvent.click(within(felt).getByRole('button', { name: '5' }))
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith(
+        '/api/activities/{activity_id}/effort',
+        expect.objectContaining({ params: { path: { activity_id: 'sun' } } }),
+      ),
+    )
+  })
+
+  it('asks about each run of a done session that counts two, naming each', async () => {
+    const twice = [...RUNS, ran('sun-pm', '2027-02-21T16:00:00Z', 3000)]
+    mockPlans([summary()], [REVISED], twice)
+    renderPlan('/plan?session=w2-long', TODAY)
+
+    const dialog = await screen.findByRole('dialog', { name: '13 km easy' })
+    const groups = await within(dialog).findAllByRole('group', { name: /^How hard the run of / })
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
+      'How hard the run of Sun 21 Feb 2027 09:00 · 13.0 km felt',
+      'How hard the run of Sun 21 Feb 2027 17:00 · 3.0 km felt',
+    ])
+  })
+
+  it('asks nothing in the dialog of a session still to come', async () => {
+    mockPlans([summary()], [REVISED], RUNS)
+    renderPlan('/plan?session=w3-long', TODAY)
+
+    const dialog = await screen.findByRole('dialog', { name: '13 km easy' })
+    expect(within(dialog).queryByRole('heading', { name: 'How it felt' })).toBeNull()
   })
 })

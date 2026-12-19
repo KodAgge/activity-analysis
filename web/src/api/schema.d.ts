@@ -572,6 +572,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/efforts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Efforts
+         * @description Every logged run effort; 503 naming an unreadable log file.
+         */
+        get: operations["efforts_api_efforts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activities/{activity_id}/effort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Effort
+         * @description Sets how hard a run felt, replacing any effort it had, and answers what was stored.
+         *
+         *     404 for an activity that is not the athlete's, 422 for an RPE outside 1
+         *     to 10 or a note over the limit, 503 naming an unreadable log file.
+         */
+        put: operations["set_effort_api_activities__activity_id__effort_put"];
+        post?: never;
+        /**
+         * Clear Effort
+         * @description Removes a run's effort. 404 when it has none, 503 naming an unreadable log file.
+         *
+         *     Like ``log effort --clear``, it takes the id of a run no longer in the
+         *     store, so an effort left behind by a re-ingest can still be removed.
+         */
+        delete: operations["clear_effort_api_activities__activity_id__effort_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -600,6 +650,62 @@ export interface components {
             activity_id: string;
             /** Laps */
             laps: components["schemas"]["Lap"][];
+        };
+        /**
+         * ActivityListItem
+         * @description One row of the browser: the summary and the path its card draws.
+         */
+        ActivityListItem: {
+            /** Activity Id */
+            activity_id: string;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /** Utc Offset S */
+            utc_offset_s: number | null;
+            /** Sport */
+            sport: string | null;
+            /** Recorded Sport */
+            recorded_sport: string | null;
+            /** Sub Sport */
+            sub_sport: string | null;
+            /** Name */
+            name: string | null;
+            /** Distance M */
+            distance_m: number | null;
+            /** Recorded Distance M */
+            recorded_distance_m: number | null;
+            /** Elapsed Time S */
+            elapsed_time_s: number | null;
+            /** Timer Time S */
+            timer_time_s: number | null;
+            /** Moving Time S */
+            moving_time_s: number | null;
+            /** Ascent M */
+            ascent_m: number | null;
+            /** Descent M */
+            descent_m: number | null;
+            /** Avg Speed Mps */
+            avg_speed_mps: number | null;
+            /** Max Speed Mps */
+            max_speed_mps: number | null;
+            /** Avg Hr Bpm */
+            avg_hr_bpm: number | null;
+            /** Max Hr Bpm */
+            max_hr_bpm: number | null;
+            /** Avg Cadence Spm */
+            avg_cadence_spm: number | null;
+            /** Calories */
+            calories: number | null;
+            /** Source */
+            source: string;
+            /** Pr Distance Keys */
+            pr_distance_keys: string[];
+            /** Effort Tags */
+            effort_tags: string[];
+            track: components["schemas"]["ActivityTrack"] | null;
         };
         /** ActivityMetrics */
         ActivityMetrics: {
@@ -643,7 +749,7 @@ export interface components {
             /** Offset */
             offset: number;
             /** Items */
-            items: components["schemas"]["ActivitySummary"][];
+            items: components["schemas"]["ActivityListItem"][];
         };
         /**
          * ActivityRoute
@@ -765,6 +871,23 @@ export interface components {
             reason: string;
         };
         /**
+         * ActivityTrack
+         * @description An activity's recorded path, simplified for a thumbnail.
+         *
+         *     The stored ``activity_tracks`` row, as ``recompute`` wrote it: at most
+         *     200 positions in recorded order, within the row's ``tolerance_m`` of every
+         *     recorded fix, which is 0.5% of the track's own extent, at least 1 m,
+         *     unless the 200-point cap coarsened it. For drawing a card's route, never
+         *     for measuring one.
+         *     See docs/reference/math/tracks.md.
+         */
+        ActivityTrack: {
+            /** Lat Deg */
+            lat_deg: number[];
+            /** Lon Deg */
+            lon_deg: number[];
+        };
+        /**
          * AgeGrade
          * @description An eligible effort against the age-grade standard for the athlete's sex and age that day.
          *
@@ -823,8 +946,8 @@ export interface components {
          * AthleteLogOut
          * @description The athlete's body entries dated in the window, oldest first, as ``log`` stored them.
          *
-         *     The efforts are not served: no view shows them yet, and ``plan context``
-         *     carries each recent run's.
+         *     The efforts are served apart, by ``GET /api/efforts``, since they are
+         *     keyed by run rather than dated.
          */
         AthleteLogOut: {
             /** Entries */
@@ -1178,6 +1301,30 @@ export interface components {
             references: components["schemas"]["DistributionReferences"];
             /** Runs */
             runs: components["schemas"]["DistributionRun"][];
+        };
+        /**
+         * EffortIn
+         * @description How hard a run felt, as the app sends it: RPE 1 to 10 and an optional short note.
+         */
+        EffortIn: {
+            /**
+             * Rpe
+             * @description 1 (very easy) to 10 (maximal).
+             */
+            rpe: number;
+            /**
+             * Note
+             * @description In the athlete's words, at most 500 characters once trimmed; blank is no note.
+             */
+            note?: string | null;
+        };
+        /**
+         * EffortsOut
+         * @description Every run effort the athlete logged, in the order logged, as ``athlete_log`` stores them.
+         */
+        EffortsOut: {
+            /** Items */
+            items: components["schemas"]["RunEffort"][];
         };
         /**
          * ExpectedLoad
@@ -1923,6 +2070,23 @@ export interface components {
             record_start_time_utc: string | null;
             /** Record Utc Offset S */
             record_utc_offset_s: number | null;
+        };
+        /**
+         * RunEffort
+         * @description How hard one run felt, RPE 1 to 10.
+         */
+        RunEffort: {
+            /** Activity Id */
+            activity_id: string;
+            /** Rpe */
+            rpe: number;
+            /** Note */
+            note?: string | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
         };
         /**
          * RunLoad
@@ -2682,6 +2846,8 @@ export interface operations {
                 order?: "desc" | "asc";
                 limit?: number;
                 offset?: number;
+                /** @description True serves each row's track, the path its card draws; false, the default, serves every track as null. Opt-in so that a reader with no map, the plan snapshot among them, carries no positions. */
+                tracks?: boolean;
             };
             header?: never;
             path?: never;
@@ -3267,6 +3433,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AthleteLogOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    efforts_api_efforts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortsOut"];
+                };
+            };
+        };
+    };
+    set_effort_api_activities__activity_id__effort_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EffortIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEffort"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_effort_api_activities__activity_id__effort_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

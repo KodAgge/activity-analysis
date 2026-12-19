@@ -233,6 +233,33 @@ test.describe('the activity view', () => {
     await expect(hrMoment).toBeVisible()
   })
 
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true })
+
+    test('a tap on a chart reads the second under it, and a tap elsewhere clears it', async ({ page }) => {
+      await page.goto(`/activities/${RUN}`)
+      await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
+      const hr = section(page, 'Heart rate')
+      const plot = hr.locator('.u-over')
+      await plot.waitFor()
+      await plot.scrollIntoViewIfNeeded()
+      // As the hover test above: only the moment's value is `aria-hidden`.
+      const hrMoment = hr.locator('[aria-hidden="true"]').getByText(/^\d+ bpm$/)
+      await expect(hrMoment).toHaveCount(0)
+
+      const box = await plot.boundingBox()
+      await page.touchscreen.tap(box!.x + box!.width * 0.4, box!.y + box!.height / 2)
+      await expect(hrMoment).toBeVisible()
+      await expect(page.getByTestId('moment-label')).toBeVisible()
+      // It stays after the finger lifts, as every chart's readout does.
+      await page.waitForTimeout(300)
+      await expect(hrMoment).toBeVisible()
+
+      await hr.getByRole('heading', { level: 2 }).tap()
+      await expect(hrMoment).toHaveCount(0)
+    })
+  })
+
   test('desktop: hovering a chart moves nothing on the page', async ({ page }) => {
     // The heading row used to stand 3.8px taller showing the average than
     // showing the value at the moment, so a hover moved every chart below

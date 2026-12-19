@@ -34,10 +34,10 @@ export interface PlanRowProps {
 }
 
 /**
- * The inside of one row of the plan page's link lists, the history and
- * the other goals, laid out as Runna lays out a row of its estimated race
- * times: a round mark, a bold line over a quiet one, and the state at the
- * far end. The caller wraps it in its own `Link` with `rowClass` from
+ * The inside of one row of the plan page's link lists, each goal's
+ * versions on the All plans tab, laid out as Runna lays out a row of its
+ * estimated race times: a round mark, a bold line over a quiet one, and
+ * the state at the far end. The caller wraps it in its own `Link` with `rowClass` from
  * `planRowClasses`, so the route stays typed where it is named.
  *
  * The status is a word in a pill, never a colour alone, each state drawn

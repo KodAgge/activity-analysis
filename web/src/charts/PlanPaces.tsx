@@ -2,12 +2,14 @@ import { Absent } from '../components/Absent'
 import { paceRange } from '../components/plan/planMath'
 import { kindSlotClass } from '../components/plan/sessionMarks'
 import { calendarDayOfDate, dayMonthLabel, paceOfSeconds, sessionKindLabel, speedRangeAsPace } from '../format'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
   LABEL_CHAR_PX,
   PLAN_CHART_FALLBACK_WIDTH_PX,
   besideLabels,
   labelBox,
   linearScale,
+  planWeekHeading,
   plotBox,
   timeLadder,
   weekStride,
@@ -17,6 +19,7 @@ import { sideBySide } from './planShapeMath'
 import type { PaceMark } from './planShapeMath'
 import { PlanChartStats } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanPaces.module.css'
 
 export interface PlanPacesProps {
@@ -121,6 +124,7 @@ function goalLabelPlace(
  */
 export function PlanPaces({ marks, span, goalPaceS, easy, raceDate }: PlanPacesProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   if (marks.length === 0) {
     return <Absent reason="The plan sets no target pace for a quality session yet." />
   }
@@ -225,10 +229,55 @@ export function PlanPaces({ marks, span, goalPaceS, easy, raceDate }: PlanPacesP
   const raceBar = bars.find((b) => b.mark.kind === 'race' && b.mark.day === raceDay)
   const raceX = raceBar?.cx ?? weekCentres[weekOf(raceDay)] ?? plot.right
 
+  // A readout per week that sets a pace, at its column's middle: each
+  // range in the week in date order, in its kind's colour, then the goal
+  // and the easy range the week's ranges are read against.
+  const markedWeeks = [...perWeek.keys()].sort((a, b) => a - b)
+  const { hover, x: hoverX, panelProps } = hoverAt(
+    markedWeeks.map((w) => weekCentres[w] ?? plot.left),
+    plot.left,
+    plot.right,
+  )
+  const hoveredWeek = hover === null ? undefined : markedWeeks[hover.index]
+  const readoutRows: ReadoutRow[] =
+    hoveredWeek === undefined
+      ? []
+      : [
+          ...bars
+            .filter((b) => weekOf(b.mark.day) === hoveredWeek)
+            .map((b) => ({
+              key: `${b.mark.sessionId}-${String(b.mark.index)}`,
+              name: sessionKindLabel(b.mark.kind),
+              swatch: <span className={`${styles.dot} ${kindSlotClass(b.mark.kind)}`} />,
+              value: speedRangeAsPace(b.mark.speed.low_mps, b.mark.speed.high_mps),
+              extra: dayMonthLabel(b.mark.day),
+            })),
+          {
+            key: 'goal',
+            name: 'Goal pace',
+            swatch: (
+              <svg className={styles.lineSwatch} viewBox="0 0 16 12" width="16" height="12">
+                <line className={styles.goal} x1="0" x2="16" y1="6" y2="6" />
+              </svg>
+            ),
+            value: paceOfSeconds(goalPaceS, true),
+          },
+          ...(easy === null
+            ? []
+            : [
+                {
+                  key: 'easy',
+                  name: 'Easy',
+                  swatch: <span className={`${styles.dot} ${styles.dotSlow} ${kindSlotClass('easy')}`} />,
+                  value: `${paceOfSeconds(easy.fastS)}-${paceOfSeconds(easy.slowS, true)}`,
+                },
+              ]),
+        ]
+
   return (
     <div className={styles.chart} data-chart="">
       <PlanChartStats stats={stats} />
-      <div className={styles.panel} ref={panelRef} data-part="panel">
+      <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
             <g key={t}>
@@ -342,7 +391,17 @@ export function PlanPaces({ marks, span, goalPaceS, easy, raceDate }: PlanPacesP
             y1={plot.bottom}
             y2={plot.bottom + RACE_TICK_PX}
           />
+          {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        {hover !== null && hoveredWeek !== undefined && (
+          <ChartReadout
+            heading={planWeekHeading(hoveredWeek + 1, span[0] + hoveredWeek * DAYS_PER_WEEK)}
+            rows={readoutRows}
+            anchorPx={hover.anchorPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="plan-paces-readout"
+          />
+        )}
       </div>
       {/* Two lines, as Runna's key: what each colour is, then what each mark is. */}
       <div className={styles.key} aria-hidden="true" data-part="key">

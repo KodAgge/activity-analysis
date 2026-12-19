@@ -151,10 +151,10 @@ Homebrew's `brew install uv` and Windows' `winget install --id=astral-sh.uv -e` 
 **Install the app.** Open a new terminal, so that it finds `uv`, then run:
 
 ```bash
-uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.6.0/activity_analysis-0.6.0-py3-none-any.whl
+uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.7.0/activity_analysis-0.7.0-py3-none-any.whl
 ```
 
-That is release 0.6.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
+That is release 0.7.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
 `--python 3.12` makes uv download Python 3.12 when the computer lacks it, since an older Python fails the install.
 If the terminal then cannot find `activity-analysis`, run `uv tool update-shell` and open a new terminal.
 
@@ -277,6 +277,7 @@ Open the app's **Plan** view to read it, then tell Claude to accept or reject it
 
 **Each week**, load the week's runs, run `/training-plan` again and accept or reject the revision.
 Claude first asks about any niggles or injuries and how hard each run felt, from 1 to 10, and keeps your answers in a log that every later plan reads, whatever the goal; the Trends view marks the niggles and injuries on its training load chart.
+You can rate the runs in the app instead, with one tap each on the Plan view's "How the runs felt" card, in a done session's dialog or on the run's page, and Claude then asks only about the runs still without one.
 Claude judges each past session against what you ran and changes the coming weeks where the runs call for it, with a reason for each change.
 The Plan view prints the coming week as a PDF, or copies it as text.
 

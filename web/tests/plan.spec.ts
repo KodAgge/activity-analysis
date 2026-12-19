@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { components } from '../src/api/schema'
 
 type ActivitySummary = components['schemas']['ActivitySummary']
@@ -23,21 +23,39 @@ async function printFromButton(
   await page.emulateMedia({ media: 'print' })
 }
 
+// The All plans tab asks for every goal's versions, so a test that rewrites
+// them can end with one in flight; ending it then fails the next test.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+/** Opens one of the plan page's tabs from its tab bar, as a reader does. */
+async function openTab(page: Page, name: 'Summary' | 'Progression' | 'Schedule' | 'All plans'): Promise<void> {
+  await page.getByRole('navigation', { name: 'Plan pages' }).getByRole('link', { name }).click()
+  await expect(page.getByRole('navigation', { name: 'Plan pages' }).getByRole('link', { name })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+}
+
 /**
  * `/plan` opens the plan being trained to. The e2e store holds the five
  * kilometre goal, accepted, and a ten kilometre goal proposed after it and
  * awaiting a decision, both seeded by `scripts/e2e-api-server.mjs`; the
- * proposal is one link away, among the other goals.
+ * proposal is one link away, on the All plans tab.
  */
 test("/plan opens the active goal while another goal's proposal waits", async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.goto('/plan')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('5 km under 25:00')
 
-  const proposal = page.getByRole('link', { name: /10 km under 55:00/ })
-  await expect(proposal).toBeVisible()
+  await openTab(page, 'All plans')
+  await expect(page).toHaveURL(/\/plan\?tab=plans$/)
+  const card = page.locator('section', { has: page.getByRole('heading', { level: 2, name: '10 km under 55:00' }) })
+  const proposal = card.getByRole('link', { name: /^Version 1/ })
+  await expect(proposal).toContainText('Proposed')
   await proposal.click()
-  await expect(page).toHaveURL(/\/plan\/e2e-ten-k$/)
+  await expect(page).toHaveURL(/\/plan\/e2e-ten-k\?version=1$/)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('10 km under 55:00')
 })
 
@@ -151,7 +169,7 @@ test('the next week copies as text', async ({ page, context }) => {
 test('a session opens from the calendar, gives its instructions and closes with Escape', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=schedule')
 
   // Opened from the keyboard: the session is a native button.
   const session = page.getByRole('button', { name: /^Tuesday 25 August, Intervals: Intervals/ })
@@ -181,7 +199,7 @@ test('a session opens from the calendar, gives its instructions and closes with 
 
 test("the browser's back button closes a session, and its link opens it", async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
-  await page.goto('/plan')
+  await page.goto('/plan?tab=schedule')
   await page.getByRole('button', { name: /^Thursday 3 September, Time trial/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Five kilometre time trial' })
   await expect(dialog).toBeVisible()
@@ -190,6 +208,7 @@ test("the browser's back button closes a session, and its link opens it", async 
   await expect(dialog).toBeHidden()
   await expect(page).not.toHaveURL(/session=/)
 
+  // A link to a session alone, as one shared before the page had tabs, opens over Summary.
   await page.goto('/plan?session=2026-09-03-time-trial')
   await expect(dialog).toBeVisible()
   await page.goto('/plan?session=no-such-session')
@@ -200,7 +219,7 @@ test("the browser's back button closes a session, and its link opens it", async 
 test('every session has a profile: a sparkline in the calendar, strides as spikes in the detail', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=schedule')
   const sessions = page.locator('button[data-session-id]')
   await expect(sessions).toHaveCount(11)
   await expect(page.locator('button[data-session-id] svg[aria-hidden="true"]')).toHaveCount(11)
@@ -300,7 +319,7 @@ test('the assessment shows its verdict, keeps it closed on screen, and the long 
 
 test("a card's folded explanation opens by tap and by keyboard, and only the long PDF prints it", async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
-  await page.goto('/plan')
+  await page.goto('/plan?tab=progression')
   const card = page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Weekly load' }) })
   const about = card.locator('details')
   const summary = about.locator('summary')
@@ -315,6 +334,8 @@ test("a card's folded explanation opens by tap and by keyboard, and only the lon
   await page.keyboard.press('Enter')
   await expect(method).toBeHidden()
 
+  // The PDF buttons are in the header, on Summary; every tab prints.
+  await openTab(page, 'Summary')
   await printFromButton(page, 'As shown')
   await expect(method).toBeHidden()
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
@@ -338,6 +359,7 @@ test('the phase strip, the intensity mix and the target paces draw the plan', as
   await expect(phases.locator('[data-mark="today"]')).toHaveCount(1)
 
   // Five weeks, the outline week one hatched bar.
+  await openTab(page, 'Progression')
   const mix = page.getByRole('img', { name: /^Weekly intensity mix/ })
   await expect(mix).toBeVisible()
   await expect(mix.locator('[data-segment="outline"]')).toHaveCount(1)
@@ -345,6 +367,7 @@ test('the phase strip, the intensity mix and the target paces draw the plan', as
   await expect(mix.locator('[data-week="3"][data-segment="race"]')).toHaveCount(1)
 
   // The intervals' one work step with a speed, against the goal's 5:00/km.
+  await openTab(page, 'Schedule')
   const paces = page.getByRole('img', { name: /^Target paces/ })
   await expect(paces).toBeVisible()
   await expect(paces.locator('[data-mark="pace"]')).toHaveCount(1)
@@ -373,7 +396,7 @@ test('the weeks before the plan stack the runs by the tags the app gave them', a
   page.on('request', (request) => {
     if (/\/api\/activities\/[^/?]+$/.test(new URL(request.url()).pathname)) details.push(request.url())
   })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=progression')
 
   const leadIn = page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'The 8 weeks before the plan' }) })
   const chart = leadIn.getByRole('img', { name: /^Run distance per week/ })
@@ -394,7 +417,7 @@ test('the weekly load, the heart-rate mix and the VO2max outlook draw the plan, 
 }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=progression')
 
   // The fixture runs carry a TRIMP but give no threshold estimate, so the
   // version has no TRIMP per minute stamp: the two weeks begun by the fixed
@@ -430,7 +453,7 @@ test('the trajectory draws the expected line and the measured lines, ending at t
 }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=progression')
 
   const section = page.locator('section', { has: page.getByRole('heading', { level: 2, name: 'Trajectory' }) })
   const chart = section.getByRole('img', { name: /^Predicted time, expected and measured/ })
@@ -469,7 +492,7 @@ test('a version stamped with a TRIMP per minute draws its planned load', async (
     for (const version of detail.versions) version.plan.provenance.trimp_per_minute = [1, 1.5, 2, 2.5, 3]
     await route.fulfill({ response, json: detail })
   })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=progression')
 
   // The four weeks with zone minutes each draw a planned bar, and the
   // section has nothing to explain.
@@ -481,6 +504,7 @@ test('a version stamped with a TRIMP per minute draws its planned load', async (
 })
 
 test("no stat row's figures print over each other, however wide its values", async ({ page }) => {
+  test.slow()
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   // The widest figures the rows carry: this week's TRIMP against its plan,
   // which needs a TRIMP per minute stamp, and the best-efforts range, which
@@ -504,15 +528,20 @@ test("no stat row's figures print over each other, however wide its values", asy
     await route.fulfill({ response, json: history })
   })
 
-  for (const width of [1280, 1600, 390]) {
+  for (const [width, tab] of [1280, 1600, 390].flatMap((w) => ['summary', 'progression', 'schedule'].map((t) => [w, t] as const))) {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/plan')
-    await expect(page.getByText('Two in three within')).toBeVisible()
-    await expect(page.locator('[data-part="stats"]').getByText(/ of [\d,]+ TRIMP$/)).toBeVisible()
+    await page.goto(tab === 'summary' ? '/plan' : `/plan?tab=${tab}`)
+    if (tab === 'progression') {
+      await expect(page.getByText('Two in three within')).toBeVisible()
+      await expect(page.locator('[data-part="stats"]').getByText(/ of [\d,]+ TRIMP$/)).toBeVisible()
+    } else {
+      await expect(page.locator(`[data-plan-panel="${tab}"] h2`).first()).toBeVisible()
+    }
     // Each figure's printed extent, its text rather than its box, since a
     // value too wide for its column spills out of the box it is laid out in.
+    // The tab on screen's rows: the others are not laid out.
     const rows = await page.locator('dl[data-part="stats"]').evaluateAll((lists) =>
-      lists.map((list) =>
+      lists.filter((list) => list.checkVisibility()).map((list) =>
         [...list.children].map((stat) => {
           const range = document.createRange()
           range.selectNodeContents(stat)
@@ -521,7 +550,7 @@ test("no stat row's figures print over each other, however wide its values", asy
         }),
       ),
     )
-    expect(rows.length).toBeGreaterThan(0)
+    if (tab !== 'schedule') expect(rows.length).toBeGreaterThan(0)
     for (const stats of rows) {
       for (const [i, a] of stats.entries()) {
         for (const b of stats.slice(i + 1)) {
@@ -569,11 +598,76 @@ test("the week PDF opens with the week's load note", async ({ page }) => {
   expect(noteBox?.y ?? Infinity).toBeLessThan(firstSession?.y ?? 0)
 })
 
-test('a session with a run on its day reads done, in the calendar and its detail, at both widths', async ({ page }) => {
+test("the next session's description is folded on the page, open in the dialog and on paper", async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/plan')
+    const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Description', exact: true }) })
+    const fold = card.locator('details')
+    await expect(fold).not.toHaveAttribute('open', '')
+    await expect(fold.locator('summary')).toHaveText('Read the description')
+    const prose = fold.locator('summary + div')
+    await expect(prose).toBeHidden()
+    await fold.locator('summary').click()
+    await expect(prose).toBeVisible()
+    await fold.locator('summary').click()
+    await expect(prose).toBeHidden()
+    // Paper prints every card whole, the folded description too.
+    await page.emulateMedia({ media: 'print' })
+    await expect(prose).toBeVisible()
+    await page.emulateMedia({ media: 'screen' })
+  }
+  // The dialog writes the same description out open, with no fold around it.
+  await page.goto('/plan?session=2026-08-30-long')
+  const dialog = page.getByRole('dialog', { name: 'Long run' })
+  await expect(dialog.getByText('11 km steady and relaxed')).toBeVisible()
+  await expect(dialog.locator('details', { hasText: '11 km steady and relaxed' })).toHaveCount(0)
+})
+
+test('on a phone a done session in the calendar has no Done word and no Note, and the note is in its detail', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 360, height: 900 })
+  // Claude's verdict on the session, with a note: the fixture plan judges none.
+  const note = 'Reps held evenly, the last one strongest.'
+  const runs = (await (await page.request.get('/api/activities?sport=running&limit=50')).json()) as { items: ActivitySummary[] }
+  const run = runs.items.find((r) => r.start_time_utc.startsWith('2026-08-25'))
+  if (run === undefined) throw new Error('no fixture run on 25 August')
+  await page.route(/\/api\/plans\/[^/?]+$/, async (route) => {
+    const response = await route.fetch()
+    const detail = (await response.json()) as {
+      versions: { plan: { outcomes: { session_id: string; verdict: string; activity_ids: string[]; note: string }[] } }[]
+    }
+    for (const version of detail.versions) {
+      version.plan.outcomes = [{ session_id: '2026-08-25-intervals', verdict: 'done', activity_ids: [run.activity_id], note }]
+    }
+    await route.fulfill({ response, json: detail })
+  })
+  await page.goto('/plan?tab=schedule')
+  const session = page.getByRole('button', { name: /^Tuesday 25 August, Intervals: Intervals/ })
+  await expect(session).toContainText('Run 9.2 km')
+  await expect(session).toHaveAccessibleName(/Done$/)
+  const calendar = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Calendar', exact: true }) })
+  // Said to a screen reader in a clipped span, never drawn as a word.
+  for (const word of await calendar.getByText('Done', { exact: true }).all()) {
+    expect((await word.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1)
+  }
+  await expect(calendar.locator('summary', { hasText: 'Note' })).toHaveCount(0)
+  await expect(calendar.getByText(note)).toHaveCount(0)
+  const box = await session.boundingBox()
+  expect(box?.width ?? 0).toBeLessThanOrEqual(360)
+
+  await session.click()
+  await expect(page.getByRole('dialog', { name: 'Intervals' }).getByText(note)).toBeVisible()
+})
+
+test('a session with a run on its day reads done, in the calendar and its detail, at both widths', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/plan?tab=schedule')
     // The fixture run of 25 August, 9.2 km, on the intervals' day, which
     // Claude has not judged: the block is filled and holds the run.
     const session = page.getByRole('button', { name: /^Tuesday 25 August, Intervals: Intervals/ })
@@ -584,7 +678,9 @@ test('a session with a run on its day reads done, in the calendar and its detail
     await expect(upcoming).not.toContainText('Run')
     expect(fill).not.toBe(await upcoming.evaluate((el) => getComputedStyle(el).backgroundColor))
     // The run is in the block, not a chip beside it.
-    await expect(page.getByRole('link', { name: /9\.2 km/ })).toHaveCount(0)
+    const calendar = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Calendar', exact: true }) })
+    await expect(calendar.getByRole('button', { name: /^Tuesday 25 August, Intervals/ })).toBeVisible()
+    await expect(calendar.getByRole('link', { name: /9\.2 km/ })).toHaveCount(0)
 
     await session.click()
     const dialog = page.getByRole('dialog', { name: 'Intervals' })
@@ -621,7 +717,7 @@ test('a past session with no run on its day reads missed', async ({ page }) => {
     runs.total += 1
     await route.fulfill({ response, json: runs })
   })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=schedule')
   const missed = page.getByRole('button', { name: /^Sunday 30 August, Long run/ })
   await expect(missed).toContainText('Missed')
   await expect(page.getByRole('button', { name: /^Thursday 3 September/ })).not.toContainText('Missed')
@@ -700,7 +796,7 @@ test("the quality reps card counts each week's reps in range, and opens a sessio
 
   // As planned, six reps do not line up with the fixture run's laps: the
   // session is not judged, never counted as missed.
-  await page.goto('/plan')
+  await page.goto('/plan?tab=schedule')
   await expect(intervals).toContainText('Not judged: its laps do not line up with the planned reps.')
   await expect(intervals.locator('[data-verdict]')).toHaveCount(0)
 
@@ -721,7 +817,7 @@ test("the quality reps card counts each week's reps in range, and opens a sessio
   })
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/plan')
+    await page.goto('/plan?tab=schedule')
     // Reps at 4:12, 4:27, 4:26, 4:28 and 4:33/km against 4:23-4:38.
     const chips = intervals.locator('[data-verdict]')
     await expect(chips).toHaveCount(5)
@@ -804,7 +900,7 @@ test("the phone's glance card opens the page with the header's counts, and stays
 test('the aerobic fitness card states heart rate at reference pace from the trend, on a phone and a desktop', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=progression')
   const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Aerobic fitness' }) })
   await expect(card.getByText('Now', { exact: true })).toBeVisible()
   // The newest run's smoothed value, as /api/trends serves it.
@@ -824,11 +920,74 @@ test('the aerobic fitness card states heart rate at reference pace from the tren
     items.map((item) => Math.round(item.getBoundingClientRect().top)),
   )
   expect(new Set(tops).size).toBe(1)
+  // Under the figures, the chart of the two series over the plan's weeks.
+  const chart = card.getByRole('img', { name: /^Aerobic fitness from / })
+  await expect(chart).toBeVisible()
+  await expect(chart.locator('[data-panel="heart-rate"] [data-mark="measured"]').first()).toBeVisible()
   const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(scroll, 'the page scrolls sideways at 390 px').toBeLessThanOrEqual(0)
 
   await page.setViewportSize({ width: 1280, height: 900 })
   await expect(card.getByText('Now', { exact: true })).toBeVisible()
+  await expect(chart).toBeVisible()
+})
+
+test('on a desktop each Progression pair starts its titles, notes and plots on one line', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/plan?tab=progression')
+  const card = (name: string) => page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) })
+  const box = async (locator: Locator) => {
+    const b = await locator.boundingBox()
+    expect(b, 'laid out').not.toBeNull()
+    return b ?? { x: 0, y: 0, width: 0, height: 0 }
+  }
+  await expect(card('Aerobic fitness').getByRole('img', { name: /^Aerobic fitness from / })).toBeVisible()
+  await expect(page.getByRole('img', { name: /^VO2max outlook/ })).toBeVisible()
+
+  for (const [left, right] of [
+    ['VO2max outlook', 'Aerobic fitness'],
+    ['Weekly distance', 'Weekly load'],
+    ['Heart-rate mix', 'Weekly intensity mix'],
+  ] as const) {
+    const [a, b] = [card(left), card(right)]
+    const [aBox, bBox] = [await box(a), await box(b)]
+    expect(bBox.x, `${right} stands beside ${left}`).toBeGreaterThan(aBox.x + aBox.width)
+    expect(Math.abs(aBox.y - bBox.y), `${left} and ${right} start on one line`).toBeLessThanOrEqual(1)
+    const [aTitle, bTitle] = [await box(a.getByRole('heading', { level: 2 })), await box(b.getByRole('heading', { level: 2 }))]
+    expect(Math.abs(aTitle.y - bTitle.y), `${left}'s and ${right}'s titles on one line`).toBeLessThanOrEqual(1)
+    const [aNote, bNote] = [await box(a.locator('h2 + p')), await box(b.locator('h2 + p'))]
+    expect(Math.abs(aNote.y - bNote.y), `${left}'s and ${right}'s notes on one line`).toBeLessThanOrEqual(1)
+    // Each note one title line under its title's top: a title row stretched
+    // by its partner would push the note down by the partner's whole card.
+    expect(aNote.y - aTitle.y, `${left}'s note under its title`).toBeLessThanOrEqual(32)
+    expect(bNote.y - bTitle.y, `${right}'s note under its title`).toBeLessThanOrEqual(32)
+  }
+
+  // The outlook's plot and the aerobic fitness chart start on the plot row's line.
+  const outlookPlot = await box(page.getByRole('img', { name: /^VO2max outlook/ }))
+  const aerobicPlot = await box(card('Aerobic fitness').getByRole('img', { name: /^Aerobic fitness from / }))
+  expect(Math.abs(outlookPlot.y - aerobicPlot.y), 'the outlook and aerobic fitness plots on one line').toBeLessThanOrEqual(1)
+
+  // The bar charts of a pair are one height with their top rules at one
+  // height in them, so when the plots start on one line the rules line up
+  // and neither leaves a band of white over its key.
+  const geometry = (name: string) =>
+    card(name)
+      .getByRole('img')
+      .evaluate((svg) => {
+        const { top, height } = svg.getBoundingClientRect()
+        const rules = [...svg.querySelectorAll('line')].filter((l) => l.getAttribute('y1') === l.getAttribute('y2'))
+        return { height, rule: Math.min(...rules.map((l) => l.getBoundingClientRect().top - top)) }
+      })
+  for (const [left, right] of [
+    ['Weekly distance', 'Weekly load'],
+    ['Heart-rate mix', 'Weekly intensity mix'],
+  ] as const) {
+    const [a, b] = [await geometry(left), await geometry(right)]
+    expect(Math.abs(a.height - b.height), `${left} and ${right} one height`).toBeLessThanOrEqual(1)
+    expect(Math.abs(a.rule - b.rule), `${left}'s and ${right}'s top rules at one height`).toBeLessThanOrEqual(1)
+  }
 })
 
 test('the accumulated card swaps distance for load in place, and prints distance', async ({ page }) => {
@@ -856,7 +1015,7 @@ test('the accumulated card swaps distance for load in place, and prints distance
 test('the checkpoints card lists the time trial to come and the race last', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.setViewportSize({ width: 390, height: 900 })
-  await page.goto('/plan')
+  await page.goto('/plan?tab=schedule')
   const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Checkpoints' }) })
   const rows = card.getByRole('row').filter({ has: page.getByRole('rowheader') })
   await expect(rows).toHaveCount(2)
@@ -869,3 +1028,259 @@ test('the checkpoints card lists the time trial to come and the race last', asyn
   expect(scroll).toBeLessThanOrEqual(0)
 })
 
+test('the tabs fit a narrow phone, live in the URL, and survive a reload and the back button', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  const tabs = page.getByRole('navigation', { name: 'Plan pages' })
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/plan')
+    await expect(tabs.getByRole('link')).toHaveText(['Summary', 'Progression', 'Schedule', 'All plans'])
+    await expect(tabs.getByRole('link', { name: 'Summary' })).toHaveAttribute('aria-current', 'page')
+    // Every tab whole and inside the screen, and nothing scrolls sideways.
+    for (const link of await tabs.getByRole('link').all()) {
+      const box = await link.boundingBox()
+      expect(box !== null && box.x >= 0 && box.x + box.width <= width, `a tab off the ${String(width)} px screen`).toBe(true)
+      expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth), `a tab label cut at ${String(width)} px`).toBe(true)
+    }
+    const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(scroll, `the page scrolls sideways at ${String(width)} px`).toBeLessThanOrEqual(0)
+  }
+
+  await openTab(page, 'Schedule')
+  await expect(page).toHaveURL(/\/plan\?tab=schedule$/)
+  await expect(page.getByRole('heading', { level: 2, name: 'Calendar' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'Next session' })).toBeHidden()
+  await page.reload()
+  await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { level: 2, name: 'Calendar' })).toBeVisible()
+
+  // A session opened on Schedule keeps the tab, and closing it stays there.
+  await page.getByRole('button', { name: /^Thursday 3 September, Time trial/ }).click()
+  await expect(page).toHaveURL(/tab=schedule&session=2026-09-03-time-trial|session=2026-09-03-time-trial&tab=schedule/)
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await expect(page).toHaveURL(/\/plan\?tab=schedule$/)
+
+  await openTab(page, 'Progression')
+  await expect(page.getByRole('heading', { level: 2, name: 'Trajectory' })).toBeVisible()
+  await page.goBack()
+  await expect(tabs.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page')
+
+  // An unknown tab is redirected out of the address bar, to Summary.
+  await page.goto('/plan?tab=history')
+  await expect(page).toHaveURL(/\/plan$/)
+  await expect(tabs.getByRole('link', { name: 'Summary' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('the All plans tab lists every goal, its newest version first and the older ones folded', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/plan?tab=plans')
+  const titles = page.locator('[data-plan-panel="plans"]').getByRole('heading', { level: 2 })
+  await expect(titles).toHaveText(['10 km under 55:00', '5 km under 25:00'])
+  const shown = page.locator('section', { has: page.getByRole('heading', { level: 2, name: '5 km under 25:00' }) })
+  const newest = shown.getByRole('link').first()
+  await expect(newest).toHaveAttribute('aria-current', 'page')
+  await expect(newest).toContainText('Accepted')
+  const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(scroll, 'the page scrolls sideways at 390 px').toBeLessThanOrEqual(0)
+})
+
+test('both PDFs list every version of a goal, the folded older ones included', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  // The fixture goals have one version each; the five kilometre goal is
+  // answered with two replaced versions before its accepted one.
+  await page.route(/\/api\/plans\/e2e-[^/?]+$/, async (route) => {
+    const response = await route.fetch()
+    const detail = (await response.json()) as { goal_id: string; versions: { number: number; status: string }[] }
+    if (detail.goal_id === 'e2e-five-k') {
+      const [accepted] = detail.versions
+      if (accepted !== undefined) {
+        detail.versions = [
+          { ...accepted, number: 1, status: 'superseded' },
+          { ...accepted, number: 2, status: 'superseded' },
+          { ...accepted, number: 3 },
+        ]
+      }
+    }
+    await route.fulfill({ response, json: detail })
+  })
+  await page.goto('/plan?tab=plans')
+  const card = page.locator('section', { has: page.getByRole('heading', { level: 2, name: '5 km under 25:00' }) })
+  await expect(card.getByText('2 older versions')).toBeVisible()
+  await expect(card.getByRole('link', { name: /^Version 1/ })).toBeHidden()
+
+  // The PDF buttons are on Summary; every tab prints, All plans included.
+  await openTab(page, 'Summary')
+  for (const button of ['As shown', 'With every session'] as const) {
+    await page.emulateMedia({ media: 'screen' })
+    await printFromButton(page, button)
+    for (const number of [3, 2, 1]) {
+      const link = card.getByRole('link', { name: new RegExp(`^Version ${String(number)}`) })
+      await expect(link, `${button} leaves out version ${String(number)}`).toBeVisible()
+    }
+  }
+})
+
+
+test('the tab bar stays at the top while the page scrolls, clear of the app bar and under a session, and not on paper', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 360, height: 740 })
+  const tabs = page.getByRole('navigation', { name: 'Plan pages' })
+  const views = page.getByRole('navigation', { name: 'Views' })
+  // The longest tab, scrolled to its end.
+  await page.goto('/plan?tab=progression')
+  await expect(page.getByRole('heading', { level: 2, name: 'Trajectory' })).toBeVisible()
+  const top = (await tabs.boundingBox())?.y ?? Number.NaN
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1000)
+  const bar = await tabs.boundingBox()
+  expect(bar, 'the tab bar is not laid out').not.toBeNull()
+  if (bar === null) return
+  expect(bar.y, 'the tab bar left the top of the screen').toBeGreaterThanOrEqual(0)
+  expect(bar.y, 'the tab bar left the top of the screen').toBeLessThanOrEqual(16)
+  expect(top, 'the tab bar did not start in the page').toBeGreaterThan(bar.y)
+  // Painted over the cards scrolling under it, and the app's own bar over neither.
+  const over = (x: number, y: number) =>
+    page.evaluate((point) => document.elementFromPoint(point.x, point.y)?.closest('nav')?.getAttribute('aria-label') ?? null, { x, y })
+  expect(await over(bar.x + bar.width / 2, bar.y + bar.height / 2)).toBe('Plan pages')
+  const app = await views.boundingBox()
+  expect(app !== null && bar.y + bar.height < app.y, 'the tab bar meets the app bar').toBe(true)
+  const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(scroll, 'the page scrolls sideways at 360 px').toBeLessThanOrEqual(0)
+
+  // A tab switched at the end of a tab opens the next at its top, under the bar.
+  await tabs.getByRole('link', { name: 'Schedule' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'Calendar' })).toBeVisible()
+  // A card scrolled into view stops below the bar, not under it.
+  const reps = page.getByRole('heading', { level: 2, name: 'Quality reps' })
+  await reps.evaluate((heading) => heading.scrollIntoView())
+  const pinned = await tabs.boundingBox()
+  const heading = await reps.boundingBox()
+  expect(pinned !== null && heading !== null && heading.y >= pinned.y + pinned.height, 'a card scrolled into view is under the bar').toBe(
+    true,
+  )
+
+  // A session's dialog is over the bar.
+  await page.getByRole('button', { name: /^Thursday 3 September, Time trial/ }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  if (pinned === null) return
+  expect(
+    await page.evaluate(
+      (point) => document.elementFromPoint(point.x, point.y)?.closest('dialog') !== null,
+      { x: pinned.x + pinned.width / 2, y: pinned.y + pinned.height / 2 },
+    ),
+    'the tab bar shows through the session dialog',
+  ).toBe(true)
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+
+  await page.emulateMedia({ media: 'print' })
+  await expect(tabs).toBeHidden()
+})
+
+/**
+ * Every chart on the plan page reads out what is under the pointer in the
+ * readout the Overview's time in zone chart shows, `ChartReadout`: the week
+ * or the day, then each series in its key's words with its value.
+ */
+const CHARTS_BY_TAB: Record<'Summary' | 'Progression' | 'Schedule', string[]> = {
+  Summary: ['Accumulated', 'Fitness and fatigue'],
+  Progression: [
+    'Trajectory',
+    'VO2max outlook',
+    'Aerobic fitness',
+    'Weekly distance',
+    'Weekly load',
+    'Heart-rate mix',
+    'Weekly intensity mix',
+    'The 8 weeks before the plan',
+  ],
+  Schedule: ['Target paces'],
+}
+
+/** A plan card by its title, and its one visible chart. */
+function chartIn(page: Page, title: string): { card: Locator; svg: Locator } {
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: title, exact: true }) })
+  return { card, svg: card.locator('[data-chart] svg[role="img"]').filter({ visible: true }).first() }
+}
+
+test('every plan chart reads out the week or the day under the pointer', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/plan')
+  for (const [tab, titles] of Object.entries(CHARTS_BY_TAB)) {
+    await openTab(page, tab as keyof typeof CHARTS_BY_TAB)
+    for (const title of titles) {
+      const { card, svg } = chartIn(page, title)
+      await svg.scrollIntoViewIfNeeded()
+      const box = await svg.boundingBox()
+      if (box === null) throw new Error(`${title} has no chart`)
+      await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2)
+      const readout = card.locator('[data-readout]')
+      await expect(readout, title).toBeVisible()
+      await expect(readout.locator('p').first(), title).toHaveText(
+        /^(W\d+ · week of \d+ \w{3}|Week of \d+ \w{3}|\d+ \w+ \d{4})$/,
+      )
+      // The readout is the pointer's alone: a screen reader has the chart's name.
+      await expect(readout).toHaveAttribute('aria-hidden', 'true')
+      await page.mouse.move(0, 0)
+      await expect(readout, title).toHaveCount(0)
+    }
+  }
+})
+
+test('a printed plan carries no readout', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/plan?tab=progression')
+  // Laid out for paper first, so the pointer lands on the chart as printed.
+  await page.emulateMedia({ media: 'print' })
+  const { card, svg } = chartIn(page, 'Weekly distance')
+  await svg.scrollIntoViewIfNeeded()
+  const box = await svg.boundingBox()
+  if (box === null) throw new Error('no chart')
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2)
+  // The pointer is on the chart and the readout is rendered, but not drawn.
+  await expect(card.locator('[data-readout]')).toHaveCount(1)
+  await expect(card.locator('[data-readout]')).toBeHidden()
+  await expect(card.locator('[data-mark="hover"]')).toHaveCSS('display', 'none')
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true })
+
+  test('a tap reads a chart out inside the screen, under the pinned tab bars, and a tap elsewhere hides it', async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+    await page.goto('/plan?tab=progression')
+    const { card, svg } = chartIn(page, 'Weekly distance')
+    await svg.scrollIntoViewIfNeeded()
+    const box = await svg.boundingBox()
+    if (box === null) throw new Error('no chart')
+    // Near the right edge, where a readout beside the pointer would run off a phone's screen.
+    await page.touchscreen.tap(box.x + box.width * 0.85, box.y + box.height / 2)
+    const readout = card.locator('[data-readout]')
+    await expect(readout).toBeVisible()
+    const shown = await readout.boundingBox()
+    expect(shown?.x).toBeGreaterThanOrEqual(0)
+    expect((shown?.x ?? 0) + (shown?.width ?? 0)).toBeLessThanOrEqual(360)
+
+    // Scrolled under the plan's pinned tab bar, the bar stays on top of it.
+    const tabs = page.getByRole('navigation', { name: 'Plan pages' })
+    const bar = await tabs.boundingBox()
+    if (bar === null || shown === null) throw new Error('no tab bar')
+    await page.evaluate((by) => window.scrollBy(0, by), shown.y - (bar.y + bar.height / 2))
+    await expect(readout).toBeVisible()
+    const onTop = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x ?? 0, y ?? 0)?.closest('nav')?.getAttribute('aria-label') ?? null,
+      [shown.x + shown.width / 2, bar.y + bar.height / 2],
+    )
+    expect(onTop).toBe('Plan pages')
+
+    // A tap outside the chart hides it.
+    await card.getByRole('heading', { level: 2 }).tap()
+    await expect(readout).toHaveCount(0)
+  })
+})

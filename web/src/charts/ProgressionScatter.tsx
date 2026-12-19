@@ -34,6 +34,7 @@ import {
   scatterLayout,
   splitAtNulls,
   staircase,
+  withinRecordRange,
   type AgeGradeStandard,
   type EffortDatum,
   type PointStyle,
@@ -53,7 +54,12 @@ interface DistanceSource {
    * existed, so a caller that names neither kind still gets it.
    */
   kind?: 'distance'
-  /** `Progression.items`, verbatim: every effort at one distance, with the analysis layer's own eligibility and record flags. */
+  /**
+   * `Progression.items`, verbatim: every effort at one distance, with the
+   * analysis layer's own eligibility and record flags. Every one sets the
+   * date span; one `progressionMath.withinRecordRange` leaves out gets no
+   * mark and does not stretch the ladder.
+   */
   points: ProgressionPoint[]
   /** The distance in metres, for the pace in the readout. */
   distanceM: number
@@ -131,6 +137,8 @@ interface ScatterPoint {
   label: string
   /** The effort's age-grade standard and grade, null when it was not graded or is not an effort. */
   standard: { standardS: number; grade: number } | null
+  /** Drawn as a mark and held by the ladder: false only for an effort `progressionMath.withinRecordRange` leaves out. */
+  inRange: boolean
 }
 
 /** A reverse run is a diamond and everything else a circle; see `MarkShape`. */
@@ -151,7 +159,7 @@ function statusLabel(record: boolean, eligible: boolean, reason: string | null, 
   return qualifier
 }
 
-function fromEffort(p: ProgressionPoint, distanceM: number): ScatterPoint {
+function fromEffort(p: ProgressionPoint, distanceM: number, inRange: boolean): ScatterPoint {
   const when = formatLocalShort(p.start_time_utc, p.utc_offset_s)
   // An eligible effort holding a jump counts only because the measured speed
   // confirmed the distance; saying so keeps it from reading as a clean one.
@@ -181,6 +189,7 @@ function fromEffort(p: ProgressionPoint, distanceM: number): ScatterPoint {
     ],
     label: `${when}, ${duration(p.elapsed_time_s)}${graded}${statusLabel(p.is_record, p.is_eligible, p.ineligible_reason, note)}`,
     standard: grade === null ? null : { standardS: grade.standard_s, grade: grade.grade },
+    inRange,
   }
 }
 
@@ -213,6 +222,7 @@ function fromRun(r: RouteRun): ScatterPoint {
     ],
     label: `${when}, ${pace(r.speed_mps)}, ${DIRECTION_LABEL[r.direction]}${statusLabel(r.is_record, r.eligible, r.ineligible_reason)}`,
     standard: null,
+    inRange: true,
   }
 }
 
@@ -447,11 +457,11 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   // `props`, which is new on every render. Narrowed on `props.kind` inside,
   // so each kind converts with no fallback for a shape that cannot occur;
   // the kind cannot change without the array changing with it.
-  const all = useMemo<ScatterPoint[]>(
-    () =>
-      props.kind === 'route'
-        ? props.runs.map(fromRun)
-        : props.points.map((p) => fromEffort(p, props.distanceM)),
+  const all = useMemo<ScatterPoint[]>(() => {
+    if (props.kind === 'route') return props.runs.map(fromRun)
+    const kept = new Set(withinRecordRange(props.points, props.distanceM).kept)
+    return props.points.map((p) => fromEffort(p, props.distanceM, kept.has(p)))
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
     [props.kind === 'route' ? props.runs : props.points, props.kind === 'route' ? null : props.distanceM],
   )
@@ -464,9 +474,23 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   const [readoutHeightPx, setReadoutHeightPx] = useState(0)
 
   const visible = useMemo(() => (showIneligible ? all : all.filter((p) => p.eligible)), [all, showIneligible])
-  const efforts = useMemo<EffortDatum[]>(
+  // Every visible effort sets the date span, so the predictions and the
+  // staircase reach the newest one; only the efforts in range are marked
+  // and stretch the ladder. Every record is in range, so `shown` is empty
+  // only when `visible` is.
+  const spanned = useMemo<EffortDatum[]>(
     () => visible.map((p) => ({ t: p.t, valueS: p.valueS, isRecord: p.record })),
     [visible],
+  )
+  const shown = useMemo(() => visible.filter((p) => p.inRange), [visible])
+  const efforts = useMemo<EffortDatum[]>(
+    () => shown.map((p) => ({ t: p.t, valueS: p.valueS, isRecord: p.record })),
+    [shown],
+  )
+  const span = useMemo<[number, number] | null>(
+    () =>
+      spanned.length === 0 ? null : [Math.min(...spanned.map((e) => e.t)), Math.max(...spanned.map((e) => e.t))],
+    [spanned],
   )
 
   // The fallback is per dimension rather than for the pair, because jsdom
@@ -480,9 +504,8 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   // efforts' span, which the lines never widen.
   const predictions = props.kind === 'route' ? undefined : props.predictions
   const lines = useMemo(() => {
-    if (predictions === undefined || efforts.length === 0) return []
-    const first = Math.min(...efforts.map((e) => e.t))
-    const last = Math.max(...efforts.map((e) => e.t))
+    if (predictions === undefined || span === null) return []
+    const [first, last] = span
     const dated = predictions
       .map((p) => ({ p, t: localCalendarTime(p.start_time_utc, p.utc_offset_s) }))
       .filter(({ t }) => t >= first && t <= last)
@@ -490,12 +513,11 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
       ...line,
       runs: splitAtNulls(breakAtGaps(dated.map(({ p, t }) => ({ t, v: p[line.field] })))),
     }))
-  }, [predictions, efforts])
+  }, [predictions, span])
   // The best-efforts band over the same span, where the history carries one.
   const band = useMemo(() => {
-    if (predictions === undefined || efforts.length === 0) return []
-    const first = Math.min(...efforts.map((e) => e.t))
-    const last = Math.max(...efforts.map((e) => e.t))
+    if (predictions === undefined || span === null) return []
+    const [first, last] = span
     return bandRuns(
       predictions
         .map((p) => ({
@@ -505,7 +527,7 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
         }))
         .filter(({ t }) => t >= first && t <= last),
     )
-  }, [predictions, efforts])
+  }, [predictions, span])
   const predictedTimes = useMemo(
     () => [...lines.flatMap((line) => line.runs.flat().map((q) => q.v)), ...band.flat().flatMap((q) => [q.low, q.high])],
     [lines, band],
@@ -516,27 +538,26 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   // change, and an ineligible effort is never graded anyway.
   const wantsBands = props.kind !== 'route' && props.ageGradeBands === true
   const bands = useMemo(() => {
-    if (!wantsBands || efforts.length === 0) return []
+    if (!wantsBands || span === null) return []
     const standards: AgeGradeStandard[] = all.flatMap((p) =>
       p.standard === null ? [] : [{ t: p.t, standardS: p.standard.standardS, grade: p.standard.grade }],
     )
-    const span: [number, number] = [Math.min(...efforts.map((e) => e.t)), Math.max(...efforts.map((e) => e.t))]
     return ageGradeBandLines(
       standards,
       efforts.map((e) => e.valueS),
       span,
     )
-  }, [wantsBands, all, efforts])
+  }, [wantsBands, all, efforts, span])
   const extraTimes = useMemo(
     () => [...predictedTimes, ...bands.flatMap((line) => line.steps.map((q) => q.v))],
     [predictedTimes, bands],
   )
 
   const layout = useMemo(
-    () => scatterLayout(efforts, width, height, extraTimes),
-    [efforts, width, height, extraTimes],
+    () => scatterLayout(efforts, width, height, extraTimes, span ?? []),
+    [efforts, width, height, extraTimes, span],
   )
-  const stair = useMemo(() => staircase(efforts, layout), [efforts, layout])
+  const stair = useMemo(() => staircase(spanned, layout), [spanned, layout])
 
   /*
    * The panel's own size, measured, because it is what the viewBox is set
@@ -594,7 +615,7 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   const dateTicks = dateAxisSplits(layout.xDomain[0], layout.xDomain[1], layout.plot.width)
   const dateLabels = dateTickLabels(dateTicks)
 
-  const drawn = visible.flatMap((p, i) => {
+  const drawn = shown.flatMap((p, i) => {
     const effort = efforts[i]
     if (effort === undefined) return []
     return [

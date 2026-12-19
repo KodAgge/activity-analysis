@@ -73,8 +73,11 @@ def test_recompute_counts_each_run_then_names_the_history_steps(
     ingest(paths, dump)
     progress = Recording()
     result = recompute(paths, progress)
+    # Tracks are simplified for every activity of any sport, so that loop
+    # counts the activities rather than the runs; the fixtures are all runs.
     assert progress.events == [
         ("computing each run", len(all_fit_fixtures), len(all_fit_fixtures)),
+        ("simplifying every activity's track", len(all_fit_fixtures), len(all_fit_fixtures)),
     ]
     assert result.activities == len(all_fit_fixtures)
     assert progress.stages == [

@@ -35,7 +35,7 @@ uv run activity-analysis recompute        # rebuild data/derived from data/canon
 # Both exit 1 if any file or activity failed, while still doing the rest of the work.
 uv run activity-analysis activities
 uv run activity-analysis info
-uv run activity-analysis serve          # read-only HTTP API on 127.0.0.1:8000, plus web/dist at / when built
+uv run activity-analysis serve          # HTTP API on 127.0.0.1:8000, read-only but for run efforts, plus web/dist at / when built
 uv run activity-analysis openapi        # dump the OpenAPI document; web/scripts/generate-api.sh's source
 uv run activity-analysis tiles           # fetch the basemap areas the stored runs need (sends each area's box to Protomaps)
 uv run activity-analysis athlete [--sex male|female] [--birth-date YYYY-MM-DD]  # show or set what age grades and VO2max norms read; recomputes after a change
@@ -90,7 +90,7 @@ data/derived/      CURRENT, naming the published <generation>/, which holds
                    activity_tags.parquet, zone_time.parquet, athlete_profile.parquet,
                    activity_efficiency.parquet, athlete_fit.parquet, fitness_series.parquet,
                    routes.parquet, route_runs.parquet, territory_claims.parquet,
-                   territory_regions.parquet, territory_parts.parquet,
+                   territory_regions.parquet, territory_parts.parquet, activity_tracks.parquet,
                    sport_reclassifications.parquet, distance_corrections.parquet,
                    threshold_readings.parquet, run_load.parquet, zone_time_estimated.parquet,
                    hr_histogram.parquet, training_load.parquet, training_load_weekly.parquet,

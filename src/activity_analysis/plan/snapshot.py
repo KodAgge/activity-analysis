@@ -33,7 +33,7 @@ from activity_analysis.plan.distance import session_distance_m
 from activity_analysis.plan.models import RUNNING_KINDS, Session
 
 #: The shape of the embedded data; ``snapshotData.ts``'s ``SNAPSHOT_FORMAT``.
-SNAPSHOT_FORMAT = 1
+SNAPSHOT_FORMAT = 2
 
 #: The template the frontend build writes beside ``index.html``.
 TEMPLATE_NAME = "plan-snapshot.html"
@@ -290,15 +290,33 @@ def laps_requests(plan: dict[str, Any], runs: list[dict[str, Any]]) -> list[Requ
     return requests
 
 
-def goal_requests(detail: dict[str, Any]) -> list[Request]:
-    """Every request the Plan view makes for any version of a goal, each once, in order.
+def opened_version(detail: dict[str, Any]) -> dict[str, Any] | None:
+    """The version the page can show, the one it opens on, or None for a goal with none.
 
-    Every version, so the history's links to older versions draw as they
-    do in the app. The plans and the goal itself are asked first, by
-    ``build_snapshot``.
+    That is ``planMath.shownVersion`` with no ``?version=N``: the pending
+    (``proposed``) version, else the accepted one, else the newest. No other
+    version's requests are embedded, and the page treats a ``?version=N``
+    for one as it treats a number no version has (``snapshotRouter.tsx``).
+    """
+    versions = detail["versions"]
+    return (
+        next((v for v in versions if v["status"] == "proposed"), None)
+        or next((v for v in versions if v["status"] == "accepted"), None)
+        or max(versions, key=lambda v: v["number"], default=None)
+    )
+
+
+def goal_requests(detail: dict[str, Any]) -> list[Request]:
+    """Every request the Plan view makes for the version the page opens on, each once, in order.
+
+    The version is ``opened_version``: the goal's detail still carries every
+    version's plan, but the runs, load and laps the other versions' weeks
+    would ask for are not embedded. The plans and the goal itself are asked
+    first, by ``build_snapshot``.
     """
     requests = [Request("/api/threshold"), Request("/api/fitness"), Request("/api/trends")]
-    for version in detail["versions"]:
+    version = opened_version(detail)
+    if version is not None:
         requests += plan_requests(version["plan"])
     return list(dict.fromkeys(requests))
 
@@ -327,9 +345,9 @@ class _App:
             "raw_path": path.encode("ascii"),
             "query_string": query,
             "root_path": "",
-            "headers": [(b"host", b"snapshot")],
+            "headers": [(b"host", b"localhost")],
             "client": ("127.0.0.1", 0),
-            "server": ("snapshot", 80),
+            "server": ("localhost", 80),
         }
         status = 500
         chunks: list[bytes] = []
@@ -352,7 +370,7 @@ def _detail(status: int, body: Any) -> str:
     return str(body.get("detail")) if isinstance(body, dict) else f"status {status}"
 
 
-async def _collect(paths: Paths) -> tuple[str, str | None, dict[str, Any]]:
+async def _collect(paths: Paths) -> tuple[str, str | None, int | None, dict[str, Any]]:
     from activity_analysis.api.main import create_app
 
     fastapi_app = create_app(paths)
@@ -389,31 +407,32 @@ async def _collect(paths: Paths) -> tuple[str, str | None, dict[str, Any]]:
                 items[r] += body["items"]
                 if len(items[r]) >= body["total"]:
                     break
-        # The laps each version's session dialogs read, from the runs just
-        # collected over that version's span.
+        # The laps the opened version's session dialogs read, from the runs just
+        # collected over its span.
         laps: list[Request] = []
-        for version in detail["versions"]:
-            span = plan_span_request(version["plan"])
-            if span is not None:
-                laps += laps_requests(version["plan"], runs_only(items[span]))
+        version = opened_version(detail)
+        span = None if version is None else plan_span_request(version["plan"])
+        if version is not None and span is not None:
+            laps = laps_requests(version["plan"], runs_only(items[span]))
         for r in dict.fromkeys(laps):
             await ask(r.path, r.params)
         # Where the store's history ends, for the page's own line; the rest
         # of the overview is not embedded, since the Plan view never asks.
         status, overview = await app.get("/api/overview")
         through = overview.get("last_activity_local_date") if status == 200 else None
-    return chosen, through, responses
+    return chosen, through, None if version is None else version["number"], responses
 
 
 def build_snapshot(paths: Paths, now: datetime | None = None) -> dict[str, Any]:
     """The data the page embeds, for the goal ``displayed_goal`` picks."""
-    chosen, through, responses = asyncio.run(_collect(paths))
+    chosen, through, version, responses = asyncio.run(_collect(paths))
     written = (now or datetime.now()).astimezone()
     return {
         "format": SNAPSHOT_FORMAT,
         "goal_id": chosen,
         "generated_at": written.isoformat(timespec="seconds"),
         "data_through": through,
+        "version": version,
         "responses": responses,
     }
 

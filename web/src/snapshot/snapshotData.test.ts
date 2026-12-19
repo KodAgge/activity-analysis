@@ -25,6 +25,7 @@ const SNAPSHOT: SnapshotData = {
   goal_id: '5k-2027-03-13',
   generated_at: '2026-11-16T21:04:33+01:00',
   data_through: '2026-11-15',
+  version: 2,
   responses: {
     '/api/plans': { status: 200, body: { items: [] } },
     '/api/predictions/history?distance_m=5000': { status: 404, body: { detail: 'no history' } },

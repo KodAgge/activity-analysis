@@ -1,6 +1,8 @@
 """The FastAPI application.
 
-Read-only, bound to localhost, one athlete. The API is a projection of the
+Bound to localhost, one athlete, and read-only but for the routes that set
+and remove a run's perceived effort (``routers/efforts.py``), which write
+the athlete log and nothing else. The API is a projection of the
 store rather than a second analysis engine: every number it returns is read
 from a Parquet column or produced by an aggregate DuckDB evaluates in the
 query, so a metric fix is a ``recompute`` and never an API change.
@@ -15,7 +17,9 @@ from pathlib import Path
 import duckdb
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from activity_analysis.api.frontend import SinglePageApp
 from activity_analysis.api.live import LiveStore
@@ -25,6 +29,7 @@ from activity_analysis.api.routers import (
     athlete_log,
     basemap,
     distributions,
+    efforts,
     fitness,
     health,
     overview,
@@ -39,9 +44,53 @@ from activity_analysis.api.routers import (
 )
 from activity_analysis.config import CorruptGenerationPointer, Paths, default_paths
 
+#: The names a browser on this machine reaches a loopback bind by.
+LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 
-def create_app(paths: Paths | None = None, frontend: Path | None = None) -> FastAPI:
+#: Binds that listen on every interface, so a request may name any of them.
+WILDCARD_BINDS = frozenset({"0.0.0.0", "::"})
+
+
+def _host_name(header: str) -> str:
+    """The name in a ``Host`` header, lower case, without its port or an IPv6 address's brackets."""
+    lowered = header.lower()
+    if lowered.startswith("["):
+        return lowered[1:].partition("]")[0]
+    return lowered.partition(":")[0]
+
+
+class _NamedHostsOnly:
+    """Refuses with 400 a request whose ``Host`` header names none of ``names``.
+
+    Starlette's ``TrustedHostMiddleware`` does the same but cuts the header
+    at its first colon, which leaves ``[`` of every IPv6 address.
+    """
+
+    def __init__(self, app: ASGIApp, names: frozenset[str]) -> None:
+        self.app = app
+        self.names = names
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        refused = scope["type"] in ("http", "websocket") and (
+            _host_name(Headers(scope=scope).get("host", "")) not in self.names
+        )
+        if refused:
+            await PlainTextResponse("Invalid host header", status_code=400)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+def create_app(
+    paths: Paths | None = None, frontend: Path | None = None, host: str = "127.0.0.1"
+) -> FastAPI:
     """An application serving the store at ``paths``, and the built frontend at ``frontend``.
+
+    ``host`` is the address ``serve`` binds. A request whose ``Host`` header
+    names neither it nor a loopback name is refused with a 400 before any
+    route sees it, so a page that rebinds its own domain to this machine's
+    address cannot read the store or write an effort through the browser.
+    A wildcard bind is reached by whatever address the network gives it, so
+    it accepts any name, as it accepts any client.
 
     The store is opened in the lifespan, and every request takes a cursor
     over the derived generation the pointer names when it arrives, so a
@@ -63,7 +112,7 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
 
     app = FastAPI(
         title="activity-analysis",
-        summary="Read-only access to the canonical and derived training store.",
+        summary="The canonical and derived training store, read-only but for run efforts.",
         lifespan=lifespan,
     )
     # A grid is the one response large enough for this to matter: a full 1 Hz
@@ -73,6 +122,9 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
     # the CPU off the small responses, where compression saves nothing.
     # Measured payload sizes are in docs/reference/api.md.
     app.add_middleware(GZipMiddleware, minimum_size=4096)
+
+    if host not in WILDCARD_BINDS:
+        app.add_middleware(_NamedHostsOnly, names=LOOPBACK_NAMES | {host.lower()})
 
     app.include_router(health.router)
     app.include_router(activities.router)
@@ -90,6 +142,7 @@ def create_app(paths: Paths | None = None, frontend: Path | None = None) -> Fast
     app.include_router(basemap.router)
     app.include_router(plans.router)
     app.include_router(athlete_log.router)
+    app.include_router(efforts.router)
 
     @app.exception_handler(duckdb.Error)
     async def stale_store(request: Request, exc: Exception) -> JSONResponse:

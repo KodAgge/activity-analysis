@@ -2,11 +2,22 @@ import { Absent } from '../components/Absent'
 import type { FitnessWeek, LatestLoad } from '../components/plan/planLoadMath'
 import type { components } from '../api/schema'
 import { calendarDayOfDate, dayMonthLabel, formatLoadFigure as figure } from '../format'
-import { PLAN_CHART_FALLBACK_WIDTH_PX, linearScale, plotBox, signedLadder, wholeLadder } from './planChartMath'
+import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
+import {
+  PLAN_CHART_FALLBACK_WIDTH_PX,
+  hoverDays,
+  linearScale,
+  mondayOf,
+  plotBox,
+  pointOn,
+  signedLadder,
+  wholeLadder,
+} from './planChartMath'
 import type { Ladder, Plot } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
 import { usePanelWidth } from './usePanelWidth'
+import { useSvgHover } from './useSvgHover'
 import styles from './PlanFitness.module.css'
 
 type LoadPoint = components['schemas']['LoadPoint']
@@ -109,6 +120,7 @@ export function PlanFitness({
   latest = null,
 }: PlanFitnessProps) {
   const [panelRef, measuredWidth] = usePanelWidth<HTMLDivElement>()
+  const hoverAt = useSvgHover()
   const notes = [
     expected.length === 0 ? NO_EXPECTED_LOAD : null,
     bridgedFrom.length === 0
@@ -178,6 +190,32 @@ export function PlanFitness({
     .filter((d) => d !== null)
     .join('; ')}.`
 
+  // A readout per week either series has a mean for: each series' three
+  // figures that week, in the key's swatches, measured before expected.
+  const days = hoverDays([measured, expected], firstDay, raceDay)
+  const { hover, x: hoverX, panelProps } = hoverAt(days.map(x), box.left, box.right)
+  const hoveredDay = hover === null ? undefined : days[hover.index]
+  const readoutRows: ReadoutRow[] =
+    hoveredDay === undefined
+      ? []
+      : (['measured', 'expected'] as const).flatMap((kind) => {
+          const week = pointOn(kind === 'measured' ? measured : expected, hoveredDay)
+          if (week === undefined) return []
+          const extra = kind === 'measured' ? 'measured' : 'expected'
+          const row = (key: string, name: string, line: string | undefined, value: string): ReadoutRow => ({
+            key: `${kind}-${key}`,
+            name,
+            swatch: <Swatch className={classes(line, styles[kind])} />,
+            value,
+            extra,
+          })
+          return [
+            row('ctl', 'Fitness (CTL)', styles.fitness, figure(week.ctl)),
+            row('atl', 'Fatigue (ATL)', styles.fatigue, figure(week.atl)),
+            row('form', 'Form', styles.form, figure(week.form, true)),
+          ]
+        })
+
   const line = (weeks: FitnessWeek[], y: (v: number) => number, pick: (w: FitnessWeek) => number, className: string) => {
     const only = weeks.length === 1 ? weeks[0] : undefined
     // A week alone is a dot, since a polyline of one point draws nothing.
@@ -220,7 +258,7 @@ export function PlanFitness({
             {notes.join(' ')}
           </p>
         )}
-        <div className={styles.panel} ref={panelRef}>
+        <div className={styles.panel} ref={panelRef} {...panelProps}>
           <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
             <g data-panel="load">
               <PanelLadder plot={loadPlot} ladder={loadLadder} y={yLoad} caption="Fitness and fatigue, weekly means" />
@@ -280,7 +318,18 @@ export function PlanFitness({
             <text className={styles.axisLabel} x={box.right} y={formPlot.bottom + DATE_LABEL_DY} textAnchor="end">
               {dayMonthLabel(raceDay)}
             </text>
+            {hoverX !== null && <ReadoutGuide x={hoverX} top={loadPlot.top} bottom={formPlot.bottom} />}
           </svg>
+          {hover !== null && hoveredDay !== undefined && (
+            <ChartReadout
+              heading={`Week of ${dayMonthLabel(mondayOf(hoveredDay))}`}
+              rows={readoutRows}
+              notes={['Weekly means']}
+              anchorPx={hover.anchorPx}
+              panelWidthPx={hover.panelWidthPx}
+              testId="plan-fitness-readout"
+            />
+          )}
         </div>
       </div>
       <ul className={styles.key} aria-hidden="true" data-part="key">

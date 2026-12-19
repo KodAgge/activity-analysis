@@ -1,0 +1,116 @@
+/*
+ * See `ChartReadout.tsx`: the Overview time in zone chart's readout, the
+ * volume bars' box set beside the pointer rather than centred on it.
+ */
+
+/*
+ * Out of flow, so it adds no height to the box a chart's ResizeObserver
+ * watches, and with no transform: `left` is its left edge, which
+ * `sideReadoutLeft` places beside the pointer. Never wider than its panel,
+ * so on a phone a long note wraps rather than running off the screen.
+ */
+.readout {
+  position: absolute;
+  top: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.when {
+  margin: 0 0 var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Name, value and an optional third column shared by every row, so the
+   numbers line up down the readout; each row is a subgrid of it. */
+.grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: var(--space-3);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.grid[data-columns='3'] {
+  grid-template-columns: auto auto auto;
+}
+
+.row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.value {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* The same value restated, such as a share of the total, so dim. */
+.extra {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* The sum under the rows, a hairline above it as a total under a column. */
+.total {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: var(--hairline);
+}
+
+.note {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+  white-space: normal;
+}
+
+/* A key's square swatch: a small square in the series' colour. */
+.swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 1px;
+}
+
+/* `ReadoutGuide`: uPlot's dashed cursor line, in the axis labels' ink. */
+.guide {
+  stroke: var(--ink-dim);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+/* The pointer is not on paper. */
+@media print {
+  .readout,
+  .guide {
+    display: none;
+  }
+}

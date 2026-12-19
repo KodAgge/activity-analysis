@@ -254,7 +254,7 @@ def test_a_store_written_before_the_smoothed_columns_serves_nulls_not_a_500(
     assert set(added) <= set(stored.column_names), "the fixture store is not version 7"
     pq.write_table(stored.drop_columns(added), ingested_store.activity_efficiency_parquet)
 
-    with TestClient(create_app(ingested_store)) as client:
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
         response = client.get("/api/trends")
 
     assert response.status_code == 200

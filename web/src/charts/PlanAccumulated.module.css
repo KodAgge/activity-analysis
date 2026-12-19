@@ -46,6 +46,8 @@
 }
 
 .panel {
+  /* The hover readout's containing block, `ChartReadout`. */
+  position: relative;
   width: 100%;
 }
 

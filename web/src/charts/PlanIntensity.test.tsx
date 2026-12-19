@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { PlanIntensity } from './PlanIntensity'
 import type { MixWeek } from './planShapeMath'
+import { chartSvg, hoverSvgAt, readoutRows, weekCentreX } from './svgHoverTestUtils'
 
 const WEEKS: MixWeek[] = [
   { startDate: '2026-03-02', easyM: 20000, qualityM: 6000, raceM: 0, outlineM: null },
@@ -59,5 +60,27 @@ describe('PlanIntensity', () => {
   it('states an absence for a plan with no weeks', () => {
     render(<PlanIntensity weeks={[]} />)
     expect(screen.queryByRole('img')).toBeNull()
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-intensity-readout')
+
+    it("lists a detailed week's intensities top first with each one's share, and the week in all", () => {
+      render(<PlanIntensity weeks={WEEKS} />)
+      hoverSvgAt(chartSvg(/Weekly intensity mix/), weekCentreX(3, 1))
+      expect(readout().querySelector('p')).toHaveTextContent('W2 · week of 9 Mar')
+      expect(readoutRows(readout())).toEqual({
+        race: ['Race or trial', '3.0 km', '12%'],
+        quality: ['Quality', '4.0 km', '16%'],
+        easy: ['Easy', '18.0 km', '72%'],
+        total: ['In all', '25.0 km', ''],
+      })
+    })
+
+    it('reads an outline week as its one bar, not yet detailed', () => {
+      render(<PlanIntensity weeks={WEEKS} />)
+      hoverSvgAt(chartSvg(/Weekly intensity mix/), weekCentreX(3, 2))
+      expect(readoutRows(readout())).toEqual({ outline: ['Not yet detailed', '30.0 km'] })
+    })
   })
 })

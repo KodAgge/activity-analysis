@@ -1,7 +1,8 @@
 """The ``log`` commands: the athlete's niggles, injuries and perceived efforts.
 
 The ``/training-plan`` skill runs them at each revision with what the athlete
-says; they can be run by hand too. Every expected failure leaves as one
+says; they can be run by hand too, and a run's effort can also be set in the
+app. Every expected failure leaves as one
 message on stderr and exit code 1, as the ``plan`` commands do. See
 ``athlete_log.py`` for the file they write.
 """
@@ -97,11 +98,14 @@ def _body(
     with _errors():
         athlete_id = _athlete(paths, athlete_id)
         day = _parse_date(on, today=today)
-        log = athlete_log.read(paths, athlete_id)
-        updated, entry = athlete_log.add_entry(
-            log, on=day, site=site, status=status, severity=severity, note=note, now=_now()
+        now = _now()
+        entry = athlete_log.update(
+            paths,
+            athlete_id,
+            lambda log: athlete_log.add_entry(
+                log, on=day, site=site, status=status, severity=severity, note=note, now=now
+            ),
         )
-        athlete_log.write(paths, athlete_id, updated)
     typer.echo(f"logged {entry.id}: {entry.site}, {entry.status}, severity {entry.severity}")
 
 
@@ -169,22 +173,20 @@ def effort(
     paths = paths_from(root)
     with _errors():
         athlete_id = _athlete(paths, athlete_id)
-        log = athlete_log.read(paths, athlete_id)
         if clear:
             # A cleared effort may name a run no longer in the store, which is
             # exactly the one ``log list`` asks to clear, so it is not resolved.
             target = run
             if DATE_ARGUMENT.fullmatch(run):
                 target = resolve_run(paths, athlete_id, run)["activity_id"]
-            athlete_log.write(paths, athlete_id, athlete_log.clear_effort(log, target))
+            athlete_log.forget_effort(paths, athlete_id, target)
             typer.echo(f"cleared the effort of {target}")
             return
         assert rpe is not None
         found = resolve_run(paths, athlete_id, run)
-        updated, logged = athlete_log.set_effort(
-            log, activity_id=found["activity_id"], rpe=rpe, note=note, now=_now()
+        logged = athlete_log.log_effort(
+            paths, athlete_id, activity_id=found["activity_id"], rpe=rpe, note=note, now=_now()
         )
-        athlete_log.write(paths, athlete_id, updated)
     typer.echo(f"logged RPE {logged.rpe} for {describe_run(found)}")
 
 
@@ -266,6 +268,7 @@ def remove(
     paths = paths_from(root)
     with _errors():
         athlete_id = _athlete(paths, athlete_id)
-        log = athlete_log.read(paths, athlete_id)
-        athlete_log.write(paths, athlete_id, athlete_log.remove_entry(log, entry_id))
+        athlete_log.update(
+            paths, athlete_id, lambda log: (athlete_log.remove_entry(log, entry_id), None)
+        )
     typer.echo(f"removed {entry_id}")

@@ -47,6 +47,13 @@ describe('PlanCheckpoints', () => {
     expect(rows[1]).toHaveTextContent('In 22 days')
   })
 
+  it('says behind its i why a run checkpoint has no time yet, and how it gets one', () => {
+    renderCard(version(), new Map([['tt', { state: 'ran', runs: [RUN] }]]))
+    const about = screen.getByText('What this measures').closest('details') as HTMLElement
+    expect(about).not.toHaveAttribute('open')
+    expect(about).toHaveTextContent('Until then the row says Run, no time; revising the plan with /training-plan records it.')
+  })
+
   it("states Claude's recorded time, and an outside margin as outside", () => {
     renderCard(version({ result_time_s: 702 }), new Map([['tt', { state: 'ran', runs: [RUN] }]]))
     const row = screen.getAllByRole('row')[1] as HTMLElement

@@ -508,7 +508,7 @@ interface DayContentsProps {
   changed: Set<string>
   onOpenSession: (id: string) => void
   profile: SessionProfileOptions
-  /** The phone list's room: the verdict's word is shown, not only the glyph, and Claude's note behind a disclosure. */
+  /** The phone list's room: a verdict's word is shown, but `done`'s, not only the glyph. */
   verbose?: boolean
 }
 
@@ -585,14 +585,11 @@ interface SessionBlockProps {
  * it starts with the day and the title. `data-session-id` is how the
  * detail gives focus back to it on closing.
  *
- * On a phone a judged session's note sits under the block in a native
- * `<details>`, "Note", closed by default, as `PlanAssessment` keeps the
- * reasoning behind its verdict: a quality session's note runs to a dozen
- * sentences, which filled most of a phone screen when the block printed
- * it whole. The block then is a box that draws the card, holding the
- * button and the disclosure, so opening the note opens no detail. The
- * printed calendar is always the grid, which carries the note only as the
- * verdict's `title`; the long PDF's session appendix prints it whole.
+ * On a phone a judged session says its verdict's word under the profile
+ * only when it is not `done`: the tick and the run's figures already say
+ * a done session, and the block stays short. The note is not on the block
+ * on a phone, and only the verdict's tooltip on a desktop; the session's
+ * detail, which the block opens, holds it whole.
  */
 function SessionBlock({ session, dateLabel, state, runs, changed, onOpen, profile, verbose }: SessionBlockProps) {
   const target = blockTarget(session)
@@ -608,12 +605,11 @@ function SessionBlock({ session, dateLabel, state, runs, changed, onOpen, profil
     changed ? styles.changed : null,
     outcome !== undefined || done ? styles.judged : null,
   ]
-  const note = verbose && outcome !== undefined && outcome.note !== '' ? outcome.note : null
   const card = classes.filter((c) => c !== null && c !== '').join(' ')
-  const button = (
+  return (
     <button
       type="button"
-      className={note === null ? card : styles.open}
+      className={card}
       data-session-id={session.id}
       onClick={() => onOpen(session.id)}
     >
@@ -635,18 +631,6 @@ function SessionBlock({ session, dateLabel, state, runs, changed, onOpen, profil
       {outcome !== undefined && <> <Verdict outcome={outcome} verbose={verbose} /></>}
       {changed && <> <span className={verbose ? styles.changedNote : styles.hidden}>{CHANGED}</span></>}
     </button>
-  )
-  if (note === null) return button
-  // A disclosure is interactive content, which a button may not hold, so
-  // the card is a box around the two: the button, then the note under it.
-  return (
-    <div className={`${card} ${styles.withNote}`}>
-      {button}
-      <details className={styles.noteBox}>
-        <summary className={styles.noteSummary}>Note</summary>
-        <p className={styles.note}>{note}</p>
-      </details>
-    </div>
   )
 }
 
@@ -700,9 +684,9 @@ function RanMark() {
 /**
  * Claude's verdict: its glyph in a disc in the block's corner, as Runna
  * ticks a workout done, and on a phone its word under the profile. The
- * note is the verdict's `title` here; on a phone `SessionBlock` puts it
- * under the block in a closed disclosure. The glyph is hidden from a
- * screen reader, which reads the word.
+ * note is the verdict's `title`. On a phone the word shows only when it
+ * is not `done`, whose tick says it; a screen reader reads the word
+ * either way, and the glyph is hidden from it.
  */
 function Verdict({ outcome, verbose }: { outcome: Outcome; verbose: boolean }) {
   const label = outcomeLabel(outcome.verdict)
@@ -711,7 +695,7 @@ function Verdict({ outcome, verbose }: { outcome: Outcome; verbose: boolean }) {
       <span aria-hidden="true" className={styles.glyph}>
         {VERDICT_GLYPH[outcome.verdict]}
       </span>
-      <span className={verbose ? styles.verdictWord : styles.hidden}>{label}</span>
+      <span className={verbose && outcome.verdict !== 'done' ? styles.verdictWord : styles.hidden}>{label}</span>
     </span>
   )
 }

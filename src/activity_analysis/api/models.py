@@ -10,9 +10,9 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from activity_analysis.athlete_log import BodyEntry
+from activity_analysis.athlete_log import MAX_EFFORT_NOTE_LENGTH, BodyEntry, RunEffort
 from activity_analysis.plan.models import GoalStatus, PlanVersion, VersionStatus
 
 
@@ -237,11 +237,38 @@ class SeasonBests(BaseModel):
     items: list[SeasonBest]
 
 
+class ActivityTrack(BaseModel):
+    """An activity's recorded path, simplified for a thumbnail.
+
+    The stored ``activity_tracks`` row, as ``recompute`` wrote it: at most
+    200 positions in recorded order, within the row's ``tolerance_m`` of every
+    recorded fix, which is 0.5% of the track's own extent, at least 1 m,
+    unless the 200-point cap coarsened it. For drawing a card's route, never
+    for measuring one.
+    See docs/reference/math/tracks.md.
+    """
+
+    #: Degrees, the same length as ``lon_deg``.
+    lat_deg: list[float]
+    lon_deg: list[float]
+
+
+class ActivityListItem(ActivitySummary):
+    """One row of the browser: the summary and the path its card draws."""
+
+    #: Null unless the request set ``tracks``. Null too for an activity with
+    #: no track: no stream, fewer than two fixes, or fixes that never move,
+    #: which is every treadmill run. Null for every activity on a store not
+    #: recomputed since ``activity_tracks`` was added; ``GET /api/health``
+    #: reports that store as stale.
+    track: ActivityTrack | None
+
+
 class ActivityPage(BaseModel):
     total: int
     limit: int
     offset: int
-    items: list[ActivitySummary]
+    items: list[ActivityListItem]
 
 
 class SportCount(BaseModel):
@@ -1434,8 +1461,29 @@ class PlanDetail(BaseModel):
 class AthleteLogOut(BaseModel):
     """The athlete's body entries dated in the window, oldest first, as ``log`` stored them.
 
-    The efforts are not served: no view shows them yet, and ``plan context``
-    carries each recent run's.
+    The efforts are served apart, by ``GET /api/efforts``, since they are
+    keyed by run rather than dated.
     """
 
     entries: list[BodyEntry]
+
+
+class EffortsOut(BaseModel):
+    """Every run effort the athlete logged, in the order logged, as ``athlete_log`` stores them."""
+
+    items: list[RunEffort]
+
+
+class EffortIn(BaseModel):
+    """How hard a run felt, as the app sends it: RPE 1 to 10 and an optional short note."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rpe: int = Field(ge=1, le=10, description="1 (very easy) to 10 (maximal).")
+    # The length is checked by ``athlete_log.set_effort`` after the note is
+    # trimmed, the check ``log effort --note`` meets, so it is not repeated here.
+    note: str | None = Field(
+        default=None,
+        description=f"In the athlete's words, at most {MAX_EFFORT_NOTE_LENGTH} characters once "
+        "trimmed; blank is no note.",
+    )

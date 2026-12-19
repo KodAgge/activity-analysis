@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,14 +10,16 @@ from typing import Any
 import pytest
 
 from activity_analysis.config import Paths
+from activity_analysis.plan.context import _plan
 from activity_analysis.plan.models import (
     GoalIndex,
+    Outcome,
     PlanDraft,
     SnapshotPrediction,
     VersionEntry,
 )
 from activity_analysis.plan.store import PlanStore, PlanStoreError
-from tests.test_plan_models import five_week_draft
+from tests.test_plan_models import TRIAL_DATE, five_week_draft, trial_draft
 
 NOW = datetime(2027, 2, 6, 12, 0, tzinfo=UTC)
 
@@ -518,3 +521,39 @@ def test_a_queued_goal_projects_through_the_goal_before_it(
     assert expected.bridged_from == ["five-k"]
     by_week = {w.week_start: w.trimp for w in expected.weeks}
     assert by_week[date(2027, 2, 8)] == pytest.approx(90.0)
+
+
+def test_a_version_judging_a_trial_done_without_its_time_is_refused_and_listed_after(
+    store: PlanStore, context: dict[str, Any]
+) -> None:
+    """``propose`` refuses it; one stored before the check is listed in the context.
+
+    The accepted version behind "Run, no time" was proposed on the trial's
+    day, before ``result_time_s`` existed. It is written here past the check,
+    as it was then, so the context can be seen naming the time it owes.
+    """
+    on_the_day = context | {"freshness": {"newest_run_local_date": TRIAL_DATE.isoformat()}}
+    done = [Outcome(session_id="w1-time-trial", verdict="done", activity_ids=["run"])]
+    prepared = store.prepare(trial_draft(outcomes=done), on_the_day, now=NOW)
+    assert [p for p in prepared.problems if "w1-time-trial" in p] == prepared.problems
+    assert len(prepared.problems) == 1
+    with pytest.raises(PlanStoreError, match="gives no result_time_s"):
+        store.write(prepared, on_the_day)
+    store.write(dataclasses.replace(prepared, problems=[]), on_the_day)
+    store.accept("five-k")
+
+    plan = _plan(store, TRIAL_DATE + timedelta(days=2))
+    assert plan is not None
+    assert plan["checkpoints_without_result"] == [
+        {
+            "session_id": "w1-time-trial",
+            "date": TRIAL_DATE,
+            "kind": "time_trial",
+            "target_time_s": 690.0,
+            "outcome": "done",
+            "activity_ids": ["run"],
+        }
+    ]
+    before = _plan(store, TRIAL_DATE - timedelta(days=1))
+    assert before is not None
+    assert before["checkpoints_without_result"] == []

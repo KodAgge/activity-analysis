@@ -340,7 +340,23 @@
  * between rows.
  */
 .head {
+  /* Holds the floated thumbnail, so the stats start below it. */
+  display: flow-root;
   margin-bottom: var(--space-6);
+}
+
+/*
+ * The route thumbnail (`components/TrackThumb.tsx`), floated right so the
+ * date and the quiet line flow beside it in what the 88 px square leaves,
+ * about 200 px at 360. Floated rather than a flex column because a badge
+ * never wraps (`Badge.module.css`): a run that set five records carries a
+ * badge wider than that column, and beside a float its line drops below
+ * the picture to the card's full width, where in a flex row it pushed the
+ * card past the screen's edge.
+ */
+.thumb {
+  float: right;
+  margin-left: var(--space-3);
 }
 
 /*
@@ -418,16 +434,31 @@
  * puts its own sport glyph, its relative time and its place. Ours carries
  * the glyph, the sport and whatever the analysis layer has flagged about
  * the run.
+ *
+ * Inline content in a block, not a flex row, because of the floated route
+ * thumbnail beside it (`.thumb`). A flex container never flows around a
+ * float: it is narrowed to the width beside the picture, and a badge,
+ * which never wraps, then runs under the picture: at 360 px a fixture
+ * run's twelve-record badge lost `8k 5mi 10k` that way. Inline, a badge
+ * too wide for the width beside the picture moves down to the first line
+ * clear of it.
+ * The children's margins stand in for the flex row's `gap`, the top one
+ * for this line's own margin.
  */
 .meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-1) 0 0;
+  margin: 0;
   color: var(--ink-dim);
   font-size: var(--text-label);
   line-height: var(--leading-tight);
+}
+
+.meta > * {
+  vertical-align: middle;
+  margin: var(--space-1) var(--space-2) 0 0;
+}
+
+.meta > :last-child {
+  margin-right: 0;
 }
 
 .sport {
@@ -437,6 +468,18 @@
      one object, and the badges after them are not. */
   gap: var(--space-1);
   white-space: nowrap;
+}
+
+/* The basemap's credit, once under the feed rather than on 88 px maps. */
+.attribution {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.attribution a {
+  color: inherit;
 }
 
 .pager {

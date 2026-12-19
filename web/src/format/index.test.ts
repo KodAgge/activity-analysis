@@ -11,7 +11,6 @@ import {
   outcomeLabel,
   phaseLabel,
   planStatusLabel,
-  raceDistanceBadge,
   raceDistanceLabel,
   sessionKindLabel,
   speedRangeAsKmh,
@@ -983,19 +982,6 @@ describe('the training plan formatters', () => {
     expect(raceDistanceLabel(21097.5)).toBe('Half marathon')
     expect(raceDistanceLabel(42195)).toBe('Marathon')
     expect(goalTitle(5000, 1500)).toBe('5 km under 25:00')
-  })
-
-  it('badges a race distance to the tenth as its label has it, a named race whole', () => {
-    expect(raceDistanceBadge(800)).toBe('0.8k')
-    expect(raceDistanceBadge(1500)).toBe('1.5k')
-    expect(raceDistanceBadge(1609.344)).toBe('1.6k')
-    expect(raceDistanceBadge(5000)).toBe('5k')
-    expect(raceDistanceBadge(10000)).toBe('10k')
-    expect(raceDistanceBadge(10500)).toBe('10.5k')
-    expect(raceDistanceBadge(12500)).toBe('12.5k')
-    expect(raceDistanceBadge(16093.44)).toBe('16.1k')
-    expect(raceDistanceBadge(21097.5)).toBe('21k')
-    expect(raceDistanceBadge(42195)).toBe('42k')
   })
 
   it('counts days and changes with their plurals', () => {

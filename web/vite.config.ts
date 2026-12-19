@@ -9,14 +9,15 @@ export default defineConfig({
   // shared chunk. See `ensureGlobals` in `src/charts/RouteMap.tsx`.
   worker: { format: 'es' },
   build: {
-    // The lazy `RouteMap` chunk carries MapLibre, 1075 kB minified, and its
-    // worker 509 kB (measured at maplibre-gl 6.11.1). Both load only when a
-    // covered route is first shown, so their size is deliberate, and the
-    // default 500 kB limit would warn about them on every build.
+    // The lazy chunk `RouteMap`, `TerritoryMap` and `mapThumbRenderer` share
+    // carries MapLibre, 1093 kB minified, and its worker 509 kB (measured at
+    // maplibre-gl 6.11.1). Both load only when a map is first drawn, so their
+    // size is deliberate, and the default 500 kB limit would warn about them
+    // on every build.
     chunkSizeWarningLimit: 1200,
   },
   server: {
-    // The API is read-only and bound to loopback. Proxying keeps the browser
+    // The API is bound to loopback. Proxying keeps the browser
     // on one origin, so there is no CORS configuration on the Python side.
     // `ACTIVITY_ANALYSIS_API_URL` points it elsewhere: the end-to-end suite
     // sets it to its own API server (see `tests/e2eServers.ts`).

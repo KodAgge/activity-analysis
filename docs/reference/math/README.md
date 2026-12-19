@@ -66,6 +66,7 @@ These are the stages it passes through, in order.
 | 21 | Grade each eligible best effort against the standard for the athlete's sex and age | built | [age-grading.md](age-grading.md) |
 | 22 | Place Garmin's VO2max in published populations of the athlete's sex and age | built | [vo2max-percentiles.md](vo2max-percentiles.md) |
 | 23 | Scale a run to the official distance the athlete gave | built | [best-efforts.md](best-efforts.md#correcting-a-run-to-its-official-distance) |
+| 24 | Simplify every activity's track for the browser's thumbnails | built | [tracks.md](tracks.md) |
 
 Stage 17 runs between stages 5 and 6: it needs the grid's moving time, and an activity it counts as a walk reaches none of the stages after it. It is numbered last because it was added last, and the numbers above are cited elsewhere.
 Stage 23 runs between stages 5 and 17, for the same reason: every stage after resampling, the walk rule included, reads the corrected run.
@@ -258,6 +259,14 @@ A race the watch measured short or long is given its official distance with `act
 Each corrected run gets a row in `distance_corrections`, and the `activities` and `laps` views serve the course's numbers.
 
 [best-efforts.md](best-efforts.md#correcting-a-run-to-its-official-distance) derives that the corrected effort at a distance is the recorded run's effort at that distance over the factor, why the factor is taken on the grid rather than the session distance, and the error a uniform factor leaves when the watch's error is not spread evenly.
+
+### 24. Simplify every activity's track for the browser's thumbnails
+
+Each card in the activity browser draws its route, and a card needs the route's shape rather than its every fix.
+Douglas-Peucker on a local plane, at a tolerance proportional to the track's own extent so that it is under a device pixel at the size a card draws it, with a cap on points for the few tracks whose detail no such tolerance removes.
+It reads the canonical stream of every sport, not only running's 1 Hz grid.
+
+[tracks.md](tracks.md) derives the tolerance from the thumbnail's size, bounds the projection's and the rounding's error, and measures what the stored tracks cost.
 
 ## Conventions for documents in this directory
 

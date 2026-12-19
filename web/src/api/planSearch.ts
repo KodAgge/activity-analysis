@@ -1,8 +1,17 @@
 import { deepEqual } from '@tanstack/react-router'
 
 /**
- * The plan view's URL state: which version of the goal is shown, and
- * which of its sessions is open.
+ * The plan page's tabs past the first, as the URL names them. Summary, the
+ * first, is the absence of `tab`, so a bare `/plan` opens it and an old
+ * link, written before the page had tabs, still lands on the page's top.
+ * `plans` is every goal's versions, which the snapshot leaves out.
+ */
+export const PLAN_TABS = ['progression', 'schedule', 'plans'] as const
+export type PlanTab = (typeof PLAN_TABS)[number]
+
+/**
+ * The plan view's URL state: which version of the goal is shown, which
+ * tab of it, and which of its sessions is open.
  *
  * Optional, like Territory's region: the default is the pending version,
  * else the accepted one, else the newest, which only the payload knows,
@@ -23,6 +32,11 @@ export interface PlanSearch {
    * opens nothing; that is decided in the view, where the sessions are.
    */
   session?: string
+  /**
+   * The tab shown, absent for Summary. An unknown name, `summary` written
+   * out included, is dropped, so the redirect leaves one URL per tab.
+   */
+  tab?: PlanTab
 }
 
 /** A session id as `plan/models.py`'s `ID_PATTERN` allows it. */
@@ -36,6 +50,8 @@ export function validatePlanSearch(search: Record<string, unknown>): PlanSearch 
   // The router's parser hands an all-digit id over as a number.
   const session = typeof search.session === 'number' ? String(search.session) : search.session
   if (typeof session === 'string' && SESSION_ID.test(session)) clean.session = session
+  const tab = PLAN_TABS.find((t) => t === search.tab)
+  if (tab !== undefined) clean.tab = tab
   return clean
 }
 

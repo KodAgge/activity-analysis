@@ -1,0 +1,5 @@
+/* Loading, or the reason a goal's versions are missing. */
+.state {
+  margin: 0;
+  color: var(--ink-dim);
+}

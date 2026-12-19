@@ -377,6 +377,29 @@ describe('Progression', () => {
     renderProgression()
     await screen.findByRole('img', { name: '5 km progression' })
     expect(lastScatter().points).toEqual(items)
+    expect(screen.getByText(/efforts,/).textContent).not.toMatch(/left out/)
+  })
+
+  it('says how many efforts are over 30 s/km slower than the slowest record, and still hands the chart every effort', async () => {
+    const fast = point({ activity_id: 'record', elapsed_time_s: 1500 })
+    const edge = point({ activity_id: 'edge', elapsed_time_s: 1650, is_record: false })
+    const slow = point({ activity_id: 'slow', elapsed_time_s: 1651, is_record: false })
+    const slowIneligible = point({ activity_id: 'slow-treadmill', elapsed_time_s: 2400, is_record: false, is_eligible: false, ineligible_reason: 'treadmill' })
+    mockApi({ '5k': progression('5k', [fast, edge, slow, slowIneligible]) })
+    renderProgression()
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(lastScatter().points.map((p) => p.activity_id)).toEqual(['record', 'edge', 'slow', 'slow-treadmill'])
+    expect(screen.getByText(/efforts,/)).toHaveTextContent(
+      '4 efforts, 3 eligible, 1 record. 2 efforts more than 30 s/km slower than the slowest record are left out.',
+    )
+  })
+
+  it('says "effort is" for a single omitted effort', async () => {
+    const items = [point(), point({ activity_id: 'slow', elapsed_time_s: 3000, is_record: false })]
+    mockApi({ '5k': progression('5k', items) })
+    renderProgression()
+    await screen.findByRole('img', { name: '5 km progression' })
+    expect(screen.getByText(/efforts,/)).toHaveTextContent('1 effort more than 30 s/km slower than the slowest record is left out.')
   })
 
   it('renders a real failure as an alert, not as an absence', async () => {

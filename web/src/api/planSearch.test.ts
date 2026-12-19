@@ -33,6 +33,24 @@ describe('validatePlanSearch', () => {
     expect(validatePlanSearch({ session: 1.5 })).toEqual({})
     expect(validatePlanSearch({ session: { id: 'w1' } })).toEqual({})
   })
+
+  it('keeps a tab past Summary beside the version and the session', () => {
+    expect(validatePlanSearch({ tab: 'progression' })).toEqual({ tab: 'progression' })
+    expect(validatePlanSearch({ tab: 'schedule', version: 2, session: 'w1-intervals' })).toEqual({
+      tab: 'schedule',
+      version: 2,
+      session: 'w1-intervals',
+    })
+    expect(validatePlanSearch({ tab: 'plans' })).toEqual({ tab: 'plans' })
+  })
+
+  it('drops an unknown tab, and Summary written out, which is the absence of one', () => {
+    expect(validatePlanSearch({ tab: 'summary' })).toEqual({})
+    expect(validatePlanSearch({ tab: 'History' })).toEqual({})
+    expect(validatePlanSearch({ tab: 'Progression' })).toEqual({})
+    expect(validatePlanSearch({ tab: 2 })).toEqual({})
+    expect(validatePlanSearch({ tab: '' })).toEqual({})
+  })
 })
 
 describe('planSearchRedirectTarget', () => {
@@ -40,11 +58,14 @@ describe('planSearchRedirectTarget', () => {
     expect(planSearchRedirectTarget({})).toBeNull()
     expect(planSearchRedirectTarget({ version: 2 })).toBeNull()
     expect(planSearchRedirectTarget({ version: 2, session: 'w1-intervals' })).toBeNull()
+    expect(planSearchRedirectTarget({ tab: 'schedule', session: 'w1-intervals' })).toBeNull()
   })
 
   it('names the clean search for one that does not', () => {
     expect(planSearchRedirectTarget({ version: 'x', week: 2 })).toEqual({})
     expect(planSearchRedirectTarget({ version: '2' })).toEqual({ version: 2 })
     expect(planSearchRedirectTarget({ session: 'Not an id' })).toEqual({})
+    expect(planSearchRedirectTarget({ tab: 'calendar', version: 2 })).toEqual({ version: 2 })
+    expect(planSearchRedirectTarget({ tab: 'summary' })).toEqual({})
   })
 })

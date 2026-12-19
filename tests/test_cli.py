@@ -346,7 +346,7 @@ def test_serve_serves_the_built_frontend_when_there_is_one(
     (build / "index.html").write_text("<!doctype html>")
     output, served = _serve_capturing_app(monkeypatch, tmp_path, build)
     assert f"frontend: {build}" in output
-    with TestClient(served) as client:  # type: ignore[arg-type]
+    with TestClient(served, base_url="http://localhost") as client:  # type: ignore[arg-type]
         assert client.get("/trends").text == "<!doctype html>"
 
 

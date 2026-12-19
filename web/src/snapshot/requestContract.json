@@ -1,5 +1,6 @@
 {
-  "about": "The requests the Plan view makes for this goal, for every version. tests/test_plan_snapshot.py computes them in Python from plans, detail and runs, and planRequests.test.tsx records what the Plan view asks for, with every session's detail opened in turn: both must equal requests. runs answer /api/activities over each requested span by local date and sport: the plan's own span asks for every sport, the weeks before it for running only. The strength session on the intervals' day is not a run, so the intervals session still counts its one run and asks for its laps. Version 1 carries an expected load starting 70 days before its first week, and version 2 drops version 1's first week, so the two versions ask for different spans. The intervals run starts at 23:30 local on the intervals' day, so its laps are asked for only when runs are filed by local day; the easy session has no step to line laps up against, so its run's are not.",
+  "about": "The requests the Plan view makes for this goal, for the version the page embeds (version): the one it opens on, which is the pending version here. tests/test_plan_snapshot.py computes them in Python from plans, detail and runs, and planRequests.test.tsx records what the Plan view asks for, with every session's detail opened in turn: both must equal requests. runs answer /api/activities over each requested span by local date and sport: the plan's own span asks for every sport, the weeks before it for running only. The strength session on the intervals' day is not a run, so the intervals session still counts its one run and asks for its laps. Version 2, the pending one the page opens on, carries an expected load starting 70 days before its first week, and its first week holds the intervals session. Version 1 is accepted and not embedded, so the page asks for nothing for it. The intervals run starts at 23:30 local on the intervals' day, so its laps are asked for only when runs are filed by local day; the easy session has no step to line laps up against, so its run's are not.",
+  "version": 2,
   "plans": {
     "items": [
       {
@@ -372,6 +373,68 @@
           },
           "weeks": [
             {
+              "start_date": "2027-02-08",
+              "phase": "base",
+              "focus": "Build easy volume",
+              "planned_distance_m": 15000.0,
+              "detailed": true,
+              "sessions": [
+                {
+                  "id": "w1-easy",
+                  "date": "2027-02-09",
+                  "kind": "easy",
+                  "title": "Easy",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                },
+                {
+                  "id": "w1-intervals",
+                  "date": "2027-02-11",
+                  "kind": "intervals",
+                  "title": "Intervals",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": [
+                    {
+                      "role": "work",
+                      "repeat": 1,
+                      "distance_m": 5000.0,
+                      "duration_s": null,
+                      "speed": {
+                        "low_mps": 3.0,
+                        "high_mps": 3.4
+                      },
+                      "heart_rate": null,
+                      "note": null
+                    }
+                  ]
+                },
+                {
+                  "id": "w1-long",
+                  "date": "2027-02-13",
+                  "kind": "long",
+                  "title": "Long",
+                  "description": "A synthetic session.",
+                  "planned_distance_m": 5000.0,
+                  "planned_duration_s": 1800.0,
+                  "steps": []
+                }
+              ],
+              "planned_zone_minutes": [
+                60.0,
+                20.0,
+                8.0,
+                2.0,
+                0.0
+              ],
+              "expected_vdot": 48.0,
+              "expected_garmin_vo2max": 50.0,
+              "load_note": "Keep the easy runs easy so the quality lands."
+            },
+            {
               "start_date": "2027-02-15",
               "phase": "base",
               "focus": "Build easy volume",
@@ -559,7 +622,30 @@
             "trimp_per_minute": null,
             "target_vdot": 39.8768032346124,
             "estimate_vdot": 37.13275263319758,
-            "expected_load": null
+            "expected_load": {
+              "start": {
+                "local_date": "2026-11-29",
+                "ctl": 40.0,
+                "atl": 45.0,
+                "form": -5.0
+              },
+              "race_morning": {
+                "local_date": "2027-03-12",
+                "ctl": 40.0,
+                "atl": 45.0,
+                "form": -5.0
+              },
+              "weeks": [
+                {
+                  "week_start": "2026-11-30",
+                  "days": 7,
+                  "trimp": 300.0,
+                  "ctl_mean": 40.0,
+                  "atl_mean": 45.0,
+                  "form_mean": -5.0
+                }
+              ]
+            }
           }
         },
         "expected_prediction": [
@@ -691,9 +777,6 @@
     "/api/training-load?decay=false&from=2026-11-30&to=2027-03-14",
     "/api/activities?from=2026-12-14&limit=200&offset=0&sport=running&to=2027-02-08",
     "/api/predictions/history?distance_m=5000",
-    "/api/activities?from=2027-02-15&limit=200&offset=0&sport=all&to=2027-03-15",
-    "/api/training-load?decay=false&from=2027-01-04&to=2027-03-14",
-    "/api/activities?from=2026-12-21&limit=200&offset=0&sport=running&to=2027-02-15",
     "/api/activities/contract-intervals/laps"
   ]
 }

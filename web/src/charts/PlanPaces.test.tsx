@@ -4,6 +4,7 @@ import { kindSlotClass } from '../components/plan/sessionMarks'
 import { calendarDayOfDate } from '../format'
 import { PlanPaces } from './PlanPaces'
 import type { PaceMark } from './planShapeMath'
+import { dayX, hoverSvgAt, readoutRows } from './svgHoverTestUtils'
 
 const day = calendarDayOfDate
 const SPAN: [number, number] = [day('2026-03-02'), day('2026-03-23')]
@@ -145,5 +146,31 @@ describe('PlanPaces', () => {
   it('says so when the plan sets no pace for a quality session yet', () => {
     render(<PlanPaces marks={[]} span={SPAN} goalPaceS={270} easy={null} raceDate="2026-03-21" />)
     expect(screen.getByText(/no target pace/i)).toBeInTheDocument()
+  })
+
+  describe('the hover readout', () => {
+    const readout = () => screen.getByTestId('plan-paces-readout')
+    const draw = () =>
+      render(<PlanPaces marks={MARKS} span={SPAN} goalPaceS={270} easy={{ fastS: 357, slowS: 400 }} raceDate="2026-03-21" />)
+    const svg = () => screen.getByRole('img', { name: /Target paces/ })
+
+    it("lists a week's ranges in its kinds' words with their dates, then the goal and the easy range", () => {
+      draw()
+      hoverSvgAt(svg(), dayX(SPAN[0] + 3.5, SPAN[0], SPAN[1]))
+      expect(readout().querySelector('p')).toHaveTextContent('W1 · week of 2 Mar')
+      expect(readoutRows(readout())).toEqual({
+        'i-0': ['Intervals', '4:10-4:16/km', '4 Mar'],
+        'i-1': ['Intervals', '3:20-3:42/km', '4 Mar'],
+        goal: ['Goal pace', '4:30/km', ''],
+        easy: ['Easy', '5:57-6:40/km', ''],
+      })
+    })
+
+    it('reads the nearest week that sets a pace from a week that sets none', () => {
+      draw()
+      hoverSvgAt(svg(), dayX(SPAN[0] + 13, SPAN[0], SPAN[1]))
+      expect(readout().querySelector('p')).toHaveTextContent('W3 · week of 16 Mar')
+      expect(readoutRows(readout())['r-0']).toEqual(['Race', '4:27-4:30/km', '21 Mar'])
+    })
   })
 })

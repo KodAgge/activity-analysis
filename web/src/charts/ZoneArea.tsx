@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import uPlot from 'uplot'
 import { Absent } from '../components/Absent'
 import { runCount } from '../format'
+import { ChartReadout, ReadoutSwatch } from './ChartReadout'
 import { cssPixelRatio } from './canvasPixels'
 import { cssVar } from './cssVar'
 import { UPlot } from './UPlot'
@@ -12,7 +13,6 @@ import {
   periodTickLabel,
   shareOf,
   shareTops,
-  sideReadoutLeft,
   stackedTops,
   ZONE_SHARE_SPLITS,
   zoneAreaName,
@@ -65,9 +65,6 @@ const BAND_EDGE_PX = 1
 const LONE_BAR_FACTOR = 0.62
 const LONE_BAR_MAX_PX = 48
 
-/** The space between the pointer and the readout beside it. */
-const READOUT_GAP_PX = 12
-
 interface HoverState {
   index: number
   /** Pointer offset from the panel's left edge, in CSS pixels. */
@@ -103,13 +100,12 @@ interface HoverState {
  * since such a period has no split: a period between two empty ones is still
  * drawn, and only empty periods at either end are left out.
  *
- * The hover readout sits beside the pointer rather than over it, so the
- * stack it describes stays in view; see `sideReadoutLeft`.
+ * The hover readout is `ChartReadout`, which every chart here without a
+ * readout of its own shares: it sits beside the pointer rather than over
+ * it, so the stack it describes stays in view.
  */
 export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: ZoneAreaProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
-  const readoutRef = useRef<HTMLDivElement | null>(null)
-  const [readoutWidthPx, setReadoutWidthPx] = useState(0)
 
   const layers = useMemo(() => zoneLayers(periods, boundariesBpm), [periods, boundariesBpm])
   const tops = useMemo(() => stackedTops(periods, layers), [periods, layers])
@@ -221,13 +217,6 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
 
   const hovered = hover === null ? undefined : periods[hover.index]
 
-  useLayoutEffect(() => {
-    const element = readoutRef.current
-    if (element === null) return
-    const width = element.offsetWidth
-    setReadoutWidthPx((previous) => (previous === width ? previous : width))
-  }, [hovered])
-
   // No period holds a second in a served zone: nothing to stack. An empty
   // series, a store with no zone data, reads the same, as `ZoneBar` says it.
   if (maxSeconds === 0) {
@@ -255,51 +244,29 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
       >
         <UPlot data={data} options={options} />
         {hover !== null && hovered !== undefined && (
-          <div
-            ref={readoutRef}
-            className={styles.readout}
-            style={{
-              left: `${String(sideReadoutLeft(hover.leftPx, readoutWidthPx, hover.panelWidthPx, READOUT_GAP_PX))}px`,
-            }}
-            // Pointer-only, like every chart readout here: see `VolumeBars`.
-            aria-hidden="true"
-            data-testid="zone-area-readout"
-          >
-            <p className={styles.readoutWhen}>{periodHeading(grouping, hovered.period_start, today)}</p>
-            {hovered.runs === 0 ? (
-              <p className={styles.readoutNote}>No runs</p>
-            ) : (
-              <>
-                {/* One grid for every row, so the times and the shares
-                    line up in columns down the readout. */}
-                <div className={styles.readoutGrid}>
-                  {[...layers].reverse().map((layer) => {
-                    const seconds = zoneSeconds(hovered, layer.zoneIndex)
-                    const share = shareOf(seconds, hoveredTotal)
-                    return (
-                      <div key={layer.zoneIndex} className={styles.readoutRow} data-row={layer.name}>
-                        <span className={styles.readoutName}>
-                          <span aria-hidden="true" className={styles.swatch} style={{ background: `var(${layer.token})` }} />
-                          {layer.name}
-                        </span>
-                        <span className={styles.readoutValue}>{zoneTimeLabel(seconds)}</span>
-                        <span className={styles.readoutShare}>{share === null ? '' : `${String(share)}%`}</span>
-                      </div>
-                    )
-                  })}
-                  <div className={`${styles.readoutRow} ${styles.readoutTotal}`} data-row="total">
-                    <span>In all</span>
-                    <span className={styles.readoutValue}>{zoneTimeLabel(hoveredTotal)}</span>
-                    <span />
-                  </div>
-                </div>
-                <p className={styles.readoutNote}>
-                  {runCount(hovered.runs)}
-                  {withoutZones > 0 && `, ${String(withoutZones)} without heart rate zones`}
-                </p>
-              </>
-            )}
-          </div>
+          <ChartReadout
+            heading={periodHeading(grouping, hovered.period_start, today)}
+            rows={hovered.runs === 0 ? [] : [...layers].reverse().map((layer) => {
+              const seconds = zoneSeconds(hovered, layer.zoneIndex)
+              const share = shareOf(seconds, hoveredTotal)
+              return {
+                key: layer.name,
+                name: layer.name,
+                swatch: <ReadoutSwatch color={`var(${layer.token})`} />,
+                value: zoneTimeLabel(seconds),
+                extra: share === null ? '' : `${String(share)}%`,
+              }
+            })}
+            total={hovered.runs === 0 ? undefined : { key: 'total', name: 'In all', value: zoneTimeLabel(hoveredTotal), extra: '' }}
+            notes={
+              hovered.runs === 0
+                ? ['No runs']
+                : [`${runCount(hovered.runs)}${withoutZones > 0 ? `, ${String(withoutZones)} without heart rate zones` : ''}`]
+            }
+            anchorPx={hover.leftPx}
+            panelWidthPx={hover.panelWidthPx}
+            testId="zone-area-readout"
+          />
         )}
       </div>
       <figcaption className={styles.caption}>

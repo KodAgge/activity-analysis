@@ -42,7 +42,7 @@ The device's boundaries are what the athlete has been looking at on the watch an
 And they are versioned: `athlete_profile` records when the configured maximum changed, so a run from 2024 is scored against the zones in force in 2024 rather than today's.
 
 They are a default rather than the law.
-Threshold-based or lactate-based zones are a different model, and so are boundaries the athlete sets by hand; neither is built, because an override needs a writable settings store and the HTTP API is read-only.
+Threshold-based or lactate-based zones are a different model, and so are boundaries the athlete sets by hand; neither is built, because an override needs a writable settings store and the HTTP API writes nothing but a run's perceived effort.
 
 ## The boundary convention, derived
 

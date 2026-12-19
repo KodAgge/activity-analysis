@@ -94,7 +94,7 @@ ORDER BY r.avg_speed_mps;
 
 ## Not modelled
 
-- **No per-activity override.** A walk faster than 9:00/km stays a run, and a run slower than 9:00/km becomes a walk. An override needs somewhere to write it, and none exists: the HTTP API is read-only and `recompute` rebuilds the derived layer from the canonical one.
+- **No per-activity override.** A walk faster than 9:00/km stays a run, and a run slower than 9:00/km becomes a walk. An override needs somewhere to write it, and none exists: the HTTP API writes nothing but a run's perceived effort, and `recompute` rebuilds the derived layer from the canonical one.
 - **Outages count as moving time.** A run with a long recording outage across which the odometer barely advanced keeps those seconds in $t_\text{moving}$ and could fall under the threshold. Nothing in the history is in that state; `efficiency.md` records the same limit for the 8:00/km rule.
 - **Only running is judged.** A walk recorded as a hike, or a run recorded as a walk, is left as the device wrote it.
 - **The athlete profile is unchanged.** It is versioned from the recorded sport, because an activity started on the running profile carries that profile's settings whatever the athlete then did.

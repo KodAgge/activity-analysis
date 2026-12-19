@@ -22,8 +22,8 @@ export interface ProposalPanelProps {
  * A pending version: what it changes at a glance, how to decide on it,
  * then each change and why.
  *
- * The view never accepts or rejects anything - the server is read-only and
- * the decision belongs to the conversation with Claude - so the panel
+ * The view never accepts or rejects anything - the server writes nothing but run efforts
+ * and the decision belongs to the conversation with Claude - so the panel
  * names the command that does it rather than offering a button.
  *
  * The headline comes first, as Runna leads a card with short bold rows
