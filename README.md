@@ -2,7 +2,7 @@
 
 Training analysis for runners, from your own Strava or Garmin Connect export, on your own machine.
 
-![The Trends view: heart rate at three reference paces falling over three years of runs](docs/images/trends.png)
+![The Trends view: over three years of runs, heart rate at the same pace falls and cadence rises](docs/images/trends.png)
 
 *Every screenshot here shows the demo store, synthetic runs built from the five committed sample activities; see [Contributing](#contributing).*
 
@@ -17,37 +17,35 @@ This project normalises for those circumstances and plots what is left:
 
 - **Heart rate at a fixed reference pace**, the direct aerobic fitness signal. Falling means fitter.
 - **Cadence at a fixed reference pace**, so a change in form is separated from a change in pace.
-- **Aerobic decoupling**, first-half against second-half efficiency, as a measure of endurance durability.
-- **Race predictions** at the classic distances from a kilometre up, from your real best efforts and from ordinary running.
+- **Aerobic decoupling**, first-half against second-half efficiency after the first ten minutes, as a measure of endurance durability.
+- **Race predictions** at the classic distances from a kilometre up, from your best recent runs and from ordinary running, and how past predictions did against your races.
 
 ## What it shows
 
-**Overview**: this week, the last four weeks, streaks, weekly distance and time in heart rate zones, and the week's biggest single-run step against the longest run of the previous 30 days.
+**Overview**: this week, the last four weeks against the four before, the streak, the week's longest run against the longest of the previous 30 days, weekly distance and time in heart rate zones.
 
 ![The Overview](docs/images/overview.png)
 
-**Plan**: a training plan toward a race that Claude Code writes and revises from your runs, drawn as a calendar beside the runs done, with heart-rate targets, weekly load and the fitness the plan is expected to reach; see [Training plans](#training-plans).
+**Plan**: a training plan toward a race that Claude writes and revises from your runs, in Claude Code or in a chat inside the app, with the next session, the chance of reaching the target, a week-by-week schedule beside the runs done, heart-rate targets, weekly load and the fitness the plan is expected to reach; see [Training plans](#training-plans).
 
-![The Plan view](docs/images/plan.png)
+![The Plan view's Summary: the next session, whether the target is within reach, and this week's sessions](docs/images/plan.png)
 
 <details>
-<summary><b>The other views</b>: an activity, Trends, Progression, Records, Distributions and Territory</summary>
+<summary><b>The other views</b>: an activity, Trends, Records, Distributions and Territory</summary>
 
 **An activity**: the route coloured by pace on a basemap, a replay, pace, heart rate, cadence and elevation streams, splits, laps, zones, best efforts, aerobic decoupling, and the run's distance against the longest run of the previous 30 days beside the published 10% line.
 
 ![An activity page](docs/images/activity.jpg)
 
-**Trends**: heart rate and cadence at three reference paces, decoupling, VO2max from two methods beside Garmin's own, where Garmin's VO2max sits in four published populations of your sex and age, the race predictions, and the weekly training load with fitness, fatigue and form and the heart-rate zone mix it was run at, over a period you pick.
+**Trends**, in three tabs over a period you pick. Fitness: heart rate and cadence at the same pace, VO2max from two methods beside Garmin's own, where Garmin's VO2max sits in four published populations of your sex and age, and decoupling. Race times: the race predictions, with a scorecard against past races. Load: the weekly training load with fitness, fatigue and form, and the heart-rate zone mix it was run at.
 
-**Progression**: every effort at a distance over time, with the record staircase and each effort's age grade.
+**Records**: the best effort at each distance with its age grade, all time or within one year against the year before, every effort at a distance over time with the record staircase, and recurring routes, each with its runs ranked.
 
-![Progression at 5 km](docs/images/progression.png)
-
-**Records**: the best effort at each distance with its age grade, all time or within one year against the year before, and recurring routes, each with its runs ranked.
+![The Records view: the best effort at each distance, beside every effort at 5 km over time](docs/images/progression.png)
 
 ![A recurring route](docs/images/route.jpg)
 
-**Distributions**: any of fifteen per-run variables as a histogram, comparing two periods, weekdays and weekends, outdoor and treadmill, or each year.
+**Distributions**: any of fifteen per-run variables as a histogram, comparing two periods, weekdays and weekends, road, track and treadmill, or each year.
 
 ![Average pace by year in the Distributions view](docs/images/distributions.png)
 
@@ -56,6 +54,8 @@ This project normalises for those circumstances and plots what is left:
 ![The Territory view](docs/images/territory.jpg)
 
 </details>
+
+The app has a light and a dark theme, and follows your device until you pick one: under **More** on a phone, at the foot of the menu on a computer.
 
 ## Getting started
 
@@ -151,10 +151,10 @@ Homebrew's `brew install uv` and Windows' `winget install --id=astral-sh.uv -e` 
 **Install the app.** Open a new terminal, so that it finds `uv`, then run:
 
 ```bash
-uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.7.0/activity_analysis-0.7.0-py3-none-any.whl
+uv tool install --python 3.12 https://github.com/KodAgge/activity-analysis/releases/download/v0.8.0/activity_analysis-0.8.0-py3-none-any.whl
 ```
 
-That is release 0.7.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
+That is release 0.8.0; the [releases page](https://github.com/KodAgge/activity-analysis/releases/latest) has the newest, whose `.whl` link goes in the same command.
 `--python 3.12` makes uv download Python 3.12 when the computer lacks it, since an older Python fails the install.
 If the terminal then cannot find `activity-analysis`, run `uv tool update-shell` and open a new terminal.
 
@@ -208,9 +208,10 @@ Resting heart rate, which the training load is weighed against, still comes from
 ## Privacy
 
 Everything stays on your machine, and `serve` listens only on `127.0.0.1` unless `--host` names another interface, which it warns about, since the API has no authentication.
-Two optional commands reach out.
+Three optional features reach out.
 `tiles`, below, sends the box around each area you have run in to the Protomaps build host to download that part of the map; `--dry-run` shows what it would send.
 `pull` sends your Garmin Personal API key to Garmin, and only to Garmin, to download your own activities.
+`serve --planner`'s chat, under [Training plans](#in-the-app), sends what you write to it, and the runs, plans and athlete log Claude reads to answer, to Anthropic's Claude API with your API key.
 
 ## Maps
 
@@ -248,15 +249,36 @@ activity-analysis tiles --pmtiles ./pmtiles
 
 Reload the app's page afterwards.
 `tiles` fetches boxes of map, at least 10 x 10 km each, that between them hold every stored run, and never fetches an area it already has.
-Run it again after ingesting runs somewhere new; with `pmtiles` on `PATH`, `--pmtiles` can be left out.
+Run it again after ingesting runs somewhere new, and once if you downloaded the map before the app had a dark theme, to get the dark map's icons; with `pmtiles` on `PATH`, `--pmtiles` can be left out.
 
 </details>
 
 ## Training plans
 
-[Claude Code](https://code.claude.com/docs/en/overview), Anthropic's coding agent, writes a training plan toward a race from your runs and revises it each week from the runs you have done since.
-The app gathers the figures Claude plans from, checks the plan it writes and stores every version; the coaching is Claude's.
+Claude writes a training plan toward a race from your runs and revises it each week from the runs you have done since.
+The app gathers the figures Claude plans from, holds the plan it writes to a set of training rules, each graded and with the studies or coaching sources behind it where one was found, and stores every version.
+A plan breaks a rule only with a written reason, and never gives the goal better odds than the rules do; the rest of the coaching is Claude's.
 Easy runs are steered by heart rate, on five zones estimated from your own hard efforts, and each week's load is planned in TRIMP, which weighs time by heart rate.
+
+There are two ways to talk to Claude about the plan: a chat inside the app, which needs a Claude API key, or [Claude Code](https://code.claude.com/docs/en/overview), Anthropic's coding agent, which needs a copy of this repository.
+Both follow the same coaching instructions and write the same plans.
+
+### In the app
+
+The chat calls the Claude API with a key from the [Claude Console](https://platform.claude.com/), which bills it separately from a Claude subscription.
+Put the key in `ANTHROPIC_API_KEY` or in `~/anthropic/key.txt`, then start the server with the chat:
+
+```bash
+activity-analysis serve --planner
+```
+
+Open the **Plan** view and press **Plan with Claude**.
+Claude reads your runs, asks what it needs one question at a time, logs what you tell it about niggles and how runs felt, and proposes a plan, which the Plan view shows with **Accept** and **Reject** buttons.
+Only those buttons accept or reject a plan; the chat cannot.
+What you write, and the runs, plans and log Claude reads, are sent to Anthropic, and the panel shows what the session has cost so far.
+Without `--planner` the server writes nothing but how hard each run felt and the lanes a track run was run in.
+
+### In Claude Code
 
 You need the app with your export loaded, Claude Code installed and signed in, and [Git](https://git-scm.com/downloads).
 The plan is written by the `/training-plan` skill, which comes with a copy of this repository rather than with the installed app.
@@ -311,6 +333,7 @@ activity-analysis ingest <export.zip or unpacked directory>   # Strava or Garmin
 activity-analysis pull         # new Garmin activities and VO2max through your Personal API key, see Pulling from Garmin
 activity-analysis recompute    # rebuild everything derived; ingest and pull already run it
 activity-analysis serve        # the app on http://127.0.0.1:8000 (--open opens it), the API's documentation at /docs
+activity-analysis serve --planner   # the app with its planning chat, see Training plans; the only way the server writes anything but run efforts and track lanes
 activity-analysis tiles        # optional basemap, see Maps
 activity-analysis activities   # list what is stored, newest first
 activity-analysis info         # where the store is and what it holds
@@ -318,7 +341,8 @@ activity-analysis athlete      # show or set your sex and birth date (--sex, --b
 activity-analysis plan list    # the training plans; the other plan commands are for /training-plan
 activity-analysis log list     # your logged niggles, injuries and run efforts; /training-plan writes them with log niggle|injury|resolved|effort
 activity-analysis correct distance <run> --km 10   # a race the watch measured short or long: its distances, paces and best efforts are scaled to the official course; correct list shows them, --clear forgets one
-activity-analysis correct race <run>   # mark a race or time trial, which the prediction band is scored around; --clear unmarks it
+activity-analysis correct lanes <run> --reps 1   # the average lane a track session's reps were run in (--rest 7.5 for the rest): its distance on the track is measured along the lanes; the activity page sets it too
+activity-analysis correct race <run>   # mark a race or time trial, which the prediction band and the scorecard on Trends are scored on; --clear unmarks it
 activity-analysis plan snapshot   # the plan as one HTML file that opens on a phone with no server
 activity-analysis openapi      # print the API's OpenAPI document, which web/ generates its types from
 ```
@@ -343,7 +367,7 @@ A file that failed is tried again on the next run.
 
 `plan snapshot` writes the Plan view as one HTML file, with the plan and the runs it shows embedded, so it opens from a file with no server and no network.
 It shows the store as it was when written, and says when that was.
-Set `ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR` to a folder Google Drive for desktop syncs, and `plan accept` rewrites `training-plan.html` there each time it succeeds, and `ingest` each time it leaves the derived layer current, even when some files failed; open it on the phone from the Drive app, in Chrome.
+Set `ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR` to a folder Google Drive for desktop syncs, and accepting a plan, by `plan accept` or the app's **Accept** button, rewrites `training-plan.html` there, and `ingest` each time it leaves the derived layer current, even when some files failed; open it on the phone from the Drive app, in Chrome.
 [`docs/reference/plans.md`](https://github.com/KodAgge/activity-analysis/blob/HEAD/docs/reference/plans.md), "The plan on the phone", has the setup, including under WSL.
 
 </details>
@@ -365,7 +389,8 @@ uv run pytest && uv run ruff check . && uv run mypy   # Python
 (cd web && npm run test:e2e)                          # Playwright, on a store built from the sample activities
 ```
 
-`.github/workflows/ci.yml` runs these checks, plus `uv run ruff format --check .` and `npm run build`, on every pull request and every push to `master`.
+`uv run pytest -n auto` runs the Python tests in parallel, one worker per core, and each worker takes its own memory.
+`.github/workflows/ci.yml` runs these checks, with pytest in parallel, plus `uv run ruff format --check .` and `npm run build`, on every pull request that is not a draft, skipping the slower steps whose files the pull request leaves unchanged.
 It uses only the sample activities and no secrets.
 
 For the frontend with hot reload, run `uv run activity-analysis serve` and `cd web && npm run dev`, and open `http://localhost:5173`.

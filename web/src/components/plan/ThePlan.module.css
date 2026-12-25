@@ -1,0 +1,54 @@
+.strip {
+  padding-top: var(--space-3);
+}
+
+.version {
+  margin: var(--space-4) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+/* The data's age, the one part of the line that asks for an ingest: ink and
+   bold against the dim line, never a colour of the workout kinds. */
+.stale {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+.method {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: nowrap;
+}
+
+.method:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media print {
+  /* The page it opens is of no use on paper. */
+  .method {
+    display: none;
+  }
+
+  /* The week PDF is about the one week, and says which version it is from:
+     the line behind the title's mark on screen, in the open on this paper. */
+  :global(:root[data-plan-print='week']) .strip {
+    display: none;
+  }
+
+  :global(:root[data-plan-print='week']) .card > [popover] {
+    position: static;
+    display: block;
+    width: auto;
+    max-width: none;
+    max-height: none !important;
+    margin-top: var(--space-2);
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+}

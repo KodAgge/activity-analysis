@@ -4,7 +4,7 @@ import styles from './ProgressDashes.module.css'
 export type DashState = 'done' | 'current' | 'todo'
 
 export interface ProgressDashesProps {
-  /** One entry per item, in order: a week of the plan, a session of a week. */
+  /** One entry per item, in order: a week of the plan, a step of the feasibility scale. */
   items: readonly DashState[]
   /**
    * What the row says in words, such as `Week 1 of 5, none done yet`. The
@@ -24,10 +24,9 @@ const STATE_CLASS: Readonly<Record<DashState, string | undefined>> = {
 
 /**
  * Progress as a row of short rounded dashes, one per item, the way Runna
- * draws the weeks of a plan and the workouts of a week: done filled in
- * ink, the current one in dim ink, the rest a light rule. The dashes share
- * the row's width equally, so twelve weeks and five sessions fill the same
- * line.
+ * draws the weeks of a plan: done filled in ink, the current one in dim
+ * ink, the rest a light rule. The dashes share the row's width equally, so
+ * a long plan and a short one fill the same line.
  */
 export function ProgressDashes({ items, label, className }: ProgressDashesProps) {
   const classes = className === undefined ? styles.dashes : `${styles.dashes} ${className}`

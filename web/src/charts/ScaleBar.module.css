@@ -42,4 +42,7 @@
   height: 2px;
   border-radius: var(--radius-pill);
   background: var(--ink-dim);
+  /* A background, which paper leaves out unless told otherwise. */
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
 }

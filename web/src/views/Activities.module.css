@@ -1,30 +1,14 @@
 /*
- * The activity feed.
+ * The activity list.
  *
  * Every size, space and radius here is a token from `theme/tokens.css`,
- * each of which carries the measurement off `.claude/design-bar/strava/`
- * that produced it. A one-off `font-size` in this file would be the thing
- * the type scale exists to remove.
- *
- * The view's own `h1` block is gone: `theme/global.css` owns `h1` now, and
- * `AppShell.module.css`'s `main.main h1` exists only to out-specify the
- * view blocks that are being deleted one view at a time. Three views still
- * carry theirs, so that rule stays; mine was not the last.
+ * each of which carries the measurement behind it.
  */
 
-.activities {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 /*
- * The title and the one control that holds every filter, on one line.
- *
- * This is the point of the rebuild. Nine labelled form controls used to
- * stand between the title and the first activity, which at 412 px is the
- * whole of the first screen: a reader opening a list of 307 runs saw a
- * filter panel and no runs.
+ * The title and the one control that holds every filter, on one line. Nine
+ * labelled form controls used to stand between the title and the first
+ * activity, which on a phone is the whole of the first screen.
  */
 .header {
   display: flex;
@@ -34,19 +18,27 @@
 }
 
 .filterToggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  height: var(--control-height);
+  padding: 0 var(--space-4);
   background: var(--raised);
   border: var(--hairline);
   border-radius: var(--radius-pill);
   color: var(--ink);
   font: inherit;
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-small);
   line-height: var(--leading-tight);
   cursor: pointer;
+}
+
+/* The touch area, `--touch-target` tall. */
+.filterToggle::before {
+  content: '';
+  position: absolute;
+  inset: var(--touch-inset) -1px;
 }
 
 .filterToggle[aria-expanded='true'] {
@@ -78,93 +70,6 @@
   border-radius: var(--radius-pill);
   color: var(--raised);
   font-size: var(--text-caption);
-  font-weight: var(--weight-bold);
-}
-
-/*
- * The sort chips.
- *
- * Full bleed and horizontally scrollable, which is what the reference does
- * with a row of chips: the row runs off both edges of the screen rather
- * than wrapping onto a second line, so the chrome above the feed stays one
- * line tall whatever the labels are. `--bleed` is exactly the negation of
- * the shell's gutter (`theme/tokens.css`), and the padding puts the first
- * and last chip back on it.
- */
-/*
- * The gap and the chips' own horizontal padding are the two things that
- * decide whether this row is clipped at all. Measured at 412 px: the five
- * chips are 376.5 px of content, and at `--space-3` of side padding and
- * `--space-2` of gap the row wanted 456 px against a 412 px viewport, so
- * "Heart rate" was cut mid-word. At `--space-2` and `--space-1` it wants
- * 400 px and every chip is whole. Narrower than that it scrolls and clips,
- * which is what the reference itself does - `you-tab-weekly-stats-and-12-
- * week-chart.jpg` cuts "Styrketrä..." mid-word at its own edge with no
- * fade and no arrow - but at the width this is judged at, nothing is cut.
- */
-.sortBar {
-  display: flex;
-  gap: var(--space-1);
-  margin-inline: var(--bleed);
-  padding-inline: var(--gutter);
-  overflow-x: auto;
-  /* A scrollbar drawn under a 32px row of chips is taller than the gap
-     below it and reads as a rule across the page. The row is scrolled by
-     touch, by trackpad or by the keyboard through the chips' own focus
-     order, none of which needs the bar. */
-  scrollbar-width: none;
-}
-
-.sortBar::-webkit-scrollbar {
-  display: none;
-}
-
-.chip {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  background: var(--raised);
-  border: var(--hairline);
-  border-radius: var(--radius-pill);
-  color: var(--ink-dim);
-  font: inherit;
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-/*
- * The selected chip: an accent *outline*, not an accent fill.
- *
- * Measured on the reference's own filter chips
- * (`you-tab-weekly-stats-and-12-week-chart.jpg`, sampled with Pillow): the
- * selected "Löpning" chip's interior is rgb(20,19,24) against a card
- * background of rgb(20,20,20) - the same surface as the unselected chips
- * beside it - and what marks it is a 3 px run of orange at its border and
- * orange text. The unselected chips carry the same outline in grey,
- * rgb(100,101,96). **The reference does not fill its selected chip.**
- *
- * Round 1 did, in solid `--accent`, which made a sort control the
- * highest-chroma object on the screen: about 2050 px of saturated fill
- * against a feed whose own accent is the PR badge, which is an
- * achievement. The outline spends about 260 px of accent instead, an 87%
- * reduction, and the loudest saturated thing on the page is content again.
- * This is the same fault the shell fixed when it took the tab bar off pure
- * white - see `.design-work/notes/p1-builder.md`, "the tab bar's contrast
- * budget".
- *
- * The faint tint is the technique `TabBar` already uses for its active
- * rail row: enough to separate the chip from the four outlines beside it
- * at a glance, far short of a fill.
- */
-.chipActive {
-  background: color-mix(in srgb, var(--accent) 6%, var(--raised));
-  border-color: var(--accent);
-  color: var(--accent);
   font-weight: var(--weight-bold);
 }
 
@@ -221,30 +126,6 @@
   min-width: 0;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  /* Sentence case, not uppercase: nothing in the six reference screenshots
-     uppercases a form label, and `--text-label` at 500 is what a stat's own
-     name is set in. One spelling of "a small name above a thing". */
-  font-weight: var(--weight-medium);
-}
-
-.field select,
-.field input {
-  padding: var(--space-2) var(--space-3);
-  background: var(--raised);
-  border: var(--hairline);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: var(--text-small);
-  font-weight: var(--weight-regular);
-}
-
 /* Which slice of the results is on screen, beside the controls that move
    it. `margin-right: auto` puts it on the content gutter with Previous and
    Next together on the right, rather than centring three unlike things. */
@@ -252,11 +133,6 @@
   margin: 0 auto 0 0;
   color: var(--ink-dim);
   font-size: var(--text-label);
-}
-
-.note {
-  margin: 0;
-  color: var(--ink-dim);
 }
 
 .empty {
@@ -276,18 +152,16 @@
 }
 
 /*
- * The feed.
- *
- * One column on a phone. Above 60rem - the shell's own breakpoint, where
- * the tab bar becomes a left rail - two, because a 1088px content box
- * holding one 1088px-wide card is the "420px column in a sea of nothing"
- * inverted: a card whose four stats are 270px apart is not a card.
+ * The list: every row on one card, a hairline between two, one column on a
+ * phone and two on a desktop. The card's surface is the shared one; the
+ * padding is this file's, since a row brings its own above and below.
  */
 .feed {
+  composes: surface from '../components/Card.module.css';
+
   display: grid;
-  gap: var(--space-3);
   margin: 0;
-  padding: 0;
+  padding: var(--space-1) var(--space-4);
   list-style: none;
 }
 
@@ -296,100 +170,80 @@
   opacity: 0.6;
 }
 
+/*
+ * One activity: the route's picture, then its two lines.
+ */
+.row {
+  /* The containing block for the stretched link below. */
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+  padding-block: 0.625rem;
+  border-top: var(--hairline);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
 @media (min-width: 60rem) {
   .feed {
-    grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));
-    gap: var(--space-4);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 2.5rem;
+    padding: var(--space-2) var(--space-6);
+  }
+
+  .row:nth-child(2) {
+    border-top: 0;
   }
 }
 
-/*
- * One activity.
- *
- * A card rather than a bare row, which is the one place this rebuild adds
- * a surface rather than removing one: the reference's feed entry is a
- * surface, and four stats and a header stacked in whitespace alone run
- * into the next activity's header. The hairline is what light mode has to
- * pay for the separation a dark page gets free from a tonal step.
- */
-.card {
-  /* The containing block for the stretched link below. */
-  position: relative;
-  padding: var(--space-4);
-  background: var(--raised);
-  border: var(--hairline);
-  border-radius: var(--radius-card);
+/* Sizes the figures by the row's own width. */
+.about {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  container-type: inline-size;
 }
 
-/* The whole card is the link's hit area (see `ActivityCard`), so it is the
-   whole card that has to respond. */
-.card:hover {
-  border-color: var(--ink-dim);
-}
-
-/*
- * The head is a plain block now, not a row with an icon column: the sport
- * glyph moved inline into `.meta` (see `SportIcon`), so the headline, the
- * quiet line, the labels and the values all start on the same edge - one
- * internal left edge instead of three.
- *
- * 24px under it, against 16px between the two stat rows. Related things
- * have to sit closer than unrelated ones, and two rows of one stat block
- * are more closely related to each other than the head is to the block -
- * which round 1 had backwards, at 24px measured head-to-stats against 28px
- * between rows.
- */
+/* When it was and what is flagged about it. Badges that do not fit beside
+   the date take the next line. */
 .head {
-  /* Holds the floated thumbnail, so the stats start below it. */
-  display: flow-root;
-  margin-bottom: var(--space-6);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
 }
 
-/*
- * The route thumbnail (`components/TrackThumb.tsx`), floated right so the
- * date and the quiet line flow beside it in what the 88 px square leaves,
- * about 200 px at 360. Floated rather than a flex column because a badge
- * never wraps (`Badge.module.css`): a run that set five records carries a
- * badge wider than that column, and beside a float its line drops below
- * the picture to the card's full width, where in a flex row it pushed the
- * card past the screen's edge.
- */
-.thumb {
-  float: right;
-  margin-left: var(--space-3);
+/* A run can set a record at nearly every distance, so a badge wider than
+   the row wraps inside its pill, as on the activity's own page. */
+.head > * {
+  min-width: 0;
+  white-space: normal;
 }
 
-/*
- * The card's first line.
- *
- * `--text-body` at the `--weight-bold` `h2` already carries, which is
- * deliberately a step *below* the `--text-stat` of the values underneath
- * it, and the reference is what decides that. On
- * `activity-detail-map-hero-and-sheet.jpg` the identity line above the
- * stats measures a 10.0 dp cap - 14.2 dp of type, 16.3 px at the width
- * this is judged at - against the stat values' 13.7 dp cap and 19.4 dp of
- * type. **The numbers are the loudest thing on the reference's card and
- * the line above them is not.** What is large there is the activity's own
- * title, and this store has no usable one: 172 of 307 runs are called
- * "Run".
- *
- * Round 1 set this at `--text-heading`, which put a 17 px headline over
- * 18 px values - near enough the same cap height to read as one tier, so
- * the slot said "headline" and the type said "equal", and a critic
- * measuring both at 13 px called it exactly that. One px is not a
- * hierarchy. This is a tier, stated: values 18/700, this 16/700, labels
- * 12/500, the quiet line 12/400.
- *
- * The rung this would otherwise want - something between `--text-stat`
- * and `--text-title`, about 21 px, so the date could out-size the values
- * the way the reference's title out-sizes its own - does not exist in
- * `theme/tokens.css`, and that file is frozen this round. Noted in the
- * report rather than invented here: a one-off `font-size` in a view is
- * what the type scale exists to remove.
- */
 .when {
-  font-size: var(--text-body);
-  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.when svg {
+  flex: none;
+  color: var(--ink-dim);
+}
+
+.time {
+  color: var(--ink-dim);
+  font-weight: var(--weight-regular);
 }
 
 .link {
@@ -397,80 +251,72 @@
   text-decoration: none;
 }
 
-/*
- * The stretched link: the card's hit area, from the one real `<a>` in it.
- * See `ActivityCard` for why the whole card became the target and what
- * that costs.
- */
+/* The stretched link: the row's hit area, from the one real `<a>` in it. */
 .link::after {
   content: '';
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
+  inset: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-sm);
 }
 
-/*
- * Focus belongs to the card, not to the 120px of text the anchor happens
- * to wrap - the overlay above is what a pointer hits, so the ring has to
- * be drawn around the same shape.
- *
- * The anchor's own outline has to go with it, or the card is focused with
- * two rings: the browser's, tight around the date, and this one around the
- * card. Suppressing an outline is only safe where something replaces it,
- * and the rule below is that replacement.
- */
+.row:hover .link {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* The ring is drawn around the row, which is what a pointer hits, in place
+   of the browser's own around the date. */
 .link:focus-visible {
   outline: none;
 }
 
 .link:focus-visible::after {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--radius-card);
+  outline-offset: -2px;
 }
 
-/*
- * The quiet line under the headline, which is exactly where the reference
- * puts its own sport glyph, its relative time and its place. Ours carries
- * the glyph, the sport and whatever the analysis layer has flagged about
- * the run.
- *
- * Inline content in a block, not a flex row, because of the floated route
- * thumbnail beside it (`.thumb`). A flex container never flows around a
- * float: it is narrowed to the width beside the picture, and a badge,
- * which never wraps, then runs under the picture: at 360 px a fixture
- * run's twelve-record badge lost `8k 5mi 10k` that way. Inline, a badge
- * too wide for the width beside the picture moves down to the first line
- * clear of it.
- * The children's margins stand in for the flex row's `gap`, the top one
- * for this line's own margin.
- */
-.meta {
-  margin: 0;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  line-height: var(--leading-tight);
-}
-
-.meta > * {
-  vertical-align: middle;
-  margin: var(--space-1) var(--space-2) 0 0;
-}
-
-.meta > :last-child {
-  margin-right: 0;
-}
-
-.sport {
-  display: inline-flex;
-  align-items: center;
-  /* Tighter than the row's own gap: the glyph and the word it labels are
-     one object, and the badges after them are not. */
+/* The four figures, on the same columns in every row. A value wider than
+   its share, such as a marathon's time, takes what it needs. */
+.figures {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1.1fr) minmax(max-content, 1fr) minmax(max-content, 1.1fr) minmax(max-content, 1fr);
   gap: var(--space-1);
+  margin: 0;
+}
+
+.figures dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: proportional-nums;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
-/* The basemap's credit, once under the feed rather than on 88 px maps. */
+.unit {
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-regular);
+  letter-spacing: 0;
+}
+
+/* On a phone a long run's four figures leave a few pixels between them, and
+   below 390px they do not fit at the full size. */
+@container (width < 17rem) {
+  .unit {
+    font-size: var(--text-caption);
+  }
+}
+
+@container (width < 15rem) {
+  .figures dd {
+    font-size: var(--text-small);
+  }
+}
+
+/* The basemap's credit, once under the list rather than on 60 px maps. */
 .attribution {
   margin: 0;
   color: var(--ink-dim);

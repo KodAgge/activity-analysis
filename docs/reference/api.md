@@ -1,7 +1,7 @@
 # The API
 
 The HTTP read layer over the canonical and derived stores.
-Phase 3a. FastAPI, bound to localhost, and read-only but for two routes that set and remove a run's perceived effort ("Run efforts" below).
+Phase 3a. FastAPI, bound to localhost, and read-only but for four routes, which set and remove a run's perceived effort ("Run efforts" below) and a track run's lanes ("Track lanes" below), unless started with `serve --planner`, "The planner" below.
 
 Start it with:
 
@@ -26,7 +26,7 @@ When a frontend build exists, `serve` also mounts it at `/` after every API rout
 The mount is not part of the OpenAPI schema.
 
 The store is the one `--root` names, else `ACTIVITY_ANALYSIS_HOME`, else the platform's user data directory (`config.default_paths`); `/api/health` reports it as `root`.
-Phase 3b generates its TypeScript client from that schema, which is why `tests/test_api_health.py` pins the endpoint set and the field names.
+Phase 3b generates its TypeScript client from that schema, which is why `tests/test_api_health.py` pins the field names.
 
 This file is the API's reference: what the endpoints are, what they return, why they are shaped that way, and what is easy to get wrong.
 
@@ -52,10 +52,12 @@ Local wall clock is `start_time_utc + utc_offset_s`, computed by the frontend.
 A GPX-sourced activity records no offset, so the frontend renders those as UTC and marks them as such rather than guessing.
 
 **`moving_time_s` is always the derived layer's, wherever it appears.**
-It is `elapsed - paused` from the 1 Hz grid under this project's 15 s and 0.5 m/s pause rule.
+It is `elapsed - paused` from the 1 Hz grid, where a stop is 15 s or more under 0.5 m/s, recorded or in a gap.
 `ActivitySummary` - the browser row, and the summary block of the detail response - carries it via a `LEFT JOIN` onto `activity_metrics.moving_time_s`, the same source `derived.metrics.moving_time_s` reads and the overview's buckets sum, so a summary and a derived block for the same activity never disagree under this name.
 Null for every activity the derived layer does not cover, which is every sport but running, and for a running one ingested but not yet recomputed.
 `ActivitySummary` also carries `timer_time_s`, the device's own timer, which stops under the device's auto-pause setting rather than this project's rule; the two can differ by close to 44 minutes on the longest real run, so a client after moving time should read `moving_time_s`, not `timer_time_s`.
+Beside it `ActivitySummary` carries `session_time_s`, `activity_metrics.session_time_s`: moving time with the standstill the watch recorded counted, null where `moving_time_s` is.
+A planned session's duration includes its standing rests, so that is the time to compare it with and to show for the session's run; every other display of a run's time reads `moving_time_s`.
 The canonical layer separately stores a same-named `activities.moving_time_s` column that is a byte-identical duplicate of `timer_time_s`; nothing in the API reads it, and dropping the duplicate is not done yet.
 
 **`avg_speed_mps` is the derived layer's**, from `ANALYSIS_VERSION` 7, read from `activity_metrics` and not computed here.
@@ -67,27 +69,30 @@ The canonical `activities.avg_speed_mps` is the device's average over its own au
 It survives only as the fallback in `coalesce(activity_metrics.avg_speed_mps, activities.avg_speed_mps)`, which fires where the derived column has no value: every sport but running, since the derived layer covers running alone, and the degenerate running rows whose distance or moving time is not positive.
 **A client cannot tell from the row which of the two it received**, and the response carries no flag that would say.
 That is accepted rather than overlooked.
-How far apart the two can be is measured in `docs/reference/math/units.md`, and that table rather than any summary of it is the answer: they differ on treadmill runs, on non-running activities, on rows whose distance or moving time is not positive, and on the eight outdoor rows where the device's auto-paused timer parts company with this project's moving time.
+How far apart the two can be is measured in `docs/reference/math/units.md`, and that table rather than any summary of it is the answer: they differ on treadmill runs, on non-running activities, on rows whose distance or moving time is not positive, and on the outdoor rows where the device's auto-paused timer parts company with this project's moving time.
 A consumer that genuinely needed to distinguish them would need the API to serve a flag, and it does not.
 The `sort=avg_speed_mps` ordering evaluates the identical coalesce, so the browser never sorts by one number and shows another.
 
 **The API computes nothing that `analysis/` owns.**
 Every number is read from a Parquet column or produced by an aggregate DuckDB evaluates in the query.
-There are two exceptions.
+There are three exceptions.
 The streak, which is new, lives in `analysis/consistency.py` with synthetic-fixture tests and a derivation under `docs/reference/math/`.
 The training load decayed to today, the next paragraph, comes from `analysis.load.decay_to`.
+A goal's odds, "`GET /api/plans/{goal_id}/odds`" below, come from `plan/odds.py` and `analysis/goal_odds.py`.
 
 **The training load decayed to today is arithmetic on a stored value, and that is its limit.**
-`training_load` ends on the last loaded run's day, so that two recomputes of one canonical store write one table.
+`training_load` ends on the day of the last loaded run or other cardio, so that two recomputes of one canonical store write one table.
 `GET /api/training-load` and the training plan's context append the days from then to today as the closed form of the last stored row, `ctl` times $e^{-n/42}$ and `atl` times $e^{-n/7}$ (`analysis.load.decay_to`, through `api/load_series.py`), and the weekly means over the weeks holding them.
 That is accepted because it reads no canonical data and recomputes no metric: it is the recursion `recompute` runs, fed zeros, and `tests/test_load.py` pins it to that recursion, so it cannot disagree with the stored layer.
-Under this exception the API may also take the 7-day distance over the stored tail and the decayed days, and replace the stored weekly row of the last loaded run's week with its means re-taken over its stored and decayed days.
+Under this exception the API may also take the 7-day distance over the stored tail and the decayed days, and replace the stored weekly row of the last loaded session's week with its means re-taken over its stored and decayed days.
 Nothing else may be appended or recomputed on read: a value that needs canonical data, or any other stored metric, belongs in `recompute`.
-Every decayed value is flagged and carries the warning that it assumes no training, so fatigue is understated if a run since the last loaded one has not been loaded.
+Every decayed value is flagged and carries the warning that it assumes no training, so fatigue is understated if a session since the last loaded one has not been loaded.
 
-**The server writes nothing in `data/` but a run's perceived effort.**
-`PUT /api/activities/{id}/effort` and `DELETE /api/activities/{id}/effort` are the only routes that write, and they write only that run's effort in `data/athlete_log.json`; every other route is a `GET`, which `tests/test_api_efforts.py` checks against the OpenAPI document.
-Ingestion, `recompute`, plans and the log's body entries stay in the CLI.
+**Plain `serve` writes nothing in `data/` but a run's perceived effort and a track run's lanes.**
+`PUT` and `DELETE /api/activities/{id}/effort` write only that run's effort in `data/athlete_log.json`, and `PUT` and `DELETE /api/activities/{id}/track-lanes` only that run's lanes in `data/corrections.json`; every other route is a `GET`, which `tests/test_api_efforts.py` checks against the OpenAPI document.
+Ingestion, `recompute` and the log's body entries stay in the CLI.
+`serve --planner` adds the planning chat, and with it the other routes that write: the chat's tools, which write plans and the athlete log and run `pull` and `correct race` as commands, and the Accept and Reject buttons' two routes.
+"The planner" below has them.
 
 ## Endpoints
 
@@ -99,31 +104,52 @@ Ingestion, `recompute`, plans and the log's body entries stay in the CLI.
 | `GET /api/activities/{id}` | summary, laps, and the derived blocks |
 | `GET /api/activities/{id}/laps` | the laps alone, as the detail serves them |
 | `GET /api/activities/{id}/streams` | the 1 Hz grid, column-major |
-| `GET /api/overview` | weekly and monthly volume, time in zone per week, month and year, streak, consistency, and the current week's biggest single-run step |
+| `GET /api/activities/{id}/heart-rate` | the heart rate as the device recorded it, for any sport, column-major |
+| `GET /api/overview` | weekly and monthly volume, the last four weeks against the four before, time in zone per week, month and year, streak, consistency, and the current week's biggest single-run step |
 | `GET /api/records` | the best eligible effort at each extracted distance, with its age grade |
 | `GET /api/records/seasons` | the best eligible effort at each extracted distance in each local calendar year, and whether it is also the all-time record |
 | `GET /api/athlete` | the sex the derived layer graded by, whether a birth date is known, and where each came from |
 | `GET /api/trends` | heart rate and cadence at each of three reference paces raw and smoothed, the shrunk slope and its weight, decoupling raw and smoothed, per activity |
 | `GET /api/distributions` | every running activity, one row each, with every value the Distributions view buckets |
 | `GET /api/fitness` | the smoothed VO2max series, both methods, with the raw per-activity points, Garmin's own VO2max by day, and where the latest day sits in the bundled populations |
-| `GET /api/fitness/populations` | where every Garmin day sits in each bundled population, and the bands the latest day was read in |
+| `GET /api/fitness/populations` | the band of each bundled population the latest Garmin day was read in |
 | `GET /api/threshold` | the estimated lactate threshold heart rate now, with its zone edges |
-| `GET /api/training-load` | the daily and weekly TRIMP with fitness (`ctl`), fatigue (`atl`) and form, each week's minutes in the estimated zones, and each run's and HIIT session's TRIMP, the rest and maximum heart rate it used, estimated zone seconds and heart rate histogram, within local dates |
-| `GET /api/predictions` | today's predicted time at each distance from the best-efforts series and from the ordinary-runs series, each with its band, or an explicit insufficient-data state |
-| `GET /api/predictions/history` | both predicted times and both bands at one distance after every run, oldest first |
+| `GET /api/ceiling-paces` | for each heart rate ceiling recent easy runs cover, the speed likely to keep heart rate under it |
+| `GET /api/training-load` | the daily and weekly TRIMP with fitness (`ctl`), fatigue (`atl`) and form, the runs' part of the TRIMP, each week's minutes in the estimated zones, and each run's and other cardio session's TRIMP, the rest and maximum heart rate it used, estimated zone seconds and heart rate histogram, within local dates |
+| `GET /api/predictions` | today's predicted time at each distance from the best-efforts series and from the ordinary-runs series, each with its band, or an explicit insufficient-data state, and what a race would take today |
+| `GET /api/predictions/races` | the time predicted the day before each race, against its result, newest first |
+| `GET /api/predictions/history` | both predicted times and both bands at one distance after every run, oldest first, and what a race at it would take today |
 | `GET /api/progression/{distance_key}` | every effort at one distance with its eligibility and record status; 404 for a key the extractor does not know and for a distance with no efforts |
 | `GET /api/routes` | every recurring route: name, run count, median distance, first and last run, and its current record |
 | `GET /api/routes/{route_id}` | one route's runs in time order, each with speed, direction, eligibility, rank and record flag; 404 for an unknown id |
 | `GET /api/territory` | all the ground outdoor loop runs have claimed: the total, the counts, the union as GeoJSON, the regions with their boxes, and the growth series |
-| `GET /api/basemap` | the fetched basemap areas, each with its id and box, plus the attribution text every served map must carry |
+| `GET /api/basemap` | the fetched basemap areas, each with its id and box, the attribution text every served map must carry, and the sprite sheets the store has |
 | `GET /api/basemap/areas/{area_id}.pmtiles` | one area's `.pmtiles` archive, whole or by byte range |
 | `GET /api/basemap/assets/{path}` | one glyph range or sprite file the map style needs |
 | `GET /api/plans` | every training plan goal, newest first: its status, distance, target time and race date, and its accepted and pending version numbers |
+| `GET /api/plans/rules` | the training rules every plan is checked against and their sources |
 | `GET /api/plans/{goal_id}` | one goal with every version, oldest first, each with its status and the whole plan; 404 for an unknown goal |
+| `GET /api/plans/{goal_id}/odds` | the chance of the goal's target on each day up to `version`'s last |
 | `GET /api/athlete-log` | the athlete's logged niggles, injuries and resolved sites, oldest first, within local dates |
 | `GET /api/efforts` | every run's logged perceived effort, RPE 1 to 10 with its note |
 | `PUT /api/activities/{id}/effort` | sets how hard a run felt, replacing any effort it had; writes |
 | `DELETE /api/activities/{id}/effort` | removes a run's effort; writes |
+| `GET /api/activities/{id}/track-lanes` | a track run's lanes, what they do to its distance and whether the stored numbers use them |
+| `GET /api/activities/{id}/track-lanes/records` | the records that saving, or removing, lanes would touch |
+| `PUT /api/activities/{id}/track-lanes` | sets the average lane of a track run's reps and of its rest; writes |
+| `DELETE /api/activities/{id}/track-lanes` | removes a run's lanes; writes |
+
+With `serve --planner` only:
+
+| endpoint | does |
+| --- | --- |
+| `GET /api/planner` | whether the chat can run, the model and the round cap; never the key |
+| `POST /api/planner/sessions` | starts a conversation, from the body `{}`; 503 naming where the key goes when there is none |
+| `GET /api/planner/sessions/{session_id}` | a conversation's events, cost and state, for the panel to restore |
+| `POST /api/planner/sessions/{session_id}/messages` | sends the athlete's message and streams the turn's events as NDJSON |
+| `GET /api/planner/sessions/{session_id}/events` | the events from `after` on, following a running turn to its end |
+| `POST /api/plans/{goal_id}/accept` | accepts the version the body names while it is still pending, and rewrites the phone snapshot |
+| `POST /api/plans/{goal_id}/reject` | rejects the version the body names while it is still pending |
 
 ### `GET /api/activities`
 
@@ -132,7 +158,7 @@ Ingestion, `recompute`, plans and the log's body entries stay in the CLI.
 | `sport` | `running` | A value from `/api/sports`. `all` turns the filter off; `unknown` selects the activities whose sport is null, which is what a GPX track naming no `type` records and what `/api/sports` reports as a null bucket. The browser covers every sport; the default is running because that is the training this application is about. |
 | `from`, `to` | none | Compared against the activity's **local calendar date**, `start_time_utc` shifted by `utc_offset_s`, so a run belongs to the day the athlete ran it and the filter agrees with the overview's weekly buckets. `from` is inclusive and `to` is exclusive; to cover through the 31st, send the 1st of the next month. Both bounds carry that in their OpenAPI `description`, since a client author cannot infer it from `string($date)`. |
 | `source` | none | `garmin_fit`, `fit`, `strava_fit` or `gpx`, closed as an enum in the schema; `fit` is a FIT file ingested on its own, outside any export. Anything else is a 422 rather than an empty page, which would be indistinguishable from no matching data. |
-| `has_hr` | none | True selects activities with an average heart rate. |
+| `has_hr` | none | True selects activities with a recorded heart rate: an average, or a row in `hr_misreadings`, since a run read wrong for most of its length has no average. |
 | `has_pr` | none | True selects the activities that set a personal record at some distance, false those that set none. The two partition the list. The analysis layer decides what a record is - see `GET /api/records`. |
 | `min_distance_m`, `max_distance_m` | none | Inclusive bounds on the activity's own distance, **in metres**. SI at this boundary like every other quantity, so a client that renders kilometres converts on the way in and out. |
 | `min_moving_time_s`, `max_moving_time_s` | none | Inclusive bounds **in seconds** on `activity_metrics.moving_time_s` - the same derived value the response shows under that name, never the canonical column of the same name. An activity with no derived layer has no moving time to compare and falls out of the filter rather than being coerced into passing it: that is 1637 of 1944 rows in the real store. |
@@ -143,7 +169,7 @@ Ingestion, `recompute`, plans and the log's body entries stay in the CLI.
 | `offset` | 0 | |
 | `tracks` | `false` | True serves each row's `track`; false serves every `track` as null. See below. |
 
-**With `tracks=true`, each row carries its card's `track`, `{lat_deg, lon_deg}` or null**, the activity's `activity_tracks` row as `recompute` stored it: at most 200 recorded positions, simplified for an 88 px thumbnail (`docs/reference/math/tracks.md`).
+**With `tracks=true`, each row carries its `track`, `{lat_deg, lon_deg}` or null**, the activity's `activity_tracks` row as `recompute` stored it: at most 200 recorded positions, simplified for a 60 px thumbnail (`docs/reference/math/tracks.md`).
 Null for an activity with no track, every treadmill run among them, and for every row on a store not recomputed since `ANALYSIS_VERSION` 29.
 **The track is opt-in, and only the Activities browser asks for it.**
 `plan snapshot` stores the `/api/activities` pages it reads unchanged in a file that `ingest` and `plan accept` rewrite into a cloud-synced folder, and that file must not carry positions; a track starts where the run started, which is usually the athlete's home.
@@ -177,6 +203,8 @@ The one known consumer does not take the guarantee on trust - `web/src/component
 
 `reclassification` is null except in the second case, where it carries `recorded_sport`, `sport`, the `avg_speed_mps` the run was judged on and the `threshold_mps` it fell below, both in m/s; the frontend formats them as pace.
 The stream endpoint's 404 for such an activity carries the same reason.
+The reason of a session of other cardio, tennis or a ride, says that it counts towards the training load and has nothing else.
+`trimp` carries that load, a run's as well; it is null for a sport the load does not count, which has no `run_load` row, and without heart rate.
 
 The second case is real. `recompute` skips a run whose canonical stream is empty and records a per-activity failure without aborting, and both leave a running activity with no metrics row; a run ingested but not yet recomputed is the third path to the same state.
 The message stops there rather than guessing between them, because the store does not record which one happened.
@@ -186,8 +214,9 @@ The block is explicitly null rather than omitted so the frontend can say what is
 `summary.sport` is the sport the activity is counted as, which every list, filter and count in the API uses, and `summary.recorded_sport` is what the device wrote.
 They differ only for a run `recompute` counted as a walk; see `docs/reference/derived-layer.md`, "Sport reclassification".
 
-`summary.distance_m` is the official distance the athlete gave a run with `activity-analysis correct distance`, and `summary.recorded_distance_m` what its device recorded; `recorded_distance_m` is null on every run not corrected, which is how a client tells the two apart.
-`avg_speed_mps`, `max_speed_mps`, the laps, the streams and every derived block are the course's too, since `recompute` scaled the run before computing any of them and the `activities` and `laps` views serve the factor it stored; see `docs/reference/derived-layer.md`, "Distance corrections".
+`summary.distance_m` is the official distance the athlete gave a run with `activity-analysis correct distance`, or a track run's distance along the lanes they gave, and `summary.recorded_distance_m` what its device recorded; `recorded_distance_m` is null on every run not corrected, which is how a client tells a corrected run.
+`summary.rep_lane` and `summary.rest_lane` are the lanes `distance_m` was corrected from, null on every other run, one at an official distance included.
+`avg_speed_mps`, `max_speed_mps`, the laps, the streams and every derived block are the corrected run's too, since `recompute` corrected the run before computing any of them and the `activities` and `laps` views serve the factors it stored; see `docs/reference/derived-layer.md`, "Distance corrections".
 
 `summary.pr_distance_keys` names the distances this activity holds a record at, ordered by the distance itself rather than by the key's spelling - `10k` sorts before `1k` alphabetically and after it in metres, and a badge built from it reads wrong either way round if the order is a coincidence.
 It is an empty list, never null, for the 275 of 307 real runs that hold none: "this run set no records" is a fact, and a null would make the client guess.
@@ -198,13 +227,17 @@ Read from the `pr` tags rather than re-derived, for the reasons under `GET /api/
 It is joined from `activity_tags` in the same query as `pr_distance_keys`, so a client that colours a list of runs by effort, as the training plan's lead-in does, reads it from the list rather than asking for each run's detail; `derived.tags` on the detail still carries each tag's reasoning.
 
 `derived.metrics` carries `longest_prior_30d_m` and `longest_prior_30d_ratio`, the run against the longest run of the 30 days before it, read from `activity_metrics` as `docs/reference/derived-layer.md` defines them: 0.0 and null when those days held no run.
-When `longest_prior_30d_m` is null, `derived.spike_absent_reason` says why, chosen in `api/routers/activities.py` from the row's `analysis_version`: a file written before `ANALYSIS_VERSION` 17 is not known until `recompute` rewrites it, and on a current file the store's history starts less than 30 days before the run.
-It is null whenever the value is known.
+`longest_prior_30d_m` is null when not known: the store's history starts less than 30 days before the run, or the file was written before `ANALYSIS_VERSION` 17.
 
 `derived.metrics` also carries where the activity started: `locality`, `country_code`, `country` and `locality_distance_m`, all four null together for an activity with no position at all - every treadmill run among them, 86 of the 307 real ones.
 Resolved offline at recompute time, and `locality_distance_m` is served rather than hidden because a nearest-place match is not always close: the worst on the real history is a start abroad whose nearest place in the table is 27.9 km away.
 A client that wants to show only the country for a distant match needs that number to decide, and deciding it in the derived layer would throw away the evidence.
 See `docs/reference/derived-layer.md`, "Where an activity happened".
+
+`summary.surface` is what a run was run on, `road`, `track` or `treadmill`, read from `activity_metrics` on the list and the detail alike.
+Null for every other sport, for a run with no derived row, and for every run when the store was not recomputed since `ANALYSIS_VERSION` 30 or its track pass failed, where it means not known rather than road.
+Of the tables behind it, `tracks` is not served, since it holds a position, and `track_runs` is read by "Track lanes" below.
+See `docs/reference/derived-layer.md`, "Track runs".
 
 The derived layer's flags are nullable, like the measurements beside them: `is_indoor`, `has_hr`, `has_gps` and `is_gpx_sourced` on the metrics, `contains_pause`, `contains_outage`, `contains_jump` and `distance_trusted` on a best effort, and `is_aerobic_long_run` on a trend point.
 
@@ -237,31 +270,47 @@ Measured over the real store on 2026-08-30: 9 of 307 runs classified as Interval
 Since `ANALYSIS_VERSION` 22 such an interval takes its maximum from its top zone boundary when a recorded maximum confirms its zone set, as "The two profile tables" in `docs/reference/derived-layer.md` describes.
 
 `derived.decoupling` is the run's aerobic decoupling, `decoupling_pct`, with the mean speed and heart rate of each of the two halves it compares, `first_half_speed_mps`, `second_half_speed_mps`, `first_half_hr_bpm` and `second_half_hr_bpm`, which reproduce the percentage.
-It also carries `is_aerobic_long_run` and `outside_population_reason`, which is null on a run in the population the 5% line is read over and otherwise says why this run's number is not a durability reading.
-When the run has no value, `derived.decoupling` is null and `derived.decoupling_absent_reason` names the first stored fact that explains it: indoors, an intervals session, no heart rate, under 10 minutes of moving time, a walking pace, or, failing all of those, too few seconds carrying both channels.
-Exactly one of the two is null whenever `derived` is not.
-Both reasons are prose for display, chosen in `api/routers/activities.py` from stored columns.
+`compared_from_t_s` is the elapsed second the comparison starts at, after ten minutes of moving time or at the end of a wrong start when that is later, null on a store written before the column.
+It also carries `is_aerobic_long_run` and `outside_population_reason`, which is null on a run in the population the 5% line is read over and otherwise says why this run's number is not a durability reading, halves that differ by more than 15 m/km in slope included.
+When the run has no value, `derived.decoupling` is null.
+`outside_population_reason` is prose for display, chosen in `api/routers/activities.py` from stored columns.
 A stored value that is not finite serves no value rather than a NaN.
-A store written before the half columns existed, `ANALYSIS_VERSION` 11 or older, stores the percentage without its halves; such a run serves no value and the reason says the halves are not known until `recompute` rewrites the store, tested before every other fact so a run that has a value is not given a false cause.
+A store written before the half columns existed, `ANALYSIS_VERSION` 11 or older, stores the percentage without its halves; such a run serves no value until `recompute` rewrites the store.
+
+`derived.hr_misreading` is the wrong heart rate the run starts with, null when nothing shows any.
+It carries the evidence, so a client can say why: `end_t_s`, the step's `step_t_s`, `rise_s`, `hr_before_bpm` and `hr_after_bpm`, at least 20 bpm in at most 30 seconds, the speed and cadence of the minute before and after it, and the run's `trimp` with `trimp_estimated`, the part of it estimated for those seconds.
+Every other figure served leaves the seconds out, averages of the run, its laps and its best efforts included, and is null where under half of the recorded heart rate is left; `math/hr-misreadings.md` lists them.
 
 ### `GET /api/activities/{id}/laps`
 
 `activity_id` and `laps`, the detail's `laps` exactly, in `lap_index` order by the same query; 404 for an unknown id, with the detail's message.
+Each lap carries `elapsed_time_s`, the device's, and `moving_time_s`, that less the lap's stopped seconds.
+The laps of a run sum to its moving time as displayed, to within a few seconds, and not exactly, since a lap keeps the device's milliseconds.
+`distance_m` is the lap's whole distance and `moving_distance_m` leaves out what the odometer advanced in the stopped seconds.
+`avg_speed_mps` is `moving_distance_m` over `moving_time_s`, null when that is 0, so a lap without a stop has the device's exact pace.
+On an activity without a 1 Hz grid the two are null and the speed is the device's own average.
 It exists for the Plan view, which lines a done session's run up against its steps from its laps alone, and for the phone's snapshot, which embeds every response the view reads: the detail would carry the run's place name and its derived blocks into the snapshot for its laps.
 
 ### `GET /api/activities/{id}/streams`
 
-Column-major, ten named channels, full 1 Hz resolution:
+Column-major, eleven named channels, full 1 Hz resolution:
 
 ```
-t_s  distance_m  speed_mps  hr_bpm  cadence_spm
+t_s  distance_m  speed_mps  hr_bpm  hr_recorded_bpm  cadence_spm
 altitude_m  lat_deg  lon_deg  paused  outage
 ```
+
+`hr_bpm` is null where the watch read the start of the run wrong, and `hr_recorded_bpm` holds what it wrote there; everywhere else the two are the same.
+Only a chart of the recording should draw the second; the splits compare the two to count the seconds left out.
+On a grid from before `ANALYSIS_VERSION` 33, which has no recorded column, it is served equal to `hr_bpm`.
 
 Column-major because it is what uPlot consumes, and because a row-major array of objects repeats each field name once per sample.
 
 404 when there is no grid to serve, with a body naming which absence it is: an id the canonical layer does not know at all, or a known activity, which then carries the same checked `derived_absent_reason` wording the detail view uses.
 Raw `records` are deliberately not served in its place: the grid is where pauses and outages are flagged and where distance is guaranteed monotonic.
+The one exception is `GET /api/activities/{id}/heart-rate`, `t_s` and `hr_bpm` as the device recorded them, irregular and unflagged, so that another sport's page can draw its heart rate.
+For a run it therefore holds the wrong start that `streams` leaves out of `hr_bpm`, and no view asks for it there.
+It answers empty lists when none was recorded and 404 for an id the store does not know.
 
 A grid file written before a channel was added reads as nulls in that channel rather than raising, which is the tolerance the `streams_1hz` view gets from `union_by_name`.
 Recompute rewrites the grid one activity at a time, so a partly rebuilt directory is the normal intermediate state of an `ANALYSIS_VERSION` bump, and reading one file directly must not answer differently from reading the view.
@@ -304,46 +353,53 @@ Before 2026-08-30 the weekly series held only weeks containing a run, which was 
 The monthly series had no gaps in the real store, so the same fault was invisible there.
 
 `moving_time_s` is summed from the **derived** layer, `activity_metrics.moving_time_s`, so it is the same definition `/api/activities/{id}` reports and the two endpoints cannot disagree under one field name.
-The canonical column of that name is the device's timer time, which counts the device's own auto-pause rather than this project's 15 s and 0.5 m/s rule; renaming or recomputing it is not done yet.
+The canonical column of that name is the device's timer time, which counts the device's own auto-pause rather than this project's stop rule; renaming or recomputing it is not done yet.
 The join is a LEFT JOIN, so a run that has been ingested but not yet recomputed still contributes its distance and its count instead of vanishing from the chart.
 
 `zone_periods` holds time in zone as three dense series, `weeks`, `months` and `years`, from `queries.zone_time_by_period`.
 Each entry is a `period_start`, the period's `runs`, `runs_with_zone_time`, and `zones`: one `zone_index` and `seconds_s` per zone, ascending, with the same indices in every entry and zeros included.
 The weekly and monthly series start and end on the same periods as `weeks` and `months`, and a year starts on 1 January.
-The seconds are the stored `zone_time` rows grouped by the period their run falls in: a query over a stored metric, so nothing is computed on read.
-`runs_with_zone_time` counts the runs with at least one second in a served zone; fewer than `runs` means some runs had no heart rate or no zone settings, so a period of zeros can be told from a period off.
-The series are empty when no run in the window has a zone row.
+**Every period is read on the boundaries configured today**, those `zone_boundaries_bpm` carries, by adding up each run's stored `hr_histogram` seconds between them.
+Summing `zone_time` instead mixed the boundaries each run was recorded with, so a change of the setting read as a change in the running.
+The histogram rounds each second's heart rate to a whole bpm, while `zone_time` compares the 1 Hz grid's interpolated value.
+A second up to half a beat below a boundary therefore counts in the zone above it here and in the zone below it in `zone_time`, even with unchanged settings.
+A run's own `derived.zones` keep the boundaries it was recorded with.
+`runs_with_zone_time` counts the runs with at least one second in a served zone; fewer than `runs` means some runs had no heart rate, so a period of zeros can be told from a period off.
+The series are empty when no boundaries are known or no run in the window has a heart rate.
 
 **The band above the last configured boundary is not served.**
 It is the one zone with no upper edge, and with the device's boundaries ending at the configured maximum it is time above the athlete's own maximum heart rate.
-On the real store, measured on 2026-12-09, it holds time in 5 of 361 runs, all under the stale default zone set whose top is below the maximum recorded later, which "The two profile tables" in `docs/reference/derived-layer.md` describes.
-The Overview's chart leaves it out by the maintainer's choice of 2026-12-09; the seconds stay in `zone_time` and in each activity's own `derived.zones`.
+The Overview's chart leaves it out by the maintainer's choice of 2026-12-09; the seconds stay in `hr_histogram`, and a run's own top band in `zone_time` and in each activity's own `derived.zones`.
 Zone 0, open-ended at the bottom, has an upper edge and is served.
 
-The series carry **no boundaries**.
-Boundaries are time-versioned per athlete, so a sum across a period during which the maximum heart rate changed has no single pair, and inventing one would present a guess as a measurement.
-`zone_boundaries_bpm` carries the currently configured boundaries separately, labelled as such.
+The series carry no boundaries of their own: `zone_boundaries_bpm`, the currently configured ones, are the boundaries of every period.
 
 Before 2026-12-09 the overview served `zones`, one total per zone over the whole window, which the Overview drew as a single bar; `zone_periods` replaced it.
 
 Streak and consistency are derived in `analysis/consistency.py`.
 See `docs/reference/math/consistency.md` for why the unit is the week, why an unfinished week cannot count against a streak, and why the most recent of several tying longest streaks is the one named.
+`longest_ended_week` is the Monday of that streak's last week, as every week is named here; the day the streak ended is the Sunday after it.
+
+`last_four_weeks` is the distance of the current week and the three before it, `distance_m`, the sum of the last four `weeks`, with its `change` against the same days four weeks earlier: `earlier_distance_m`, `change_m` and `change_ratio`.
+The change compares both spans up to the latest activity of any sport, never later than today, so each holds the same number of days.
+`change_ratio` is null when the earlier days hold under 10 km, and `change` is null when the history does not cover both spans.
+Computed in `analysis/volume_change.py`; see `docs/reference/math/volume-change.md`.
 
 `last_activity_local_date` is the local date of the latest activity of **any sport**, where `first_run_local_date` and `last_run_local_date` count runs alone.
 It says where the store's history ends: a week after it is one the store knows nothing about, because the export it was built from ends there, rather than a week off.
-The Full history chart's trend line stops there; see "The weekly distance trend" in `docs/reference/math/consistency.md`.
+The trend line of the Overview's chart of every week stops there; see "The weekly distance trend" in `docs/reference/math/consistency.md`.
 It obeys the same window as every other field.
 
 **Every field of this response describes one window: runs up to the end of the current week.**
 A device clock can be wrong, so a store can hold an activity stamped in the future.
 Dropping those weeks from the streak but not from the buckets would put a distance in a week nobody has run beside a streak that ignores it, under one roof.
 The bound is one `through` date computed from `analysis.consistency.week_end` and passed into every overview query, so it cannot drift from what the streak uses.
-`zone_time` carries no date of its own, so the zone series reach the bound, and their periods, by joining the activity their rows belong to.
+`hr_histogram` carries no date of its own, so the zone series reach the bound, and their periods, by joining the activity their rows belong to.
 
-`this_week_spike` is the run of the current week, local Monday through the window's Sunday, that stepped furthest past the longest run of the 30 days before it, read from `activity_metrics`'s two spike columns by `queries.week_spike`: `activity_id`, `start_time_utc`, `utc_offset_s`, the canonical `distance_m`, `longest_prior_30d_m` and `longest_prior_30d_ratio`.
-A run that followed 30 days without a run, `longest_prior_30d_m` 0.0, ranks above any ratio, since it stepped up from nothing; then the highest ratio; then a run whose longest prior run is not known; the latest start breaks a tie.
+`this_week_longest_run` is the longest run of the current week, local Monday through the window's Sunday, with the longest run of the 30 days before it, read from `activity_metrics`'s two spike columns by `queries.longest_run_between`: `activity_id`, the canonical `distance_m`, `longest_prior_30d_m` and `longest_prior_30d_ratio`.
+A run with no distance ranks last, and the latest start breaks a tie.
 Null when the week holds no run yet.
-The Overview draws it under the stat rail; see `docs/reference/math/single-run-spike.md` for the quantity.
+The Overview draws it beside the week's distance; see `docs/reference/math/single-run-spike.md` for the quantity.
 
 ### `GET /api/records`
 
@@ -353,7 +409,6 @@ The ladder therefore holds a distance only once an activity has covered one.
 Measured on the real store that is nineteen of the twenty-two extracted distances; 30 km, 35 km and the marathon are absent because the athlete has never run 30 km, and each will appear the day something longer is run.
 
 `elapsed_time_s` is elapsed and spans its pauses, per CLAUDE.md's "Best efforts are elapsed time and span pauses".
-`effort_count` counts the **eligible** efforts at that distance - the number this one is the best of - so an ineligible effort is not counted among the attempts either, having never been comparable.
 
 **Eligibility is the analysis layer's rule, restated here rather than invented.**
 `docs/reference/derived-layer.md` states it: a treadmill effort's distance comes from an uncalibrated footpod, and an effort whose `distance_trusted` is not true holds a jump in the recorded distance that the measured speed does not confirm.
@@ -382,6 +437,10 @@ No age is served beside it, but the grade implies one: `standard_s`, or `grade` 
 It is null at a distance the bundled 2025 road table does not cover, nine of the twenty-two, and for every record while the athlete's sex or birth date is unknown.
 `docs/reference/math/age-grading.md` derives it.
 
+`is_uncorrected_track` is true when the run was on a track and its distance is still the watch's own, corrected by no lane and no official distance, which usually reads long on a track, so the time may be too fast.
+It stays true after a lane is saved until a `recompute` applies it.
+`GET /api/records/seasons` carries it too.
+
 ### `GET /api/records/seasons`
 
 The ladder of `GET /api/records`, taken once per calendar year: one row per year and distance that holds an eligible effort, ordered by distance ascending and then by year, most recent first.
@@ -389,7 +448,6 @@ All-time records thin out as the athlete improves, while a year's best still mov
 A year or a distance with no eligible effort is absent, as on `/api/records`.
 
 Every column means what it means on `/api/records`, and the query, `queries.season_bests`, is that query partitioned by year as well as by distance: the same `_EFFORT_ELIGIBLE_SQL`, the same tie-break on `activity_id` and the same nested `age_grade`.
-`effort_count` counts the year's eligible efforts, so a distance's counts summed over its years equal its `effort_count` on `/api/records`.
 
 `year` is the run's local calendar year, from `queries.LOCAL_DATE_SQL`: a run at 00:30 on 1 January at UTC+1 started on 31 December in UTC and is filed under the new year.
 A GPX-sourced run records no offset and falls back to UTC, as every local date in this API does.
@@ -400,7 +458,7 @@ It ranks the same eligible set over all years with the same order as `/api/recor
 ### `GET /api/athlete`
 
 The derived `athlete` row: `sex`, `sex_source`, `has_birth_date` and `birth_date_source`, the sources being `setting`, `garmin_export` or `fit`.
-Records, Progression and Trends read it to say what a grade or a percentile was read against, or which value is missing.
+Records and Trends read it to say what a grade or a percentile was read against, or which value is missing.
 All null and `has_birth_date` false before the first recompute that knew either.
 **The birth date itself is never served**: no view exposes the canonical table that holds it.
 The dated age grades of `/api/records` and `/api/progression` imply the age on each effort's day, so on this local server the birthday can be narrowed to between two runs.
@@ -415,7 +473,7 @@ A projection of `activity_efficiency` joined to `activities` for the instant and
 `hr_slope_shared_bpm_per_mps` and `cadence_slope_shared_spm_per_mps` are the whole-history slopes the per-activity ones are shrunk toward; they drift as history grows, so a chart can state which fit its points were measured against.
 
 Each channel is nullable on its own.
-A run with no heart rate still has its cadence values.
+A run with too little heart rate that read right to fit, whether it recorded none or most of it was left out as wrong, still has its cadence values.
 On 2026-09-12 that was 84 runs of the real history; on the 2026-10-16 store all 335 runs carry heart rate.
 `effort_tag` is the session classification the row was fitted under, so a client can narrow the trend to easy runs without a second request.
 
@@ -426,16 +484,17 @@ Smoothed, the same gap is 3.44 times the run-to-run step.
 Both forms are served because the raw value is the one the activity view shows for that activity, and the smoothed value is not a property of that activity at all.
 
 **`decoupling_pct` needs `is_aerobic_long_run` to be read honestly.**
-Across every session type decoupling measures the shape of the session rather than the athlete: measured over the real history on 2026-10-16, all-out reads 10.37%, steady 8.00% and easy 8.70%, under two points apart against an interquartile range over nine points wide.
-`is_aerobic_long_run` marks the 46 of 227 rows the metric is interpretable over, an `easy` or `steady` run of at least 40 fitted minutes, and `decoupling_smoothed_pct` is a trailing 90-day mean over exactly those rows, null on all the others.
+Across every session type decoupling measures the shape of the session rather than the athlete: measured over the real history on 2026-12-22, all-out sessions read a median 0.86%, lower than steady ones at 1.43% and easy ones at 2.82%.
+`is_aerobic_long_run` marks the 59 of 248 rows the metric is interpretable over, an `easy` or `steady` run of at least 40 fitted minutes that `decoupling_left_out` does not take out, and `decoupling_smoothed_pct` is a trailing 90-day mean over exactly those rows, null on all the others.
 A client plotting `decoupling_pct` over every point is plotting the training calendar.
+`decoupling_left_out` is `slope` on a run that is long and easy or steady but outside the population because its halves differ in slope, null on every other, so a client can say how many runs the mean leaves out and why.
 
 On a store where the efficiency pass produced nothing, both tables are written empty and the response is an empty list with every reference and shared slope null.
 That is a real state rather than an error.
 
 ### `GET /api/distributions`
 
-Every running activity, one `DistributionRun` each, oldest first, with every value the Distributions view buckets: identity and timing, the canonical distance, the derived layer's moving and elapsed time and average speed, heart rate and cadence, climb per kilometre, the two reference-pace efficiency values, decoupling, and `days_since_previous_run`.
+Every running activity, one `DistributionRun` each, oldest first, with every value the Distributions view buckets or groups by: identity and timing, `is_indoor` and `surface`, the canonical distance, the derived layer's moving and elapsed time and average speed, heart rate and cadence, climb per kilometre, the two reference-pace efficiency values, decoupling, and `days_since_previous_run`.
 
 **No query parameters, unlike every other list endpoint in this API.**
 The view needs every run at once: to fix the axis over the whole history before any variable is drawn, to switch which variable is plotted without a round trip, and to list the runs behind a clicked bucket.
@@ -486,17 +545,14 @@ Only the latest day is served because an age on every dated reading would show t
 
 ### `GET /api/fitness/populations`
 
-The rest of `device_vo2max_percentiles`, for the Trends view's two population charts.
-`days` is every day with a placement, oldest first, `queries.device_percentile_days`: its `calendar_date` and `items`, the day's rows ordered by `population_id`, each with `percentile`, `beyond`, `band_from_age` and `band_to_age` as `latest_device_percentiles` serves them.
-A day no population covers has no entry, and neither `sex` nor `age_years` is served: the band each row was read in is enough to show where a birthday moves a population's line.
+The bands the Trends view draws its population curves from.
 `bands` is the bundled band each population of `latest_device_percentiles` was read in, in `populations` order, looked up in `analysis/vo2max_norms.py` at that placement's `sex` and `age_years`: `population_id`, `sex`, `from_age`, `to_age` (null for an open band), `n`, `mean` and `sd` for a normal band or the ascending `anchors` (`vo2max`, `percentile`) for an anchored one, and `lowest_percentile` and `highest_percentile`, the range a reading is read within before `beyond` is set.
 It is empty when `latest_device_percentiles` is null.
 Projecting the bundled table is the whole of the route's work, so a curve drawn from a band passes through the stored percentile without the browser computing one.
 
-**It is a separate route because the plan snapshot embeds `/api/fitness`** and must not carry it: a dated band shows the day it steps, which is the birthday, and the snapshot is written into a folder that may sync off the machine.
-`tests/test_age_grade_pipeline.py` asserts the snapshot requests no `/api/fitness/populations`.
-On the real store it measured about 1.1 times the size of `/api/fitness` itself, which is the other reason to keep it off the response the Plan view and the snapshot read.
-On an empty store it is `{"bands": [], "days": []}`.
+**It is a separate route because the plan snapshot embeds `/api/fitness`** and draws no curve.
+The readings before the latest are not served: a dated band shows the day it steps, which is the birthday, and no view draws them.
+On an empty store it is `{"bands": []}`.
 
 ### `GET /api/threshold`
 
@@ -506,27 +562,40 @@ Applying the fixed zone fractions to a stored number is the one computation this
 An empty store returns `{"current": null}` with status 200.
 The estimate and its readings are derived in `docs/reference/math/threshold-and-load.md`.
 
+### `GET /api/ceiling-paces`
+
+`items` is the `ceiling_paces` table as stored, lowest `ceiling_bpm` first, one per whole bpm: `speed_mps`, and `long_speed_mps` for a run of over an hour, null where too few such runs cover the ceiling.
+`runs` and `long_runs` are how many runs the two rest on, and `newest_run_date` the local day of the newest.
+A store with too few easy runs returns no items, zero runs and a null date, with status 200.
+The caller decides how old the newest run may be; the Plan view stops at 28 days.
+The estimate is derived in `docs/reference/math/ceiling-pace.md`.
+
 ### `GET /api/training-load`
 
 `from` and `to` are both optional and inclusive local calendar dates, unlike `/api/activities`, whose `to` is exclusive.
-`days` is the stored `training_load` series, one row per local day from the first run's or HIIT session's day to the last's, rest days as zero: `trimp`, `ctl`, `atl`, `form` (`ctl - atl`), `distance_m`, `distance_7d_m` and `decayed`, false on every stored day.
-`weeks` is the stored `training_load_weekly` series, one row per Monday-started week whose `week_start` is within the same inclusive dates: `week_start`, `days`, `trimp`, `ctl_mean`, `atl_mean`, `form_mean`, `distance_m` and `decayed_days`, 0 on every stored week.
+`days` is the stored `training_load` series, one row per local day from the first run's or other cardio session's day to the last's, rest days as zero: `trimp`, `trimp_running`, `ctl`, `atl`, `form` (`ctl - atl`), `distance_m` and `decayed`, false on every stored day.
+`weeks` is the stored `training_load_weekly` series, one row per Monday-started week whose `week_start` is within the same inclusive dates: `week_start`, `days`, `trimp`, `trimp_running`, `trimp_estimated`, `ctl_mean`, `atl_mean`, `form_mean`, `distance_m` and `decayed_days`, 0 on every stored week.
+A week's `trimp_estimated` is the part of its `trimp` counted at an estimated heart rate, stored so that a client asking for `runs=false` can say so; null on a store written before the column.
+`trimp` counts the runs and the other cardio, and `trimp_running` is the runs' part of it, on a day and a week alike: what a plan's running is compared with, since fitness, fatigue and form read the whole.
+It is null on a store written before `ANALYSIS_VERSION` 37.
 A range that starts after a week's Monday therefore drops that week though some of its days are in range.
-`runs` holds every `run_load` row in range, which includes HIIT sessions, the one other sport the load counts; a session's id is an activity of sport `hiit`.
-Each week also carries `zone_minutes`, the minutes of the runs and HIIT sessions dated in it in the five estimated zones, zone 1 first, summed from the stored `zone_time_estimated` by `queries.weekly_load`, the sum the training plan's context reads (`api/load_series.py`).
-It is five zeros for a week without runs, a decayed week included, and null for a week whose runs all lack estimated zones, because none recorded heart rate or all came before the first threshold estimate: unknown, not a rest week.
+`runs` holds every `run_load` row in range, the other cardio's too, and each row's `sport` tells them apart: `running`, else `tennis`, `racket`, `cycling`, `rowing`, `swimming`, `cross_country_skiing`, `hiit`, `fitness_equipment` or, for Garmin's Cardio mode, `training`.
+A sport not among these adds nothing and has no row.
+Each week also carries `zone_minutes`, the minutes of the runs and other cardio dated in it in the five estimated zones, zone 1 first, summed from the stored `zone_time_estimated` by `queries.weekly_load`, the sum the training plan's context reads (`api/load_series.py`).
+It is five zeros for a week without any, a decayed week included, and null for a week whose sessions all lack estimated zones, because none recorded heart rate or all came before the first threshold estimate: unknown, not a rest week.
 Like the week's other columns it sums the whole week, not only the days inside the range.
 
-`measured_through` is the stored series' last day, the last loaded run's, null on an empty store.
-With `decay`, true by default, the days after it through the server's local today are appended with `decayed` true, under the exception "The training load decayed to today" above states: no TRIMP or distance, `ctl` and `atl` decayed from the last stored day, `distance_7d_m` falling as the stored runs leave its seven days.
+`measured_through` is the stored series' last day, the last loaded run's or other cardio session's, null on an empty store.
+With `decay`, true by default, the days after it through the server's local today are appended with `decayed` true, under the exception "The training load decayed to today" above states: no TRIMP or distance, and `ctl` and `atl` decayed from the last stored day.
 The week holding the first decayed day and every week after it are served in place of their stored rows, means over their stored and decayed days together, with `decayed_days` counting the decayed ones; a series ending on a Sunday leaves its week whole.
 The decay always runs through today and is then cut to `from` and `to`, so a week's means do not depend on the range.
-`decay_warning` is null unless a decayed day or week is served; then it is a sentence to pass on, naming `measured_through` and saying that the decayed days assume no training, so fatigue is understated if a run since then has not been loaded.
+`decay_warning` is null unless a decayed day or week is served; then it is a sentence to pass on, naming `measured_through` and saying that the decayed days assume no training, so fatigue is understated if a session since then has not been loaded.
 `decay=false` serves the stored series alone, for the Plan view, which sets measured weeks against expected ones and must not count a decayed day as measured; the plan snapshot asks the same.
 A `to` before the Monday of the week holding the first decayed day serves no decayed day or week and no warning, and a stored day after today, from a wrong device clock, suppresses the decay.
-`runs` is every run in the range, oldest first: `activity_id`, `local_date`, `lthr_bpm` (the estimate in force at the run, null before the first), `trimp`, `rest_bpm`, `max_bpm`, `rest_from_setting`, `max_from_setting`, `zone_seconds`, `hr_bpm` and `hr_seconds`.
+`runs` is oldest first: `activity_id`, `local_date`, `sport`, `lthr_bpm` (the estimate in force at the run, null before the first), `trimp`, `trimp_estimated`, `hr_left_out_s`, `rest_bpm`, `max_bpm`, `rest_from_setting`, `max_from_setting`, `zone_seconds`, `hr_bpm` and `hr_seconds`.
 `rest_bpm` and `max_bpm` are what the TRIMP used, and the flags say whether each is the device setting rather than a measurement; the flags are never null, and false when there is no value.
 `runs=false` leaves `runs` empty and the two series as they are, for a client that draws only the series: the Trends view asks for it, since the runs' histograms are most of the body.
+`trimp_estimated` is the part of `trimp` counted at an estimated heart rate because the watch read the run's start wrong, 0 on a run it read right, and `hr_left_out_s` how long that start is, null without one; `zone_seconds` and the histogram leave it out.
 A run with no heart rate keeps its `lthr_bpm` but has null `trimp`, an empty `zone_seconds` and empty histogram lists.
 `zone_seconds` is five numbers, estimated zones 1 to 5, and is a different thing from the device zones in `/api/activities/{id}`.
 `hr_bpm` and `hr_seconds` are parallel lists, whole bpm ascending and the seconds spent at each, so a client can redraw the zones if the edges change.
@@ -540,9 +609,9 @@ Each prediction series' newest value as a time at each of the `VDOT_DISTANCES_M`
 `fitness_series` carries `best_efforts_vdot`, its band edges `best_efforts_low_vdot` and `best_efforts_high_vdot`, and `ordinary_runs_vdot` on every run's row, written by `recompute` (`docs/reference/derived-layer.md`), and the endpoint reads the newest row with either series, `queries.latest_prediction_vdots`.
 `analysis.fitness.race_predictions` inverts each VDOT to a time with `time_for_vdot`; the router only validates what it returns.
 The inversion is a closed form with no input of its own, so it cannot disagree with the stored layer, and a time per distance stored at recompute could not serve a plan's goal at an arbitrary distance.
-`/api/threshold` and `/api/training-load` are the only other routes that compute on read: the first applies the fixed zone fractions to the stored threshold, the second decays the last stored load day to today.
+`/api/threshold`, `/api/training-load`, `/api/plans/{goal_id}` and `/api/plans/{goal_id}/odds` are the only other routes that compute on read: the first applies the fixed zone fractions to the stored threshold, the second decays the last stored load day to today, the third works out a version's two expected times from the stored plan, and the fourth counts stored errors against a plan's gap.
 
-The series' 90-day windows end on each run's own day, so the newest row's end at **the most recent run in the store**, not today: the answer is a function of the store alone, and an athlete who stopped running still sees the prediction their last block of training supports.
+The series' 90-day windows end on each run's own day, so the newest row's end at **the most recent run in the store**, not today: the two models are a function of the store alone, and an athlete who stopped running still sees the prediction their last block of training supports.
 
 Each `Prediction` carries a list of `RaceModel`, each named by `model`, with `source` the same name:
 
@@ -563,19 +632,43 @@ On a store with neither value, `items` is empty and `reason` says so.
 Efforts under a kilometre are neither a source nor a target: the Daniels curve was fitted to race distances, and a 400 m window is short enough that one bad second dominates it.
 `docs/reference/math/predictions.md` derives the two series, measures their lag and the ordinary-run prediction's gap after a breakthrough effort, and records the removed models.
 
+`race_day` is what a race would take today, `RaceDay`, apart from the models because a plan's context carries the models alone:
+
+| field | what |
+| --- | --- |
+| `run` | the best run of the last 90 days: its id, start and offset, the effort's `distance_m` and `elapsed_time_s`, and `is_uncorrected_track`, as on `/api/records`; null when the 90 days ending today hold no eligible effort |
+| `max_distance_m` | 10 000, the longest distance that run predicts |
+| `races`, `races_needed` | the past races a range is drawn from, and how many it takes |
+| `times` | one `{distance_m, predicted_time_s, low_s, high_s, from_best_run}` per distance that has a value |
+
+Up to `max_distance_m` a time is the stored `race_day_vdot` inverted, above it `best_efforts_vdot`, where `from_best_run` is false and the range is that series' band.
+`low_s` and `high_s` are null together.
+The number and its run are the `fitness_series` row whose `race_day_from` to `race_day_until` holds today, the server's local date.
+`recompute` stores those days past the newest run, so the best run still in the 90 days is served however long ago the last `recompute` was.
+When `run` is null there is no time up to `max_distance_m`, and the times above it stay.
+
+### `GET /api/predictions/races`
+
+What the race-day number was the day before each race, against its result: `race_scorecard.parquet`, newest first.
+Each has `activity_id`, `start_time_utc`, `utc_offset_s`, `distance_m`, `result_s`, `predicted_time_s`, `from_best_run` and `has_much_faster_part`.
+`predicted_time_s` is null when nothing predicted the race, and `distance_m` and the rest when no trusted effort says what it was, as for a run that reads a few percent short of a standard distance.
+`has_much_faster_part` is true when that is because a shorter effort is much faster than the whole run, which is a shorter race recorded with its warm-up or a race where the runner faded; if the whole run was the race, its official distance scores it.
+`races` is empty until a run is marked with `correct race` or given an official distance.
+
 ### `GET /api/predictions/history`
 
 The prediction at one distance after each run, from the same stored columns, so its last point is what `/api/predictions` serves at that distance.
 
 `distance_m` is required and in metres, from 1000 to 100 000 (`MAX_HISTORY_DISTANCE_M`); outside that, `inf` and `nan` included, the request is 422.
-It is any distance in that range, not only one of `VDOT_DISTANCES_M`, because a plan's goal can be any distance; Progression asks at the progression payload's `distance_m` and Trends at a prediction row's.
+It is any distance in that range, not only one of `VDOT_DISTANCES_M`, because a plan's goal can be any distance; Records asks at the progression payload's `distance_m` and Trends at a prediction row's.
 
 The response is `distance_m` and `points`, oldest first, one per `fitness_series` row with either VDOT, `queries.prediction_vdot_history`.
 Each point has `activity_id`, `start_time_utc`, `utc_offset_s`, `best_efforts_vdot`, `best_efforts_s`, `best_efforts_low_s`, `best_efforts_high_s`, `ordinary_runs_s`, `ordinary_runs_low_s` and `ordinary_runs_high_s`.
 Either model may be null on its own.
 The ordinary-runs band is null exactly when `ordinary_runs_s` is; the best-efforts band is null where `best_efforts_s` is, and on every point of a history that has not yet scored a year of days around race-like efforts, runs that gave a threshold reading and races.
 `utc_offset_s` is the run's own, joined from `activities`, so a view dates each point on the athlete's local day, as "The contract" above requires.
-`best_efforts_vdot` is served beside its time for the Plan view's VDOT outlook, which draws the same series in VDOT.
+`race_day` is `/api/predictions`', with its one time at `distance_m`.
+`best_efforts_vdot` is the same prediction in VDOT, the unit a plan week's `expected_vdot` is in.
 
 ### `GET /api/progression/{distance_key}`
 
@@ -627,7 +720,7 @@ An ineligible run stays on the route and in the response, marked `eligible: fals
 `direction` is `forward` or `reverse` against the route's earliest run, the one whose id is `route_id`, never against a compass bearing, so it reads relative to that run's trace; every run of an out-and-back is `forward`.
 
 `GET /api/activities/{id}` gains a `route` field for a running activity `analysis.routes` grouped: `route_id`, `name`, `run_count`, this run's own `rank` (null when ineligible) and `direction`.
-Null for a run in no route and for a non-running activity, the same two cases `derived` collapses, and for the same reason: `analysis.routes` only ever considers an outdoor GPS running activity, so neither case has a row to project.
+Null for a run in no route and for a non-running activity, the same two cases `derived` collapses, and for the same reason: `analysis.routes` only ever considers an outdoor GPS running activity that is not on a track, so neither case has a row to project.
 Explicitly null rather than omitted, like `derived`, so the frontend can tell "no route" from a field it forgot to ask for.
 
 ### `GET /api/territory`
@@ -655,7 +748,8 @@ Measured over the real store on 2026-10-03: 11 regions, 33 parts, 5,018 outline 
 
 ### `GET /api/basemap`
 
-The manifest's areas - each an id and its box in degrees - plus the OpenStreetMap attribution text every served map must carry.
+The manifest's areas - each an id and its box in degrees - plus the OpenStreetMap attribution text every served map must carry, and `sprites`, the flavours whose sprite sheets the store holds.
+A store fetched before the dark theme lists `grayscale` and `light` alone until `activity-analysis tiles` runs again, which then fetches the fonts and sprites and no area.
 An empty list, not a 404, when `data/basemap/` or its manifest does not exist: nobody has run `activity-analysis tiles` yet, which is a real state rather than an error.
 A manifest that exists but does not parse - corrupt JSON, or an entry missing a field - is refused rather than guessed at: 503, with `detail` naming the manifest's path and saying to delete it and rerun `activity-analysis tiles`.
 `tiles` refuses the same manifest with the same message rather than overwrite it, and with the file gone it plans every area afresh and fetches the assets again.
@@ -681,8 +775,8 @@ Excluded from the OpenAPI schema for the same reason as the archive route: MapLi
 ### `GET /api/plans`
 
 The training plans `activity-analysis plan` wrote under `data/plans/`; `docs/reference/plans.md` has how a plan is written, checked and stored.
-**This router computes nothing, and it reads the plans as files, never through DuckDB**, like the basemap.
-It is read-only: proposing, accepting and rejecting stay in the CLI.
+**This router computes nothing but the two expected times and the odds below, and it reads the plans as files, never through DuckDB**, like the basemap.
+Proposing happens in the CLI or the planning chat; accepting and rejecting in the CLI or, under `serve --planner`, the two button routes in "The planner".
 
 `items` is one entry per goal, newest first by when its first version was written: `goal_id`, the goal's `status`, `distance_m`, `target_time_s` and `race_date`, and `accepted_version` and `pending_version`, each a version number or null.
 The distance, target and race date come from the goal's pending version, else its accepted one, else its newest, since a revision may change the goal and a rejected or withdrawn one never described it.
@@ -692,10 +786,20 @@ An empty list, not a 404, when no plan was ever proposed and `data/plans/` does 
 **One unreadable file fails the whole list.**
 The list reads every goal's index, its first version, for the order, and the version whose figures it shows, pending else accepted else newest, so a file under `data/plans/` that is missing, unreadable or does not validate is 503, with `detail` naming the file and the reason, until the file is fixed or moved out.
 
+### `GET /api/plans/rules`
+
+The training rules every plan is checked against: `version`, `rounding`, `rules` and `sources`, from `rules.json` in the package.
+`docs/reference/plans.md`, "The training rules", has the fields.
+A plan names rules by id, in `rules` and `rule_exceptions`, and a rule names its sources by id, so a client joins the three.
+`text` and `limits` arrive with their numbers filled in.
+It reads no store, so it answers without one, and it is declared before the route below, which would read `rules` as a goal id; `propose` refuses a goal of that name.
+
 ### `GET /api/plans/{goal_id}`
 
-One goal: `goal_id`, its `status`, and `versions`, oldest first, each a `number`, a `status`, `plan`, the stored version whole, and `expected_prediction`.
+One goal: `goal_id`, its `status`, and `versions`, oldest first, each a `number`, a `status`, `plan`, the stored version whole, `expected_prediction` and `expected_race_time`.
 `expected_prediction` is one `{local_date, time_s}` per week with an `expected_vdot`, dated the week's Sunday or the race date if that comes first, with `time_s` the goal distance's time at that VDOT from `time_for_vdot`, the inverse `/api/predictions` uses; it is `[]` for a version with no `expected_vdot`, and nothing is stored.
+`expected_race_time` is what the athlete could race the goal distance in: `points`, two `{local_date, time_s, low_s, high_s}`, the day the version was written in the server's timezone at `assessment.estimate_s` and race day at the `improvement` rule's typical gain, straight between, with `low_s` the fast edge.
+Without a line `points` is `[]` and `missing` says why, `written_after_race`, `newcomer` or `no_estimate`, and is null otherwise; `docs/reference/math/predictions.md`, "The expected race time", has the rule.
 `plan` is the draft Claude wrote plus the `provenance` `propose` stamped on it, with every field as `src/activity_analysis/plan/models.py` defines it: speeds in m/s, distances in metres, durations in seconds, heart rates in bpm, and dates as the athlete's local calendar dates.
 Withdrawn and rejected versions are served too; the view decides which to draw.
 
@@ -703,11 +807,24 @@ Withdrawn and rejected versions are served too; the view decides which to draw.
 A file that is missing, unreadable or does not validate is 503 naming it, as for the list.
 The context file each version was written from, `v<NNN>.context.json`, which its citations point into, is not served by either route.
 
+### `GET /api/plans/{goal_id}/odds`
+
+The chance of reaching the target, on each day from the goal's first version to `version`'s last, `docs/reference/math/goal-odds.md`.
+`version` is required; an unknown goal or version is 404.
+
+`points` are oldest first, each a `local_date`, the `version` in force that day with its `target_time_s` and `race_date`, and the `probability` from 0 to 1, unrounded.
+A day without odds is left out, and `reason` says why the newest day has none; it is null when the last point is that day's.
+`races` is `{races, ahead}`, how many past races had a best-efforts value the day before and how many beat it, or null under five such races.
+
+**It joins the plans to the stored series on read**, `plan/odds.py`: a version's gap on a day, counted in `prediction_errors.parquet`.
+`recompute` never reads a plan, and a plan is written and accepted between two of them, so stored odds would be missing for the plan just accepted.
+It reads no canonical data but run distances and dates, and recomputes no metric.
+
 ### `GET /api/athlete-log`
 
 The body entries `activity-analysis log` wrote to `data/athlete_log.json`, which Trends marks on its training load chart; `docs/reference/derived-layer.md`, "The athlete log", has the file.
 **This router computes nothing, and it reads the file on every request, never through DuckDB**, like the plans, so an entry shows from the next request after it was logged, with no recompute and no restart.
-It is read-only: body entries are logged in the CLI.
+It is read-only: body entries are written by `log` in the CLI and by the planning chat's tools.
 
 `entries` holds the entries dated from `from` through `to`, both inclusive local dates and both optional, oldest first, each as `src/activity_analysis/athlete_log.py`'s `BodyEntry` stores it: `id`, `date`, `site`, `status` (`niggle`, `injury` or `resolved`), `severity` from 0 to 10, `note` or null, and `recorded_at` in UTC.
 The log is `athlete_log.served_athlete`'s, the athlete every `log` command writes by default; `docs/reference/plans.md`, "The athlete log", has the rule.
@@ -718,7 +835,7 @@ A file that is unreadable or does not validate is 503 naming it, as an unreadabl
 ### Run efforts
 
 How hard each run felt, RPE 1 (very easy) to 10 (maximal) with an optional note, in the same file as the body entries, `src/activity_analysis/api/routers/efforts.py`.
-The `/training-plan` skill asks for it at each revision and `plan context` carries it as each recent run's `rpe` and `rpe_note`; the activity page and the Plan view set it (`docs/reference/frontend.md`, "Perceived effort").
+Claude asks for it at each plan revision and `plan context` carries it as each recent run's `rpe` and `rpe_note`; the activity page and the Plan view set it (`docs/reference/frontend.md`, "Perceived effort").
 Read as a file on every request, never through DuckDB, so a value set shows from the next request with no recompute.
 
 `GET /api/efforts` answers `items`, every logged effort in the order logged, each as `athlete_log.py`'s `RunEffort` stores it: `activity_id`, `rpe`, `note` or null, and `recorded_at` in UTC.
@@ -740,6 +857,81 @@ The server binds to loopback by default and has no authentication, as for every 
 A page on another origin cannot send a `PUT` or `DELETE` without a CORS preflight, which the server never answers, but a page that rebinds its own domain to 127.0.0.1 sends them as its own origin, with no preflight.
 What stops it is the `Host` check in "Which hosts are served", above: such a request names the page's domain and is refused before any route runs.
 Serving beyond loopback with `--host` exposes the writes as it exposes the reads.
+
+### Track lanes
+
+The average lanes a track run was run in, which `recompute` measures its time on the track along, in `src/activity_analysis/api/routers/track_lanes.py`.
+`docs/reference/math/track-runs.md`, "Correcting the distance from the lane", has what they change.
+
+`PUT /api/activities/{id}/track-lanes` takes `{"rep_lane": 1 to 8 in halves, "rest_lane": the same, 7.5 when left out}`, stores it and answers as `GET` does.
+`DELETE` removes the lanes and answers 204.
+Both go through `corrections.update`, which every `activity-analysis correct` command that writes calls too, and which holds a lock across its read and write as `athlete_log.update` does.
+
+**No route recomputes.**
+A `recompute` rebuilds the whole derived layer, over a minute on a long history, so the numbers change at the next one: `pull` and `ingest` run it when the corrections changed, as does `activity-analysis recompute`.
+Until then `GET` says so:
+
+| field | what it is |
+| --- | --- |
+| `lanes` | `rep_lane`, `rest_lane` and `recorded_at` as `data/corrections.json` holds them now, or null |
+| `state` | `none`; `pending`, saved or removed and waiting for a `recompute`; `applied`; `not_applied`, a `recompute` that started after they were saved could not use them; `overridden`, the run has an official distance, which wins |
+| `effect` | the recorded and the corrected distance on the track and of the whole run, with `rep_warning`, a sentence on a rep lane outside the watch's usual error, or null; null with no lanes, or with ones that cannot be applied |
+| `official_distance_m` | the run's official distance, or null |
+| `reason` | why no lane, or not these, can be applied, or null |
+
+`effect` is read from sums `recompute` stored in `track_runs`, so it is arithmetic on stored values and not a metric computed on read, and `tests/test_track_lanes_pipeline.py` checks that the next `recompute` gives the same distance.
+`corrections.json` is read as a file on every request.
+
+`GET /api/activities/{id}/track-lanes/records?rep_lane=&rest_lane=` says what saving those lanes would do to the all-time records, and with no `rep_lane` what removing the stored ones would.
+`held` lists the distances whose record this run holds, whose times change, and `may_set` those it does not hold and may take once its distance grows or shrinks; both are empty when the save would change no distance.
+`may_set` scales the run's stored efforts by one factor, while `recompute` measures each again along the lanes, so it says may.
+
+| status | when |
+| --- | --- |
+| 404 | `GET` and `PUT` for an activity that is not a track run; `DELETE` for a run with no lanes. `DELETE` takes the id of a run no longer stored, as `correct lanes ID --clear` does. |
+| 422 | a lane outside 1 to 8 or not a whole or half one, a missing `rep_lane`, a field the body does not define, lanes that change the distance on the track by more than 15%, a trace that measured no rep, or a store not recomputed since `ANALYSIS_VERSION` 31. Nothing is written. |
+| 503 | the corrections file is unreadable or does not validate; it is left as it is. |
+
+What "Run efforts" says of who is asking holds here too.
+
+## The planner
+
+`serve --planner` mounts the planning chat, `src/activity_analysis/api/routers/planner.py`: the server runs the planning conversation with Claude through the `anthropic` SDK, and the routes above carry it to the browser.
+`docs/reference/plans.md`, "The planning chat", has the agent loop, its tools and its prompt; this section has the HTTP side.
+Plain `serve` mounts none of these routes, which `tests/test_api_planner.py` checks, and `tests/test_api_efforts.py` checks that its only routes that write are the run efforts' and the track lanes'.
+`activity-analysis openapi` builds the app with the planner, so the generated frontend types cover these routes.
+
+**The key is read on every request and never served.**
+`planner/key.py` reads `ANTHROPIC_API_KEY`, else `~/anthropic/key.txt`, as `pull` reads Garmin's key.
+`GET /api/planner` answers `available: false` with a `reason` naming both places when neither holds a usable key, so a key added while the server runs works from the next request.
+No response, log line or event carries the key, and the error messages from a failed request name the problem without it.
+
+**A conversation is held in memory.**
+At most 20 live at once: a new one drops the oldest idle ones, and never one whose turn still runs; a restart drops them all, and the panel then starts a new one.
+What a conversation wrote stays: log entries and proposals are in the store.
+Each conversation has a cap of 80 requests to Claude, `planner/session.py`'s `ROUND_CAP`; reaching it closes the conversation.
+
+**A turn runs in its own thread, and the response follows it.**
+`POST .../messages` starts the turn and streams its events as `application/x-ndjson`, one JSON object per line, until `turn_end`.
+The turn runs on whether or not anyone reads the stream, so a closed tab loses nothing: `GET .../events?after=N` sends the events from index `N` on and follows a running turn to its end, and `GET .../sessions/{id}` returns every event but the text deltas, with `next_seq`, the cost so far, the rounds, and whether a turn is running.
+A message while a turn runs is 409, as is one to a conversation past its cap; an unknown conversation is 404.
+While a slow tool runs the stream sends `{"type": "keepalive"}` every 15 seconds, which carries no `seq`.
+
+The events, each with a `seq` counting from 0 in the conversation: `user`, `thinking` (a request to Claude started), `text_delta` (a piece of Claude's reply as it streams), `assistant` (the reply's whole text), `tool_start` and `tool` (a tool call, then its one-line summary, its output shortened, whether it failed, and `wrote`, whether it changed the store), `proposal` (the goal and version number `propose_draft` stored), `cost` (the running cost in US dollars and the rounds), `error`, and `turn_end` (the cost, the rounds and whether the conversation closed).
+The cost is each request's reported token usage at the model's list prices, `planner/session.py`'s `PRICE`, so it estimates what the Console bills.
+
+**Accept and reject are the only plan decisions the app makes, and only by the buttons.**
+`POST /api/plans/{goal_id}/accept` and `/reject` take the version the button was on, `{"version": N}`, and call the store as `plan accept` and `plan reject` do, and answer the goal, the version number and its new status; accept also rewrites the plan snapshot into `$ACTIVITY_ANALYSIS_PLAN_SNAPSHOT_DIR` as `plan accept` does, and `snapshot` names where it went or why it was not written.
+404 for an id that does not match the goal id pattern or has no `index.json`, and 409 when `N` is no longer the pending version, so a proposal the chat wrote after the page was drawn is never decided unseen, or with the store's reason when the goal has nothing pending.
+The chat has no tool that accepts or rejects.
+
+**No route checks who is asking.**
+The server binds to loopback by default, and nothing else stands in front of these routes: no authentication, and no `Origin` check.
+Every writing route takes a JSON body, `{}` to start a conversation, and refuses any other content type with 422, so a request from a page on another origin needs the browser's CORS preflight, which the server does not answer; `tests/test_api_planner.py` sends the `text/plain` body a cross-site form could.
+A page can get around the preflight by DNS rebinding: it points its own hostname at 127.0.0.1, and its requests to the server are then same-origin.
+They still carry that hostname in the `Host` header, which the check in "Which hosts are served", above, refuses with 400 before any route runs, so a rebinding page can neither drive the chat nor decide a version; `tests/test_api_planner.py` sends such requests to these routes.
+A wildcard bind skips that check.
+Serving the planner beyond loopback needs authentication and an `Origin` check first.
 
 ## Connection model
 
@@ -768,7 +960,7 @@ Rebuilding the views after a publish costs one `connect()`, 390 ms there, paid o
 The next request reads it whole.
 
 The web app caches every response until the page is reloaded (`staleTime: Infinity` in `web/src/main.tsx`), so a reload is what shows a recompute in an open tab.
-An effort the page sets is the exception: `web/src/api/efforts.ts` sets the efforts query to the server's answer and invalidates it after each write.
+Two exceptions: an effort the page sets, where `web/src/api/efforts.ts` sets the efforts query to the server's answer and invalidates it after each write, and the planning chat, where a tool call that wrote and an Accept or Reject mark every cached response stale, and the page refetches what it shows.
 
 Measured against the real store, 1944 activities and 817089 grid rows:
 
@@ -846,6 +1038,7 @@ A whole-file request with no `Range` header is a plain 200 over the 4 KiB `minim
 A router function returning the right dictionary proves nothing about the route it is mounted on or the parameters FastAPI parses for it.
 
 Fixtures in `tests/conftest.py` build a store by running the real `ingest` and the real `recompute` over the committed sample activities.
+The store is built once per test process, and `ingested_store` gives each test its own copy, which it may change.
 Two store states are covered by fixtures, `ingested_store` and an empty one, because each has produced a different class of bug here.
 The states the five committed runs do not come in are built by mutating that store rather than by adding fixture files:
 
@@ -853,8 +1046,6 @@ The states the five committed runs do not come in are built by mutating that sto
 | --- | --- | --- |
 | a run with no derived layer | dropping its row from `activity_metrics.parquet` and unlinking its grid | the `recompute` branch of `derived_absent_reason`, on the detail view and the stream 404 |
 | an activity that is not a run | rewriting one row's `sport` and re-running `recompute` | the running-only branch of the same |
-| an activity with no recorded sport | ingesting the committed reference GPX with its track `type` removed | that the null bucket `/api/sports` reports is selectable as `sport=unknown` |
-| a store written before a column existed | dropping a column from a stored derived Parquet file | that a missing flag is served as null rather than as false, on the grid and on the derived tables alike |
 
 Both branches of `derived_absent_reason` are asserted in both directions, because each message is wrong for the other's case and a one-sided assertion would not notice the swap.
 

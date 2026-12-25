@@ -48,7 +48,7 @@ type PlanDetail = S['PlanDetail']
 type ActivitySummary = S['ActivitySummary']
 
 function session(id: string, date: string, over: Partial<Session> = {}): Session {
-  return { id, date, kind: 'easy', title: id, description: '', steps: [], ...over }
+  return { id, date, kind: 'easy', title: id, description: '', rules: [], steps: [], ...over }
 }
 
 function version(
@@ -139,8 +139,17 @@ describe('changedSessionIds', () => {
     expect([...changedSessionIds(accepted, pending)].sort()).toEqual(['a', 'b', 'c'])
   })
 
+  it('leaves out a session whose rule ids alone differ, and keeps one that also changed distance', () => {
+    const accepted = version([a, b])
+    const pending = version([
+      { ...a, rules: ['single-run'] },
+      { ...b, rules: ['single-run'], planned_distance_m: 9000 },
+    ])
+    expect([...changedSessionIds(accepted, pending)]).toEqual(['b'])
+  })
+
   it('is empty for identical versions regardless of key order, and without an accepted version', () => {
-    const reordered = { steps: a.steps, description: '', title: 'a', kind: 'easy', date: '2027-02-01', id: 'a' } as Session
+    const reordered = { rules: a.rules, steps: a.steps, description: '', title: 'a', kind: 'easy', date: '2027-02-01', id: 'a' } as Session
     expect(changedSessionIds(version([a, b]), version([reordered, b])).size).toBe(0)
     expect(changedSessionIds(null, version([a])).size).toBe(0)
   })
@@ -234,8 +243,8 @@ describe('outcomeBySession', () => {
 describe('weeklyDistance', () => {
   it('sums runs per Monday week and leaves future weeks null', () => {
     const weeks: S['Week'][] = [
-      { start_date: '2027-02-01', phase: 'build', focus: '', planned_distance_m: 30000, detailed: false, sessions: [] },
-      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 32000, detailed: false, sessions: [] },
+      { start_date: '2027-02-01', phase: 'build', focus: '', planned_distance_m: 30000, detailed: false, rules: [], sessions: [] },
+      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 32000, detailed: false, rules: [], sessions: [] },
     ]
     const v = version([], { weeks })
     const runs = runsByLocalDay([
@@ -252,8 +261,8 @@ describe('weeklyDistance', () => {
 
   it('lists the weeks in date order, as the calendar numbers them', () => {
     const weeks: S['Week'][] = [
-      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 32000, detailed: true, sessions: [] },
-      { start_date: '2027-02-01', phase: 'build', focus: '', planned_distance_m: 30000, detailed: true, sessions: [] },
+      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 32000, detailed: true, rules: [], sessions: [] },
+      { start_date: '2027-02-01', phase: 'build', focus: '', planned_distance_m: 30000, detailed: true, rules: [], sessions: [] },
     ]
     const v = version([], { weeks })
     expect(weeklyDistance(v, new Map(), new Date(2027, 1, 6)).map((w) => w.startDate)).toEqual([
@@ -358,7 +367,7 @@ describe('sessionStates', () => {
 describe('a session run a day early or late', () => {
   it.each(countedContract.cases)('$name', ({ sessions, outcomes, runs, counted }) => {
     const summaries = runs.map((r) => activitySummaryFixture(r))
-    const v = { ...version(sessions as Session[]), outcomes: outcomes as S['Outcome'][] }
+    const v = { ...version(sessions as unknown as Session[]), outcomes: outcomes as S['Outcome'][] }
     const states = sessionStates(v, runsByLocalDay(summaries), new Date(2027, 2, 31))
     const got = Object.fromEntries(
       sessions.map((s) => [s.id, countedRuns(states.get(s.id), summaries).map((r) => r.activity_id)]),
@@ -368,7 +377,7 @@ describe('a session run a day early or late', () => {
 
   it('is done but not missed, the day after, and done early before its day', () => {
     const [first] = countedContract.cases
-    const v = version(first?.sessions as Session[])
+    const v = version(first?.sessions as unknown as Session[])
     const fri = activitySummaryFixture(first?.runs[0] ?? {})
     const states = sessionStates(v, runsByLocalDay([fri]), new Date(2027, 1, 12))
     expect(states.get('thu-tempo')).toEqual({ state: 'ran', runs: [fri] })
@@ -383,7 +392,7 @@ describe('a session run a day early or late', () => {
 
 describe('nextWeek', () => {
   function week(start: string, sessions: Session[], detailed = true): S['Week'] {
-    return { start_date: start, phase: 'build', focus: '', planned_distance_m: 30000, detailed, sessions }
+    return { start_date: start, phase: 'build', focus: '', planned_distance_m: 30000, detailed, rules: [], sessions }
   }
   const v = version([], {
     weeks: [
@@ -424,15 +433,17 @@ describe('sessionEntries', () => {
           focus: '',
           planned_distance_m: 0,
           detailed: true,
+          rules: [],
           sessions: [session('w2-b', '2027-02-10'), session('w2-a', '2027-02-09'), session('w2-c', '2027-02-10')],
         },
-        { start_date: '2027-02-15', phase: 'base', focus: '', planned_distance_m: 0, detailed: false, sessions: [] },
+        { start_date: '2027-02-15', phase: 'base', focus: '', planned_distance_m: 0, detailed: false, rules: [], sessions: [] },
         {
           start_date: '2027-02-01',
           phase: 'build',
           focus: '',
           planned_distance_m: 0,
           detailed: true,
+          rules: [],
           sessions: [session('w1-a', '2027-02-02')],
         },
       ],
@@ -596,6 +607,7 @@ describe('checkpointSessions', () => {
         sessionId: 'long',
         date: '2027-02-02',
         kind: 'long',
+        title: 'long',
         targetDistanceM: null,
         description: 'Long run at goal effort',
         targetS: null,
@@ -604,6 +616,7 @@ describe('checkpointSessions', () => {
         sessionId: 'tt',
         date: '2027-02-04',
         kind: 'time_trial',
+        title: 'tt',
         targetDistanceM: 3000,
         description: '3 km time trial',
         targetS: 690,
@@ -633,13 +646,21 @@ describe('checkpointSessions target distance', () => {
     ).toBe(5000)
   })
 
-  it('is null for a time trial of repeats, of several work steps or of none', () => {
+  it('is the whole effort of a time trial paced in parts, and null for repeats, broken up work or none', () => {
     const run = (steps: Session['steps']) =>
       target(session('tt', '2027-02-04', { kind: 'time_trial', planned_distance_m: 9000, steps }))
     expect(run([{ role: 'work', repeat: 3, distance_m: 1000 }])).toBeNull()
     expect(
       run([
+        { role: 'warmup', repeat: 1, distance_m: 2000 },
         { role: 'work', repeat: 1, distance_m: 1000 },
+        { role: 'work', repeat: 1, distance_m: 2000 },
+      ]),
+    ).toBe(3000)
+    expect(
+      run([
+        { role: 'work', repeat: 1, distance_m: 1000 },
+        { role: 'recovery', repeat: 1, duration_s: 90 },
         { role: 'work', repeat: 1, distance_m: 2000 },
       ]),
     ).toBeNull()
@@ -738,6 +759,7 @@ describe('raceSetsEstimate', () => {
     focus: '',
     planned_distance_m: 30000,
     detailed: true,
+    rules: [],
     sessions: [],
   })
 
@@ -820,9 +842,9 @@ describe('archivedByAccepting', () => {
 describe('planSpan', () => {
   it('runs from the first Monday to the day after the last Sunday, the API\'s exclusive end', () => {
     const weeks: S['Week'][] = [
-      { start_date: '2027-02-15', phase: 'build', focus: '', planned_distance_m: 0, detailed: true, sessions: [] },
-      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 0, detailed: true, sessions: [] },
-      { start_date: '2027-03-08', phase: 'taper', focus: '', planned_distance_m: 0, detailed: false, sessions: [] },
+      { start_date: '2027-02-15', phase: 'build', focus: '', planned_distance_m: 0, detailed: true, rules: [], sessions: [] },
+      { start_date: '2027-02-08', phase: 'build', focus: '', planned_distance_m: 0, detailed: true, rules: [], sessions: [] },
+      { start_date: '2027-03-08', phase: 'taper', focus: '', planned_distance_m: 0, detailed: false, rules: [], sessions: [] },
     ]
     expect(planSpan(version([], { weeks }))).toEqual({ from: '2027-02-08', to: '2027-03-15' })
   })
@@ -843,6 +865,7 @@ describe('calendarWeeks', () => {
         focus: '',
         planned_distance_m: 30000,
         detailed: true,
+        rules: [],
         sessions: [session('w2-long', '2027-02-14', { kind: 'long' })],
       },
       {
@@ -851,6 +874,7 @@ describe('calendarWeeks', () => {
         focus: '',
         planned_distance_m: 28000,
         detailed: true,
+        rules: [],
         sessions: [session('w1-easy', '2027-02-02'), session('w1-strides', '2027-02-02', { kind: 'strides' })],
       },
     ]
@@ -871,7 +895,7 @@ describe('calendarWeeks', () => {
 
   it('gives an outline week no days, but keeps the runs done in it', () => {
     const weeks: S['Week'][] = [
-      { start_date: '2027-02-01', phase: 'base', focus: 'Volume', planned_distance_m: 30000, detailed: false, sessions: [] },
+      { start_date: '2027-02-01', phase: 'base', focus: 'Volume', planned_distance_m: 30000, detailed: false, rules: [], sessions: [] },
     ]
     const runs = runsByLocalDay([run('r1', '2027-02-07T07:00:00Z', 3600, 8000), run('r0', '2027-01-31T07:00:00Z', 3600, 5000)])
     const [outline] = calendarWeeks(version([], { weeks }), runs)

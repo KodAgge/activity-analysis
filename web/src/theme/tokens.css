@@ -1,12 +1,25 @@
+/*
+ * Two themes, one set of names. Everything here is the light theme or holds
+ * in both; the dark theme's colours are the last block of this file, and a
+ * colour added here needs its counterpart there. `rampContrast.test.ts`
+ * holds both to the same bars.
+ */
 :root {
+  color-scheme: light;
+
   --page: #E9EEF1;
   --panel: #F2F5F7;
   --raised: #FFFFFF;
+
+  /* The ground a mark knocks out against: a label's halo, a hollow point,
+     the hairline between two bands. The page here, and white inside a
+     `components/Card`, which sets it for everything in it. Canvas charts
+     read it off their own element, `cssVar('--surface', u.root)`. */
+  --surface: var(--page);
   --border: #D3DDE4;
 
-  /* The outline of a *control* that is currently doing nothing: an
-     unselected filter chip, and anything else that has to be findable
-     before it has been used.
+  /* The outline of a *control* that is currently doing nothing, and
+     anything else that has to be findable before it has been used.
 
      Separate from `--border`, which is the edge of a surface, for the same
      reason `--chart-rule` had to leave `--grid`: a hairline that only has
@@ -19,11 +32,7 @@
      its unselected chip border is rgb(96,96,92) on a rgb(20,20,20) page,
      2.92:1, where `--border` was 1.18:1 against ours - six times fainter,
      and a critic measuring the two rows side by side found our unselected
-     chips vanished entirely at a third scale. #7A8B9C is 2.99:1.
-
-     Worth recording as a cross-check that the palette is calibrated
-     against the same source: the reference's *selected* chip border is
-     4.40:1 on its page and `--ink-dim` is 4.39:1 on ours. */
+     chips vanished entirely at a third scale. #7A8B9C is 2.99:1. */
   --border-strong: #7A8B9C;
   --grid: #DCE4EA;
 
@@ -48,7 +57,9 @@
      reference's own figure. */
   --chart-rule: #A5B3C0;
   --ink: #10243A;
-  --ink-dim: #5A7086;
+  /* 4.5:1 or more on every ground it is text on. The closest is a tinted
+     row, 10% `--accent` over `--page`. */
+  --ink-dim: #506377;
   --accent: #bd1f44;
 
   /* The hover readouts' drop shadow. Ink at 12%, so it is the page's own
@@ -65,7 +76,8 @@
   --series-5: #007742;
 
   /* The two kinds of other sport the plan calendar draws beside the runs:
-     cardio, a ride, tennis or a walk, and the gym. Hues no session kind
+     the gym, and every other sport, whose blue is also other cardio's in
+     the load charts. Hues no session kind
      takes, blue and orange, since on the Plan view a colour says a kind;
      each card also names its sport, so the hue is never read alone.
      sessionMarks.test.ts holds the text on their tints to 4.5:1. */
@@ -129,7 +141,10 @@
   --zone-3: #dd656d;
   --zone-4: #ca3449;
   --zone-5: #a6002b;
-  --zone-below: #DCE4EA;
+  /* Zone 0, below the first boundary: the shell's cool grey, a shade lighter
+     than zone 1 so the order still runs light to dark. It was `--grid`'s own
+     value, and an invisible bar. `rampContrast.test.ts` holds both. */
+  --zone-below: #B8C6D1;
 
   /* ---------------------------------------------------------------------
      Type scale. Measured, not chosen.
@@ -187,6 +202,15 @@
      clear step over both the heading and a 14 px chip label's 9.8, and it
      stays under `--text-title` so the screen's own name is still the
      largest thing on it. */
+  --font-text: 'Schibsted Grotesk', system-ui, sans-serif;
+  /* `--font-text` with equal-width digits, for figures that stack in a
+     column or are read off an axis. Not `tabular-nums`: see global.css. */
+  --font-figures: 'Schibsted Figures', var(--font-text);
+
+  /* Capitals are for table heads and list bands;
+     every other label is in lower case. This is their one spacing. */
+  --tracking-caps: 0.06em;
+
   --text-title: 1.625rem;   /* 26px - the screen's own name, once per view */
   --text-heading: 1.0625rem; /* 17px - a section within the screen */
   --text-stat: 1.125rem;    /* 18px - a measured value, the thing being read */
@@ -200,7 +224,7 @@
 
   /* Strava sets every value and every title in the sans face at 700, and
      every label at 400. Nothing numeric is set in a mono face anywhere in
-     the six screenshots: `.mono` stays for columns that must align, not
+     the six screenshots: `.figures` is for columns that must align, not
      for stat values. */
   --weight-regular: 400;
   --weight-medium: 500;
@@ -212,12 +236,8 @@
      headline stat sits *under* that at 19.4 dp, a ratio of 0.91.
 
      It exists because one screen in this application is a single number
-     with a chart under it. On `views/Progression.tsx` the personal best is
-     the reason the screen is opened, and at `--text-title` - the ceiling
-     before this - a blind critic measured it at 226k of ink against 771k
-     for the word "Progression" and 1469k for a footnote. A number cannot be
-     the subject of a screen at a fifth of the ink of its own navigation
-     label.
+     with a map under it: Territory's total ground. A number set at
+     `--text-title` weighs less than the screen's own name beside it.
 
      52px is twice the digit height it had: `--text-title` at our cap ratio
      of 0.7031 gives an 18.3px cap, and this gives 36.6px. Use it for a
@@ -260,6 +280,15 @@
   --radius-card: 10px;
   --radius-pill: 999px;
 
+  /* The height of a select, a date field and a joined button, so controls
+     side by side stand in one row, and of a pill and a tab: 36px, drawn
+     inside the 44px touch target below. */
+  --control-height: 2.25rem;
+  --touch-target: 2.75rem;
+  /* How far a `::before` reaches past a drawn control to that height, from
+     inside the control's own 1px border. */
+  --touch-inset: calc((var(--control-height) - var(--touch-target)) / 2 - 1px);
+
   /* Strava separates a list row from the next with whitespace and a tonal
      band, never a rule: a luminance scan across 120 rows of the stats list
      finds no divider at all. A hairline is for the one place light mode
@@ -271,6 +300,22 @@
      not. Ink at 10%, same hue as `--shadow`. */
   --shadow-raised: 0 -2px 12px rgb(16 36 58 / 8%);
   --shadow-float: 0 4px 20px rgb(16 36 58 / 14%);
+
+  /* What a modal sheet lays over the page: dark in both themes, dark enough
+     that the page beside the sheet reads as covered, not as content cut off. */
+  --scrim: color-mix(in srgb, var(--ink) 65%, transparent);
+
+  /* A done session's fill, `--kind-done` in `sessionMarks.module.css`: how
+     much of the kind it holds, over which ground, and the text on it. Deep
+     in both themes, so its text is the light one in both. */
+  --done-share: 65%;
+  --done-ground: var(--ink);
+  --done-text: var(--raised);
+
+  /* MapLibre's own furniture, its buttons' glyphs and its attribution, is
+     black on white with the glyphs as images, which take no colour; the
+     dark theme turns it over whole. */
+  --map-furniture-filter: none;
 
   /* ---------------------------------------------------------------------
      Shell metrics.
@@ -313,21 +358,6 @@
      `--space-8` are the two rungs that covers. */
   --stat-gap: var(--space-2);
 
-  /* A stat's own label is 11.4 pt and its value 17.5 pt in the reference,
-     which is `--text-label` over `--text-stat`. Both are already tokens;
-     what is new is that the *unit* shares the value's size and weight.
-     Measured three times, on two different phones:
-       a km value  digit cap 40 px, k ascender 40 px, m x-height 29 px
-       a mi value  digit cap 20 px, m x-height 15 px
-       a km value  digit cap and k ascender equal
-     29/40 and 15/20 are both 0.725, which is this face's own x-height to
-     cap ratio - so the unit is set at the value's size, at the value's
-     weight, in the value's colour, after one ordinary word space. It is
-     a token rather than a literal only so a later screen that genuinely
-     needs to subordinate a unit has one place to do it. */
-  --stat-unit-size: 1em;
-  --stat-unit-weight: var(--weight-bold);
-
   /* Full-bleed, in a view that is inside the shell's own gutter. The
      reference splits its two sections with a rule that runs edge to edge
      (measured at x 5 and x 635 of a 640 px shot, so both margins), and a
@@ -338,75 +368,20 @@
 
   /* Chart geometry.
 
-     Plot height in the reference is 153 px between the top rule and the
-     zero axis, 94 pt, which is 24% of the 393 pt screen width. At our
-     412 px judging width that is 98 px, plus about 20 px of month labels.
-
-     We do not take that literally, for one reason: the reference draws a
-     smoothed area whose shape survives being 98 px tall, while twelve
-     bars carrying individually readable heights do not. `--chart-height`
-     is 11rem, which is 176 px including the axis, and `--chart-strip`
-     7rem for the full-history series, where 148 bars are a texture rather
-     than twelve readable quantities. The two differing is the point: the
-     old screen drew both at 240 px, which said they were equally
-     important, and they are not. */
-  --chart-height: 11rem;
-  --chart-strip: 7rem;
-
-  /* The trend charts' own height, and the one place this scale is not the
-     Overview's.
-
-     `--chart-height` is sized for twelve bars whose individual heights are
-     the reading. A trend chart carries 200-odd per-run marks over three
-     years, and its reading is where the mass of them sits, so its problem
-     is the opposite one: measured down the heart rate plot at 11rem, 82.3%
-     of the ink fell in the middle 40% of the height while the top 30% held
-     a single outlier, which renders as a haze rather than as a band.
-
-     The y range may not be clamped to cut that outlier out - deciding which
-     observations are exceptional is the analysis layer's call, the same one
-     `is_record` and `is_eligible` belong to it for - so the honest lever is
-     pixels. At 14rem the band holding four fifths of the marks gets 27%
-     more of them. Separate from `--chart-height` rather than a change to
-     it, because the Overview's bars were measured down to 11rem for a
-     reason and must not follow this. */
-  --chart-trend-height: 14rem;
-
-  /* The extra room a trend chart takes when it carries a second band for its
-     raw inputs - see `SUBJECT_BAND` in `charts/TrendChart.tsx` for when that
-     happens and why.
-
-     Added to whatever height the caller asked for rather than replacing it,
-     so the subject keeps the height it was sized for and the strip is not
-     taken out of it. 6.5rem gives the strip 83 CSS px of its own at the
-     standard height: a critic measured the first attempt at 27 px and read
-     it as "not a chart yet", and 80 px is the floor they named. */
-  --chart-trend-strip: 6.5rem;
-
-  /* The Trends training load chart: weekly TRIMP bars with three lines over
-     them, and form in a short panel underneath on the same date axis. The
-     bars' band is about the Overview's `--chart-height` and the form panel
-     about a third of it. uPlot builds the canvas at this box's height;
-     `web/tests/phase4.spec.ts` checks in a browser that it fills the box. */
-  --chart-load-height: 18rem;
-
-  /* The Trends heart-rate mix under it: one panel of weekly stacks, about
-     the load chart's bar band, on the same date axis. */
-  --chart-zone-mix-height: 11rem;
-
-  /* The progression scatter, which is taller again and for a different
-     reason: it is not a series but a cloud, and the band it has to separate
-     its points in is brutally uneven. Measured on the real 5 km history -
-     225 efforts - the middle half of the 155 eligible efforts spans 6.7%
-     of the axis, and the 5th to 95th percentile 22%. The axis stays
-     one continuous linear scale (see `docs/reference/frontend.md`), so
-     pixels are the only honest lever on that squeeze: at 20rem the
-     percentile band gets 57px where 15rem gave it 40.
-
-     Its own token rather than a shared one, for the reason
-     `--chart-trend-height` is: the Overview's chart is a different object
-     and must not be dragged taller by this one. */
-  --chart-progression-height: 20rem;
+     Four heights and no others, `charts/chartHeights.ts` in numbers:
+     - small, a compact chart under another, like the full-history strip;
+     - normal, a weekly or distribution chart, whose individual heights are
+       the reading (the reference's plot is 98px at 412px wide, plus month
+       labels);
+     - tall, a trend over years, whose reading is where a mass of marks
+       sits, and a chart of two panels;
+     - hero, the chart a screen is opened for, and a trend chart with a
+       second band for its raw inputs, which the band splits by fraction
+       (`SUBJECT_BAND` in `charts/TrendChart.tsx`). */
+  --chart-small: 7rem;
+  --chart-normal: 11rem;
+  --chart-tall: 14rem;
+  --chart-hero: 20rem;
 
   /* The y-axis label column, on the right the way the reference has it -
      its top tick label ends at x 600 of a 640 px shot whose right gutter is at 601,
@@ -428,8 +403,89 @@
 @media (min-width: 60rem) {
   :root {
     --gutter: var(--space-8);
-    /* A desktop column is three times the width, so the same plot is three
-       times flatter; the cloud needs the height back to stay a cloud. */
-    --chart-progression-height: 26rem;
+  }
+}
+
+/* ---------------------------------------------------------------------
+   The dark theme.
+   ---------------------------------------------------------------------
+   Graphite surfaces and the series colours of the "Chronograph" direction,
+   chosen for these surfaces, never an inversion of the light set: an
+   inverted palette fails the contrast bars. `theme/theme.ts` sets the
+   attribute. On a screen only, so paper takes the light set above whatever
+   the screen shows.
+
+   What keeps its meaning between the themes is order against the ground.
+   Light's sequential ramps run light to dark, away from white; these run
+   dim to bright, away from graphite, so the fast pace and zone 5 are the
+   strongest marks in both. Only a token whose value differs is here. */
+@media screen {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+
+    /* Lighter as a surface rises, as in the light theme, where white is the
+       top one. A shadow is nearly lost on graphite, so the step from the page
+       to a card, 1.11:1, is what draws the card's edge. */
+    --page: #0B0F14;
+    --panel: #11161C;
+    --raised: #161B22;
+    --border: #2C353F;
+    --border-strong: #6B7C8D;
+    --grid: #252D36;
+    --chart-rule: #4D5966;
+    --ink: #E6EDF3;
+    --ink-dim: #8F9DAB;
+
+    /* The light accent's crimson, lifted until it is text on a card: 5.16:1
+       there, and 4.73:1 on its own 8% tint. */
+    --accent: #F0566F;
+
+    --shadow: rgb(0 0 0 / 40%);
+    --shadow-raised: 0 -2px 12px rgb(0 0 0 / 35%);
+    /* With a ring, since what floats is often over a card of its own colour. */
+    --shadow-float: 0 0 0 1px var(--chart-rule), 0 4px 20px rgb(0 0 0 / 55%);
+    --scrim: rgb(0 0 0 / 65%);
+    --done-share: 38%;
+    --done-ground: var(--raised);
+    --done-text: var(--ink);
+    --map-furniture-filter: invert(0.9);
+
+    /* Chronograph's five, in the light set's order of hues so a series keeps
+       its colour between themes: crimson, violet, amber, teal, green. The
+       first was a magenta, #BF3584; it is the accent here, as in light, where
+       the records' line and the accent are one colour. Worst adjacent pair
+       under deutan or protan simulation: delta-E 14.4, green and teal, where
+       the light set's is 16.7. */
+    --series-1: #F0566F;
+    --series-2: #8E71F5;
+    --series-3: #BC7802;
+    --series-4: #0093AB;
+    --series-5: #009E48;
+
+    /* Light's blue and orange. The blue is a sky blue, since a deeper one is
+       the violet above under deutan simulation. */
+    --other-cardio: #6AAEFF;
+    --other-strength: #FF8A4C;
+
+    --pace-1: #3F86A3;
+    --pace-2: #6FB4CF;
+    --pace-3: #C4ECF9;
+    /* `--pace-2` at 50% over `--raised`, the card a trend chart stands on. */
+    --pace-band: #436879;
+
+    --pace-map-1: #5A8CF5;
+    --pace-map-2: #1FA3C0;
+    --pace-map-3: #3FB068;
+    --pace-map-4: #E3B341;
+    --pace-map-5: #E5484D;
+    --pace-map-stopped: #8291A0;
+    --pace-map-outline: #46515D;
+
+    --zone-below: #3B4652;
+    --zone-1: #7D3543;
+    --zone-2: #A04050;
+    --zone-3: #C44C5D;
+    --zone-4: #EA6472;
+    --zone-5: #FF9A9C;
   }
 }

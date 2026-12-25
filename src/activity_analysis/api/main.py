@@ -1,11 +1,16 @@
 """The FastAPI application.
 
 Bound to localhost, one athlete, and read-only but for the routes that set
-and remove a run's perceived effort (``routers/efforts.py``), which write
-the athlete log and nothing else. The API is a projection of the
-store rather than a second analysis engine: every number it returns is read
-from a Parquet column or produced by an aggregate DuckDB evaluates in the
-query, so a metric fix is a ``recompute`` and never an API change.
+and remove a run's perceived effort (``routers/efforts.py``), which write the
+athlete log and nothing else, and those that set and remove a track run's
+lanes (``routers/track_lanes.py``), which write the athlete's corrections and
+nothing else, unless the planner is mounted:
+``serve --planner`` adds the planning chat and the Plan view's Accept and
+Reject buttons, which write to the store (``api/routers/planner.py``).
+The API is a projection of the store rather than a second analysis engine:
+every number it returns is read from a Parquet column or produced by an
+aggregate DuckDB evaluates in the query, so a metric fix is a ``recompute``
+and never an API change.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 from fastapi import FastAPI, Request
@@ -39,10 +45,14 @@ from activity_analysis.api.routers import (
     records,
     routes,
     territory,
+    track_lanes,
     training,
     trends,
 )
 from activity_analysis.config import CorruptGenerationPointer, Paths, default_paths
+
+if TYPE_CHECKING:
+    from activity_analysis.api.routers.planner import Planner
 
 #: The names a browser on this machine reaches a loopback bind by.
 LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -81,16 +91,23 @@ class _NamedHostsOnly:
 
 
 def create_app(
-    paths: Paths | None = None, frontend: Path | None = None, host: str = "127.0.0.1"
+    paths: Paths | None = None,
+    frontend: Path | None = None,
+    host: str = "127.0.0.1",
+    planner: Planner | None = None,
 ) -> FastAPI:
     """An application serving the store at ``paths``, and the built frontend at ``frontend``.
 
     ``host`` is the address ``serve`` binds. A request whose ``Host`` header
     names neither it nor a loopback name is refused with a 400 before any
     route sees it, so a page that rebinds its own domain to this machine's
-    address cannot read the store or write an effort through the browser.
+    address cannot read the store or write to it through the browser.
     A wildcard bind is reached by whatever address the network gives it, so
     it accepts any name, as it accepts any client.
+
+    With ``planner``, it also serves the planning chat and the Accept and
+    Reject routes, which write to the store; without it, the only routes
+    that write are the run efforts' and the track lanes'.
 
     The store is opened in the lifespan, and every request takes a cursor
     over the derived generation the pointer names when it arrives, so a
@@ -112,7 +129,7 @@ def create_app(
 
     app = FastAPI(
         title="activity-analysis",
-        summary="The canonical and derived training store, read-only but for run efforts.",
+        summary="The training store, read-only but for run efforts and track lanes.",
         lifespan=lifespan,
     )
     # A grid is the one response large enough for this to matter: a full 1 Hz
@@ -143,6 +160,14 @@ def create_app(
     app.include_router(plans.router)
     app.include_router(athlete_log.router)
     app.include_router(efforts.router)
+    app.include_router(track_lanes.router)
+    if planner is not None:
+        # Imported here: the planner's tools import ``plan.context``, which
+        # imports this package, so a module-level import is a cycle.
+        from activity_analysis.api.routers import planner as planner_routes
+
+        app.state.planner = planner
+        app.include_router(planner_routes.router)
 
     @app.exception_handler(duckdb.Error)
     async def stale_store(request: Request, exc: Exception) -> JSONResponse:

@@ -40,9 +40,9 @@ async function referenceRun() {
 }
 
 /**
- * The demo store's training plan, and the day its newest version's data runs
- * through: the Plan view reads the browser's date for its current week, so the
- * clock is set to that day rather than left on the calendar's.
+ * The demo store's training plan, and the day its newest version was written,
+ * the store's `--end`: the Plan view reads the browser's date for its current
+ * week, so the clock is set to that day rather than left on the calendar's.
  */
 async function demoPlan() {
   const response = await fetch(`${BASE}/api/plans`)
@@ -51,7 +51,7 @@ async function demoPlan() {
   if (goal === undefined) throw new Error('the store has no plan: is it the demo store?')
   const detail = await (await fetch(`${BASE}/api/plans/${goal.goal_id}`)).json()
   const newest = detail.versions[detail.versions.length - 1]
-  return { goalId: goal.goal_id, day: newest.plan.provenance.data_through }
+  return { goalId: goal.goal_id, day: newest.plan.provenance.created_at.slice(0, 10) }
 }
 
 /** The demo store's busiest route, read from the server rather than named. */
@@ -71,13 +71,11 @@ async function busiestRoute() {
  * date, for a view that reads it.
  */
 const SCREENS = {
-  // The view's reason for existing, rather than the VO2max chart it opens on.
-  trends: { path: () => '/trends?period=all', section: 'Heart rate at the reference paces' },
-  // Both charts the README names, weekly distance and time in zone; from the
-  // top, the time-in-zone chart falls below the frame.
-  overview: { path: () => '/', section: 'Last 12 weeks' },
+  trends: { path: () => '/trends?period=all' },
+  overview: { path: () => '/' },
   activity: { path: async () => `/activities/${await referenceRun()}`, map: true },
-  progression: { path: () => '/progression?distance=5k' },
+  // Named after its picture in the README: the 5 km chart on Records.
+  progression: { path: () => '/records?distance=5k' },
   route: { path: async () => `/routes/${await busiestRoute()}`, map: true },
   // The demo's runs are a few fixture loops, so distance comes in clumps;
   // pace spreads, and the years show the trend.

@@ -19,6 +19,7 @@ import {
   scatterLayout,
   staircase,
   type EffortDatum,
+  placeBandLabels,
 } from './progressionMath'
 
 function day(date: string): number {
@@ -29,14 +30,38 @@ function effort(date: string, elapsed: number, isRecord = false): EffortDatum {
   return { t: day(date), valueS: elapsed, isRecord }
 }
 
+describe('placeBandLabels', () => {
+  const plot = { left: 0, right: 400, top: 20, bottom: 300 }
+  const level = (y: number) => [{ x: 0, y }, { x: 400, y }]
+  const band = (y: number) => ({ text: 'Age grade 60%', line: level(y) })
+
+  it('labels a band over its line at the left end, where nothing is drawn', () => {
+    expect(placeBandLabels([band(100)], plot, [], [])).toEqual([{ text: 'Age grade 60%', left: 4, baseline: 96 }])
+  })
+
+  it('moves the label along or under its line, off the records an improving athlete has there', () => {
+    const [label] = placeBandLabels([band(100)], plot, [], [{ x: 20, y: 95 }, { x: 20, y: 108 }])
+    expect(label?.left).toBeGreaterThan(26)
+    const [under] = placeBandLabels([band(100)], plot, [level(92)], [])
+    expect(under).toMatchObject({ left: 4, baseline: 113 })
+  })
+
+  it('keeps two close bands\' labels apart, and every label in the plot', () => {
+    const [first, second] = placeBandLabels([band(100), band(104)], plot, [], [])
+    expect(first?.left !== second?.left || Math.abs((first?.baseline ?? 0) - (second?.baseline ?? 0)) >= 15).toBe(true)
+    // Under a band at the foot is out of the plot, so a line over it is accepted.
+    expect(placeBandLabels([band(298)], plot, [level(290)], [])[0]?.baseline).toBe(294)
+  })
+})
+
 describe('scatterLayout', () => {
   const efforts = [effort('2025-01-01', 1500), effort('2025-06-01', 1400), effort('2025-12-01', 1450)]
   const layout = scatterLayout(efforts)
 
-  it('puts a faster effort lower on the chart, so improvement descends', () => {
-    // SVG y grows downward, so "lower on the chart" is a *greater* y.
-    expect(layout.y(1400)).toBeGreaterThan(layout.y(1500))
-    expect(layout.y(1400)).toBeGreaterThan(layout.y(1450))
+  it('puts a faster effort higher on the chart, so improvement climbs', () => {
+    // SVG y grows downward, so "higher on the chart" is a *smaller* y.
+    expect(layout.y(1400)).toBeLessThan(layout.y(1450))
+    expect(layout.y(1450)).toBeLessThan(layout.y(1500))
   })
 
   it('is one continuous linear axis, never broken or clipped', () => {
@@ -254,21 +279,20 @@ describe('readoutFlipsBelow', () => {
 })
 
 describe('timeAxisGutter', () => {
-  // Measured in Chromium with `getComputedTextLength` on the rendered
-  // chart: at `--text-caption` with tabular figures every glyph advances
-  // exactly 7px, so `50:00` is 35 and `1:00:00` is 49, and both direction
-  // words are 48.28.
+  // From the committed font's advances at 11px: a tabular digit is 6.98px and
+  // a colon 3.08, so `50:00` is 31.0 and `1:00:00` 41.1, and `Slower`, the
+  // wider direction word, is 35.8.
   it('reserves the column from the longest label, not an average one', () => {
-    // The fault a blind critic measured: a fixed 52px column left
-    // `1:00:00` clearing the gridline by 3px and `50:00` by 17.
     const gutter = timeAxisGutter(['30:00', '40:00', '50:00', '1:00:00'])
-    expect(gutter).toBeGreaterThanOrEqual(49 + 10)
+    expect(gutter).toBeGreaterThanOrEqual(41.1 + 10)
+    expect(gutter).toBeLessThan(41.1 + 12)
   })
 
   it('is never narrower than the two words that share the column', () => {
-    // A 400m ladder ticks `1:00` and `2:00`, four glyphs, 28px - but
-    // `SLOWER` and `FASTER` are in the same column and are 48.28.
-    expect(timeAxisGutter(['1:00', '2:00', '3:00'])).toBeGreaterThanOrEqual(48 + 10)
+    // A 400m ladder's `1:00` is 24px, narrower than `Slower` at 35.8.
+    const gutter = timeAxisGutter(['1:00', '2:00', '3:00'])
+    expect(gutter).toBeGreaterThanOrEqual(35.8 + 10)
+    expect(gutter).toBeLessThan(35.8 + 12)
   })
 
   it('grows for a ladder that needs more, so the longest tick always clears', () => {

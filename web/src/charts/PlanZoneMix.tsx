@@ -1,7 +1,8 @@
 import { Absent } from '../components/Absent'
-import { calendarDayOfDate } from '../format'
+import { calendarDayOfDate, wholeNumber } from '../format'
 import { ChartReadout, ReadoutGuide, type ReadoutContent } from './ChartReadout'
 import { PREDATES_HR_PLANNING } from '../components/plan/planLoadMath'
+import type { PlanMoment } from '../components/plan/planLoadMath'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
   PLAN_CHART_HEIGHT_PX,
@@ -14,7 +15,10 @@ import {
   wholeLadder,
 } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
-import type { PlanChartStat } from './PlanChartStats'
+import { unknownWeekText, weekStat } from './planWeekStat'
+import { settledText } from './chartStatus'
+import type { ChartStatus } from './chartStatus'
+import { PlotLoading } from './PlotLoading'
 import { usePanelWidth } from './usePanelWidth'
 import { useSvgHover } from './useSvgHover'
 import styles from './PlanZoneMix.module.css'
@@ -34,7 +38,9 @@ export interface PlanZoneMixProps {
   /** In date order; the first is `W1`. */
   weeks: PlanZoneMixWeek[]
   /** As `PlanLoad`'s: while set, no run bar is drawn, and the line says why. */
-  runsNote: string | null
+  runsNote: ChartStatus | null
+  /** Where today falls in the plan, which picks the figure over the bars. */
+  moment: PlanMoment
 }
 
 type Band = 'z12' | 'z3' | 'z45'
@@ -42,7 +48,7 @@ type Band = 'z12' | 'z3' | 'z45'
 /**
  * The three bands, bottom up, each with its class in
  * `PlanZoneMix.module.css`: a step of grey for the plan, the weekly
- * distance chart's planned tone darkening with the zone, and a step of the
+ * distance chart's planned tone strengthening with the zone, and a step of the
  * app's heart-rate zone ramp (`--zone-*`) for the run. Never a workout
  * kind's colour: a zone is not a kind, and green here would say "easy run"
  * as it does in the lead-in and the intensity mix.
@@ -86,29 +92,22 @@ function percent(part: number, whole: number): string {
   return whole > 0 ? String(Math.round((100 * part) / whole)) : '0'
 }
 
-/**
- * The stat row over the bars: the plan's minutes in all, and the share of
- * them in zones 1-2 and in zones 4-5, the two ends a reader weighs.
- */
-function zoneStats(weeks: PlanZoneMixWeek[]): PlanChartStat[] {
+/** How the plan's minutes split, the two ends a reader weighs, or null for a version without zone minutes. */
+function plannedSplit(weeks: PlanZoneMixWeek[]): string | null {
   const planned = weeks.flatMap((w) => (w.planned === null ? [] : [w.planned]))
-  if (planned.length === 0) return []
+  if (planned.length === 0) return null
   const sum = planned.reduce<Triple>((acc, t) => [acc[0] + t[0], acc[1] + t[1], acc[2] + t[2]], [0, 0, 0])
   const all = total(sum)
-  return [
-    { label: 'Planned', value: String(Math.round(all)), unit: 'min' },
-    { label: 'In zones 1-2', value: percent(sum[0], all), unit: '%' },
-    { label: 'In zones 4-5', value: percent(sum[2], all), unit: '%' },
-  ]
+  return `${percent(sum[0], all)}% of planned minutes in zones 1-2, ${percent(sum[2], all)}% in zones 4-5`
 }
 
 function minutes(t: Triple): string {
-  return `${t.map((m) => String(Math.round(m))).join(', ').replace(/, (\d+)$/, ' and $1')} min`
+  return `${t.map(wholeNumber).join(', ').replace(/, ([\d,]+)$/, ' and $1')} min`
 }
 
 /** Whole minutes, `35 min`. */
 function wholeMinutes(m: number): string {
-  return `${String(Math.round(m))} min`
+  return `${wholeNumber(m)} min`
 }
 
 /**
@@ -127,7 +126,7 @@ function zoneMixReadout(week: PlanZoneMixWeek, showRuns: boolean): Omit<ReadoutC
   ].filter((n) => n !== null)
   if (shown === null) return { rows: [], notes }
   const against = (i: 0 | 1 | 2 | null) =>
-    run === null || planned === null ? undefined : `of ${String(Math.round(i === null ? total(planned) : planned[i]))} planned`
+    run === null || planned === null ? undefined : `of ${wholeNumber(i === null ? total(planned) : planned[i])} planned`
   return {
     rows: [...BANDS].reverse().map((b) => ({
       key: b.band,
@@ -152,27 +151,32 @@ function zoneMixReadout(week: PlanZoneMixWeek, showRuns: boolean): Omit<ReadoutC
  * the planned one left of the week's centre in steps of grey, the run one
  * right of it in the heart-rate zone colours, as the weekly distance
  * chart's grey planned bar beside its run bar, each stack's top band
- * rounded. A stat row over the bars gives the plan's minutes and the
- * shares in zones 1-2 and 4-5. A bar without its
+ * rounded. Over the bars stand this week's minutes against its plan and
+ * the plan's shares in zones 1-2 and 4-5. A bar without its
  * partner stands on the week's label. A week without zone minutes has no
  * planned bar and a week not begun no run bar; a band of no minutes is
  * not drawn.
  *
  * The run's minutes are the API's estimated zone seconds over the zones the
  * threshold in force at each run gave (`GET /api/training-load`), not the
- * device's zones. The ladder is whole minutes, `wholeLadder`, unlabelled
- * since the section's note says minutes.
+ * device's zones. The ladder is whole minutes, `wholeLadder`,
+ * without the unit, which the figure over the bars gives.
  */
-export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
+export function PlanZoneMix({ weeks, runsNote, moment }: PlanZoneMixProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const hoverAt = useSvgHover()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
   const anyPlanned = weeks.some((w) => w.planned !== null)
   const showRuns = runsNote === null
+  // The key names the run while it loads, so it does not grow a line when it arrives.
+  const keysRun = showRuns || runsNote.loading
   // Without a plan to measure against, a run bar is worth drawing only above zero.
   const anyRun = showRuns && weeks.some((w) => w.run !== null && total(w.run) > 0)
-  const notes = [anyPlanned ? null : PREDATES_HR_PLANNING, runsNote].filter((n) => n !== null)
-  if (!anyPlanned && !anyRun) return <Absent reason={notes.join(' ')} />
+  const predates = anyPlanned ? null : PREDATES_HR_PLANNING
+  const unknownWeek = unknownWeekText(moment, weeks, runsNote, 'zones')
+  const reasons = [predates, runsNote?.text ?? null, unknownWeek].filter((n) => n !== null)
+  if (!anyPlanned && !anyRun) return <Absent reason={reasons.join(' ')} />
+  const notes = [predates, settledText(runsNote), unknownWeek].filter((n) => n !== null)
 
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
   const height = PLAN_CHART_HEIGHT_PX
@@ -248,7 +252,44 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
 
   return (
     <div className={styles.chart} data-chart="">
-      <PlanChartStats stats={zoneStats(weeks)} />
+      <PlanChartStats
+        stats={weekStat(
+          moment,
+          weeks.map((w) => ({
+            start: w.start,
+            planned: w.planned === null ? null : total(w.planned),
+            run: w.run === null ? null : total(w.run),
+          })),
+          wholeNumber,
+          'min',
+          runsNote,
+        )}
+        line={plannedSplit(weeks)}
+      />
+      <ul className={styles.key} aria-hidden="true" data-part="key">
+        {BANDS.map((b) => (
+          <li key={b.band}>
+            {/* The zone as each bar draws it: the plan's grey beside the run's colour. */}
+            <span className={`${styles.pairSwatch} ${b.slot}`}>
+              <span className={styles.swatchPlanned} />
+              {keysRun && <span className={styles.swatchRun} />}
+            </span>
+            {b.label}
+          </li>
+        ))}
+        {anyPlanned && (
+          <li>
+            <StackSwatch planned />
+            Planned
+          </li>
+        )}
+        {keysRun && (
+          <li>
+            <StackSwatch planned={false} />
+            Run
+          </li>
+        )}
+      </ul>
       {/* The status line rides with the plot, in the card's plot row. */}
       <div className={styles.body} data-part="panel">
       {notes.length > 0 && (
@@ -262,7 +303,7 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
             <g key={t}>
               <line className={styles.rule} x1={plot.left} x2={plot.right} y1={y(t)} y2={y(t)} />
               <text className={styles.axisLabel} x={plot.right + LADDER_LABEL_DX} y={y(t)} dominantBaseline="middle">
-                {String(t)}
+                {wholeNumber(t)}
               </text>
             </g>
           ))}
@@ -288,6 +329,7 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
           })}
           {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        <PlotLoading statuses={[runsNote]} />
         {hover !== null && hovered !== undefined && (
           <ChartReadout
             heading={planWeekHeading(hover.index + 1, calendarDayOfDate(hovered.start))}
@@ -299,30 +341,6 @@ export function PlanZoneMix({ weeks, runsNote }: PlanZoneMixProps) {
         )}
       </div>
       </div>
-      <ul className={styles.key} aria-hidden="true" data-part="key">
-        {BANDS.map((b) => (
-          <li key={b.band}>
-            {/* The zone as each bar draws it: the plan's grey beside the run's colour. */}
-            <span className={`${styles.pairSwatch} ${b.slot}`}>
-              <span className={styles.swatchPlanned} />
-              {showRuns && <span className={styles.swatchRun} />}
-            </span>
-            {b.label}
-          </li>
-        ))}
-        {anyPlanned && (
-          <li>
-            <StackSwatch planned />
-            Planned
-          </li>
-        )}
-        {showRuns && (
-          <li>
-            <StackSwatch planned={false} />
-            Run
-          </li>
-        )}
-      </ul>
     </div>
   )
 }

@@ -1,18 +1,19 @@
 # Race prediction
 
-Module: `src/activity_analysis/analysis/fitness.py`, functions `_prediction_vdots`, `best_efforts_band`, `predict_from_ordinary_run`, `race_predictions` and `time_for_vdot`.
-Table: the `best_efforts_vdot`, `best_efforts_low_vdot`, `best_efforts_high_vdot` and `ordinary_runs_vdot` columns of `data/derived/<generation>/fitness_series.parquet`.
-Served by `GET /api/predictions`, `GET /api/predictions/history` and each plan version's `expected_prediction`.
+Module: `src/activity_analysis/analysis/fitness.py`, functions `_prediction_vdots`, `best_efforts_errors`, `best_efforts_band`, `predict_from_ordinary_run`, `race_predictions`, `_race_day_spans`, `race_day_times`, `race_result`, `has_much_faster_part`, `race_scorecard`, `with_race_day_range` and `time_for_vdot`.
+Table: the `best_efforts_vdot`, `best_efforts_low_vdot`, `best_efforts_high_vdot`, `ordinary_runs_vdot` and `race_day_*` columns of `data/derived/<generation>/fitness_series.parquet`, and `race_scorecard.parquet` and `prediction_errors.parquet` beside it.
+Served by `GET /api/predictions`, `GET /api/predictions/history`, `GET /api/predictions/races` and each plan version's `expected_prediction` and `expected_race_time`.
 
-Two prediction series, both in VDOT, both shown together, each with a band.
-The best-efforts series reads the athlete's best recent runs and is the prediction.
+Two prediction series, both in VDOT, both shown together, each with a band, and one number for race day.
+[The race-day number](#the-race-day-number) is the best single run of the last 90 days and is the prediction up to 10 km.
+The best-efforts series reads the athlete's best recent runs: it is the trend, the line a plan's `expected_vdot` forecasts, and the prediction above 10 km.
 Its band is its own measured error against the best run of the following four weeks, over the four weeks that held a race-like effort, so a move inside it does not read as progress.
 The ordinary-runs series reads the smoothed heart-rate VO2max from `vo2max.md`, needs no maximal effort, carries the residual band of its calibration, and reads what typical training supports.
 The gap between the two is information, so neither is folded into the other and no picker hides one.
 
 Each is a daily value averaged over the 42 days up to the day, stored on every run's row as the value on that run's local day.
 A time at any distance is `time_for_vdot` of the VDOT, evaluated on read; times are never stored.
-The predictions table, the history charts and the Plan view's header read the same column, so a chart line ends at the time printed beside it.
+The history charts and the race-day time above 10 km read the same column, so there a chart line ends at the time the predictions table prints.
 
 Two models from one effort, Riegel and Cameron, were removed on 2026-11-16, and a critical-speed fit on 2026-10-06; [the sections below](#why-there-is-no-riegel-or-cameron-model) record why.
 
@@ -27,7 +28,7 @@ Two models from one effort, Riegel and Cameron, were removed on 2026-11-16, and 
 Days are local calendar days, `start_time_utc + utc_offset_s` with a null offset read as 0, as `queries.LOCAL_DATE_SQL` has them.
 
 The mean is over distinct runs, so one run cannot fill it with its own 5 km and 10 km.
-A single run's best effort is too noisy to carry a prediction: "What the measurement showed" below has the best run in 90 days 1.49 VDOT units above the best run of the following four weeks on average, against 0.35 for the mean of three.
+A single run's best effort is too noisy to carry a trend: "What the measurement showed" below has the best run in 90 days 1.49 VDOT units above the best run of the following four weeks on average, against 0.35 for the mean of three.
 
 ### Which efforts enter
 
@@ -40,6 +41,91 @@ The Daniels percentage curve exceeds 1.0 below about two minutes and his tables 
 The prediction's candidate set is a modelling choice and the records ladder's is a display one, so the two are separate constants.
 A run's VDOT is a maximum over its efforts, and an activity that scored highest at 3 km would score higher at a new 2 km or 4 km rung, so adding a rung to the ladder would otherwise move every predicted time.
 `vo2max.md` argues the split.
+
+## The race-day number
+
+The series above is slow on race day.
+It is a mean of three runs averaged over 42 more days, so a run at a new level enters as a third and takes 41 days to do so ("The lag").
+Since `ANALYSIS_VERSION` 35 `recompute` also stores what the athlete could race now, decided by the maintainer on 2026-12-22:
+
+- **Up to and including 10 km**, `RACE_DAY_MAX_DISTANCE_M`, it is the highest run VDOT in the 90 days ending on the day, `race_day_vdot`, with the run and the effort it is.
+  There is no mean and no smoothing, so it can name one run.
+  Of two runs with one VDOT the later is named.
+- **Above 10 km** it stays `best_efforts_vdot` with its band.
+  A short fast run says little about holding a pace for more than an hour.
+  In the one half marathon there is to check against, the best run would have been 7.5% too fast and the series was 3.9%.
+
+A run's VDOT and its 90 days are those of the best-efforts series, so both read the same runs.
+When no run of those 90 days has an eligible effort there is no number up to 10 km, although the series still has a value for up to 42 days more: the series does not stand in for a run that is not there.
+
+The number changes on days without a run, when the best run leaves the 90 days, so it is stored by the days it holds and not by run.
+`_race_day_spans` gives each run the days on which it is the best: from its own day, or the day the last better run before it leaves, until its 90th day or the day before a better run.
+Those days are always one span, and no two runs' spans overlap.
+With a 50 on day 0, a 47 on day 20, a 40 on day 30 and nothing after, the number is 50 to day 89, 47 to day 109, 40 to day 119 and then none.
+
+The number can sit below the trend.
+On the day the best run leaves its 90 days the number falls at once, while the 42-day mean still holds it.
+On the real store as of 2026-12-22 that is 5% of the runs' days, and the number sits a median 1.7 units above the trend.
+
+### Against past races
+
+The scorecard, `race_scorecard.parquet`, has one row per race, a run marked with `correct race` or given an official distance.
+Up to 10 km its prediction is the race-day number of the day before the race's local day, off the same stored days the page reads, whether or not the athlete ran that day.
+Above 10 km it is `best_efforts_vdot` on the newest `fitness_series` row on a day before the race.
+Neither the race nor a warm-up recorded that morning enters it.
+It is computed with today's rules and corrections, not kept from the day, so it can differ from what the page showed then.
+
+No recording says how long a race was.
+`race_result` takes the first of these that holds:
+
+1. The official distance, over the whole run's elapsed time.
+2. The longest of `VDOT_DISTANCES_M` within 5% of the run's distance, `RACE_COVERS_RUN`: the shorter of the two is at least 95% of the longer.
+   Without a trusted effort at that distance the race has no result: a part of it is not the race.
+   A run the watch read short holds no effort at the full distance, so it has no result until it is given an official distance.
+   One real race read 3.2% short ([best-efforts.md](best-efforts.md)), which the 5% covers.
+   Nor has a run a result when a shorter effort in it scores more than 5% above the whole in VDOT, `SHORTER_EFFORT_MARGIN`.
+   It is a shorter race whose warm-up and jog home happen to fill a standard distance, or a race of the whole distance where the runner faded, and the two look alike.
+   The whole is the effort at that distance, or the run from start to stop where it holds none.
+   A 5 km race in 20:00 inside a 10 km recording of 49:10 is VDOT 49.8 against 40.8; a half marathon in 1:45:00 with a first 10 km of 45:00 is 45.3 against 42.6.
+   Over the 6 real races that fill their recording the best shorter effort is between 2.8% below and 1.5% above the whole, so 5% is a round number and not a fitted one, and none of the 6 faded that much.
+   An official distance is for the whole recording, so it scores the race that faded and not the one with a warm-up; the page asks for it if the whole run was the race.
+3. The longest effort whose VDOT is within the same 5% of the highest, for a race with a warm-up or a jog home in the same recording.
+   The highest itself is often a split: a 10 km race in 46:00 with 5 km in 22:00 is VDOT 44.1 against 44.5.
+
+A race of another distance, 8 km say, or one the watch read more than 5% short, is read as the wrong one until it is given an official distance.
+A race recorded with its warm-up where the runner faded by more than the 5% is read as its faster part, and an official distance cannot correct it.
+A treadmill race, or one without a trusted effort, keeps its row without a result.
+
+Measured on the real store on 2026-12-22 over its 8 races, 6 of them up to 10 km, as the size of the error in the predicted time.
+The 90 days then ended on the last run before each race instead of the day before it, and the table has not been measured again since:
+
+| rule | mean error, 6 races up to 10 km | too slow in |
+| --- | --- | --- |
+| `best_efforts_vdot` | 5.7% | 6 of 6 |
+| `race_day_vdot` | 2.6% | 4 of 6 |
+
+Six races are too few to choose a rule by, and none was: 90 days is the window the series already had, and the 10 km limit was decided before this table was made.
+
+### The range
+
+`race_day_low_vdot` and `race_day_high_vdot` are the number plus the 16th and 84th percentile, `BAND_QUANTILES`, of the scored races' errors, result VDOT less predicted VDOT.
+Only races of up to 10 km with a prediction count, since the longer ones scored the other number.
+Below `MIN_RANGE_RACES` (10) there is no range, and the page says how many races there are and how many it takes.
+Ten is a round number: at ten, one or two races lie outside each edge, and with fewer the edges are little more than the two most extreme races.
+The best-efforts band does not stand in for it, since that one measures the series.
+
+### What one run can get wrong
+
+A mean of three dilutes a bad run to a third; here it is the whole number.
+Kept out, by the rules the records have: treadmill runs, efforts whose distance jump the measured speed does not confirm, and efforts under 1 km.
+Corrected: a run with an official distance, and a track run with its lanes.
+
+What remains, measured over the 35 runs that have set the number on the real store:
+
+- **Downhill is not corrected.** None fell by more than 1% net over its effort and 3 by more than 0.5%, on 13% of the runs' days.
+- **A track run without lanes** is at the watch's distance, which usually reads long. One set the number on 25% of the runs' days. The page says so beside the number.
+- **A short effort can set a 10 km time.** A 1 km effort did on 23% of the runs' days. The page names the effort, so the reader sees it.
+- **A jump the detector missed** makes the number too fast by its full margin; "The error that propagates from best efforts" below has the size.
 
 ## The ordinary-runs series
 
@@ -91,6 +177,9 @@ The two smoothed rows are the stored columns: the script rebuilds them per day a
 
 One VDOT unit is 2.1% of a 5 km time at VDOT 40, 1.9% at 45 and 1.7% at 50.
 
+This scores every day, raced or not, and so asks which rule follows training.
+On race day the same bias is an advantage, since a race is a best run too: "Against past races" above.
+
 The single best run reads the best day of the window and so runs fast, 1.49 units above what the next four weeks show.
 The mean of three takes most of that bias out and halves the largest daily move, but still moves more than a unit on 24 days, each a day a run entered or left the window.
 The 42-day mean removes every such day for 0.23 units of mean absolute error, and that cost is the lag.
@@ -99,7 +188,8 @@ The 42-day mean removes every such day for 0.23 units of mean absolute error, an
 
 `best_efforts_low_vdot` and `best_efforts_high_vdot` are the series' value plus the 16th and the 84th percentile of its error, `BAND_QUANTILES`.
 A day's error is the highest run VDOT in the `BAND_HORIZON_DAYS` (28) after it less the series' value that day, the horizon "What the measurement showed" scores the series against.
-`best_efforts_band` measures it once per `recompute` over the athlete's whole history, and the same two offsets are added to every row, so the band is equally wide in VDOT on every run.
+`best_efforts_errors` measures it once per `recompute` over the athlete's whole history, and `recompute` stores the errors as `prediction_errors.parquet`, which [goal-odds.md](goal-odds.md) reads.
+`best_efforts_band` takes the two percentiles, and the same two offsets are added to every row, so the band is equally wide in VDOT on every run.
 Each edge is inverted to a time with `time_for_vdot`, as the ordinary-run band is, and the higher VDOT gives `low_s`, the faster time.
 
 A day is scored when it has a series value and its 28 days hold a race-like effort: a run that gave a threshold reading, a 30 to 60 minute all-out effort that passes the guards in `threshold-and-load.md`, or a race.
@@ -111,7 +201,7 @@ A history with few threshold readings and few races, or one whose threshold pass
 
 ### Which days are scored
 
-The band is read on the Plan view and in the predictions table as where a race would land.
+The band is drawn round the trend on Trends and the Plan view, and stands beside a predicted time above 10 km.
 Scored on every day, it measured something else: four weeks of easy running have a best run far below what the athlete can race, and those weeks drew out the slow edge.
 Measured on the real store on 2026-12-09:
 
@@ -202,7 +292,7 @@ A plan's `expected_vdot` forecasts this series, so it keeps rising through a tap
 
 ## The rate on the Plan view
 
-The Plan view's estimate card sets two rates of the best-efforts time at the goal distance side by side, both in seconds a week and positive when faster: the rate the plan's expected line moves at from the newest run's day to the race, and the rate the series moved at over the last 28 days.
+The Plan view's trajectory gives two rates of the best-efforts time at the goal distance, behind its `What this measures`, both in seconds a week and positive when faster: the rate the plan's expected line moves at from the newest run's day to the race, and the rate the series moved at over the last 28 days.
 Both are rates of this one series, since the expected line forecasts it, so they share its lag and compare.
 
 The measured rate is `planProgressMath.bestEffortsRate`.
@@ -228,6 +318,42 @@ The series trails a steady rise by about three weeks ("The lag"), so the measure
 No rate needed to reach the target is given: it would set a lagged mean against a race-day time, and the expected line itself need not reach the target by race day.
 
 **Not modelled.** The fit's standard error is not shown, and a rate is given on any three points over 14 days, however scattered.
+
+## The expected race time
+
+The Plan view's trajectory draws, as `Plan's race time`, what the athlete could race the goal distance in on each day up to the race, beside the 42-day trend a plan's `expected_vdot` forecasts.
+The two differ because the trend is a mean of past runs: it trails a steady rise by about three weeks ("The lag"), and once it has caught up with the runs behind it, it holds level unless the plan expects faster ones.
+
+Function: `_expected_race_time` in `src/activity_analysis/api/routers/plans.py`, worked out on read from the stored version and the training rules, as `expected_prediction` is.
+
+Let $t_0$ be the version's `assessment.estimate_s`, $D$ the days from the day it was written to the race, and $g$ and $g_{max}$ the `improvement` rule's `typical_pct` and `outer_pct`, 3% and 6%.
+With $W$ the rule's `study_weeks_min`, 8 weeks, the share of the gain a plan gets is
+
+$$s = \min\left(1, \frac{D}{7W}\right),$$
+
+and $d$ days after it was written the time is
+
+$$t(d) = t_0 \left(1 - s\,g\,\frac{d}{D}\right).$$
+
+The fast edge puts $g_{max}$ in place of $g$, and the slow edge is $t_0$, no gain at all.
+A 50:00 estimate twelve weeks before a 10 km gives 48:30 on race day, within 47:00 to 50:00; written four weeks before, $s$ is 0.5 and it gives 49:15, within 48:30 to 50:00.
+
+**Where the gain comes from.**
+Trained recreational runners in studies of 8 to 16 weeks ran about 3% faster on average, most of them between 0 and 6%; the rule's `sources` in `rules.json` names the studies.
+It is their typical gain and not a forecast from this athlete's training: a plan with more or harder sessions draws the same line.
+
+**Why these shapes.**
+
+- **Under 8 weeks, a share in proportion.** No study used here measured a shorter block, and the whole gain two weeks before a race would promise what took others two months.
+- **Over 16 weeks, the same 3% spread over all of it.** No controlled study found follows runners longer, and a second block adds less than the first, so repeating the 3% per block would claim more than was measured. Reaching it at week 16 and holding level was rejected, since it says fitness peaks months before the race.
+- **Straight, through the taper too.** The studies tested before and after a block, which says nothing of the shape between. The 3% is the whole gain up to race day, so nothing is added for the taper.
+
+**When there is no line**, `missing` says why: `written_after_race` for a version written on race day or later, which a closed goal's last version is; `newcomer` for a version naming the `newcomer` rule, in its assessment, a week or a session, since new runners vary too much to forecast; and `no_estimate`.
+A version stored before the rules names none, so it is read as a trained runner's.
+
+**Not modelled.** A revision starts a new line at its own estimate with a new gain, whatever the earlier versions already gave, so a goal revised often can promise more in all than one block did.
+The error in the estimate is not in the range, which starts at a single time.
+The verdict does not read this line: it compares the goal with the race week's `expected_vdot`, the trend ([plan-rules.md](plan-rules.md), "The verdict"), so the line can look more hopeful than the verdict.
 
 ## Why there is no Riegel or Cameron model
 
@@ -364,6 +490,7 @@ The script below recovers that mean by undoing the calibration on the stored `or
 
 Refitting on the series' own smoothing makes the fit worse, a residual SD 0.31 units wider and $r$ 0.456 against 0.622; the second mean adds about three weeks of lag against the 5 km efforts it is scored against.
 The fitted definition refitted on the larger store moves the residual SD by 0.015 units, so the constants are kept.
+Re-measured on 2026-12-22 over 269 points, leaving out the heart rate some runs start with before the watch finds the pulse ([hr-misreadings.md](hr-misreadings.md)) does not move the slope, 0.599 with those starts and without, and the residual SD goes from 2.435 to 2.420.
 
 ### Why this is not the calibration that was rejected
 
@@ -483,7 +610,7 @@ for label, s in (("per day", runs.best_efforts_vdot.astype(float)), ("per run", 
           "steps over 1 (gap, step)", [(int(g), round(x, 2)) for g, x in zip(gap[step > 1], step[step > 1])])
 
 # The newest values, against the removed models' anchor and each other.
-best, ordinary_now = queries.latest_prediction_vdots(cur)
+best, ordinary_now, _, _ = queries.latest_prediction_vdots(cur)
 recent = [r for r in queries.recent_eligible_efforts(cur, window_days=PREDICTION_WINDOW_DAYS)
           if r["distance_m"] >= MIN_PREDICTION_DISTANCE_M]
 anchor = max(recent, key=lambda r: vdot(r["distance_m"], r["elapsed_time_s"]))
@@ -559,7 +686,7 @@ days = pd.date_range(dates.min(), dates.max(), freq="D")
 day_best = runs.groupby(dates).v.max().reindex(days).to_numpy()
 raced = runs.groupby(dates).race.any().reindex(days, fill_value=False).to_numpy()
 rows = pd.DataFrame({"local_date": [d.date() for d in days], "hr_vo2max_smoothed": np.nan})
-series = _prediction_vdots(rows, pd.Series(day_best), pd.Series(raced)).best_efforts_vdot.to_numpy()
+series = _prediction_vdots(rows, pd.Series(day_best), pd.Series(raced))[0].best_efforts_vdot.to_numpy()
 assert np.allclose(pd.Series(series, index=days).reindex(dates), runs.b.astype(float), equal_nan=True)
 print("stored offsets", round((runs.lo - runs.b).dropna().iloc[0], 2), round((runs.hi - runs.b).dropna().iloc[0], 2))
 
@@ -610,6 +737,56 @@ for x in (40, 45, 50):
 PY
 ```
 
+The race-day number against past races, and what set it, on the real store after a `recompute`:
+
+```bash
+uv run python - <<'PY'
+from pathlib import Path
+import pandas as pd
+from activity_analysis.analysis.fitness import time_for_vdot
+from activity_analysis.config import Paths
+from activity_analysis.store.db import connect
+cur = connect(Paths(Path("."))).cursor()
+
+# Each race's two predictions: the stored one, and the series on the newest row on a day before it.
+day = "CAST(timezone('UTC', a.start_time_utc) + to_seconds(coalesce(a.utc_offset_s, 0)) AS DATE)"
+races = cur.execute(f"""
+    WITH d AS (SELECT f.*, {day} AS on_day FROM fitness_series f JOIN activities a USING (activity_id))
+    SELECT s.*, (SELECT best_efforts_vdot FROM d WHERE on_day < {day}
+                 ORDER BY d.start_time_utc DESC LIMIT 1) AS series
+    FROM race_scorecard s JOIN activities a USING (activity_id)
+    WHERE s.predicted_vdot IS NOT NULL""").df()
+for name, column in (("race day", "predicted_vdot"), ("series", "series")):
+    races[name] = [100 * (s / time_for_vdot(d, v) - 1)
+                   for d, s, v in zip(races.distance_m, races.elapsed_time_s, races[column])]
+short = races[races.from_best_run]
+print("up to 10 km", len(short), "of", len(races))
+for name in ("series", "race day"):
+    print(name, "mean error %", round(short[name].abs().mean(), 1), "too slow in", int((short[name] < 0).sum()))
+
+# The runs that set the number: their effort, their track and their net slope.
+rows = cur.execute(f"""
+    WITH d AS (SELECT f.best_efforts_vdot, {day} AS on_day FROM fitness_series f JOIN activities a USING (activity_id))
+    SELECT f.activity_id AS run, f.race_day_distance_key AS key, f.race_day_vdot - d.best_efforts_vdot AS over,
+           coalesce(m.surface = 'track', FALSE) AND a.recorded_distance_m IS NULL AS uncorrected,
+           be.distance_m, be.start_t_s, be.end_t_s
+    FROM d JOIN fitness_series f ON d.on_day BETWEEN f.race_day_from AND f.race_day_until
+    JOIN activities a ON a.activity_id = f.activity_id
+    JOIN activity_metrics m ON m.activity_id = f.activity_id
+    JOIN best_efforts be ON be.activity_id = f.activity_id AND be.distance_key = f.race_day_distance_key""").df()
+print("below the trend", round((rows.over < 0).mean(), 2), "median above", round(rows.over.median(), 1))
+print("uncorrected track", round(rows.uncorrected.mean(), 2), "1 km", round((rows.key == "1k").mean(), 2))
+def slope(r):
+    z = cur.execute("SELECT altitude_m FROM streams_1hz WHERE activity_id = ? AND t_s BETWEEN ? AND ? "
+                    "ORDER BY t_s", [r.run, r.start_t_s, r.end_t_s]).df().altitude_m.dropna()
+    return 100 * (z.tail(10).mean() - z.head(10).mean()) / r.distance_m if len(z) >= 30 else float("nan")
+runs = rows.drop_duplicates("run")
+runs = runs.assign(slope=[slope(r) for r in runs.itertuples()])
+print("runs", len(runs), "drop > 1%", int((runs.slope < -1).sum()), "> 0.5%", int((runs.slope < -0.5).sum()),
+      "share of days", round(rows.run.isin(runs[runs.slope < -0.5].run).mean(), 2))
+PY
+```
+
 The lag, on synthetic histories with a run every second day:
 
 ```bash
@@ -631,7 +808,7 @@ def series(run_vdot=None, hr=None):
     run_vdot = nan if run_vdot is None else np.where(runs_on, run_vdot, np.nan)
     rows = pd.DataFrame({"local_date": days,
                          "hr_vo2max_smoothed": smooth_series(pd.Series(pd.to_datetime(days)), pd.Series(hr)).to_numpy()})
-    return _prediction_vdots(rows, pd.Series(run_vdot), pd.Series(False, index=range(len(offsets)))).set_axis(offsets)
+    return _prediction_vdots(rows, pd.Series(run_vdot), pd.Series(False, index=range(len(offsets))))[0].set_axis(offsets)
 
 def first(s, hit):
     return int(s[(s.index >= 0) & hit(s)].index[0])

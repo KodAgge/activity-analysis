@@ -38,7 +38,7 @@ describe('weekDistance', () => {
   })
 
   it('takes an outline week’s stated distance', () => {
-    const week = { start_date: '2027-03-01', phase: 'build', focus: 'Volume', planned_distance_m: 34000, detailed: false, sessions: [] } as Week
+    const week = { start_date: '2027-03-01', phase: 'build', focus: 'Volume', planned_distance_m: 34000, detailed: false, rules: [], sessions: [] } as Week
     expect(weekDistance(week)).toBe(34000)
   })
 })

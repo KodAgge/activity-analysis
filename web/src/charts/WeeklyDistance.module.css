@@ -1,0 +1,74 @@
+/* `position: relative` is what the readout is placed against. */
+.panel {
+  position: relative;
+  width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+.panel:focus-visible {
+  outline: 2px solid var(--ink);
+  /* Clear of the first week's ring, which overhangs the card's text edge. */
+  outline-offset: 6px;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rule {
+  stroke: var(--chart-rule);
+  stroke-width: 1;
+}
+
+.axisLabel {
+  fill: var(--ink-dim);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-variant-numeric: proportional-nums;
+}
+
+.month {
+  text-transform: uppercase;
+}
+
+/* Over the rules, which show through it. */
+.area {
+  fill: var(--accent);
+  fill-opacity: 0.18;
+}
+
+.line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.halo {
+  fill: var(--accent);
+  fill-opacity: 0.22;
+}
+
+/* A hole in the card's own colour, so the line stops at the ring. */
+.ring {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+/* The latest week, and the week being read. */
+.solid {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+@media print {
+  .area,
+  .halo {
+    print-color-adjust: exact;
+  }
+}

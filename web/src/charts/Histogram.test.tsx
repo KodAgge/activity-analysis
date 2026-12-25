@@ -661,13 +661,13 @@ function tokenPx(name: string): number {
 }
 
 describe('Histogram height', () => {
-  it('constructs the full chart at --chart-height', () => {
+  it('constructs the full chart at --chart-normal', () => {
     renderHistogram()
-    expect(lastInstance().opts.height).toBe(tokenPx('chart-height'))
+    expect(lastInstance().opts.height).toBe(tokenPx('chart-normal'))
   })
 
-  it('constructs the compact small multiple at --chart-strip', () => {
+  it('constructs the compact small multiple at --chart-small', () => {
     renderHistogram({ compact: true })
-    expect(lastInstance().opts.height).toBe(tokenPx('chart-strip'))
+    expect(lastInstance().opts.height).toBe(tokenPx('chart-small'))
   })
 })

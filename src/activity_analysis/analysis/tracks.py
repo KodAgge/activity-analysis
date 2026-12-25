@@ -1,14 +1,14 @@
 """Every activity's path, simplified for a thumbnail.
 
-The activity browser draws each card's route as a small square map, and a
-card needs the shape of the run, not every recorded fix: the real store's
+The activity browser draws each row's route as a small square map, and a
+row needs the shape of the run, not every recorded fix: the real store's
 runs hold hundreds to tens of thousands of positions each, and a page of 50
-cards cannot ship them. So ``recompute`` simplifies each activity's recorded
+rows cannot ship them. So ``recompute`` simplifies each activity's recorded
 positions once and stores the result, and the API serves it as stored.
 
 The positions are the canonical stream's, as recorded, for every sport: the
-1 Hz grid exists for running alone and interpolates across gaps, and a card
-for a ride or a walk needs its route as much as a run's card does.
+1 Hz grid exists for running alone and interpolates across gaps, and a row
+for a ride or a walk needs its route as much as a run's row does.
 
 Maths: ``docs/reference/math/tracks.md`` derives the tolerance, the point cap
 and the error the rounding leaves.

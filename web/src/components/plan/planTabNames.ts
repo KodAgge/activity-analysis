@@ -12,10 +12,8 @@ export type PlanTabName = 'summary' | PlanTab
 export const ALL_PLAN_TABS: readonly PlanTabName[] = ['summary', 'progression', 'schedule', 'plans']
 
 /**
- * The tab names. The second keeps the name Progression although the app's
- * own menu has a Progression view, at the maintainer's word on 2026-12-18:
- * inside the plan it is the plan's progression, and the menu's is behind
- * More on a phone.
+ * The tab names. The second is called Progression at the maintainer's word on
+ * 2026-12-18: inside the plan it is the plan's progression.
  */
 export const PLAN_TAB_LABEL: Readonly<Record<PlanTabName, string>> = {
   summary: 'Summary',
@@ -27,7 +25,8 @@ export const PLAN_TAB_LABEL: Readonly<Record<PlanTabName, string>> = {
 /**
  * The search a tab's link goes to: the version on screen kept, so a tab
  * shows the same version, and no session, which a dialog over the page
- * would otherwise reopen on the next tab.
+ * would otherwise reopen on the next tab. The calendar's week goes too: a
+ * week opened by hand stays open, since every tab stays mounted.
  */
 export function tabSearch(prev: PlanSearch, tab: PlanTabName): PlanSearch {
   return {

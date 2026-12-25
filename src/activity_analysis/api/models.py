@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from activity_analysis.athlete_log import MAX_EFFORT_NOTE_LENGTH, BodyEntry, RunEffort
+from activity_analysis.corrections import TrackLanes
 from activity_analysis.plan.models import GoalStatus, PlanVersion, VersionStatus
 
 
@@ -53,6 +54,10 @@ class Health(BaseModel):
     stale: bool
 
 
+#: What a run was run on: ``activity_metrics.surface``.
+Surface = Literal["road", "track", "treadmill"]
+
+
 class ActivitySummary(BaseModel):
     """One row of the browser, and the summary block of the detail view."""
 
@@ -70,22 +75,34 @@ class ActivitySummary(BaseModel):
     #: What the device wrote, which differs from ``sport`` only for such a walk.
     recorded_sport: str | None
     sub_sport: str | None
+    #: What a run was run on. ``track`` is a 400 m track, told from the shape
+    #: of the trace; ``road`` is every other outdoor run, trails included.
+    #: Null for every other sport, which nobody looks at, and for a run not
+    #: recomputed since the column was added or whose track pass failed. See
+    #: docs/reference/math/track-runs.md.
+    surface: Surface | None
     name: str | None
     #: The official distance the athlete gave for a corrected run, which every
-    #: distance, speed and best effort of the run is scaled to; what the device
-    #: recorded otherwise.
+    #: distance, speed and best effort of the run is scaled to; the distance
+    #: along the lanes they gave for a track run; what the device recorded
+    #: otherwise.
     distance_m: float | None
     #: What the device recorded, for a run the athlete corrected to an
-    #: official distance with ``activity-analysis correct distance``; null
-    #: for every run that was not corrected. See
+    #: official distance with ``activity-analysis correct distance`` or from
+    #: the lanes of a track; null for every run that was not corrected. See
     #: docs/reference/math/best-efforts.md, "Correcting a run to its official
     #: distance".
     recorded_distance_m: float | None
+    #: The average lanes ``distance_m`` was corrected from, of the reps and of
+    #: the rest between them; null on every other run, one at an official
+    #: distance included. See docs/reference/math/track-runs.md.
+    rep_lane: float | None
+    rest_lane: float | None
     elapsed_time_s: float | None
     #: The device's own timer, which stops under its auto-pause setting.
     timer_time_s: float | None
-    #: The derived layer's own definition - elapsed minus paused time under
-    #: this project's 15 s / 0.5 m/s rule (``activity_metrics.moving_time_s``),
+    #: The derived layer's own definition - elapsed minus stopped time, 15 s or
+    #: more under 0.5 m/s, recorded or not (``activity_metrics.moving_time_s``),
     #: joined in rather than read from the canonical column of the same name.
     #: The canonical ``activities.moving_time_s`` is a byte-identical
     #: duplicate of ``timer_time_s`` - see docs/reference/api.md,
@@ -96,6 +113,10 @@ class ActivitySummary(BaseModel):
     #: which the derived layer does not cover, and for a running one ingested
     #: but not yet recomputed.
     moving_time_s: float | None
+    #: ``moving_time_s`` with the standstill the watch recorded counted, from
+    #: ``activity_metrics.session_time_s``: what a planned session's duration
+    #: is compared with, since a plan's standing rests are part of it.
+    session_time_s: float | None
     ascent_m: float | None
     descent_m: float | None
     #: ``coalesce(activity_metrics.avg_speed_mps, activities.avg_speed_mps)``,
@@ -185,16 +206,15 @@ class Record(BaseModel):
     #: "Best efforts are elapsed time and span pauses".
     elapsed_time_s: float
     avg_hr_bpm: float | None
-    #: How many *eligible* efforts at this distance the history holds - the
-    #: number this one is the best of. Ineligible efforts are not counted,
-    #: since they were never comparable.
-    effort_count: int
     activity_id: str
     start_time_utc: UtcInstant
     #: The offset the watch was set to, for the local wall clock. Null for a
     #: GPX-sourced activity, which records none.
     utc_offset_s: int | None
     name: str | None
+    #: Set on a 400 m track run at the watch's own distance, which usually
+    #: reads long: no lanes and no official distance have corrected it.
+    is_uncorrected_track: bool
     age_grade: AgeGrade | None
 
 
@@ -216,8 +236,6 @@ class SeasonBest(BaseModel):
     #: Elapsed, spanning pauses, as ``Record.elapsed_time_s``.
     elapsed_time_s: float
     avg_hr_bpm: float | None
-    #: How many eligible efforts at this distance the year holds.
-    effort_count: int
     #: Whether this is also the all-time record, the effort
     #: ``GET /api/records`` serves at this distance.
     is_record: bool
@@ -225,6 +243,9 @@ class SeasonBest(BaseModel):
     start_time_utc: UtcInstant
     utc_offset_s: int | None
     name: str | None
+    #: Set on a 400 m track run at the watch's own distance, which usually
+    #: reads long: no lanes and no official distance have corrected it.
+    is_uncorrected_track: bool
     age_grade: AgeGrade | None
 
 
@@ -243,7 +264,7 @@ class ActivityTrack(BaseModel):
     The stored ``activity_tracks`` row, as ``recompute`` wrote it: at most
     200 positions in recorded order, within the row's ``tolerance_m`` of every
     recorded fix, which is 0.5% of the track's own extent, at least 1 m,
-    unless the 200-point cap coarsened it. For drawing a card's route, never
+    unless the 200-point cap coarsened it. For drawing a row's route, never
     for measuring one.
     See docs/reference/math/tracks.md.
     """
@@ -281,7 +302,15 @@ class Lap(BaseModel):
     start_time_utc: UtcInstant
     trigger: str | None
     elapsed_time_s: float | None
+    #: ``elapsed_time_s`` less the lap's stopped seconds. Null on an activity
+    #: without a 1 Hz grid.
+    moving_time_s: float | None
     distance_m: float | None
+    #: ``distance_m`` less what the odometer advanced in the stopped seconds.
+    #: Null where ``moving_time_s`` is.
+    moving_distance_m: float | None
+    #: ``moving_distance_m`` over ``moving_time_s``, null when that is 0; the
+    #: device's own average where they are null.
     avg_speed_mps: float | None
     avg_hr_bpm: float | None
     max_hr_bpm: float | None
@@ -383,8 +412,7 @@ class ActivityMetrics(BaseModel):
     #: evidence for it.
     locality_distance_m: float | None
     #: The longest run of the 30 days before this one, canonical distance in
-    #: metres; 0.0 when those days hold no run, null when not known, which
-    #: ``DerivedBlocks.spike_absent_reason`` then explains. See
+    #: metres; 0.0 when those days hold no run, null when not known. See
     #: docs/reference/math/single-run-spike.md.
     longest_prior_30d_m: float | None
     #: This run's canonical distance over ``longest_prior_30d_m``: 1.14 is a
@@ -431,13 +459,18 @@ class ActivityTag(BaseModel):
 class DecouplingOut(BaseModel):
     """One run's aerobic decoupling and the two halves it compares.
 
-    The halves are halves of the seconds carrying both speed and heart rate,
-    not of elapsed time; see docs/reference/math/efficiency.md.
+    The halves are halves of the seconds carrying both speed and heart rate
+    after the first ten minutes of moving time, not of elapsed time; see
+    docs/reference/math/efficiency.md.
     """
 
     #: First-half against second-half efficiency, as a percentage change.
     #: Positive means the second half cost more heart rate per unit speed.
     decoupling_pct: float
+    #: Elapsed seconds from the run's start to the first compared second: ten
+    #: minutes and any stop in them, or later when the watch had not found the
+    #: pulse by then. Null when the store predates the column.
+    compared_from_t_s: float | None
     first_half_speed_mps: float
     second_half_speed_mps: float
     first_half_hr_bpm: float
@@ -450,6 +483,34 @@ class DecouplingOut(BaseModel):
     outside_population_reason: str | None
 
 
+class HrMisreading(BaseModel):
+    """The wrong heart rate a run starts with, and the step that shows it.
+
+    From the run's first second to ``end_t_s``. Every served figure but the
+    training load leaves those seconds out; see
+    docs/reference/math/hr-misreadings.md.
+    """
+
+    end_t_s: float
+    #: Heart rate went from ``hr_before_bpm`` to ``hr_after_bpm`` in the
+    #: ``rise_s`` seconds from ``step_t_s``: the whole rise the rule judged, at
+    #: least 20 bpm in at most 30 seconds. ``end_t_s`` lies inside it.
+    step_t_s: float
+    rise_s: float
+    hr_before_bpm: float
+    hr_after_bpm: float
+    #: Means over the minute before the step and the minute after it. Cadence
+    #: is null on a run without one.
+    speed_before_mps: float | None
+    speed_after_mps: float | None
+    cadence_before_spm: float | None
+    cadence_after_spm: float | None
+    #: The run's training load, and the part of it estimated for these
+    #: seconds. Null when the run has no load.
+    trimp: float | None
+    trimp_estimated: float | None
+
+
 class DerivedBlocks(BaseModel):
     metrics: ActivityMetrics
     zones: list[ZoneBucket]
@@ -457,13 +518,11 @@ class DerivedBlocks(BaseModel):
     #: Empty rather than null when a run could not be classified. Null is
     #: reserved for the whole derived block being absent.
     tags: list[ActivityTag]
-    #: Null when the run has no decoupling value, paired with
-    #: ``decoupling_absent_reason``; exactly one of the two is null.
+    #: Null when the run has no decoupling value.
     decoupling: DecouplingOut | None
-    decoupling_absent_reason: str | None
-    #: Display prose saying why ``metrics.longest_prior_30d_m`` is not
-    #: known, set exactly when it is null.
-    spike_absent_reason: str | None
+    #: Null when the watch read the heart rate right from the start, or
+    #: nothing shows that it did not.
+    hr_misreading: HrMisreading | None
 
 
 class Reclassification(BaseModel):
@@ -498,6 +557,25 @@ class ActivityDetail(BaseModel):
     #: omitted, like ``derived``, so the frontend can tell "no route" from a
     #: field it forgot to ask for.
     route: ActivityRoute | None
+    #: The training load, Banister's TRIMP, of a run or a session of the other
+    #: cardio the load counts: tennis and the other racket sports, cycling,
+    #: rowing, swimming, cross-country skiing, HIIT, the cardio machines and
+    #: Garmin's Cardio mode. Null for every other sport, without heart rate,
+    #: and for one not yet recomputed.
+    trimp: float | None
+
+
+class HeartRateTrace(BaseModel):
+    """An activity's heart rate as the device recorded it, column-major.
+
+    The canonical readings, irregularly spaced and in recorded order, for the
+    sports that have no 1 Hz grid.
+    """
+
+    activity_id: str
+    #: Seconds since the start, ascending.
+    t_s: list[float]
+    hr_bpm: list[float | None]
 
 
 class Streams(BaseModel):
@@ -518,8 +596,8 @@ class Streams(BaseModel):
     a field per channel and a typo in the frontend is a compile error.
 
     ``paused`` and ``outage`` travel with the samples so the frontend can show
-    where recording stopped instead of drawing a straight line through it as
-    though the athlete had run it.
+    where the athlete stood still or the recording stopped instead of drawing
+    a straight line through it as though the athlete had run it.
     """
 
     activity_id: str
@@ -527,7 +605,10 @@ class Streams(BaseModel):
     t_s: list[float]
     distance_m: list[float | None]
     speed_mps: list[float | None]
+    #: Null where the watch read it wrong, at the start of some runs; the
+    #: next channel has what it wrote there.
     hr_bpm: list[float | None]
+    hr_recorded_bpm: list[float | None]
     cadence_spm: list[float | None]
     altitude_m: list[float | None]
     lat_deg: list[float | None]
@@ -563,7 +644,7 @@ class ZoneTotal(BaseModel):
 
 
 class ZonePeriod(BaseModel):
-    """Seconds in each heart rate zone over one calendar period's runs.
+    """Seconds in each heart rate zone over one calendar period's runs, on today's boundaries.
 
     See ``queries.zone_time_by_period``: the band above the last configured
     boundary is not served, and every period carries the same zone indices,
@@ -573,7 +654,7 @@ class ZonePeriod(BaseModel):
     period_start: date
     runs: int
     #: The runs with at least one second in a served zone. Fewer than
-    #: ``runs`` when some had no heart rate or no zone settings, so a period
+    #: ``runs`` when some had no heart rate, so a period
     #: of zeros can be told apart from a period off.
     runs_with_zone_time: int
     zones: list[ZoneTotal]
@@ -608,16 +689,36 @@ class Consistency(BaseModel):
     weeks_with_a_run: int
 
 
-class WeekSpike(BaseModel):
-    """The run of the current week that stepped furthest past its 30 days.
+class VolumeChange(BaseModel):
+    """The last four weeks' distance against the same days four weeks earlier."""
 
-    See ``queries.week_spike`` for the order and
-    docs/reference/math/single-run-spike.md for the quantity.
+    earlier_distance_m: float
+    change_m: float
+    #: ``change_m`` over ``earlier_distance_m``. Null when the earlier weeks
+    #: hold under 10 km, nothing included, where a percentage says nothing.
+    change_ratio: float | None
+
+
+class RecentVolume(BaseModel):
+    """The current week and the three before it.
+
+    See ``analysis.volume_change`` for the two spans and
+    docs/reference/math/volume-change.md for where they end.
+    """
+
+    distance_m: float
+    #: Null when the history does not cover both spans.
+    change: VolumeChange | None
+
+
+class LongestRun(BaseModel):
+    """The longest run of the current week, against the 30 days before it.
+
+    See ``queries.longest_run_between`` for the choice and
+    docs/reference/math/single-run-spike.md for the ratio.
     """
 
     activity_id: str
-    start_time_utc: UtcInstant
-    utc_offset_s: int | None
     #: The canonical session total, the ratio's numerator.
     distance_m: float | None
     #: 0.0 when the 30 days before the run hold no run, null when not known.
@@ -636,15 +737,16 @@ class Overview(BaseModel):
     zone_boundaries_bpm: list[float]
     streak: Streak
     consistency: Consistency
+    #: Distance over the last four weeks, and its change from the four before.
+    last_four_weeks: RecentVolume
     first_run_local_date: date | None
     last_run_local_date: date | None
     #: The latest activity of any sport, so where the store's history ends.
     #: A week after it is unknown rather than a week off: the export the store
     #: was built from ends there. Null on an empty store.
     last_activity_local_date: date | None
-    #: The current week's run that stepped furthest past the longest run of
-    #: the 30 days before it. Null when the week holds no run yet.
-    this_week_spike: WeekSpike | None
+    #: The current week's longest run. Null when the week holds no run yet.
+    this_week_longest_run: LongestRun | None
 
 
 class ReferencePacesOut(BaseModel):
@@ -673,9 +775,9 @@ class TrendPoint(BaseModel):
     #: The session classification the row was fitted under, so a client can
     #: narrow the trend to easy runs without a second request.
     effort_tag: str | None
-    #: Each channel is nullable on its own: a run with no heart rate still
-    #: has cadence, and 84 early runs on the real history have no heart rate
-    #: at all.
+    #: Each channel is nullable on its own: a run with too little heart rate
+    #: that read right to fit, whether it recorded none or most of it was left
+    #: out as wrong, still has cadence.
     hr_at_slow_bpm: float | None
     hr_at_median_bpm: float | None
     hr_at_fast_bpm: float | None
@@ -702,14 +804,19 @@ class TrendPoint(BaseModel):
     #: First-half against second-half efficiency, as a percentage change.
     decoupling_pct: float | None
     #: Whether this run is in the population decoupling is interpretable over:
-    #: an easy or steady run of at least 40 fitted minutes. Across every
-    #: session the metric measures the shape of the session rather than the
-    #: athlete, so a client plotting it unfiltered plots noise.
+    #: an easy or steady run of at least 40 fitted minutes that
+    #: ``decoupling_left_out`` does not take out of it. Across every session
+    #: the metric measures the shape of the session rather than the athlete,
+    #: so a client plotting it unfiltered plots noise.
     #:
     #: Nullable like every other flag read from a stored derived column: an
     #: ``activity_efficiency.parquet`` written before this column existed
     #: carries no value for it, and a null means not known rather than false.
     is_aerobic_long_run: bool | None
+    #: Why a run that is long and easy or steady is still outside that
+    #: population: ``slope`` when its halves differ too much in slope. Null on
+    #: every other run.
+    decoupling_left_out: str | None
     #: Trailing 90-day mean of decoupling over that population, and so null on
     #: every run outside it.
     decoupling_smoothed_pct: float | None
@@ -750,6 +857,8 @@ class DistributionRun(BaseModel):
     #: "athlete_profile is time-versioned" section and this file's "The
     #: derived layer's flags are nullable" above.
     is_indoor: bool | None
+    #: As ``ActivitySummary.surface``. Null means not known, never road.
+    surface: Surface | None
     #: The canonical session total, not ``activity_metrics``'s own
     #: ``distance_m``, which is the 1 Hz grid's odometer and disagrees with
     #: this figure on a treadmill run. See ``queries.distributions``.
@@ -926,26 +1035,12 @@ class Vo2maxBand(BaseModel):
     highest_percentile: float
 
 
-class DeviceVo2maxPercentileDay(BaseModel):
-    """One Garmin reading's day and where it sits in each population covering the athlete then."""
-
-    calendar_date: date
-    #: Ordered by ``population_id``.
-    items: list[DeviceVo2maxPercentile]
-
-
 class DeviceVo2maxPopulations(BaseModel):
-    """Garmin's readings in the bundled populations over time, and the latest reading's bands.
-
-    Served apart from ``Fitness`` because the plan snapshot embeds that
-    response, and a dated band shows the day it steps, which is a birthday.
-    """
+    """The bundled bands Garmin's latest reading was placed in, which the curves are drawn from."""
 
     #: The band of each population ``latest_device_percentiles`` was read in,
     #: in ``Fitness.populations`` order; empty when that is null.
     bands: list[Vo2maxBand]
-    #: One entry per day with a placement, oldest first.
-    days: list[DeviceVo2maxPercentileDay]
 
 
 class Fitness(BaseModel):
@@ -992,24 +1087,56 @@ class Threshold(BaseModel):
     current: ThresholdNow | None
 
 
+class CeilingPace(BaseModel):
+    """The speed likely to keep heart rate at or under one whole bpm."""
+
+    ceiling_bpm: int
+    speed_mps: float
+    #: The same for a run of over an hour, during which heart rate drifts up.
+    #: Null where too few runs that long came near the ceiling.
+    long_speed_mps: float | None
+
+
+class CeilingPaces(BaseModel):
+    """What a plan's heart rate ceiling is likely to be run at, for each bpm the runs cover.
+
+    An estimate from the athlete's own easy and steady outdoor runs, never a
+    target. ``items`` is empty, ``newest_run_date`` null and the counts 0 with
+    too few of them.
+    """
+
+    #: The local day of the newest run read. The 90 days up to it hold the
+    #: runs, and the 180 up to it the long ones.
+    newest_run_date: date | None
+    runs: int
+    long_runs: int
+    #: Lowest ceiling first. A bpm no run came near has no item.
+    items: list[CeilingPace]
+
+
 class LoadDay(BaseModel):
     """One local day of training load, zero on a rest day.
 
-    A day after the last loaded run's day is ``decayed``: it assumes no
-    training, so fatigue is understated on it if a run since then has not
+    A day after the last loaded session's day is ``decayed``: it assumes no
+    training, so fatigue is understated on it if a session since then has not
     been loaded.
     """
 
     local_date: date
+    #: The runs' TRIMP and that of the other cardio the load counts: tennis
+    #: and the other racket sports, cycling, rowing, swimming, cross-country
+    #: skiing, HIIT, the cardio machines and Garmin's Cardio mode. Any other
+    #: sport adds nothing.
     trimp: float
+    #: The runs' part of ``trimp``. Null when the store predates it.
+    trimp_running: float | None
     #: The 42 and 7 day exponentially weighted averages of ``trimp``, fitness
     #: and fatigue, and their difference, form; see the load reference.
     ctl: float
     atl: float
     form: float
-    #: The day's run distance and the sum over the 7 days ending that day.
+    #: The day's run distance.
     distance_m: float
-    distance_7d_m: float
     #: True for a day after ``measured_through``: not stored, but the last
     #: stored day's values decayed with no training, through today.
     decayed: bool
@@ -1021,7 +1148,14 @@ class LoadWeek(BaseModel):
     week_start: date
     #: How many of the week's days the series holds, under 7 only at its ends.
     days: int
+    #: The runs' TRIMP and the other cardio's, as ``LoadDay.trimp``.
     trimp: float
+    #: The runs' part of ``trimp``, the part a plan's running is compared
+    #: with. Null when the store predates it.
+    trimp_running: float | None
+    #: The part of ``trimp`` counted at an estimated heart rate, because the
+    #: watch read the start of a run wrong. Null when the store predates it.
+    trimp_estimated: float | None
     ctl_mean: float
     atl_mean: float
     form_mean: float
@@ -1029,21 +1163,32 @@ class LoadWeek(BaseModel):
     #: How many of ``days`` are decayed days, which assume no training; 0 for
     #: a week the stored series holds whole.
     decayed_days: int
-    #: Minutes in estimated zones 1 to 5 over the runs dated in the week,
-    #: zeros for a week without runs, null for a week whose runs all lack
-    #: estimated zones: no heart rate, or before the first threshold estimate.
+    #: Minutes in estimated zones 1 to 5 over the runs and other cardio dated
+    #: in the week, zeros for a week without any, null for a week whose
+    #: sessions all lack estimated zones: no heart rate, or before the first
+    #: threshold estimate.
     zone_minutes: list[float] | None
 
 
 class RunLoad(BaseModel):
-    """One run's or HIIT session's load, estimated zone time and heart rate histogram."""
+    """One run's or other cardio session's load, estimated zone time and heart rate histogram."""
 
     activity_id: str
     local_date: date
-    #: The threshold in force at the run, null before the first estimate.
+    #: ``running``, or the other cardio it was: ``tennis``, ``racket``,
+    #: ``cycling``, ``rowing``, ``swimming``, ``cross_country_skiing``, ``hiit``,
+    #: ``fitness_equipment`` or, for Garmin's Cardio mode, ``training``.
+    sport: str
+    #: The threshold in force at the session, null before the first estimate.
     lthr_bpm: float | None
-    #: Banister's TRIMP. Null for a run with no heart rate.
+    #: Banister's TRIMP. Null for a session with no heart rate.
     trimp: float | None
+    #: The part of ``trimp`` estimated for the seconds the watch read the heart
+    #: rate wrong, 0 on a run without any; ``hr_left_out_s`` is how long the
+    #: wrong start lasts, null without one. ``zone_seconds`` and the histogram
+    #: leave those seconds out.
+    trimp_estimated: float | None
+    hr_left_out_s: float | None
     #: The resting and maximum heart rate in force on the run's day, the ones
     #: its TRIMP is weighed by. Present for a run with no heart rate too; null
     #: only when neither a measurement nor a device setting covers the day.
@@ -1061,14 +1206,14 @@ class RunLoad(BaseModel):
 
 
 class TrainingLoad(BaseModel):
-    """Daily and weekly load and the runs and HIIT sessions behind it, within local dates."""
+    """Daily and weekly load and the runs and other cardio behind it, within local dates."""
 
-    #: The last loaded run's day, where the stored series ends; null on an
-    #: empty store. The days after it through today are served ``decayed``.
+    #: The day of the last loaded run or other cardio, where the stored series
+    #: ends; null on an empty store. The days after it through today are served ``decayed``.
     measured_through: date | None
     #: Null when no decayed day or week is served. Otherwise a plain warning
     #: to pass on: the decayed days assume no training, so fatigue is
-    #: understated if a run since ``measured_through`` has not been loaded.
+    #: understated if a session since ``measured_through`` has not been loaded.
     decay_warning: str | None
     days: list[LoadDay]
     #: Weeks whose ``week_start`` is within the same inclusive dates.
@@ -1114,6 +1259,73 @@ class Prediction(BaseModel):
     models: list[RaceModel]
 
 
+class RaceDayRun(BaseModel):
+    """The run the race-day number is: the best of the last 90 days by VDOT."""
+
+    activity_id: str
+    start_time_utc: UtcInstant
+    utc_offset_s: int | None
+    #: The effort that gave the run its VDOT.
+    distance_m: float
+    elapsed_time_s: float
+    #: True for a track run at the watch's own distance, which usually reads
+    #: long, so the number may be too fast.
+    is_uncorrected_track: bool
+
+
+class RaceDayTime(BaseModel):
+    """What a race would take today at one distance."""
+
+    distance_m: float
+    predicted_time_s: float
+    #: Where two past races in three fell. Null until there are enough races;
+    #: above ``RaceDay.max_distance_m`` it is the best-efforts series' band.
+    low_s: float | None
+    high_s: float | None
+    #: False above ``RaceDay.max_distance_m``, where the time is the smoothed
+    #: best-efforts series'.
+    from_best_run: bool
+
+
+class RaceDay(BaseModel):
+    """What the athlete could race today, and what that rests on."""
+
+    #: Null when the last 90 days hold no eligible effort of 1 km or more.
+    run: RaceDayRun | None
+    #: The longest distance the run predicts.
+    max_distance_m: float
+    #: The past races the range is drawn from, and how many it takes.
+    races: int
+    races_needed: int
+    #: Left out at a distance whose number has no value.
+    times: list[RaceDayTime]
+
+
+class RaceScore(BaseModel):
+    """One race: the race-day number the day before it, and the result."""
+
+    activity_id: str
+    start_time_utc: UtcInstant
+    utc_offset_s: int | None
+    #: Null when no trusted effort says how far and how fast the race was.
+    distance_m: float | None
+    result_s: float | None
+    #: Null when nothing predicted the race the day before.
+    predicted_time_s: float | None
+    #: As ``RaceDayTime.from_best_run``.
+    from_best_run: bool | None
+    #: True when there is no result because a part of the run is much faster
+    #: than the whole. If the whole run was the race, its official distance
+    #: scores it.
+    has_much_faster_part: bool
+
+
+class RaceScorecard(BaseModel):
+    """Every run marked as a race, newest first."""
+
+    races: list[RaceScore]
+
+
 class PredictionHistoryPoint(BaseModel):
     """Both models' predicted time at one run, at the requested distance.
 
@@ -1141,6 +1353,8 @@ class PredictionHistory(BaseModel):
 
     distance_m: float
     points: list[PredictionHistoryPoint]
+    #: What a race at this distance would take today.
+    race_day: RaceDay
 
 
 class Predictions(BaseModel):
@@ -1154,6 +1368,16 @@ class Predictions(BaseModel):
     items: list[Prediction]
     insufficient_data: bool
     reason: str | None
+
+
+class CurrentPredictions(Predictions):
+    """``Predictions`` with the race-day number.
+
+    Apart from it because the training plan's context validates against
+    ``Predictions``: a plan is written and judged on the smoothed series.
+    """
+
+    race_day: RaceDay
 
 
 class ProgressionPoint(BaseModel):
@@ -1273,8 +1497,8 @@ class ActivityRoute(BaseModel):
     """The route one activity belongs to, seen from the activity's own side.
 
     Null on ``ActivityDetail`` for a run in no route and for a non-running
-    activity: ``analysis.routes`` only ever considers outdoor GPS runs, so
-    neither case has a row to project.
+    activity: ``analysis.routes`` only ever considers outdoor GPS runs off
+    the track, so neither case has a row to project.
     """
 
     route_id: str
@@ -1300,6 +1524,9 @@ class Basemap(BaseModel):
 
     areas: list[BasemapArea]
     attribution: str
+    #: The sprite sheets on disk, by flavour. Assets fetched before the dark
+    #: theme lack its two, and a style naming a missing sheet draws no map.
+    sprites: list[str]
 
 
 class TerritoryRegion(BaseModel):
@@ -1443,11 +1670,31 @@ class ExpectedPredictionPoint(BaseModel):
     time_s: float
 
 
+class ExpectedRaceTimePoint(BaseModel):
+    """What the athlete could race the goal distance in on a day, and the range around it."""
+
+    local_date: date
+    time_s: float
+    #: The fast edge.
+    low_s: float
+    #: The slow edge.
+    high_s: float
+
+
+class ExpectedRaceTime(BaseModel):
+    """A straight line from the version's estimate to race day, or why there is none."""
+
+    #: The day the version was written and race day, or empty.
+    points: list[ExpectedRaceTimePoint]
+    missing: Literal["written_after_race", "newcomer", "no_estimate"] | None
+
+
 class PlanVersionEntry(BaseModel):
     number: int
     status: VersionStatus
     plan: PlanVersion
     expected_prediction: list[ExpectedPredictionPoint]
+    expected_race_time: ExpectedRaceTime
 
 
 class PlanDetail(BaseModel):
@@ -1456,6 +1703,39 @@ class PlanDetail(BaseModel):
     goal_id: str
     status: GoalStatus
     versions: list[PlanVersionEntry]
+
+
+class GoalOddsPoint(BaseModel):
+    """The odds of the goal on one day, from what was known that day."""
+
+    local_date: date
+    #: The version in force, whose target and race day these are.
+    version: int
+    target_time_s: float
+    race_date: date
+    #: The share of past days whose best run of the next four weeks beat the
+    #: prediction by as much as the target needs, 0 to 1 and not rounded. A
+    #: view never prints 0% or 100%.
+    probability: float
+
+
+class RacesAgainstTrend(BaseModel):
+    """How past races went against the best-efforts series the day before."""
+
+    races: int
+    #: How many were faster than it.
+    ahead: int
+
+
+class GoalOdds(BaseModel):
+    """The odds of reaching a goal's target, per day from the goal's first version."""
+
+    #: Oldest first. A day without odds is left out.
+    points: list[GoalOddsPoint]
+    #: Why the newest day has none, or null when the last point is that day's.
+    reason: str | None
+    #: Null below ``goal_odds.MIN_RACES_AGAINST_TREND`` races.
+    races: RacesAgainstTrend | None
 
 
 class AthleteLogOut(BaseModel):
@@ -1487,3 +1767,215 @@ class EffortIn(BaseModel):
         description=f"In the athlete's words, at most {MAX_EFFORT_NOTE_LENGTH} characters once "
         "trimmed; blank is no note.",
     )
+
+
+class TrackLaneEffect(BaseModel):
+    """What a run's stored lanes make of its distance, before or after a ``recompute``."""
+
+    on_track_recorded_m: float
+    on_track_corrected_m: float
+    run_recorded_m: float
+    run_corrected_m: float
+    #: For the athlete, on a rep lane that looks like a slip; usually null.
+    rep_warning: str | None
+
+
+class TrackLanesOut(BaseModel):
+    """The lanes the athlete gave a track run, and whether the stored numbers use them yet."""
+
+    #: As ``data/corrections.json`` holds them now. Null when none are given.
+    lanes: TrackLanes | None
+    #: Whether this run's distances, paces and best efforts are these lanes'.
+    #: ``pending``: not until the next ``recompute``, also after a removal.
+    #: ``not_applied``: a ``recompute`` has read them and could not use them.
+    #: ``overridden``: the run's official distance wins over them.
+    state: Literal["none", "pending", "applied", "not_applied", "overridden"]
+    #: Null when no lanes are given, or when they cannot be applied.
+    effect: TrackLaneEffect | None
+    #: The run's official distance, which wins over any lane.
+    official_distance_m: float | None
+    #: Why lanes cannot be applied to this run, for display. Null when they can.
+    reason: str | None
+
+
+class TrackLaneRecords(BaseModel):
+    """The personal records a change to a track run's lanes would touch, as distance keys.
+
+    Both empty when the change leaves the run's numbers as they are.
+    """
+
+    #: Held by this run, so their times change with its distance.
+    held: list[str]
+    #: Held by another run, and within reach of this one at the new distance:
+    #: an estimate from the largest stretch of its distance, so "may", not "will".
+    may_set: list[str]
+
+
+class PlanVerdict(BaseModel):
+    """The version an Accept or Reject button was pressed on.
+
+    The decision applies only while that version is still the goal's pending
+    one, so a proposal written after the page was drawn is never decided
+    unseen. A JSON body also makes a browser ask before sending the request
+    from another site, which a bodiless POST would not.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1)
+
+
+class PlannerStart(BaseModel):
+    """A new conversation's request body: empty, and JSON for the reason ``PlanVerdict`` is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlanDecision(BaseModel):
+    """What an Accept or Reject button did: the version and the status it now has.
+
+    ``snapshot`` is the line ``plan accept`` prints about the phone snapshot,
+    or null when no snapshot folder is set and nothing was written.
+    """
+
+    goal_id: str
+    number: int
+    status: VersionStatus
+    snapshot: str | None
+
+
+class PlannerStatus(BaseModel):
+    """Whether the planning chat can run, and why not.
+
+    ``available`` is false without a usable API key; ``reason`` then says
+    where one goes. The key itself is never served.
+    """
+
+    available: bool
+    reason: str | None
+    model: str
+    round_cap: int
+
+
+class PlannerMessage(BaseModel):
+    """What the athlete wrote."""
+
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class UserEvent(BaseModel):
+    seq: int
+    type: Literal["user"]
+    text: str
+
+
+class ThinkingEvent(BaseModel):
+    """Claude is working on a reply: one per request to the API."""
+
+    seq: int
+    type: Literal["thinking"]
+
+
+class TextDeltaEvent(BaseModel):
+    """A piece of Claude's reply as it streams; the ``assistant`` event after it is whole."""
+
+    seq: int
+    type: Literal["text_delta"]
+    text: str
+
+
+class AssistantEvent(BaseModel):
+    """Claude's text of one reply, whole."""
+
+    seq: int
+    type: Literal["assistant"]
+    text: str
+
+
+class ToolStartEvent(BaseModel):
+    seq: int
+    type: Literal["tool_start"]
+    id: str
+    name: str
+
+
+class ToolEvent(BaseModel):
+    """A tool call that finished: one line for its chip, and its output, shortened."""
+
+    seq: int
+    type: Literal["tool"]
+    id: str
+    name: str
+    summary: str
+    output: str
+    is_error: bool
+    #: Whether the call changed the store, so the app refetches what it shows.
+    wrote: bool
+
+
+class ProposalEvent(BaseModel):
+    """``propose_draft`` stored a version, which the Plan view shows with its buttons."""
+
+    seq: int
+    type: Literal["proposal"]
+    goal_id: str
+    number: int
+
+
+class CostEvent(BaseModel):
+    """The session's running cost in US dollars at list prices, after each request."""
+
+    seq: int
+    type: Literal["cost"]
+    cost_usd: float
+    rounds: int
+
+
+class ErrorEvent(BaseModel):
+    seq: int
+    type: Literal["error"]
+    message: str
+
+
+class TurnEndEvent(BaseModel):
+    """The turn is over: the session takes the next message."""
+
+    seq: int
+    type: Literal["turn_end"]
+    cost_usd: float
+    rounds: int
+    #: Whether the session reached its round cap and takes no more messages.
+    closed: bool
+
+
+PlannerEvent = Annotated[
+    UserEvent
+    | ThinkingEvent
+    | TextDeltaEvent
+    | AssistantEvent
+    | ToolStartEvent
+    | ToolEvent
+    | ProposalEvent
+    | CostEvent
+    | ErrorEvent
+    | TurnEndEvent,
+    Field(discriminator="type"),
+]
+
+
+class PlannerSession(BaseModel):
+    """A conversation as the panel restores it: every event but the text deltas.
+
+    ``next_seq`` is where ``GET .../events?after=`` picks up a turn still
+    running. ``cost_usd`` is at list prices, so an estimate of what the key
+    is billed.
+    """
+
+    session_id: str
+    events: list[PlannerEvent]
+    next_seq: int
+    cost_usd: float
+    rounds: int
+    round_cap: int
+    busy: bool
+    closed: bool

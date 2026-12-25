@@ -1,0 +1,68 @@
+/*
+ * The pop-up of `usePopup.ts`, in the chart readout's look
+ * (`charts/ChartReadout.module.css`): the raised surface, a hairline and a
+ * soft shadow. Shown, it is in the browser's top layer, over everything,
+ * and it takes no room on the page.
+ *
+ * It resets what it would inherit, since its element stands in a heading's
+ * line, a stat's label or a badge's row.
+ */
+.popup {
+  position: absolute;
+  inset: auto;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(24rem, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  /* The page behind stays put when it is scrolled to its end. */
+  overscroll-behavior: contain;
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  color: var(--ink-dim);
+  font-family: var(--font-text);
+  font-size: var(--text-small);
+  font-style: normal;
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-body);
+  letter-spacing: normal;
+  text-align: start;
+  text-transform: none;
+  white-space: normal;
+  cursor: auto;
+}
+
+/* The attribute is there to win over the spacing of whatever it stands in,
+   such as a card's `> * + *`, which would move it off its button. */
+.popup[popover] {
+  margin: 0;
+}
+
+.popup[hidden] {
+  display: none;
+}
+
+/* Blocks inside it, all equally apart; the attribute is there to win over
+   a block's own margins, as a heading's or a list's. */
+.popup[popover] > * {
+  margin-block: 0;
+}
+
+.popup[popover] > * + * {
+  margin-top: var(--space-2);
+}
+
+.popup strong {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+/* No pointer reaches it on paper. The long plan PDF prints the
+   explanations; `About.module.css` has that. */
+@media print {
+  .popup {
+    display: none;
+  }
+}

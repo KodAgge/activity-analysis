@@ -1,0 +1,168 @@
+/* At the line's end, under the title too once the line is too narrow for both. */
+.counts {
+  margin-left: auto;
+  text-align: right;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.count + .count {
+  margin-left: var(--space-2);
+}
+
+/* The width of the longest text a figure may take, with no height and
+   nothing printed, as `room` in `Stat.tsx`; the counts' with their two
+   icons. */
+.counts[data-room]::after,
+.room[data-room]::after {
+  content: attr(data-room);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.counts[data-room]::after {
+  padding-left: calc(2 * (1rem + var(--space-1)) + var(--space-2));
+  white-space: nowrap;
+}
+
+/* `Stat`'s size for a figure's icon. */
+.icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+.quiet {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.table {
+  container-type: inline-size;
+}
+
+.table + .quiet {
+  margin-top: var(--space-3);
+}
+
+/* The columns every row stands on: the day, the session behind its kind's
+   bar, how far, and where it stands. */
+.rows {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto minmax(3.25rem, auto);
+  column-gap: var(--space-3);
+  /* The last row's press area reaches into the card's own padding. */
+  margin: 0 0 calc(-1 * var(--space-3));
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  composes: ruled from './sessionRow.module.css';
+
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+/* The whole row opens its session. One of today or later has its profile
+   under its title. */
+.open {
+  composes: row pad ground chevron from './sessionRow.module.css';
+
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  row-gap: var(--space-2);
+  padding-left: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.day {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.title {
+  composes: name title from './sessionRow.module.css';
+
+  overflow-wrap: anywhere;
+}
+
+.length {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+/* On the title's first line, which is as tall as a verdict's disc. */
+.state {
+  display: grid;
+  grid-template-rows: 1.25rem;
+  align-self: start;
+  align-items: center;
+  justify-items: end;
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+/* The disc and the space before it. */
+.state[data-room]::after {
+  padding-left: calc(1.25rem + var(--space-1));
+}
+
+.profile {
+  grid-column: 2 / -1;
+}
+
+/* A phone's width: the length under the title, on a line kept from the
+   start where the runs may still fill it. */
+@container (max-width: 24rem) {
+  .rows {
+    grid-template-columns: 3.25rem minmax(0, 1fr) minmax(3.25rem, auto);
+  }
+
+  .open {
+    row-gap: var(--space-1);
+  }
+
+  .state {
+    grid-area: 1 / 3;
+  }
+
+  .length {
+    grid-area: 2 / 2 / auto / -1;
+    padding-left: calc(var(--space-2) + 6px);
+  }
+
+  .length[data-room] {
+    min-height: 1lh;
+  }
+
+  .length:empty:not([data-room]) {
+    display: none;
+  }
+}
+
+@media print {
+  .row {
+    break-inside: avoid;
+  }
+
+}

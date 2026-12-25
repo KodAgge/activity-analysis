@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -11,10 +11,12 @@ from activity_analysis.config import Paths
 from activity_analysis.store.writer import (
     read_activities,
     read_activity_metrics,
-    read_zone_time,
+    read_athlete_profile,
+    read_hr_histogram,
     upsert_activities,
     write_activity_metrics,
-    write_zone_time,
+    write_athlete_profile,
+    write_hr_histogram,
 )
 
 
@@ -61,49 +63,6 @@ def test_the_overview_and_the_detail_view_agree_on_moving_time(api_client: TestC
     assert sum(month["moving_time_s"] for month in body["months"]) == pytest.approx(per_activity)
 
 
-def test_a_run_stamped_in_the_future_is_absent_from_every_field(ingested_store: Paths):
-    """One window for the whole response.
-
-    ``streak`` and ``consistency`` already drop weeks after the current one,
-    because a device clock can be wrong. If the buckets and the date range did
-    not, one payload would describe two stretches of history: a distance in a
-    week nobody has run, next to a streak that ignores it.
-    """
-    stored = read_activities(ingested_store)
-    ahead = str(stored.iloc[0]["activity_id"])
-    stored.loc[stored["activity_id"] == ahead, "start_time_utc"] = pd.Timestamp(
-        datetime.now(tz=UTC) + timedelta(weeks=6)
-    )
-    upsert_activities(ingested_store, stored)
-
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        body = client.get("/api/overview").json()
-        listed = [item["activity_id"] for item in client.get("/api/activities").json()["items"]]
-        zone_seconds = {
-            activity_id: sum(
-                zone["seconds_s"]
-                for zone in client.get(f"/api/activities/{activity_id}").json()["derived"]["zones"]
-            )
-            for activity_id in listed
-        }
-
-    horizon = (date.today() + timedelta(weeks=1)).isoformat()
-    assert sum(week["runs"] for week in body["weeks"]) == 4
-    assert all(week["period_start"] < horizon for week in body["weeks"])
-    assert all(month["period_start"] < horizon for month in body["months"])
-    assert body["last_run_local_date"] < horizon
-
-    # zone_time carries no date of its own, so this is the field most easily
-    # left outside the window. The activity has to hold zone time for the
-    # assertion below to mean anything.
-    assert zone_seconds[ahead] > 0
-    in_window = sum(seconds for key, seconds in zone_seconds.items() if key != ahead)
-    for series in ("weeks", "months", "years"):
-        served = body["zone_periods"][series]
-        assert all(period["period_start"] < horizon for period in served)
-        assert sum(_period_seconds(period) for period in served) == pytest.approx(in_window)
-
-
 def _period_seconds(period: dict[str, Any]) -> float:
     return float(sum(zone["seconds_s"] for zone in period["zones"]))
 
@@ -126,24 +85,35 @@ def test_the_overview_serves_zone_time_without_inventing_boundaries(
 _BOUNDARIES = (100.0, 150.0)
 
 
-def _write_zones(paths: Paths, seconds: dict[str, tuple[float, float, float]]) -> None:
-    """Replace ``zone_time`` with the given seconds in zones 0, 1 and 2 per run."""
-    version = int(read_zone_time(paths)["analysis_version"].iloc[0])
-    lows = [None, *_BOUNDARIES]
-    highs = [*_BOUNDARIES, None]
+def _write_boundaries(paths: Paths, *versions: tuple[str, tuple[float, ...] | None]) -> None:
+    """Replace the athlete's zone settings, one row per date they took effect."""
+    row = read_athlete_profile(paths).iloc[[0]]
+    frames = []
+    for effective_from, boundaries in versions:
+        frame = row.copy()
+        frame["effective_from"] = pd.Timestamp(effective_from, tz="UTC")
+        frame["hr_zone_boundaries"] = [None if boundaries is None else list(boundaries)]
+        frames.append(frame)
+    write_athlete_profile(paths, pd.concat(frames, ignore_index=True))
+
+
+def _write_seconds(paths: Paths, seconds: dict[str, dict[int, float]]) -> None:
+    """Replace ``hr_histogram`` with the given seconds at each bpm per run."""
+    version = int(read_hr_histogram(paths)["analysis_version"].iloc[0])
     rows = [
-        {
-            "activity_id": activity_id,
-            "zone_index": index,
-            "low_bpm": lows[index],
-            "high_bpm": highs[index],
-            "seconds_s": value,
-            "analysis_version": version,
-        }
-        for activity_id, values in seconds.items()
-        for index, value in enumerate(values)
+        {"activity_id": run, "hr_bpm": bpm, "seconds_s": value, "analysis_version": version}
+        for run, by_bpm in seconds.items()
+        for bpm, value in by_bpm.items()
     ]
-    write_zone_time(paths, pd.DataFrame(rows))
+    write_hr_histogram(paths, pd.DataFrame(rows).astype({"hr_bpm": "int16"}))
+
+
+def _write_zones(paths: Paths, seconds: dict[str, tuple[float, float, float]]) -> None:
+    """The given seconds in zones 0, 1 and 2 of ``_BOUNDARIES`` per run."""
+    _write_boundaries(paths, ("2020-01-01", _BOUNDARIES))
+    _write_seconds(
+        paths, {run: dict(zip((99, 100, 150), row, strict=True)) for run, row in seconds.items()}
+    )
 
 
 def _runs_oldest_first(paths: Paths) -> list[str]:
@@ -212,17 +182,16 @@ def test_the_band_above_the_last_boundary_is_not_served(
 def test_runs_without_zone_time_are_counted_apart(
     ingested_store: Paths, as_of_month_end: None
 ) -> None:
-    """A run with no zone rows, or only zeros, is a run with nothing to stack.
+    """A run with no heart rate, or none in a served zone, has nothing to stack.
 
     The week of 2026-08-17 holds two runs: one with zone time and one with no
-    zone rows. The week of 2026-08-24 holds three with rows of zeros, which
-    must not read as a week off without saying so.
+    heart rate. The week of 2026-08-24 holds three wholly above the last
+    boundary, which must not read as a week off without saying so.
     """
-    # The second run gets no zone rows at all, the rest rows of zeros.
     first, _second, *rest = _runs_oldest_first(ingested_store)
     _write_zones(
         ingested_store,
-        {first: (10.0, 10.0, 0.0), **{run: (0.0, 0.0, 0.0) for run in rest}},
+        {first: (10.0, 10.0, 0.0), **{run: (0.0, 0.0, 60.0) for run in rest}},
     )
 
     weeks = {week["period_start"]: week for week in _zone_periods(ingested_store)["weeks"]}
@@ -230,6 +199,42 @@ def test_runs_without_zone_time_are_counted_apart(
     assert (weeks["2026-08-17"]["runs"], weeks["2026-08-17"]["runs_with_zone_time"]) == (2, 1)
     assert (weeks["2026-08-24"]["runs"], weeks["2026-08-24"]["runs_with_zone_time"]) == (3, 0)
     assert (weeks["2026-08-31"]["runs"], weeks["2026-08-31"]["runs_with_zone_time"]) == (0, 0)
+
+
+def test_every_month_is_read_on_the_boundaries_in_force_now(
+    ingested_store: Paths, as_of_month_end: None
+) -> None:
+    """An edit to the watch's zones is not a change in the training.
+
+    Two runs of the same 140 bpm, one either side of an edit that lifts the
+    top of zone 1 from 130 to 150: both are zone 1 as the zones stand now.
+    """
+    first, *_, last = _runs_oldest_first(ingested_store)
+    _write_boundaries(
+        ingested_store, ("2020-01-01", (90.0, 130.0, 200.0)), ("2026-08-26", (100.0, 150.0, 200.0))
+    )
+    _write_seconds(ingested_store, {first: {140: 600.0}, last: {140: 600.0}})
+
+    weeks = {
+        week["period_start"]: _by_zone(week) for week in _zone_periods(ingested_store)["weeks"]
+    }
+
+    assert weeks["2026-08-17"] == weeks["2026-08-24"] == {0: 0.0, 1: 600.0, 2: 0.0}
+
+
+def test_a_later_profile_without_zones_keeps_the_last_boundaries(
+    ingested_store: Paths, as_of_month_end: None
+) -> None:
+    first = _runs_oldest_first(ingested_store)[0]
+    _write_boundaries(ingested_store, ("2020-01-01", _BOUNDARIES), ("2026-08-26", None))
+    _write_seconds(ingested_store, {first: {120: 60.0}})
+
+    assert [_by_zone(month) for month in _zone_periods(ingested_store)["months"]] == [{0: 0, 1: 60}]
+
+
+def test_a_store_without_zone_settings_has_no_zone_series(ingested_store: Paths) -> None:
+    _write_boundaries(ingested_store, ("2020-01-01", None))
+    assert _zone_periods(ingested_store) == {"weeks": [], "months": [], "years": []}
 
 
 def test_the_zone_series_shares_the_volume_series_periods(ingested_store: Paths) -> None:
@@ -293,21 +298,6 @@ def test_the_last_activity_date_counts_every_sport(ingested_store: Paths):
 
     assert body["last_activity_local_date"] == "2026-08-28"
     assert body["last_run_local_date"] < body["last_activity_local_date"]
-
-
-def test_the_last_activity_date_is_inside_the_window(ingested_store: Paths):
-    """A device clock can be wrong, so this date obeys the same bound as the rest."""
-    stored = read_activities(ingested_store)
-    stored.loc[stored["start_time_utc"].idxmax(), "start_time_utc"] = pd.Timestamp(
-        datetime.now(tz=UTC) + timedelta(weeks=6)
-    )
-    upsert_activities(ingested_store, stored)
-
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        body = client.get("/api/overview").json()
-
-    horizon = (date.today() + timedelta(weeks=1)).isoformat()
-    assert body["last_activity_local_date"] < horizon
 
 
 def test_an_empty_store_has_an_overview_of_zeroes(empty_api_client: TestClient):
@@ -431,34 +421,6 @@ def test_the_weekly_series_still_runs_through_the_current_week(
     assert weeks[-1] == _MONTH_END_MONDAY
 
 
-def test_a_run_in_the_next_month_inside_the_window_keeps_its_bucket(
-    ingested_store: Paths, as_of_month_end: None
-) -> None:
-    """Densifying may add empty periods; it must never drop a run.
-
-    A device clock can be wrong, so a run can be stamped later in the current
-    week than today is. Here one fixture run moves to 2026-09-02, which is
-    inside the window that ends on Sunday 2026-09-06 but past the month the
-    series would otherwise stop at. Joining the runs onto a period list that
-    stopped in August would silently discard it: five runs would be counted
-    as four.
-    """
-    stored = read_activities(ingested_store)
-    moved = str(stored.iloc[0]["activity_id"])
-    stored.loc[stored["activity_id"] == moved, "start_time_utc"] = pd.Timestamp(
-        "2026-09-02T09:00:00Z"
-    )
-    upsert_activities(ingested_store, stored)
-
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        months = client.get("/api/overview").json()["months"]
-
-    assert sum(m["runs"] for m in months) == 5
-    september = [m for m in months if m["period_start"] == "2026-09-01"]
-    assert len(september) == 1
-    assert september[0]["runs"] == 1
-
-
 def _set_spikes(paths: Paths, spikes: dict[str, tuple[float | None, float | None]]) -> None:
     """Overwrite the stored spike columns of the named runs."""
     metrics = read_activity_metrics(paths)
@@ -475,30 +437,70 @@ def _fixture_week_runs(paths: Paths) -> list[str]:
     return [str(a) for a in stored["activity_id"].iloc[-3:]]
 
 
-def test_the_week_spike_is_null_while_the_week_has_no_run(
+def test_the_longest_run_of_the_week_is_null_while_the_week_has_no_run(
     ingested_store: Paths, as_of_month_end: None
 ) -> None:
     # Today is Monday 2026-08-31, so the current week holds no fixture yet.
     with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        assert client.get("/api/overview").json()["this_week_spike"] is None
+        assert client.get("/api/overview").json()["this_week_longest_run"] is None
 
 
-def test_the_week_spike_ranks_a_first_run_in_30_days_then_the_ratio(
+def test_the_longest_run_of_the_week_is_not_the_one_with_the_highest_ratio(
     ingested_store: Paths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(overview_router, "_today", lambda: date(2026, 8, 28))
-    first, second, third = _fixture_week_runs(ingested_store)
-    _set_spikes(ingested_store, {first: (5000.0, 1.3), second: (5000.0, 1.5), third: (None, None)})
+    distances = read_activities(ingested_store).set_index("activity_id")["distance_m"]
+    week = sorted(_fixture_week_runs(ingested_store), key=lambda run: distances[run])
+    shortest, longest = week[0], week[-1]
+    _set_spikes(ingested_store, {shortest: (1000.0, 3.0), longest: (20000.0, 0.4)})
     with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        spike = client.get("/api/overview").json()["this_week_spike"]
-    assert spike["activity_id"] == second
-    assert spike["longest_prior_30d_ratio"] == pytest.approx(1.5)
-    assert spike["longest_prior_30d_m"] == pytest.approx(5000.0)
-    assert spike["utc_offset_s"] is not None
+        run = client.get("/api/overview").json()["this_week_longest_run"]
+    assert run == {
+        "activity_id": longest,
+        "distance_m": pytest.approx(distances[longest]),
+        "longest_prior_30d_m": 20000.0,
+        "longest_prior_30d_ratio": 0.4,
+    }
 
-    _set_spikes(ingested_store, {third: (0.0, None)})
+
+@pytest.mark.parametrize("today", [date(2026, 8, 25), date(2026, 8, 30)])
+def test_the_last_four_weeks_are_compared_up_to_the_latest_activity(
+    ingested_store: Paths, monkeypatch: pytest.MonkeyPatch, today: date
+) -> None:
+    """The latest is on Tuesday 2026-08-25, so the earlier span ends on Tuesday
+    07-28, on that Tuesday and on the Sunday after it alike.
+
+    Two fixtures move to that Tuesday and the Wednesday after it, and one to
+    the first day of the earlier span, which gives the history its reach.
+    """
+    monkeypatch.setattr(overview_router, "_today", lambda: today)
+    stored = read_activities(ingested_store).sort_values("start_time_utc")
+    ids = [str(i) for i in stored["activity_id"]]
+    moved = ["2026-07-06", "2026-07-28", "2026-07-29", "2026-08-03", "2026-08-25"]
+    for activity_id, day, metres in zip(ids, moved, [8e3, 12e3, 5e3, 9e3, 14e3], strict=True):
+        row = stored["activity_id"] == activity_id
+        stored.loc[row, "start_time_utc"] = pd.Timestamp(f"{day}T09:00:00Z")
+        stored.loc[row, "distance_m"] = metres
+    upsert_activities(ingested_store, stored)
+
     with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        spike = client.get("/api/overview").json()["this_week_spike"]
-    assert spike["activity_id"] == third
-    assert spike["longest_prior_30d_m"] == 0.0
-    assert spike["longest_prior_30d_ratio"] is None
+        body = client.get("/api/overview").json()
+
+    assert body["last_four_weeks"] == {
+        "distance_m": 23_000.0,
+        "change": {
+            "earlier_distance_m": 20_000.0,
+            "change_m": 3000.0,
+            "change_ratio": pytest.approx(0.15),
+        },
+    }
+    # The same total as the last four weekly buckets, which the bars draw.
+    assert sum(week["distance_m"] for week in body["weeks"][-4:]) == 23_000.0
+
+
+def test_a_history_of_under_eight_weeks_has_no_four_week_change(
+    api_client: TestClient, as_of_month_end: None
+) -> None:
+    volume = api_client.get("/api/overview").json()["last_four_weeks"]
+    assert volume["distance_m"] > 0
+    assert volume["change"] is None

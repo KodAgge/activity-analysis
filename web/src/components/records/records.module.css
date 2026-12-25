@@ -1,0 +1,314 @@
+/*
+ * What stands inside the cards of the Records page. A row's text starts on
+ * the card's one text edge; its hit area and an open row's tint reach a step
+ * past it on both sides.
+ */
+
+.rows {
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  min-width: 0;
+}
+
+.row + .row,
+.more,
+.more + .rows > .row:first-child {
+  border-top: var(--hairline);
+}
+
+/* The name and the time on one line, what qualifies each on the next, and
+   the arrow in a column of its own beside both. */
+.rowTarget {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    'name value chevron'
+    'meta detail chevron';
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.rowTarget:hover {
+  background: var(--panel);
+}
+
+.rowTarget:focus-visible,
+.more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Down for a row that opens in place, turned when it is open; a route's
+   keeps pointing at the page it leads to. */
+button.rowTarget > svg,
+.more > svg {
+  rotate: 90deg;
+}
+
+button.rowTarget[aria-expanded='true'] > svg,
+.more[aria-expanded='true'] > svg {
+  rotate: -90deg;
+}
+
+.name {
+  grid-area: name;
+  min-width: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  overflow-wrap: break-word;
+}
+
+/* Equal-width figures: the times are a column, read against each other. */
+.value,
+.detail {
+  font-family: var(--font-figures);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.value {
+  grid-area: value;
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.detail {
+  grid-area: detail;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-body);
+}
+
+/*
+ * A wrapped line never starts with a middot, and CSS has no selector for
+ * "first on its line". So every fragment holds a slot of this width before
+ * it, the run is pulled left by the same width and that strip is clipped:
+ * the dot of whatever starts a line falls in the strip. The clip hides the
+ * dot alone, since the text is inside the line.
+ */
+.meta {
+  --separator-slot: 1em;
+
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: meta;
+  min-width: 0;
+  margin-left: calc(-1 * var(--separator-slot));
+  clip-path: inset(0 0 0 var(--separator-slot));
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-body);
+}
+
+.meta > span {
+  position: relative;
+  padding-left: var(--separator-slot);
+  white-space: nowrap;
+}
+
+.meta > span + span::before {
+  content: '·';
+  position: absolute;
+  left: 0;
+  width: var(--separator-slot);
+  color: var(--ink-dim);
+  font-weight: var(--weight-regular);
+  text-align: center;
+}
+
+/* The one qualifier that says the time itself may be wrong. */
+.meta > .mark {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+/* The open row and its chart, one tinted block with a bar down its left
+   edge, which says it without colour. The chart's halos take the tint. */
+.open {
+  --surface: color-mix(in srgb, var(--accent) 6%, var(--raised));
+
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.open > .rowTarget:hover {
+  background: none;
+}
+
+.panel {
+  padding: 0 var(--space-2) var(--space-4);
+}
+
+/* What unfolds the rest of a list, with the rows' own arrow at the end. */
+.more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: calc(100% + 2 * var(--space-2));
+  min-height: var(--touch-target);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-3) var(--space-2);
+  border-width: 1px 0 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-align: left;
+  cursor: pointer;
+}
+
+.more:hover {
+  background: var(--panel);
+}
+
+.more > svg {
+  flex: none;
+  align-self: center;
+}
+
+/* ------------------------------------------------------------------
+   Every effort at one distance
+   ------------------------------------------------------------------ */
+
+/* As tall as the mark's press area on a phone, so a thumb gets neither the
+   row above it nor the link beside it. */
+.runLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 2.5rem;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+.link {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The chart's own box while its efforts are on their way. */
+.plotRoom {
+  position: relative;
+  height: var(--chart-hero);
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0 0;
+}
+
+.legend {
+  composes: legend from '../../charts/chartKey.module.css';
+}
+
+.legendItem {
+  composes: legendItem from '../../charts/chartKey.module.css';
+}
+
+/* The containing block of the line that stands in for the names. */
+.lines {
+  position: relative;
+}
+
+.linesStatus {
+  position: absolute;
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
+/* A line's room while its text is on its way: laid out, neither seen nor read. */
+.room {
+  visibility: hidden;
+}
+
+/* A prediction's line, over its range's tint where it has one. */
+.lineSwatch {
+  flex: none;
+  width: 14px;
+  height: 8px;
+  border-radius: 1px;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 2px;
+}
+
+/* ------------------------------------------------------------------
+   The page
+   ------------------------------------------------------------------ */
+
+/* The distances, the open one's chart and the routes: one under the other on
+   a phone, the last two beside the first on a desktop. */
+.column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--card-gap);
+  align-content: start;
+  min-width: 0;
+  /* The list keeps a tapped row in place itself. */
+  overflow-anchor: none;
+}
+
+@media (min-width: 60rem) {
+  .beside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+/* A phone's tab bar covers the foot of the window. */
+.anchor {
+  scroll-margin-block: var(--space-4);
+}
+
+@media screen and (max-width: 59.99rem) {
+  .anchor {
+    scroll-margin-bottom: calc(var(--space-4) + 5rem);
+  }
+}
+
+/* The period's row of pills, before the years are known. */
+.periodRoom {
+  height: var(--touch-target);
+}
+
+/* The ladder's height while it loads: about the rows a history of a few
+   years holds, with one of them open on a phone. */
+.ladderRoom {
+  min-height: 58rem;
+}
+
+@media (min-width: 60rem) {
+  .ladderRoom {
+    min-height: 68rem;
+  }
+}

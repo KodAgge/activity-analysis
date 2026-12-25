@@ -104,7 +104,40 @@ INGEST_VERSION = 3
 #: `device_vo2max_percentiles`, for ages 20 to 49.
 #: 29 adds `activity_tracks`, every activity's recorded path simplified for
 #: the activity browser's thumbnails, for every sport.
-ANALYSIS_VERSION = 29
+#: 30 adds `surface` to activity_metrics, which tells a run on a 400 m track
+#: from a road run, and the `tracks` and `track_runs` it is read from.
+#: 31 corrects a track run from the lanes the athlete gave: its seconds on the
+#: track, its laps and all that is read from them, with a row in
+#: `distance_corrections` and one a lap in `lap_corrections`. `track_runs`
+#: gains what its reps and its rest covered of the oval.
+#: 32 leaves runs on a track out of `routes` and `route_runs`.
+#: 33 leaves out the heart rate of a run's start when the watch had not found
+#: the pulse: `hr_misreadings` says why, `lap_heart_rates` has the laps it
+#: touches, the grid keeps the recorded values in `hr_recorded_bpm`, and
+#: `run_load.trimp_estimated` is the load estimated for those seconds, summed
+#: per week in `training_load_weekly`. It also starts decoupling after 10
+#: minutes and leaves runs whose halves differ in slope out of its trend, with
+#: `decoupling_left_out` saying which.
+#: 34 counts 15 s or more of recorded standstill as a stop, as a gap already
+#: was, so it leaves moving time and the paces over it, and adds
+#: `lap_moving_times`. `session_time_s` counts that standstill, for a planned
+#: duration and the interval rule to be compared with. Time in zone, load and
+#: heart rate averages still count the heart rate recorded there, and best
+#: efforts are elapsed time as before.
+#: 35 adds the race-day number to fitness_series, the best run of the last 90
+#: days with the days it holds and its range (`race_day_vdot` and its neighbours), and
+#: `race_scorecard`, what it said the day before each race.
+#: 36 adds `prediction_errors`, the past errors the best-efforts band and a
+#: goal's odds are read from, and the trend the day before each race to
+#: `race_scorecard`.
+#: 37 counts tennis, the other racket sports, cycling, rowing, swimming,
+#: cross-country skiing, the cardio machines and Garmin's Cardio mode towards
+#: the training load as 24 does HIIT, and adds
+#: `trimp_running`, the runs' part, to `training_load` and
+#: `training_load_weekly`, since a plan plans running alone.
+#: 38 adds `ceiling_paces`, the speed that keeps heart rate under each whole
+#: bpm the recent easy and steady runs cover.
+ANALYSIS_VERSION = 38
 
 
 #: The file under ``data/derived/`` naming the generation readers are served.
@@ -267,10 +300,11 @@ class Paths:
 
     @property
     def corrections(self) -> Path:
-        """The athlete's corrections, such as a race's official distance, written by ``correct``.
+        """The athlete's corrections, such as a race's official distance or a track run's lanes.
 
         Beside the canonical layer, as ``athlete_settings`` is: nothing in
-        ``data/raw/`` can rebuild it. ``recompute`` reads it. See ``corrections.py``.
+        ``data/raw/`` can rebuild it. ``correct`` and the app write it, and
+        ``recompute`` reads it. See ``corrections.py``.
         """
         return self.data / "corrections.json"
 
@@ -311,6 +345,14 @@ class Paths:
         return self.derived / "fitness_series.parquet"
 
     @property
+    def race_scorecard_parquet(self) -> Path:
+        return self.derived / "race_scorecard.parquet"
+
+    @property
+    def prediction_errors_parquet(self) -> Path:
+        return self.derived / "prediction_errors.parquet"
+
+    @property
     def routes_parquet(self) -> Path:
         return self.derived / "routes.parquet"
 
@@ -335,12 +377,36 @@ class Paths:
         return self.derived / "activity_tracks.parquet"
 
     @property
+    def tracks_parquet(self) -> Path:
+        return self.derived / "tracks.parquet"
+
+    @property
+    def track_runs_parquet(self) -> Path:
+        return self.derived / "track_runs.parquet"
+
+    @property
     def sport_reclassifications_parquet(self) -> Path:
         return self.derived / "sport_reclassifications.parquet"
 
     @property
     def distance_corrections_parquet(self) -> Path:
         return self.derived / "distance_corrections.parquet"
+
+    @property
+    def lap_corrections_parquet(self) -> Path:
+        return self.derived / "lap_corrections.parquet"
+
+    @property
+    def hr_misreadings_parquet(self) -> Path:
+        return self.derived / "hr_misreadings.parquet"
+
+    @property
+    def lap_heart_rates_parquet(self) -> Path:
+        return self.derived / "lap_heart_rates.parquet"
+
+    @property
+    def lap_moving_times_parquet(self) -> Path:
+        return self.derived / "lap_moving_times.parquet"
 
     @property
     def threshold_readings_parquet(self) -> Path:
@@ -365,6 +431,10 @@ class Paths:
     @property
     def training_load_weekly_parquet(self) -> Path:
         return self.derived / "training_load_weekly.parquet"
+
+    @property
+    def ceiling_paces_parquet(self) -> Path:
+        return self.derived / "ceiling_paces.parquet"
 
     @property
     def athlete_parquet(self) -> Path:

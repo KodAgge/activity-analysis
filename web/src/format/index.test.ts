@@ -18,7 +18,6 @@ import {
   stepAmount,
   elapsedMinutesLabel,
   stepRoleLabel,
-  surfaceLabel,
   weekdayDayMonthNear,
 } from '.'
 import {
@@ -51,14 +50,12 @@ import {
   loadLabel,
   perDayAsWeekly,
   formatPredictionBand,
-  formatSlope,
   formatVo2max,
   fastestRankLabel,
   runCount,
   paceOfSeconds,
   metresLabel,
   netElevationChange,
-  formatLocal,
   formatLocalShort,
   heartRate,
   hoursFromSeconds,
@@ -75,15 +72,60 @@ import {
   raceModelLabel,
   paceSecondsPerKm,
   percentLabel,
-  shortCalendarDate,
   shortCalendarMonth,
   shortLocalDate,
+  signedAmount,
   speedFromPaceSeconds,
   trimmedNumber,
-  weeks,
   weeksMeasure,
   yearLabel,
 } from './index'
+
+describe('a missing value', () => {
+  // A quarter of real speed samples and over a quarter of real runs' heart
+  // rates are null, so this is not an edge case. A composed formatter gives
+  // the bare glyph, never "–/km" or "– km", and pace, a reciprocal, never
+  // renders a standstill as Infinity.
+  it('is the bare no-value glyph from every formatter', () => {
+    const rendered: Record<string, string> = {
+      'paceFromSpeed null': paceFromSpeed(null),
+      'paceFromSpeed at a standstill': paceFromSpeed(0),
+      'pace null': pace(null),
+      'pace at a standstill': pace(0),
+      'duration null': duration(null),
+      'hoursMinutes null': hoursMinutes(null),
+      'distanceKm null': distanceKm(null),
+      'distance null': distance(null),
+      'measureText of no value': measureText({ value: NO_VALUE, unit: null }),
+      'heartRate null': heartRate(null),
+      'cadence null': cadence(null),
+      'ascent null': ascent(null),
+      'elevationChange null': elevationChange(null),
+      'altitude null': altitude(null),
+      'altitude NaN': altitude(Number.NaN),
+      'formatDecoupling null': formatDecoupling(null),
+      'formatDecoupling undefined': formatDecoupling(undefined),
+      'formatVo2max null': formatVo2max(null),
+      'formatVo2max undefined': formatVo2max(undefined),
+      // A band with one end is not a band and must not read `– to 25:30`.
+      'formatPredictionBand without a low': formatPredictionBand(null, 1530),
+      'formatPredictionBand without a high': formatPredictionBand(1380, null),
+      'formatPredictionBand without either': formatPredictionBand(null, null),
+      'correlationLabel null': correlationLabel(null),
+      'correlationLabel undefined': correlationLabel(undefined),
+      'correlationLabel NaN': correlationLabel(Number.NaN),
+      'ascentPerKm null': ascentPerKm(null),
+      'ascentPerKm NaN': ascentPerKm(Number.NaN),
+      'formatWholeVo2max undefined': formatWholeVo2max(undefined),
+    }
+    expect(rendered).toEqual(Object.fromEntries(Object.keys(rendered).map((name) => [name, NO_VALUE])))
+    // A null unit is what stops a display from rendering "– km": there is
+    // nothing for the unit to qualify.
+    for (const measure of [distanceMeasure(null), areaMeasure(null), areaMeasure(Number.NaN)]) {
+      expect(measure).toEqual({ value: NO_VALUE, unit: null })
+    }
+  })
+})
 
 describe('pace', () => {
   it('converts 5:00/km to and from metres per second', () => {
@@ -101,17 +143,6 @@ describe('pace', () => {
     expect(paceFromSpeed(1000 / 245)).toBe('4:05')
   })
 
-  it('is the no-value glyph for a null speed', () => {
-    // 26.31% of real samples are null. This is not an edge case.
-    expect(paceFromSpeed(null)).toBe(NO_VALUE)
-  })
-
-  it('is the no-value glyph at a standstill rather than Infinity', () => {
-    // Pace is a reciprocal and diverges at zero speed. It must never render
-    // as Infinity or NaN in a table cell.
-    expect(paceFromSpeed(0)).toBe(NO_VALUE)
-  })
-
   it('round-trips across the range of running paces', () => {
     for (const seconds of [240, 300, 360, 450, 630]) {
       expect(paceSecondsPerKm(speedFromPaceSeconds(seconds))).toBeCloseTo(seconds, 6)
@@ -122,17 +153,6 @@ describe('pace', () => {
 describe('pace (with unit)', () => {
   it('appends /km to a real pace', () => {
     expect(pace(2.783)).toBe('5:59/km')
-  })
-
-  it('is the bare no-value glyph for a null speed, never "–/km"', () => {
-    // The exact malformed composition this function exists to prevent: a
-    // caller that reverted to `${paceFromSpeed(speedMps)}/km` without the
-    // guard would fail this.
-    expect(pace(null)).toBe(NO_VALUE)
-  })
-
-  it('is the bare no-value glyph at a standstill', () => {
-    expect(pace(0)).toBe(NO_VALUE)
   })
 })
 
@@ -147,10 +167,6 @@ describe('duration', () => {
 
   it('rounds rather than truncates', () => {
     expect(duration(59.6)).toBe('1:00')
-  })
-
-  it('is the no-value glyph for null', () => {
-    expect(duration(null)).toBe(NO_VALUE)
   })
 
   it('renders zero as a time, not as absent', () => {
@@ -185,10 +201,6 @@ describe('hoursMinutes', () => {
     expect(hoursMinutes(8400)).toBe('2:20')
   })
 
-  it('is the no-value glyph for null', () => {
-    expect(hoursMinutes(null)).toBe(NO_VALUE)
-  })
-
   it('rounds rather than truncates', () => {
     expect(hoursMinutes(659.6)).toBe('0:11')
   })
@@ -206,10 +218,6 @@ describe('distance', () => {
   it('renders a real zero', () => {
     expect(distanceKm(0)).toBe('0.00')
   })
-
-  it('is the no-value glyph for null', () => {
-    expect(distanceKm(null)).toBe(NO_VALUE)
-  })
 })
 
 describe('distance (with unit)', () => {
@@ -219,14 +227,6 @@ describe('distance (with unit)', () => {
 
   it('takes a digit count through to the composed string', () => {
     expect(distance(9234.22, 0)).toBe('9 km')
-  })
-
-  it('is the bare no-value glyph for null, never "– km"', () => {
-    // The exact malformed composition this function exists to prevent: a
-    // caller that reverted to `${distanceKm(metres)} km` without the guard,
-    // or that never guarded at all (StatRail's two sites had none), would
-    // fail this.
-    expect(distance(null)).toBe(NO_VALUE)
   })
 })
 
@@ -250,21 +250,12 @@ describe('Measure: a value with its unit kept apart', () => {
     expect(distanceMeasure(9234.22, 0)).toEqual({ value: '9', unit: 'km' })
   })
 
-  it('carries no unit at all when there is no value', () => {
-    // A null unit is what stops a display from rendering "– km": there is
-    // nothing for the unit to qualify.
-    expect(distanceMeasure(null)).toEqual({ value: NO_VALUE, unit: null })
-    expect(measureText({ value: NO_VALUE, unit: null })).toBe(NO_VALUE)
-  })
-
   it('pluralises a count of weeks, and treats zero as a count rather than an absence', () => {
     // A current streak of zero weeks is a measured fact about a training
     // history. `NO_VALUE` here would claim the streak is unknown.
     expect(weeksMeasure(1)).toEqual({ value: '1', unit: 'week' })
     expect(weeksMeasure(30)).toEqual({ value: '30', unit: 'weeks' })
     expect(weeksMeasure(0)).toEqual({ value: '0', unit: 'weeks' })
-    expect(weeks(0)).toBe('0 weeks')
-    expect(weeks(1)).toBe('1 week')
   })
 })
 
@@ -282,20 +273,11 @@ describe('heart rate', () => {
   it('renders a real zero, not the no-value glyph', () => {
     expect(heartRate(0)).toBe('0 bpm')
   })
-
-  it('is the no-value glyph for null, never a zero', () => {
-    // 84 of 307 real runs have no recorded heart rate at all.
-    expect(heartRate(null)).toBe(NO_VALUE)
-  })
 })
 
 describe('cadence', () => {
   it('rounds to a whole step per minute and appends the unit', () => {
     expect(cadence(162.75)).toBe('163 spm')
-  })
-
-  it('is the no-value glyph for null', () => {
-    expect(cadence(null)).toBe(NO_VALUE)
   })
 })
 
@@ -306,10 +288,6 @@ describe('ascent', () => {
 
   it('renders a real zero, not the no-value glyph', () => {
     expect(ascent(0)).toBe('0 m')
-  })
-
-  it('is the no-value glyph for null - a treadmill run has no GPS and so no ascent', () => {
-    expect(ascent(null)).toBe(NO_VALUE)
   })
 })
 
@@ -324,10 +302,6 @@ describe('elevation change', () => {
 
   it('renders a real flat split as +0 m, not the no-value glyph', () => {
     expect(elevationChange(0)).toBe('+0 m')
-  })
-
-  it('is the no-value glyph for null', () => {
-    expect(elevationChange(null)).toBe(NO_VALUE)
   })
 })
 
@@ -382,28 +356,6 @@ describe('local wall clock', () => {
     expect(date.getUTCHours()).toBe(8)
   })
 
-  it('does not depend on the machine timezone', () => {
-    // The conversion is arithmetic on the instant, never a local Date
-    // constructor, so a CI box in another zone gets the same answer.
-    const a = formatLocal('2026-08-25T15:41:23Z', 7200)
-    expect(a).toContain('17:41')
-  })
-
-  it('formats the full local timestamp with correct weekday and month names', () => {
-    // The reference activity from the docstring. One weekday and one month
-    // name; the table test below pins every entry of both.
-    // 2026-08-25 is a Tuesday, 15:41:23Z at +7200 is 17:41 local.
-    const result = formatLocal('2026-08-25T15:41:23Z', 7200)
-    expect(result).toBe('Tuesday 25 August 2026 17:41')
-  })
-
-  it('formats dates in other months and weekdays correctly', () => {
-    // A different month and weekday, so a single-element error cannot hide.
-    // 2026-01-03 is a Saturday, 12:00:00Z at +3600 is 13:00 local.
-    const result = formatLocal('2026-01-03T12:00:00Z', 3600)
-    expect(result).toBe('Saturday 3 January 2026 13:00')
-  })
-
   it('names every weekday and every month', () => {
     // Every slot of both tables, since a single mis-transcribed name moves
     // no other entry and so hides from spot checks. 2026-08-23 is a Sunday,
@@ -440,21 +392,6 @@ describe('local wall clock', () => {
   })
 })
 
-describe('short calendar date', () => {
-  it('formats a bare calendar date without any offset arithmetic', () => {
-    expect(shortCalendarDate('2026-08-25')).toBe('25 Aug')
-  })
-
-  it('does not shift the day across the UTC-midnight boundary', () => {
-    // The classic bug this exists to catch: constructing `new Date(date)`
-    // with no time component and then reading it back with a *local*
-    // getter can land on the previous day west of UTC. Reading UTC fields
-    // back, as this does, must not.
-    expect(shortCalendarDate('2026-01-01')).toBe('1 Jan')
-    expect(shortCalendarDate('2026-12-31')).toBe('31 Dec')
-  })
-})
-
 describe('calendar date', () => {
   it('spells the month in full and includes the year', () => {
     // A week over a year old, where the year is what tells it apart.
@@ -483,8 +420,8 @@ describe('calendar month', () => {
   })
 
   it('does not shift the month across the UTC-midnight boundary', () => {
-    // The same trap `calendarDate` and `shortCalendarDate` guard: read
-    // back with a local getter, 1 January west of UTC is December.
+    // The same trap `calendarDate` guards: read back with a local getter,
+    // 1 January west of UTC is December.
     expect(calendarMonth('2026-01-01')).toBe('January 2026')
     expect(calendarMonth('2026-12-31')).toBe('December 2026')
   })
@@ -520,11 +457,6 @@ describe('altitude', () => {
   it('renders a real zero as a zero, not as the no-value glyph', () => {
     expect(altitude(0)).toBe('0 m')
   })
-
-  it('renders the no-value glyph for a null or non-finite reading', () => {
-    expect(altitude(null)).toBe(NO_VALUE)
-    expect(altitude(Number.NaN)).toBe(NO_VALUE)
-  })
 })
 
 describe('formatLocalShort', () => {
@@ -537,7 +469,7 @@ describe('formatLocalShort', () => {
   })
 
   it('produces the same number of characters whatever the date, which is the point of it', () => {
-    // The defect this exists for: `formatLocal`'s full names make the
+    // The defect this exists for: full weekday and month names make the
     // column's width swing between "Sunday 3 May" and
     // "Wednesday 26 August", so nothing lines up down the page however
     // tabular the figures are.
@@ -548,8 +480,8 @@ describe('formatLocalShort', () => {
     expect(longDay).toBe('Thu 26 Nov 2026 10:05')
 
     // And the long form genuinely does not, so this is a real difference.
-    expect(formatLocal('2026-05-03T08:05:00Z', OFFSET_PLUS_TWO).length).not.toBe(
-      formatLocal('2026-11-26T08:05:00Z', OFFSET_PLUS_TWO).length,
+    expect(localDateLabel('2026-05-03T08:05:00Z', OFFSET_PLUS_TWO).length).not.toBe(
+      localDateLabel('2026-11-26T08:05:00Z', OFFSET_PLUS_TWO).length,
     )
   })
 
@@ -618,8 +550,8 @@ describe('distanceKeyLabel', () => {
     // same reason `Record.distance_key` is a string and not an enum - but
     // "open" should mean the label degrades, not that it stops being a
     // label. The real derived store carries nineteen keys against the
-    // table's nine, and `views/Progression.tsx` puts every one of them in
-    // front of a reader as a picker.
+    // table's nine, and `views/Records.tsx` puts every one of them in
+    // front of a reader as a row.
     expect(distanceKeyLabel('50k')).toBe('50 km')
     expect(distanceKeyLabel('2k')).toBe('2 km')
     expect(distanceKeyLabel('3mi')).toBe('3 miles')
@@ -655,11 +587,6 @@ describe('formatDecoupling', () => {
   it('renders a zero as a signed zero, which is a measured value and not an absence', () => {
     expect(formatDecoupling(0)).toBe('+0.0%')
   })
-
-  it('renders the empty glyph for a run with no value', () => {
-    expect(formatDecoupling(null)).toBe(NO_VALUE)
-    expect(formatDecoupling(undefined)).toBe(NO_VALUE)
-  })
 })
 
 describe('formatVo2max', () => {
@@ -668,11 +595,6 @@ describe('formatVo2max', () => {
     // second decimal would assert precision the model does not have.
     expect(formatVo2max(51.34)).toBe('51.3')
     expect(formatVo2max(41.68)).toBe('41.7')
-  })
-
-  it('renders the empty glyph for null and undefined', () => {
-    expect(formatVo2max(null)).toBe(NO_VALUE)
-    expect(formatVo2max(undefined)).toBe(NO_VALUE)
   })
 })
 
@@ -684,6 +606,8 @@ describe('training load', () => {
 
   it('writes a load as a whole number with no unit, since TRIMP is unitless', () => {
     expect(loadLabel(452.4)).toBe('452')
+    expect(loadLabel(1080)).toBe('1,080')
+    expect(loadLabel(-0.3)).toBe('0')
     expect(loadLabel(0)).toBe('0')
     expect(loadLabel(null)).toBe(NO_VALUE)
   })
@@ -694,21 +618,6 @@ describe('training load', () => {
     expect(formLabel(0.2)).toBe('0')
     expect(formLabel(-0.3)).toBe('0')
     expect(formLabel(undefined)).toBe(NO_VALUE)
-  })
-})
-
-describe('formatSlope', () => {
-  it('signs the slope and carries the unit, to one decimal', () => {
-    // Synthetic values in the shapes `docs/reference/math/efficiency.md`
-    // reports: a cadence slope per m/s, which rounds up across a whole
-    // number, and a heart rate time term per year, which is negative.
-    expect(formatSlope(11.97, 'spm per m/s')).toBe('+12.0 spm per m/s')
-    expect(formatSlope(-2.74, 'bpm per year')).toBe('-2.7 bpm per year')
-  })
-
-  it('is the bare no-value glyph for a missing slope, never the glyph with a unit stapled on', () => {
-    expect(formatSlope(null, 'spm per m/s')).toBe(NO_VALUE)
-    expect(formatSlope(undefined, 'spm per m/s')).toBe(NO_VALUE)
   })
 })
 
@@ -725,14 +634,6 @@ describe('formatPredictionBand', () => {
     const band = formatPredictionBand(1380, 1530)
     expect(band).toContain(' to\u00a0')
     expect(band).not.toContain('to ')
-  })
-
-  it('is the no-value glyph when either bound is missing', () => {
-    // `RaceModel.low_s` and `high_s` are nullable together in practice, but
-    // a band with one end is not a band and must not render as `– to 25:30`.
-    expect(formatPredictionBand(null, 1530)).toBe(NO_VALUE)
-    expect(formatPredictionBand(1380, null)).toBe(NO_VALUE)
-    expect(formatPredictionBand(null, null)).toBe(NO_VALUE)
   })
 })
 
@@ -860,9 +761,8 @@ describe('fastestRankLabel', () => {
 })
 
 describe('paceOfSeconds', () => {
-  it('writes seconds per kilometre as a pace, bare or with its unit', () => {
-    expect(paceOfSeconds(270)).toBe('4:30')
-    expect(paceOfSeconds(357, true)).toBe('5:57/km')
+  it('writes seconds per kilometre as a pace with its unit', () => {
+    expect(paceOfSeconds(357)).toBe('5:57/km')
     expect(paceOfSeconds(0)).toBe('–')
   })
 })
@@ -872,6 +772,7 @@ describe('runCount', () => {
     expect(runCount(27)).toBe('27 runs')
     expect(runCount(1)).toBe('1 run')
     expect(runCount(0)).toBe('0 runs')
+    expect(runCount(1234)).toBe('1,234 runs')
   })
 })
 
@@ -886,12 +787,6 @@ describe('correlationLabel', () => {
   it('prints a value that rounds to zero without a minus sign', () => {
     expect(correlationLabel(-0.004)).toBe('0.00')
     expect(correlationLabel(0)).toBe('0.00')
-  })
-
-  it('renders an absent or undefined coefficient as the no-value glyph', () => {
-    expect(correlationLabel(null)).toBe(NO_VALUE)
-    expect(correlationLabel(undefined)).toBe(NO_VALUE)
-    expect(correlationLabel(Number.NaN)).toBe(NO_VALUE)
   })
 })
 
@@ -922,11 +817,6 @@ describe('ascentPerKm', () => {
     expect(ascentPerKm(5.269)).toBe('5.3 m/km')
     expect(ascentPerKm(0)).toBe('0.0 m/km')
   })
-
-  it('is the bare no-value glyph with no value', () => {
-    expect(ascentPerKm(null)).toBe(NO_VALUE)
-    expect(ascentPerKm(Number.NaN)).toBe(NO_VALUE)
-  })
 })
 
 describe('areaMeasure', () => {
@@ -937,11 +827,6 @@ describe('areaMeasure', () => {
 
   it('takes a digit count', () => {
     expect(areaMeasure(12_345_678.9, 1)).toEqual({ value: '12.3', unit: 'km²' })
-  })
-
-  it('renders a missing area as the bare glyph, never with a unit', () => {
-    expect(areaMeasure(null)).toEqual({ value: NO_VALUE, unit: null })
-    expect(areaMeasure(Number.NaN)).toEqual({ value: NO_VALUE, unit: null })
   })
 
   it('is the same answer as the composed string', () => {
@@ -960,9 +845,6 @@ describe('calendarDayOfDate', () => {
 describe('formatWholeVo2max', () => {
   it('writes the watch number with no decimals', () => {
     expect(formatWholeVo2max(50)).toBe('50')
-  })
-  it('writes the no-value glyph for a missing number', () => {
-    expect(formatWholeVo2max(undefined)).toBe(NO_VALUE)
   })
 })
 
@@ -999,14 +881,21 @@ describe('the training plan formatters', () => {
     expect(weekdayDayMonthNear(calendarDayOfDate('2025-11-29'), today)).toBe('Saturday 29 November 2025')
   })
 
-  it('labels a checkpoint with its distance, its kind and its own target, as far as it has them', () => {
-    expect(checkpointLabel('time_trial', 3000, 690)).toBe('3 km TT 11:30')
-    expect(checkpointLabel('long', 13000, 3900)).toBe('13 km long run 1:05:00')
-    // Without a distance the kind is written out in full.
-    expect(checkpointLabel('time_trial', null, 690)).toBe('Time trial 11:30')
-    // Without a target the kind alone, since a distance alone says nothing to check.
-    expect(checkpointLabel('long', 13000, null)).toBe('Long run')
-    expect(checkpointLabel('time_trial', null, null)).toBe('Time trial')
+  it("labels a checkpoint with its session's title and its target, adding a trial's distance only where the title lacks it", () => {
+    const trial = { kind: 'time_trial', title: 'All out in the park', targetDistanceM: 3000, targetS: 690 }
+    expect(checkpointLabel(trial)).toBe('All out in the park, 3 km 11:30')
+    expect(checkpointLabel({ ...trial, targetS: null })).toBe('All out in the park, 3 km')
+    for (const title of ['3 km time trial', 'Time trial 3k', '3000 m on the track', 'Three kilometre time trial'])
+      expect(checkpointLabel({ ...trial, title })).toBe(`${title} 11:30`)
+    // Another distance that ends in the same figure is not this one.
+    expect(checkpointLabel({ ...trial, title: '13 km with a trial' })).toBe('13 km with a trial, 3 km 11:30')
+    expect(checkpointLabel({ kind: 'race', title: 'City race', targetDistanceM: 21097.5, targetS: 6300 })).toBe(
+      'City race, half marathon 1:45:00',
+    )
+    // Any other session's distance holds its warm-up, so its title stands alone.
+    expect(checkpointLabel({ kind: 'long', title: 'Long run', targetDistanceM: 13000, targetS: 3900 })).toBe('Long run 1:05:00')
+    expect(checkpointLabel({ kind: 'intervals', title: '5 x 1 km', targetDistanceM: 9000, targetS: null })).toBe('5 x 1 km')
+    expect(checkpointLabel({ ...trial, targetDistanceM: null })).toBe('All out in the park 11:30')
   })
 
   it('names session kinds, step roles, verdicts and statuses', () => {
@@ -1018,17 +907,14 @@ describe('the training plan formatters', () => {
     expect(stepRoleLabel('strides')).toBe('Strides')
     expect(feasibilityLabel('possible')).toBe('Possible')
     expect(planStatusLabel('superseded')).toBe('Superseded')
-    expect(surfaceLabel('track')).toBe('Track')
-    expect(surfaceLabel('other')).toBe('Other surface')
     expect(outcomeLabel('partial')).toBe('Partial')
     expect(phaseLabel('build')).toBe('Build')
     expect(phaseLabel('Race-specific')).toBe('Race-specific')
   })
 
-  it('writes a calendar cell\'s day as its number, with the month on the 1st or when asked', () => {
+  it('writes a day of the month as its number alone, the 1st too', () => {
     expect(dayOfMonthLabel(calendarDayOfDate('2026-11-17'))).toBe('17')
-    expect(dayOfMonthLabel(calendarDayOfDate('2026-12-01'))).toBe('1 Dec')
-    expect(dayOfMonthLabel(calendarDayOfDate('2026-11-16'), true)).toBe('16 Nov')
+    expect(dayOfMonthLabel(calendarDayOfDate('2026-12-01'))).toBe('1')
   })
 
   it('writes a step as its repeats and its distance or duration', () => {
@@ -1064,5 +950,14 @@ describe('the training plan formatters', () => {
     // A whole number keeps its decimal, so the column reads alike.
     expect(speedRangeAsKmh({ low_mps: 3.3333, high_mps: 3.6 })).toBe('12.0-13.0 km/h')
     expect(speedRangeAsKmh({ low_mps: Number.NaN, high_mps: 3.6 })).toBe(NO_VALUE)
+  })
+})
+
+describe('signedAmount', () => {
+  it('signs the rounded number and names its way, and says a rounded zero in words', () => {
+    expect(signedAmount(15.4, 0, '%')).toEqual({ direction: 'up', amount: '+15%' })
+    expect(signedAmount(-2.44, 1, ' km')).toEqual({ direction: 'down', amount: '-2.4 km' })
+    expect(signedAmount(0.4, 0, '%')).toEqual({ direction: 'level', amount: 'No change' })
+    expect(signedAmount(-0.4, 0, '%')).toEqual({ direction: 'level', amount: 'No change' })
   })
 })

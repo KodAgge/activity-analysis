@@ -67,7 +67,7 @@ const TRACK = {
 
 const BASEMAP: Basemap = {
   areas: [{ id: 'home', west: 14.0, south: 57.7, east: 14.3, north: 57.9 }],
-  attribution: '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>',
+  attribution: '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>', sprites: ['light', 'grayscale', 'dark', 'black'],
 }
 
 function thumb() {
@@ -132,7 +132,7 @@ describe('TrackThumb', () => {
 
   it('keeps the trace alone when no basemap was ever fetched, or the list of areas failed', () => {
     const { unmount } = render(
-      <TrackThumb activityId="run" track={TRACK} basemap={{ areas: [], attribution: '' }} />,
+      <TrackThumb activityId="run" track={TRACK} basemap={{ areas: [], attribution: '', sprites: ['light', 'grayscale', 'dark', 'black'] }} />,
     )
     setNear(thumb(), true)
     expect(thumb()).toHaveAttribute('data-state', 'trace')

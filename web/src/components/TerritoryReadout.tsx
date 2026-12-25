@@ -1,9 +1,10 @@
 import type { components } from '../api/schema'
 import type { ReactNode } from 'react'
 import { type GrowthSummary, SPARK_HEIGHT, SPARK_WIDTH, growthSummary, sparkPath } from '../charts/territoryGrowthMath'
-import { area, areaMeasure, metresLabel, shortLocalDate } from '../format'
+import { area, areaMeasure, metresLabel, shortLocalDate, wholeNumber } from '../format'
 import { DESKTOP_LAYOUT_QUERY, useMediaQuery } from '../views/useMediaQuery'
-import { About } from './About'
+import { Marked } from './About'
+import { useAbout } from './useAbout'
 import { Stat, StatGroup } from './Stat'
 import styles from './TerritoryReadout.module.css'
 
@@ -29,11 +30,9 @@ export interface TerritoryReadoutProps {
  * The total is the subject of the screen in the way intvl's planner header
  * makes its `CAPTURE` figure the subject, so it is set at `--text-display`,
  * the rung `tokens.css` reserves for a value that is the whole point of a
- * screen, under an eyebrow naming it - the shape of the Progression view's
- * personal best.
+ * screen, under an eyebrow naming it.
  *
- * Directly under it, one sentence on how it grew, in the place the
- * Progression best puts its pace and heart rate: what this year added and
+ * Directly under it, one sentence on how it grew: what this year added and
  * what the latest gain was. A total alone says how much and not whether it
  * is still moving; on the real store close to two thirds of the ground
  * came in the latest year, which nothing else above the map would say.
@@ -46,42 +45,49 @@ export interface TerritoryReadoutProps {
  * On a phone the total carries a spark of the growth, in the room the
  * number leaves on its own line, since the full chart is a scroll below
  * the map there. On a desktop the full chart is in sight under the map
- * (`views/Territory.tsx`), so the total stands alone and the rules behind
- * it, `TerritoryRules`, follow the counts; on a phone they follow the
- * chart instead. Both from the same `DESKTOP_LAYOUT_QUERY` the view reads,
- * so the two cannot disagree.
+ * (`views/Territory.tsx`), so the total stands alone. What counts towards
+ * it is behind the mark by its label.
  */
 export function TerritoryReadout({ totalM2, counts, closureMaxM, sliverRadiusM, growth }: TerritoryReadoutProps) {
   const wide = useMediaQuery(DESKTOP_LAYOUT_QUERY)
   const total = areaMeasure(totalM2)
   const summary = growthSummary(growth)
+  const about = useAbout({
+    name: 'What counts, and why',
+    text: <TerritoryRules closureMaxM={closureMaxM} sliverRadiusM={sliverRadiusM} />,
+    as: 'dd',
+    side: 'over',
+  })
   return (
     <div className={styles.readout}>
       <dl className={styles.total}>
-        <dt className={styles.totalLabel}>Claimed ground</dt>
+        <dt className={styles.totalLabel}>
+          <Marked mark={about.mark}>Claimed ground</Marked>
+        </dt>
         <dd className={styles.totalValue}>
           <span className={styles.figureLine}>
             <span className={styles.number}>{total.value}</span>
-            {total.unit !== null && <span className={styles.unit}> {total.unit}</span>}
+            {total.unit !== null && ' '}
+            {total.unit !== null && <span className={styles.unit}>{total.unit}</span>}
           </span>
           {!wide && growth.length > 1 && <GrowthSpark growth={growth} />}
         </dd>
         {summary !== null && <dd className={styles.gain}>{gainLine(summary)}</dd>}
+        {about.text}
       </dl>
       <StatGroup>
-        <Stat label="Runs" value={String(counts.claiming_runs)} detail="claimed ground" />
+        <Stat label="Runs" value={wholeNumber(counts.claiming_runs)} detail="claimed ground" />
         <Stat
           label="Loops"
-          value={`${String(counts.loop_runs)} of ${String(counts.outdoor_runs)}`}
+          value={`${wholeNumber(counts.loop_runs)} of ${wholeNumber(counts.outdoor_runs)}`}
           detail={`within ${metresLabel(closureMaxM)}`}
         />
         <Stat
           label="Places"
-          value={String(counts.regions)}
-          detail={`${String(counts.parts)} ${counts.parts === 1 ? 'part' : 'parts'}`}
+          value={wholeNumber(counts.regions)}
+          detail={`${wholeNumber(counts.parts)} ${counts.parts === 1 ? 'part' : 'parts'}`}
         />
       </StatGroup>
-      {wide && <TerritoryRules closureMaxM={closureMaxM} sliverRadiusM={sliverRadiusM} />}
     </div>
   )
 }
@@ -116,30 +122,27 @@ function gainLine(summary: GrowthSummary): ReactNode {
   )
 }
 
-export interface TerritoryRulesProps {
+interface TerritoryRulesProps {
   closureMaxM: number
   sliverRadiusM: number
 }
 
 /**
  * What counts towards the total, and why it is less than the runs' own
- * areas added up: the three facts a reader cannot get from the number,
- * folded away as the Progression view folds its own.
+ * areas added up: the three facts a reader cannot get from the number.
  *
  * Both rules come from the payload, `closure_max_m` and `sliver_radius_m`,
  * so a store rebuilt with other rules says so without an edit here.
  */
-export function TerritoryRules({ closureMaxM, sliverRadiusM }: TerritoryRulesProps) {
+function TerritoryRules({ closureMaxM, sliverRadiusM }: TerritoryRulesProps) {
   return (
-    <About summary="What counts, and why" className={styles.footnote}>
-      <p>
-        An outdoor run claims ground when its last position is within {metresLabel(closureMaxM)} of its first: the
-        loop is closed with a straight line, and the ground it encloses is every area its track surrounds, however
-        often it crosses itself. Strips narrower than {metresLabel(2 * sliverRadiusM)} are left out, so an
-        out-and-back along one road claims nothing. Ground claimed twice counts once, which is why the total is less
-        than the runs&apos; own areas added up. Treadmill runs have no positions and claim nothing.
-      </p>
-    </About>
+    <p>
+      An outdoor run claims ground when its last position is within {metresLabel(closureMaxM)} of its first: the
+      loop is closed with a straight line, and the ground it encloses is every area its track surrounds, however
+      often it crosses itself. Strips narrower than {metresLabel(2 * sliverRadiusM)} are left out, so an
+      out-and-back along one road claims nothing. Ground claimed twice counts once, which is why the total is less
+      than the runs&apos; own areas added up. Treadmill runs have no positions and claim nothing.
+    </p>
   )
 }
 

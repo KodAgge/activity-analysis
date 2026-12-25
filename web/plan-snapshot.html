@@ -6,6 +6,25 @@
          resolve on a phone with a home indicator. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
+    <!-- Before the first paint, so no page flashes light on the way to dark:
+         the theme `src/theme/theme.ts` would choose, and the browser's
+         colours for it, the page's ground in each. -->
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#E9EEF1" />
+    <script>
+      (function () {
+        var setting = null
+        try {
+          setting = localStorage.getItem('activity-analysis:theme')
+        } catch (e) {}
+        var dark =
+          setting === 'dark' || (setting !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        if (!dark) return
+        document.documentElement.dataset.theme = 'dark'
+        document.querySelector('meta[name="color-scheme"]').content = 'dark'
+        document.querySelector('meta[name="theme-color"]').content = '#0B0F14'
+      })()
+    </script>
     <title>Training plan</title>
   </head>
   <body>

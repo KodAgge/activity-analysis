@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { paceLineNote, traceMean, type PaceLineNoteFacts } from './streamPanelMath'
+import { paceLineNote, traceMean, undrawnStops, type PaceLineNoteFacts } from './streamPanelMath'
 
 const flat = (n: number, value = false) => Array<boolean | null>(n).fill(value)
 
@@ -22,6 +22,14 @@ describe('traceMean', () => {
   })
 })
 
+describe('undrawnStops', () => {
+  it('draws heart rate through a stop the watch recorded, and nothing else', () => {
+    const paused = [false, true, true, null]
+    expect(undrawnStops('hr', [150, 120, null, 140], paused)).toEqual([false, false, true, null])
+    expect(undrawnStops('pace', [3, 0, null, 3], paused)).toEqual(paused)
+  })
+})
+
 describe('paceLineNote', () => {
   const outdoor: PaceLineNoteFacts = {
     traceSpeedMps: 2.5,
@@ -33,7 +41,7 @@ describe('paceLineNote', () => {
 
   it("names the trace's distance over the moving time and the run's own distance outdoors", () => {
     expect(paceLineNote(outdoor)).toBe(
-      "The line averages the watch's speed reading, which covers 7.33 km in the moving time; the 6:32/km pace above uses the run's 7.48 km.",
+      "The dashed pace is the watch's own speed over 7.33 km; 6:32/km uses the run's 7.48 km.",
     )
   })
 
@@ -41,7 +49,7 @@ describe('paceLineNote', () => {
     expect(
       paceLineNote({ traceSpeedMps: 2.85, summarySpeedMps: 6000 / 1800, distanceM: 6000, movingTimeS: 1800, isIndoor: true }),
     ).toBe(
-      "The line averages the watch's speed reading, which covers 5.13 km in the moving time; the 5:00/km pace above uses Strava's 6.00 km session total.",
+      "The dashed pace is the watch's own speed over 5.13 km; 5:00/km uses Strava's 6.00 km session total.",
     )
   })
 

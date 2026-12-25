@@ -18,6 +18,11 @@ const PILL_BY_STATUS: Readonly<Record<string, string | undefined>> = {
   rejected: styles.dropped,
 }
 
+/** A goal's or a version's status as a word in a pill, each state drawn its own way. */
+export function StatusPill({ status, label }: { status: string; label: string }) {
+  return <span className={`${styles.pill ?? ''} ${PILL_BY_STATUS[status] ?? styles.past ?? ''}`}>{label}</span>
+}
+
 export interface PlanRowProps {
   /** A few characters in the round mark at the row's start, such as a version number or `1.5k`. */
   mark: string
@@ -34,7 +39,7 @@ export interface PlanRowProps {
 }
 
 /**
- * The inside of one row of the plan page's link lists, each goal's
+ * The inside of one row of the plan page's link lists, each goal's older
  * versions on the All plans tab, laid out as Runna lays out a row of its
  * estimated race times: a round mark, a bold line over a quiet one, and
  * the state at the far end. The caller wraps it in its own `Link` with `rowClass` from
@@ -54,7 +59,7 @@ export function PlanRow({ mark, title, detail, status, statusLabel, current = fa
         <span className={styles.title}>{title}</span>
         <span className={styles.detail}>{detail}</span>
       </span>
-      <span className={`${styles.pill ?? ''} ${PILL_BY_STATUS[status] ?? styles.past ?? ''}`}>{statusLabel}</span>
+      <StatusPill status={status} label={statusLabel} />
       <span className={styles.chevron} aria-hidden="true" />
     </>
   )

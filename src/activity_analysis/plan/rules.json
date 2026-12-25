@@ -1,0 +1,2097 @@
+{
+  "version": 3,
+  "rounding": {
+    "distance_km": 0.5,
+    "percentage_points": 2
+  },
+  "rules": [
+    {
+      "id": "single-run",
+      "title": "Small steps in the longest run",
+      "text": "No run is more than about {max_step_pct}% longer than your longest in the last {window_days} days. The race itself is exempt.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "frandsen-2025"
+      ],
+      "limits": "Shows a link, not a cause. Most overuse injuries in the study came without a jump.",
+      "values": {
+        "max_step_pct": 10,
+        "window_days": 30
+      }
+    },
+    {
+      "id": "week-distance",
+      "title": "Small steps in the week",
+      "text": "Your weekly distance rises at most about {max_rise_pct}% above the highest of the last {weeks_back} weeks. More than {strong_reason_pct}% needs a strong reason.",
+      "grade": "judgement",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "buist-2008",
+        "damsted-2018",
+        "damsted-2019",
+        "nielsen-2014",
+        "ramskov-2018"
+      ],
+      "limits": "A randomised trial of new runners found the same injury rate with a {max_rise_pct}% rule as without it. There is weak evidence of harm above {strong_reason_pct}%, in new runners.",
+      "values": {
+        "max_rise_pct": 10,
+        "strong_reason_pct": 30,
+        "weeks_back": 4
+      }
+    },
+    {
+      "id": "week-load",
+      "title": "Small steps in training load",
+      "text": "Your weekly training load from running, which counts effort as well as time, rises at most about {max_rise_pct}% above the highest of the last {weeks_back} weeks.",
+      "grade": "judgement",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [],
+      "limits": "No study found tests this measure of load in runners.",
+      "values": {
+        "max_rise_pct": 10,
+        "weeks_back": 4
+      }
+    },
+    {
+      "id": "recovery-week",
+      "title": "A lighter week regularly",
+      "text": "After at most {max_building_weeks} building weeks comes a lighter one, about {typical_drop_pct}% lower and at least {min_drop_pct}%.",
+      "grade": "judgement",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [],
+      "limits": "A common coaching habit. No study found tests it in runners.",
+      "values": {
+        "max_building_weeks": 3,
+        "min_drop_pct": 15,
+        "typical_drop_pct": 25
+      }
+    },
+    {
+      "id": "easy-share",
+      "title": "Mostly easy running",
+      "text": "At least {plan_min_pct}% of your running time is easy, in heart-rate zones 1 and 2, and at least {week_min_pct}% in any week without a race, or {marathon_week_min_pct}% for a marathon.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "muniz-pumares-2025",
+        "munoz-2014",
+        "festa-2020",
+        "silva-oliveira-2024",
+        "rosenblat-2025",
+        "li-2026",
+        "rosenblat-2026",
+        "casado-2021"
+      ],
+      "limits": "Good support for mostly easy running; studies disagree on the exact mix. The app's easy zones reach a little higher than the ones most studies use.",
+      "values": {
+        "plan_min_pct": 80,
+        "week_min_pct": 75,
+        "marathon_week_min_pct": 70
+      }
+    },
+    {
+      "id": "hard-sessions",
+      "title": "One or two hard days",
+      "text": "At most {max_on_three_runs} hard session a week on up to three runs, and at most {max_on_more_runs} on four or more, with an easy or rest day between them. A long run with race pace in it counts as one.",
+      "grade": "weak",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "vickers-2016",
+        "nuuttila-2022",
+        "munoz-2014",
+        "dejong-lempke-2026"
+      ],
+      "limits": "The number of sessions rests on few studies, and none tests three runs a week.",
+      "values": {
+        "max_on_three_runs": 1,
+        "max_on_more_runs": 2
+      }
+    },
+    {
+      "id": "long-run-share",
+      "title": "A balanced week",
+      "text": "The long run is at most about {max_pct_on_four_runs}% of the week on three or four runs, or {marathon_peak_pct}% in the biggest weeks for a marathon, {max_pct_on_five_runs}% on five runs and {max_pct_on_more_runs}% on six or more.",
+      "grade": "judgement",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "knopp-2024",
+        "daniels-chapter-4",
+        "daniels-long-run"
+      ],
+      "limits": "Taken from what published marathon plans do. The length of the long run and the size of its steps carry more evidence.",
+      "values": {
+        "max_pct_on_four_runs": 50,
+        "marathon_peak_pct": 55,
+        "max_pct_on_five_runs": 40,
+        "max_pct_on_more_runs": 30,
+        "peak_within_pct": 10
+      }
+    },
+    {
+      "id": "improvement",
+      "title": "How much faster to expect",
+      "text": "The plan expects you to get about {typical_pct}% faster over {study_weeks_min} to {study_weeks_max} weeks. More than {reason_pct}% needs a reason, and nothing past {outer_pct}% counts towards the verdict unless you have held that level in the last {held_within_years} years.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "nuuttila-2022",
+        "munoz-2014",
+        "festa-2020",
+        "vesterinen-2016",
+        "bonet-2020",
+        "filipas-2022"
+      ],
+      "limits": "Measured in runners who already trained. Some gained more and some nothing, and no study found follows runners for longer than {study_weeks_max} weeks.",
+      "values": {
+        "typical_pct": 3,
+        "reason_pct": 4,
+        "outer_pct": 6,
+        "held_within_years": 2,
+        "study_weeks_min": 8,
+        "study_weeks_max": 16
+      }
+    },
+    {
+      "id": "verdict",
+      "title": "What the verdict means",
+      "text": "Likely: the goal is no faster than the fitness the plan expects on race day. Possible: it is faster, but within what your best runs have beaten earlier predictions by. Unlikely: it is faster than that.",
+      "grade": "judgement",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "refuse",
+      "sources": [
+        "hopkins-2001"
+      ],
+      "limits": "The cut-offs are our own. At most possible when the race is more than {max_weeks_ahead} weeks away, or without an effort in the last {near_effort_days} days from about half to twice the goal distance. Without enough history of your own, {no_band_pct}% in time stands in for it.",
+      "values": {
+        "max_weeks_ahead": 16,
+        "no_band_pct": 4,
+        "near_effort_min_pct": 47,
+        "near_effort_days": 90
+      }
+    },
+    {
+      "id": "distance-conversion",
+      "title": "From one distance to another",
+      "text": "A time at one distance is turned into a time at another. For a marathon we add {marathon_pct}%, or {marathon_low_volume_pct}% when you have been running under {low_volume_km} km a week, because converted times are too fast for most runners.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "vickers-2016",
+        "oficial-casado-2025",
+        "emig-2020"
+      ],
+      "limits": "Holds up well to the half marathon. The {marathon_low_volume_pct}% is our own judgement, and runners differ in how much they slow as the distance grows.",
+      "values": {
+        "marathon_pct": 5,
+        "marathon_low_volume_pct": 8,
+        "low_volume_km": 40,
+        "low_volume_weeks": 4
+      }
+    },
+    {
+      "id": "newcomer",
+      "title": "New to running",
+      "text": "If you have run regularly for under {months_running} months, or run under about {week_km} km a week, the plan gives no forecast. You run a time trial after {trial_weeks_min} to {trial_weeks_max} weeks and the goal is set from it.",
+      "grade": "weak",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "bacon-2013",
+        "milanovic-2015",
+        "williams-2019",
+        "bouchard-2001",
+        "hottenrott-2012",
+        "nguyen-2024"
+      ],
+      "limits": "New runners improve more on average, and vary too much to forecast.",
+      "values": {
+        "months_running": 12,
+        "week_km": 15,
+        "trial_weeks_min": 4,
+        "trial_weeks_max": 6
+      }
+    },
+    {
+      "id": "previous-injury",
+      "title": "Injuries slow the build",
+      "text": "Pain, a niggle or a recent injury slows the plan, whatever the numbers say.",
+      "grade": "strong",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "fokkema-2020",
+        "van-der-worp-2015"
+      ],
+      "limits": "A past injury is well shown to raise the risk of a new one. How much to slow down is our own judgement.",
+      "values": {}
+    },
+    {
+      "id": "missed-training",
+      "title": "After a break",
+      "text": "After {gap_days} or more days without running, the goal is looked at again. Missed runs are not caught up.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "feely-2023",
+        "pfitzinger-interrupted"
+      ],
+      "limits": "Measured in marathon runners only.",
+      "values": {
+        "gap_days": 7
+      }
+    },
+    {
+      "id": "test-noise",
+      "title": "One test proves little",
+      "text": "A difference under about {noise_pct}% between two time trials does not move the goal on its own.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "hopkins-2001"
+      ],
+      "limits": "Measured in competitive runners.",
+      "values": {
+        "noise_pct": 3
+      }
+    },
+    {
+      "id": "threshold-zones",
+      "title": "Heart-rate zones from your threshold",
+      "text": "Your zones are set from your threshold heart rate, estimated from your own hard efforts, not from a percentage of your maximum.",
+      "grade": "moderate",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "iannetta-2020",
+        "jamnick-2020",
+        "mcgehee-2005",
+        "friel-zones"
+      ],
+      "limits": "The edges between zones are a coaching convention, and a threshold estimate can be off by several beats.",
+      "values": {
+        "zone_1_max_pct": 85,
+        "zone_2_max_pct": 90,
+        "zone_3_max_pct": 95,
+        "zone_4_max_pct": 100
+      }
+    },
+    {
+      "id": "decoupling",
+      "title": "Heart rate drifting on long runs",
+      "text": "When heart rate climbs a lot against pace late in your long runs, the next step in distance waits a week. Under {ready_pct}% is a common mark of being ready.",
+      "grade": "expert-practice",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "friel-decoupling",
+        "trainingpeaks-decoupling",
+        "smyth-2022"
+      ],
+      "limits": "The {ready_pct}% is a coaching mark. The study measured marathon races, not training runs.",
+      "values": {
+        "ready_pct": 5
+      }
+    },
+    {
+      "id": "rep-recovery",
+      "title": "Recovery between repetitions",
+      "text": "There is no fixed rule. The recovery is chosen for each session, and is easy running, in heart-rate zones 1 and 2.",
+      "grade": "judgement",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "seiler-2005",
+        "schoenmakers-2019",
+        "daniels-chapter-4"
+      ],
+      "limits": "In two small studies of 4-minute repetitions, runners went slightly faster after a longer rest, and the strain on the body was much the same. For threshold blocks, Daniels is reported to rest one minute for every five of running.",
+      "values": {}
+    },
+    {
+      "id": "strides",
+      "title": "Strides",
+      "text": "Quick, relaxed runs of {seconds_min} to {seconds_max} seconds, at a speed you could race at for about {race_minutes} minutes and never a sprint, in the warm-up before a fast session or in an easy run. Coaches use them to train speed and to make running take less energy.",
+      "grade": "expert-practice",
+      "distances": [
+        "5k",
+        "10k",
+        "half",
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "daniels-strides",
+        "thibault-2025",
+        "skovgaard-2018"
+      ],
+      "limits": "No study found tests strides on their own. Two small studies tested harder sprints: running took slightly less energy in one, and the change was too small to be sure of in the other.",
+      "values": {
+        "seconds_min": 15,
+        "seconds_max": 20,
+        "example_count": 4,
+        "race_minutes": 5
+      }
+    },
+    {
+      "id": "length-5k",
+      "title": "Length of the plan",
+      "text": "{weeks_min} to {weeks_max} weeks: base, build, race-specific work, taper.",
+      "grade": "weak",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "nuuttila-2022",
+        "filipas-2022",
+        "gunnarsson-2012"
+      ],
+      "limits": "Trials ran 6 to 16 weeks.",
+      "values": {
+        "weeks_min": 8,
+        "weeks_max": 12
+      }
+    },
+    {
+      "id": "length-10k",
+      "title": "Length of the plan",
+      "text": "{weeks_min} to {weeks_max} weeks: base, build, race-specific work, taper.",
+      "grade": "weak",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "nuuttila-2022",
+        "munoz-2014"
+      ],
+      "limits": null,
+      "values": {
+        "weeks_min": 10,
+        "weeks_max": 14
+      }
+    },
+    {
+      "id": "length-half",
+      "title": "Length of the plan",
+      "text": "{weeks_min} to {weeks_max} weeks.",
+      "grade": "weak",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "hottenrott-2012"
+      ],
+      "limits": "The study ran 12 weeks.",
+      "values": {
+        "weeks_min": 12,
+        "weeks_max": 16
+      }
+    },
+    {
+      "id": "length-marathon",
+      "title": "Length of the plan",
+      "text": "{weeks_min} to {weeks_max} weeks, on a base that already holds about 30 km a week.",
+      "grade": "moderate",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "knopp-2024",
+        "dejong-lempke-2026"
+      ],
+      "limits": "Good support that the base matters. The number of weeks is a coaching habit.",
+      "values": {
+        "weeks_min": 16,
+        "weeks_max": 20
+      }
+    },
+    {
+      "id": "volume-5k",
+      "title": "Weekly distance",
+      "text": "Starts from what you run now. We found no minimum.",
+      "grade": "weak",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "gunnarsson-2012"
+      ],
+      "limits": "In the study 5 km times improved while volume was halved and intensity rose.",
+      "values": {}
+    },
+    {
+      "id": "volume-10k",
+      "title": "Weekly distance",
+      "text": "Starts from what you run now.",
+      "grade": "moderate",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "vickers-2016"
+      ],
+      "limits": "Runners who run more are faster at every distance, but that does not show that the distance made them faster.",
+      "values": {}
+    },
+    {
+      "id": "volume-half",
+      "title": "Weekly distance",
+      "text": "Above about {week_km} km a week where you tolerate it.",
+      "grade": "moderate",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "fokkema-2020"
+      ],
+      "limits": "A link, not a cause: runners above {week_km} km finished faster.",
+      "values": {
+        "week_km": 32
+      }
+    },
+    {
+      "id": "volume-marathon",
+      "title": "Weekly distance",
+      "text": "At least {week_km} km a week before the peak, and 50 to 65 km at the peak where you tolerate it.",
+      "grade": "moderate",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "fokkema-2020",
+        "vickers-2016",
+        "muniz-pumares-2025",
+        "doherty-2020"
+      ],
+      "limits": "A link, not a cause, but the studies agree.",
+      "values": {
+        "week_km": 40
+      }
+    },
+    {
+      "id": "runs-5k",
+      "title": "Runs a week",
+      "text": "{runs_min} to {runs_max}. Three are enough to improve.",
+      "grade": "weak",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "skovgaard-2024"
+      ],
+      "limits": "One study of 19 men, all doing interval training.",
+      "values": {
+        "runs_min": 3,
+        "runs_max": 5
+      }
+    },
+    {
+      "id": "runs-10k",
+      "title": "Runs a week",
+      "text": "{runs_min} to {runs_max}.",
+      "grade": "weak",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "nuuttila-2022"
+      ],
+      "limits": "The study used at least four.",
+      "values": {
+        "runs_min": 3,
+        "runs_max": 5
+      }
+    },
+    {
+      "id": "runs-half",
+      "title": "Runs a week",
+      "text": "{runs_min} to {runs_max}. Three are workable.",
+      "grade": "moderate",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "fokkema-2020",
+        "bonet-2020",
+        "hottenrott-2012"
+      ],
+      "limits": null,
+      "values": {
+        "runs_min": 3,
+        "runs_max": 5
+      }
+    },
+    {
+      "id": "runs-marathon",
+      "title": "Runs a week",
+      "text": "{runs_min} or {runs_max} are preferred, and {runs_workable} are workable.",
+      "grade": "conflicting",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "fokkema-2020",
+        "dolgener-1994",
+        "dejong-lempke-2026",
+        "furman-three-runs"
+      ],
+      "limits": "In one study four and six runs a week gave the same time; in another more runs went with faster times.",
+      "values": {
+        "runs_min": 4,
+        "runs_max": 5,
+        "runs_workable": 3
+      }
+    },
+    {
+      "id": "main-session-5k",
+      "title": "Main hard session",
+      "text": "Repetitions of 2 to 5 minutes at 5 km pace, 12 to 25 minutes of work in total.",
+      "grade": "weak",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "wen-2019",
+        "seiler-2013",
+        "nuuttila-2022"
+      ],
+      "limits": "Good support that these raise VO2max; less for race times.",
+      "values": {}
+    },
+    {
+      "id": "main-session-10k",
+      "title": "Main hard session",
+      "text": "Steady threshold work, 20 to 35 minutes in blocks of 5 to 15, takes turns with 1 to 2 km repetitions at 10 km pace, 5 to 8 km in total.",
+      "grade": "weak",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "vickers-2016",
+        "nuuttila-2022",
+        "seiler-2013"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "main-session-half",
+      "title": "Main hard session",
+      "text": "Threshold work, 25 to 40 minutes in blocks of 8 to 20.",
+      "grade": "weak",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "vickers-2016"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "main-session-marathon",
+      "title": "Main hard session",
+      "text": "One threshold session a week, 20 to 35 minutes of work.",
+      "grade": "weak",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "vickers-2016",
+        "knopp-2024",
+        "casado-2021"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "second-session-5k",
+      "title": "Second hard session",
+      "text": "Threshold work, 15 to 25 minutes, every second or third week.",
+      "grade": "weak",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "vickers-2016"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "second-session-10k",
+      "title": "Second hard session",
+      "text": "Repetitions of 3 to 5 minutes at 5 km pace, every third or fourth week.",
+      "grade": "weak",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "wen-2019"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "second-session-half",
+      "title": "Second hard session",
+      "text": "Repetitions of 3 to 5 minutes, every third or fourth week.",
+      "grade": "weak",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "bonet-2020",
+        "wen-2019"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "second-session-marathon",
+      "title": "Second hard session",
+      "text": "Marathon pace inside a long or medium-long run.",
+      "grade": "expert-practice",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "daniels-chapter-4",
+        "knopp-2024"
+      ],
+      "limits": null,
+      "values": {}
+    },
+    {
+      "id": "progression-5k",
+      "title": "How the hard work grows",
+      "text": "More repetitions first, then longer ones, at the pace of your current fitness.",
+      "grade": "judgement",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "progression-10k",
+      "title": "How the hard work grows",
+      "text": "Longer blocks at the same pace.",
+      "grade": "judgement",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "progression-half",
+      "title": "How the hard work grows",
+      "text": "Threshold blocks get longer, then half-marathon pace moves into the long run.",
+      "grade": "judgement",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "progression-marathon",
+      "title": "How the hard work grows",
+      "text": "The marathon-pace part grows from about 6 to 16 km.",
+      "grade": "judgement",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "race-pace-5k",
+      "title": "Race-pace work",
+      "text": "The main hard session already is at race pace.",
+      "grade": "judgement",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "race-pace-10k",
+      "title": "Race-pace work",
+      "text": "Inside the main hard sessions, growing in the last 5 to 6 weeks.",
+      "grade": "judgement",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "race-pace-half",
+      "title": "Race-pace work",
+      "text": "6 to 14 km at race pace in the last 6 weeks.",
+      "grade": "judgement",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "long-run-5k",
+      "title": "Longest run",
+      "text": "{minutes_min} to {minutes_max} minutes, about 10 to 15 km.",
+      "grade": "judgement",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found for this distance.",
+      "values": {
+        "minutes_min": 60,
+        "minutes_max": 90
+      }
+    },
+    {
+      "id": "long-run-10k",
+      "title": "Longest run",
+      "text": "{minutes_min} to {minutes_max} minutes, about 14 to 18 km.",
+      "grade": "judgement",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found for this distance.",
+      "values": {
+        "minutes_min": 75,
+        "minutes_max": 120
+      }
+    },
+    {
+      "id": "long-run-half",
+      "title": "Longest run",
+      "text": "{km_min} to {km_max} km.",
+      "grade": "moderate",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "fokkema-2020",
+        "zanini-2026"
+      ],
+      "limits": "A link, not a cause: runners who went past 21 km finished faster and slowed less.",
+      "values": {
+        "km_min": 18,
+        "km_max": 22
+      }
+    },
+    {
+      "id": "long-run-marathon",
+      "title": "Longest run",
+      "text": "{km_min} to {km_max} km, or 3 h 15 min if that comes first, {weeks_before_min} to {weeks_before_max} weeks before the race, to the nearest week.",
+      "grade": "moderate",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "fokkema-2020",
+        "knopp-2024",
+        "zanini-2026",
+        "daniels-long-run"
+      ],
+      "limits": "Runners whose longest run was under 25 km finished slower, and going past 35 km added nothing. Coaches disagree on the time limit: Daniels is reported to stop at about 150 minutes.",
+      "values": {
+        "km_min": 28,
+        "km_max": 32,
+        "minutes_max": 195,
+        "weeks_before_min": 3,
+        "weeks_before_max": 5
+      }
+    },
+    {
+      "id": "taper-5k",
+      "title": "Lighter before the race",
+      "text": "The last {days_min} to {days_max} days, with {cut_min_pct} to {cut_typical_max_pct}% less distance and some fast running kept.",
+      "grade": "moderate",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "bosquet-2007",
+        "wang-2023",
+        "houmard-1994"
+      ],
+      "limits": "Well tested in trained athletes, less so in recreational runners.",
+      "values": {
+        "days_min": 7,
+        "days_max": 10,
+        "cut_min_pct": 40,
+        "cut_typical_max_pct": 60,
+        "cut_max_pct": 75
+      }
+    },
+    {
+      "id": "taper-10k",
+      "title": "Lighter before the race",
+      "text": "The last {days_min} to {days_max} days, with {cut_min_pct} to {cut_typical_max_pct}% less distance and some fast running kept.",
+      "grade": "moderate",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "bosquet-2007",
+        "wang-2023",
+        "houmard-1994"
+      ],
+      "limits": "Well tested in trained athletes, less so in recreational runners.",
+      "values": {
+        "days_min": 7,
+        "days_max": 14,
+        "cut_min_pct": 40,
+        "cut_typical_max_pct": 60,
+        "cut_max_pct": 75
+      }
+    },
+    {
+      "id": "taper-half",
+      "title": "Lighter before the race",
+      "text": "The last {days_min} to {days_max} days, with {cut_min_pct} to {cut_typical_max_pct}% less distance.",
+      "grade": "moderate",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "bosquet-2007",
+        "wang-2023",
+        "child-2000"
+      ],
+      "limits": "One small study found no gain from a single lighter week.",
+      "values": {
+        "days_min": 10,
+        "days_max": 14,
+        "cut_min_pct": 40,
+        "cut_typical_max_pct": 60,
+        "cut_max_pct": 75
+      }
+    },
+    {
+      "id": "taper-marathon",
+      "title": "Lighter before the race",
+      "text": "The last 2 to 3 weeks, each lower than the one before, down to {cut_min_pct} to {cut_typical_max_pct}% less distance.",
+      "grade": "moderate",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "smyth-2021",
+        "knopp-2024",
+        "bosquet-2007"
+      ],
+      "limits": "A link in a large group of recreational runners, and well tested in trained athletes.",
+      "values": {
+        "days_min": 14,
+        "days_max": 21,
+        "cut_min_pct": 40,
+        "cut_typical_max_pct": 60,
+        "cut_max_pct": 75
+      }
+    },
+    {
+      "id": "checkpoint-5k",
+      "title": "A check on the way",
+      "text": "A plan longer than {over_weeks} weeks has one. A 3 km time trial or a race about halfway.",
+      "grade": "judgement",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "hopkins-2001"
+      ],
+      "limits": null,
+      "values": {
+        "over_weeks": 8
+      }
+    },
+    {
+      "id": "checkpoint-10k",
+      "title": "A check on the way",
+      "text": "A plan longer than {over_weeks} weeks has one. A 5 km race or time trial {weeks_before_min} to {weeks_before_max} weeks before.",
+      "grade": "moderate",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "vickers-2016"
+      ],
+      "limits": "The support is for turning one time into the other, not for the timing.",
+      "values": {
+        "over_weeks": 8,
+        "weeks_before_min": 3,
+        "weeks_before_max": 5
+      }
+    },
+    {
+      "id": "checkpoint-half",
+      "title": "A check on the way",
+      "text": "A plan longer than {over_weeks} weeks has one. A 10 km race or time trial {weeks_before_min} to {weeks_before_max} weeks before.",
+      "grade": "moderate",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "vickers-2016"
+      ],
+      "limits": "The support is for turning one time into the other, not for the timing.",
+      "values": {
+        "over_weeks": 8,
+        "weeks_before_min": 3,
+        "weeks_before_max": 5
+      }
+    },
+    {
+      "id": "checkpoint-marathon",
+      "title": "A check on the way",
+      "text": "A plan longer than {over_weeks} weeks has one. A half marathon {weeks_before_min} to {weeks_before_max} weeks before, which sets the final goal.",
+      "grade": "moderate",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "reason",
+      "sources": [
+        "vickers-2016",
+        "oficial-casado-2025"
+      ],
+      "limits": "A half marathon predicts a marathon better than a shorter race does.",
+      "values": {
+        "over_weeks": 8,
+        "weeks_before_min": 5,
+        "weeks_before_max": 8
+      }
+    },
+    {
+      "id": "fuelling-5k",
+      "title": "Eating during the race",
+      "text": "None needed.",
+      "grade": "judgement",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "fuelling-10k",
+      "title": "Eating during the race",
+      "text": "None needed.",
+      "grade": "judgement",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [],
+      "limits": "No study found tests this.",
+      "values": {}
+    },
+    {
+      "id": "fuelling-half",
+      "title": "Eating during the race",
+      "text": "Optional. Practise it if you will use it.",
+      "grade": "weak",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "burke-2005"
+      ],
+      "limits": "The study found no clear gain, and 3 of 18 runners had stomach trouble.",
+      "values": {}
+    },
+    {
+      "id": "fuelling-marathon",
+      "title": "Eating during the race",
+      "text": "About {grams_per_hour} g of carbohydrate an hour, practised on every run over {run_hours} hours in the last {practice_weeks_min} to {practice_weeks_max} weeks.",
+      "grade": "moderate",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "hansen-2014",
+        "costa-2017",
+        "martinez-2023",
+        "pfitzinger-nutrition"
+      ],
+      "limits": "Good support for practising. The size of the gain comes from one small trial that also used caffeine.",
+      "values": {
+        "grams_per_hour": 60,
+        "run_hours": 2,
+        "practice_weeks_min": 8,
+        "practice_weeks_max": 10
+      }
+    },
+    {
+      "id": "after-race-5k",
+      "title": "After the race",
+      "text": "{days_min} to {days_max} easy days.",
+      "grade": "expert-practice",
+      "distances": [
+        "5k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "daniels-recovery"
+      ],
+      "limits": null,
+      "values": {
+        "days_min": 2,
+        "days_max": 3
+      }
+    },
+    {
+      "id": "after-race-10k",
+      "title": "After the race",
+      "text": "{days_min} to {days_max} easy days.",
+      "grade": "expert-practice",
+      "distances": [
+        "10k"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "daniels-recovery"
+      ],
+      "limits": null,
+      "values": {
+        "days_min": 3,
+        "days_max": 4
+      }
+    },
+    {
+      "id": "after-race-half",
+      "title": "After the race",
+      "text": "{days_min} easy days, with nothing moderate or hard in the first {quiet_days}.",
+      "grade": "expert-practice",
+      "distances": [
+        "half"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "daniels-recovery",
+        "zhou-2026",
+        "wang-2025"
+      ],
+      "limits": "A coaching habit; small studies agree with it.",
+      "values": {
+        "days_min": 7,
+        "days_max": 7,
+        "quiet_days": 3
+      }
+    },
+    {
+      "id": "after-race-marathon",
+      "title": "After the race",
+      "text": "{days_min} easy days and no hard session.",
+      "grade": "expert-practice",
+      "distances": [
+        "marathon"
+      ],
+      "enforcement": "guidance",
+      "sources": [
+        "daniels-recovery",
+        "metra-2026"
+      ],
+      "limits": null,
+      "values": {
+        "days_min": 14,
+        "days_max": 14
+      }
+    }
+  ],
+  "sources": [
+    {
+      "id": "frandsen-2025",
+      "kind": "study",
+      "authors": "Frandsen et al.",
+      "year": 2025,
+      "title": "How much running is too much? Identifying high-risk running sessions in a 5200-person cohort study",
+      "published_in": "Br J Sports Med 59:1203-1210",
+      "url": "https://doi.org/10.1136/bjsports-2024-109380",
+      "read": "full",
+      "studied": "5205 runners, 78% men, median 9.5 years of running",
+      "note": null
+    },
+    {
+      "id": "fokkema-2020",
+      "kind": "study",
+      "authors": "Fokkema et al.",
+      "year": 2020,
+      "title": "Training for a (half-)marathon: training volume and longest endurance run related to performance and running injuries",
+      "published_in": "Scand J Med Sci Sports 30:1692-1704",
+      "url": "https://doi.org/10.1111/sms.13725",
+      "read": "full",
+      "studied": "997 Dutch recreational runners",
+      "note": null
+    },
+    {
+      "id": "vickers-2016",
+      "kind": "study",
+      "authors": "Vickers and Vertosick",
+      "year": 2016,
+      "title": "An empirical study of race times in recreational endurance runners",
+      "published_in": "BMC Sports Sci Med Rehabil 8:26",
+      "url": "https://doi.org/10.1186/s13102-016-0052-y",
+      "read": "full",
+      "studied": "2303 recreational runners, online survey",
+      "note": null
+    },
+    {
+      "id": "knopp-2024",
+      "kind": "study",
+      "authors": "Knopp et al.",
+      "year": 2024,
+      "title": "Quantitative analysis of 92 12-week sub-elite marathon training plans",
+      "published_in": "Sports Med Open 10:50",
+      "url": "https://doi.org/10.1186/s40798-024-00717-5",
+      "read": "full",
+      "studied": "92 published plans, no runners",
+      "note": null
+    },
+    {
+      "id": "smyth-2021",
+      "kind": "study",
+      "authors": "Smyth and Lawlor",
+      "year": 2021,
+      "title": "Longer disciplined tapers improve marathon performance for recreational runners",
+      "published_in": "Front Sports Act Living 3:735220",
+      "url": "https://doi.org/10.3389/fspor.2021.735220",
+      "read": "full",
+      "studied": "158,117 recreational marathoners",
+      "note": null
+    },
+    {
+      "id": "smyth-2022",
+      "kind": "study",
+      "authors": "Smyth et al.",
+      "year": 2022,
+      "title": "Decoupling of internal and external workload during a marathon",
+      "published_in": "Sports Med 52:2283-2295",
+      "url": "https://doi.org/10.1007/s40279-022-01680-5",
+      "read": "full",
+      "studied": "82,303 marathoners",
+      "note": null
+    },
+    {
+      "id": "emig-2020",
+      "kind": "study",
+      "authors": "Emig and Peltonen",
+      "year": 2020,
+      "title": "Human running performance from real-world big data",
+      "published_in": "Nat Commun 11:4936",
+      "url": "https://doi.org/10.1038/s41467-020-18737-6",
+      "read": "full",
+      "studied": "About 14,000 runners",
+      "note": null
+    },
+    {
+      "id": "nuuttila-2022",
+      "kind": "study",
+      "authors": "Nuuttila et al.",
+      "year": 2022,
+      "title": "Individualized endurance training based on recovery and training status in recreational runners",
+      "published_in": "Med Sci Sports Exerc 54:1690-1701",
+      "url": "https://doi.org/10.1249/mss.0000000000002968",
+      "read": "parts",
+      "studied": "40 recreational runners, randomised",
+      "note": null
+    },
+    {
+      "id": "buist-2008",
+      "kind": "study",
+      "authors": "Buist et al.",
+      "year": 2008,
+      "title": "No effect of a graded training program on the number of running-related injuries in novice runners",
+      "published_in": "Am J Sports Med 36:33-39",
+      "url": "https://doi.org/10.1177/0363546507307505",
+      "read": "abstract",
+      "studied": "532 novices, randomised",
+      "note": null
+    },
+    {
+      "id": "bosquet-2007",
+      "kind": "study",
+      "authors": "Bosquet et al.",
+      "year": 2007,
+      "title": "Effects of tapering on performance: a meta-analysis",
+      "published_in": "Med Sci Sports Exerc 39:1358-1365",
+      "url": "https://doi.org/10.1249/mss.0b013e31806010e0",
+      "read": "abstract",
+      "studied": "27 studies, competitive athletes",
+      "note": null
+    },
+    {
+      "id": "wang-2023",
+      "kind": "study",
+      "authors": "Wang et al.",
+      "year": 2023,
+      "title": "Effects of tapering on performance in endurance athletes: a systematic review and meta-analysis",
+      "published_in": "PLoS One 18:e0282838",
+      "url": "https://doi.org/10.1371/journal.pone.0282838",
+      "read": "parts",
+      "studied": "Well-trained endurance athletes",
+      "note": null
+    },
+    {
+      "id": "muniz-pumares-2025",
+      "kind": "study",
+      "authors": "Muniz-Pumares et al.",
+      "year": 2025,
+      "title": "The training intensity distribution of marathon runners across performance levels",
+      "published_in": "Sports Med 55:1023-1035",
+      "url": "https://doi.org/10.1007/s40279-024-02137-7",
+      "read": "abstract",
+      "studied": "119,452 marathoners",
+      "note": null
+    },
+    {
+      "id": "doherty-2020",
+      "kind": "study",
+      "authors": "Doherty et al.",
+      "year": 2020,
+      "title": "An evaluation of the training determinants of marathon performance: a meta-analysis with meta-regression",
+      "published_in": "J Sci Med Sport 23:182-188",
+      "url": "https://doi.org/10.1016/j.jsams.2019.09.013",
+      "read": "abstract",
+      "studied": "85 studies",
+      "note": null
+    },
+    {
+      "id": "munoz-2014",
+      "kind": "study",
+      "authors": "Muñoz et al.",
+      "year": 2014,
+      "title": "Does polarized training improve performance in recreational runners?",
+      "published_in": "Int J Sports Physiol Perform 9:265-272",
+      "url": "https://doi.org/10.1123/ijspp.2012-0350",
+      "read": "abstract",
+      "studied": "30 recreational runners, randomised",
+      "note": null
+    },
+    {
+      "id": "festa-2020",
+      "kind": "study",
+      "authors": "Festa et al.",
+      "year": 2020,
+      "title": "Effects of different training intensity distribution in recreational runners",
+      "published_in": "Front Sports Act Living 1:70",
+      "url": "https://doi.org/10.3389/fspor.2019.00070",
+      "read": "abstract",
+      "studied": "38 recreational runners",
+      "note": null
+    },
+    {
+      "id": "silva-oliveira-2024",
+      "kind": "study",
+      "authors": "Silva Oliveira et al.",
+      "year": 2024,
+      "title": "Comparison of polarized versus other types of endurance training intensity distribution",
+      "published_in": "Sports Med 54:2071-2095",
+      "url": "https://doi.org/10.1007/s40279-024-02034-z",
+      "read": "parts",
+      "studied": "17 studies, 437 people",
+      "note": null
+    },
+    {
+      "id": "rosenblat-2025",
+      "kind": "study",
+      "authors": "Rosenblat et al.",
+      "year": 2025,
+      "title": "Which training intensity distribution intervention will produce the greatest improvements",
+      "published_in": "Sports Med 55:655-673",
+      "url": "https://doi.org/10.1007/s40279-024-02149-3",
+      "read": "abstract",
+      "studied": "13 studies, 348 athletes",
+      "note": null
+    },
+    {
+      "id": "li-2026",
+      "kind": "study",
+      "authors": "Li et al.",
+      "year": 2026,
+      "title": "Effects of different training-intensity distribution models on maximal oxygen uptake and time-trial performance",
+      "published_in": "J Strength Cond Res",
+      "url": "https://doi.org/10.1519/jsc.0000000000005415",
+      "read": "abstract",
+      "studied": "Meta-analysis",
+      "note": null
+    },
+    {
+      "id": "rosenblat-2026",
+      "kind": "study",
+      "authors": "Rosenblat et al.",
+      "year": 2026,
+      "title": "Manuscript clarification for Li et al.",
+      "published_in": "J Strength Cond Res",
+      "url": "https://doi.org/10.1519/jsc.0000000000005772",
+      "read": "listing",
+      "studied": "Comment on Li et al. (2026)",
+      "note": null
+    },
+    {
+      "id": "skovgaard-2024",
+      "kind": "study",
+      "authors": "Skovgaard et al.",
+      "year": 2024,
+      "title": "Similar improvements in 5-km performance and maximal oxygen uptake with submaximal and maximal 10-20-30 training in runners",
+      "published_in": "Scand J Med Sci Sports 34:e14493",
+      "url": "https://doi.org/10.1111/sms.14493",
+      "read": "abstract",
+      "studied": "19 men, all trained with intervals, no control group",
+      "note": null
+    },
+    {
+      "id": "casado-2021",
+      "kind": "study",
+      "authors": "Casado et al.",
+      "year": 2021,
+      "title": "World-class long-distance running performances are best predicted by volume of easy runs and deliberate practice of short-interval and tempo runs",
+      "published_in": "J Strength Cond Res",
+      "url": "https://doi.org/10.1519/jsc.0000000000003176",
+      "read": "abstract",
+      "studied": "Elite runners",
+      "note": null
+    },
+    {
+      "id": "vesterinen-2016",
+      "kind": "study",
+      "authors": "Vesterinen et al.",
+      "year": 2016,
+      "title": "Predictors of individual adaptation to high-volume or high-intensity endurance training in recreational endurance runners",
+      "published_in": "Scand J Med Sci Sports 26:885-893",
+      "url": "https://doi.org/10.1111/sms.12530",
+      "read": "abstract",
+      "studied": "37 recreational runners",
+      "note": null
+    },
+    {
+      "id": "dolgener-1994",
+      "kind": "study",
+      "authors": "Dolgener et al.",
+      "year": 1994,
+      "title": "Long slow distance training in novice marathoners",
+      "published_in": "Res Q Exerc Sport 65:339-346",
+      "url": "https://doi.org/10.1080/02701367.1994.10607638",
+      "read": "abstract",
+      "studied": "51 novices",
+      "note": null
+    },
+    {
+      "id": "bonet-2020",
+      "kind": "study",
+      "authors": "Bonet et al.",
+      "year": 2020,
+      "title": "High-intensity interval versus moderate-intensity continuous half-marathon training programme",
+      "published_in": "Eur J Appl Physiol 120:1083-1096",
+      "url": "https://doi.org/10.1007/s00421-020-04347-z",
+      "read": "abstract",
+      "studied": "20 women",
+      "note": null
+    },
+    {
+      "id": "bacon-2013",
+      "kind": "study",
+      "authors": "Bacon et al.",
+      "year": 2013,
+      "title": "VO2max trainability and high intensity interval training in humans: a meta-analysis",
+      "published_in": "PLoS One 8:e73182",
+      "url": "https://doi.org/10.1371/journal.pone.0073182",
+      "read": "abstract",
+      "studied": "Mostly untrained adults",
+      "note": null
+    },
+    {
+      "id": "milanovic-2015",
+      "kind": "study",
+      "authors": "Milanović et al.",
+      "year": 2015,
+      "title": "Effectiveness of high-intensity interval training and continuous endurance training for VO2max improvements",
+      "published_in": "Sports Med 45:1469-1481",
+      "url": "https://doi.org/10.1007/s40279-015-0365-0",
+      "read": "abstract",
+      "studied": "Healthy young to middle-aged adults",
+      "note": null
+    },
+    {
+      "id": "damsted-2018",
+      "kind": "study",
+      "authors": "Damsted et al.",
+      "year": 2018,
+      "title": "Is there evidence for an association between changes in training load and running-related injuries?",
+      "published_in": "Int J Sports Phys Ther 13",
+      "url": "https://doi.org/10.26603/ijspt20180931",
+      "read": "abstract",
+      "studied": "4 studies",
+      "note": null
+    },
+    {
+      "id": "damsted-2019",
+      "kind": "study",
+      "authors": "Damsted et al.",
+      "year": 2019,
+      "title": "The association between changes in weekly running distance and running-related injury",
+      "published_in": "J Orthop Sports Phys Ther 49:230-238",
+      "url": "https://doi.org/10.2519/jospt.2019.8541",
+      "read": "abstract",
+      "studied": "261 half-marathon trainees",
+      "note": null
+    },
+    {
+      "id": "nielsen-2014",
+      "kind": "study",
+      "authors": "Nielsen et al.",
+      "year": 2014,
+      "title": "Excessive progression in weekly running distance and risk of running-related injuries",
+      "published_in": "J Orthop Sports Phys Ther",
+      "url": "https://doi.org/10.2519/jospt.2014.5164",
+      "read": "abstract",
+      "studied": "874 novices",
+      "note": null
+    },
+    {
+      "id": "ramskov-2018",
+      "kind": "study",
+      "authors": "Ramskov et al.",
+      "year": 2018,
+      "title": "Run Clever: no difference in risk of injury when comparing progression in running volume and running intensity",
+      "published_in": "BMJ Open Sport Exerc Med 4:e000333",
+      "url": "https://doi.org/10.1136/bmjsem-2017-000333",
+      "read": "abstract",
+      "studied": "447 recreational runners, randomised",
+      "note": null
+    },
+    {
+      "id": "feely-2023",
+      "kind": "study",
+      "authors": "Feely et al.",
+      "year": 2023,
+      "title": "Estimating the cost of training disruptions on marathon performance",
+      "published_in": "Front Sports Act Living 4:1096124",
+      "url": "https://doi.org/10.3389/fspor.2022.1096124",
+      "read": "parts",
+      "studied": "43,933 marathoners compared with themselves",
+      "note": null
+    },
+    {
+      "id": "hopkins-2001",
+      "kind": "study",
+      "authors": "Hopkins and Hewson",
+      "year": 2001,
+      "title": "Variability of competitive performance of distance runners",
+      "published_in": "Med Sci Sports Exerc 33:1588-1592",
+      "url": "https://doi.org/10.1097/00005768-200109000-00023",
+      "read": "abstract",
+      "studied": "Competitive runners",
+      "note": null
+    },
+    {
+      "id": "hansen-2014",
+      "kind": "study",
+      "authors": "Hansen et al.",
+      "year": 2014,
+      "title": "Improved marathon performance by in-race nutritional strategy intervention",
+      "published_in": "Int J Sport Nutr Exerc Metab 24:645-655",
+      "url": "https://doi.org/10.1123/ijsnem.2013-0130",
+      "read": "abstract",
+      "studied": "28 non-elite marathoners in matched pairs",
+      "note": null
+    },
+    {
+      "id": "costa-2017",
+      "kind": "study",
+      "authors": "Costa et al.",
+      "year": 2017,
+      "title": "Gut-training: the impact of two weeks repetitive gut-challenge during exercise",
+      "published_in": "Appl Physiol Nutr Metab 42:547-557",
+      "url": "https://doi.org/10.1139/apnm-2016-0453",
+      "read": "abstract",
+      "studied": "25 endurance runners",
+      "note": null
+    },
+    {
+      "id": "martinez-2023",
+      "kind": "study",
+      "authors": "Martinez et al.",
+      "year": 2023,
+      "title": "The effect of gut-training and feeding-challenge on markers of gastrointestinal status",
+      "published_in": "Sports Med",
+      "url": "https://doi.org/10.1007/s40279-023-01841-0",
+      "read": "abstract",
+      "studied": "Systematic review",
+      "note": null
+    },
+    {
+      "id": "dejong-lempke-2026",
+      "kind": "study",
+      "authors": "DeJong Lempke et al.",
+      "year": 2026,
+      "title": "Training volume and training frequency changes associated with Boston Marathon race performance",
+      "published_in": "Sports Med 56:243-256",
+      "url": "https://doi.org/10.1007/s40279-025-02304-4",
+      "read": "parts",
+      "studied": "917 Boston runners, averaging about 65 km a week",
+      "note": null
+    },
+    {
+      "id": "williams-2019",
+      "kind": "study",
+      "authors": "Williams et al.",
+      "year": 2019,
+      "title": "A multi-center comparison of VO2peak trainability between interval training and moderate intensity continuous training",
+      "published_in": "Front Physiol 10:19",
+      "url": "https://doi.org/10.3389/fphys.2019.00019",
+      "read": "parts",
+      "studied": "677 people in 18 programmes, some with illness",
+      "note": null
+    },
+    {
+      "id": "wen-2019",
+      "kind": "study",
+      "authors": "Wen et al.",
+      "year": 2019,
+      "title": "Effects of different protocols of high intensity interval training for VO2max improvements in adults",
+      "published_in": "J Sci Med Sport 22:941-947",
+      "url": "https://doi.org/10.1016/j.jsams.2019.01.013",
+      "read": "abstract",
+      "studied": "53 trials, healthy, overweight and athletic adults",
+      "note": null
+    },
+    {
+      "id": "seiler-2013",
+      "kind": "study",
+      "authors": "Seiler et al.",
+      "year": 2013,
+      "title": "Adaptations to aerobic interval training: interactive effects of exercise intensity and total work duration",
+      "published_in": "Scand J Med Sci Sports 23:74-83",
+      "url": "https://doi.org/10.1111/j.1600-0838.2011.01351.x",
+      "read": "abstract",
+      "studied": "35 recreational cyclists",
+      "note": null
+    },
+    {
+      "id": "van-der-worp-2015",
+      "kind": "study",
+      "authors": "van der Worp et al.",
+      "year": 2015,
+      "title": "Injuries in runners; a systematic review on risk factors and sex differences",
+      "published_in": "PLoS One 10:e0114937",
+      "url": "https://doi.org/10.1371/journal.pone.0114937",
+      "read": "abstract",
+      "studied": "15 cohort studies",
+      "note": null
+    },
+    {
+      "id": "iannetta-2020",
+      "kind": "study",
+      "authors": "Iannetta et al.",
+      "year": 2020,
+      "title": "A critical evaluation of current methods for exercise prescription in women and men",
+      "published_in": "Med Sci Sports Exerc 52:466-473",
+      "url": "https://doi.org/10.1249/mss.0000000000002147",
+      "read": "abstract",
+      "studied": "100 adults",
+      "note": null
+    },
+    {
+      "id": "jamnick-2020",
+      "kind": "study",
+      "authors": "Jamnick et al.",
+      "year": 2020,
+      "title": "An examination and critique of current methods to determine exercise intensity",
+      "published_in": "Sports Med 50:1729-1756",
+      "url": "https://doi.org/10.1007/s40279-020-01322-8",
+      "read": "abstract",
+      "studied": "Review",
+      "note": null
+    },
+    {
+      "id": "mcgehee-2005",
+      "kind": "study",
+      "authors": "McGehee et al.",
+      "year": 2005,
+      "title": "A comparison of methods for estimating the lactate threshold",
+      "published_in": "J Strength Cond Res 19:553-558",
+      "url": "https://doi.org/10.1519/15444.1",
+      "read": "abstract",
+      "studied": "27 competitive runners and triathletes",
+      "note": null
+    },
+    {
+      "id": "zanini-2026",
+      "kind": "study",
+      "authors": "Zanini et al.",
+      "year": 2026,
+      "title": "Regular long runs and higher training volumes are associated with better running economy durability",
+      "published_in": "Med Sci Sports Exerc 58:162-173",
+      "url": "https://doi.org/10.1249/mss.0000000000003840",
+      "read": "abstract",
+      "studied": "26 well-trained men, not randomised",
+      "note": null
+    },
+    {
+      "id": "oficial-casado-2025",
+      "kind": "study",
+      "authors": "Oficial-Casado et al.",
+      "year": 2025,
+      "title": "Performance prediction equation for the Valencia Marathon",
+      "published_in": "Front Physiol 16:1718298",
+      "url": "https://doi.org/10.3389/fphys.2025.1718298",
+      "read": "parts",
+      "studied": "8261 runners of both races",
+      "note": null
+    },
+    {
+      "id": "filipas-2022",
+      "kind": "study",
+      "authors": "Filipas et al.",
+      "year": 2022,
+      "title": "Effects of 16 weeks of pyramidal and polarized training intensity distributions",
+      "published_in": "Scand J Med Sci Sports 32:498-511",
+      "url": "https://doi.org/10.1111/sms.14101",
+      "read": "abstract",
+      "studied": "60 well-trained men",
+      "note": null
+    },
+    {
+      "id": "houmard-1994",
+      "kind": "study",
+      "authors": "Houmard et al.",
+      "year": 1994,
+      "title": "The effects of taper on performance in distance runners",
+      "published_in": "Med Sci Sports Exerc 26:624-631",
+      "url": "https://doi.org/10.1249/00005768-199405000-00016",
+      "read": "abstract",
+      "studied": "24 distance runners",
+      "note": null
+    },
+    {
+      "id": "gunnarsson-2012",
+      "kind": "study",
+      "authors": "Gunnarsson and Bangsbo",
+      "year": 2012,
+      "title": "The 10-20-30 training concept improves performance and health profile in moderately trained runners",
+      "published_in": "J Appl Physiol 113:16-24",
+      "url": "https://doi.org/10.1152/japplphysiol.00334.2012",
+      "read": "abstract",
+      "studied": "18 moderately trained runners",
+      "note": null
+    },
+    {
+      "id": "bouchard-2001",
+      "kind": "study",
+      "authors": "Bouchard and Rankinen",
+      "year": 2001,
+      "title": "Individual differences in response to regular physical activity",
+      "published_in": "Med Sci Sports Exerc 33:S446-S451",
+      "url": "https://doi.org/10.1097/00005768-200106001-00013",
+      "read": "abstract",
+      "studied": "Review, sedentary adults",
+      "note": null
+    },
+    {
+      "id": "zhou-2026",
+      "kind": "study",
+      "authors": "Zhou et al.",
+      "year": 2026,
+      "title": "Quantitative MRI evaluation of recovery of thigh muscle microdamage after a half marathon",
+      "published_in": "BMC Sports Sci Med Rehabil 18:192",
+      "url": "https://doi.org/10.1186/s13102-026-01640-w",
+      "read": "abstract",
+      "studied": "24 amateur runners",
+      "note": null
+    },
+    {
+      "id": "metra-2026",
+      "kind": "study",
+      "authors": "Metra et al.",
+      "year": 2026,
+      "title": "Neuromuscular fatigue and recovery: are marathon and trail running different?",
+      "published_in": "Med Sci Sports Exerc",
+      "url": "https://doi.org/10.1249/mss.0000000000004200",
+      "read": "abstract",
+      "studied": "41 trained runners",
+      "note": null
+    },
+    {
+      "id": "wang-2025",
+      "kind": "study",
+      "authors": "Wang et al.",
+      "year": 2025,
+      "title": "Biomechanical changes and the time course of recovery following a simulated treadmill half-marathon",
+      "published_in": "Sports Med Open 11:22",
+      "url": "https://doi.org/10.1186/s40798-025-00824-x",
+      "read": "abstract",
+      "studied": "Recreational runners",
+      "note": null
+    },
+    {
+      "id": "child-2000",
+      "kind": "study",
+      "authors": "Child et al.",
+      "year": 2000,
+      "title": "Effects of a training taper on tissue damage indices and half-marathon running performance",
+      "published_in": "Int J Sports Med 21:325-331",
+      "url": "https://doi.org/10.1055/s-2000-3778",
+      "read": "abstract",
+      "studied": "14 men",
+      "note": null
+    },
+    {
+      "id": "burke-2005",
+      "kind": "study",
+      "authors": "Burke et al.",
+      "year": 2005,
+      "title": "Effect of carbohydrate intake on half-marathon performance of well-trained runners",
+      "published_in": "Int J Sport Nutr Exerc Metab 15:573-589",
+      "url": "https://doi.org/10.1123/ijsnem.15.6.573",
+      "read": "abstract",
+      "studied": "18 highly trained runners",
+      "note": null
+    },
+    {
+      "id": "hottenrott-2012",
+      "kind": "study",
+      "authors": "Hottenrott et al.",
+      "year": 2012,
+      "title": "Effects of high intensity training and continuous endurance training in recreationally active runners",
+      "published_in": "J Sports Sci Med 11:483-488",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3737930/",
+      "read": "abstract",
+      "studied": "34 recreational runners, randomised",
+      "note": null
+    },
+    {
+      "id": "nguyen-2024",
+      "kind": "study",
+      "authors": "Nguyen et al.",
+      "year": 2024,
+      "title": "A randomized pilot study comparing strengthening-based running training with only running among novice runners",
+      "published_in": "Sports 12:25",
+      "url": "https://doi.org/10.3390/sports12010025",
+      "read": "abstract",
+      "studied": "74 novice students",
+      "note": null
+    },
+    {
+      "id": "seiler-2005",
+      "kind": "study",
+      "authors": "Seiler and Hetlelid",
+      "year": 2005,
+      "title": "The impact of rest duration on work intensity and RPE during interval training",
+      "published_in": "Med Sci Sports Exerc 37:1601-1607",
+      "url": "https://doi.org/10.1249/01.mss.0000177560.18014.d8",
+      "read": "abstract",
+      "studied": "9 well-trained men",
+      "note": null
+    },
+    {
+      "id": "schoenmakers-2019",
+      "kind": "study",
+      "authors": "Schoenmakers and Reed",
+      "year": 2019,
+      "title": "The effects of recovery duration on physiological and perceptual responses of trained runners during four self-paced HIIT sessions",
+      "published_in": "J Sci Med Sport 22:462-466",
+      "url": "https://doi.org/10.1016/j.jsams.2018.09.230",
+      "read": "abstract",
+      "studied": "12 trained runners",
+      "note": null
+    },
+    {
+      "id": "thibault-2025",
+      "kind": "study",
+      "authors": "Thibault et al.",
+      "year": 2025,
+      "title": "The effects of intermittent sprint training on running economy and leg stiffness in highly trained runners",
+      "published_in": "Int J Exerc Sci 18:290-305",
+      "url": "https://doi.org/10.70252/SKPQ5840",
+      "read": "parts",
+      "studied": "25 highly trained runners, no control group",
+      "note": null
+    },
+    {
+      "id": "skovgaard-2018",
+      "kind": "study",
+      "authors": "Skovgaard et al.",
+      "year": 2018,
+      "title": "Effect of speed endurance training and reduced training volume on running economy and single muscle fiber adaptations in trained runners",
+      "published_in": "Physiol Rep 6:e13601",
+      "url": "https://doi.org/10.14814/phy2.13601",
+      "read": "abstract",
+      "studied": "20 trained runners who also ran less, no control group",
+      "note": null
+    },
+    {
+      "id": "daniels-recovery",
+      "kind": "coaching",
+      "authors": "Jack Daniels",
+      "year": null,
+      "title": "Daniels' Running Formula, 4th edition: recovery days after a race",
+      "published_in": "Publisher's excerpt",
+      "url": "https://us.humankinetics.com/blogs/excerpt/sample-running-program-from-daniels-running-formula",
+      "read": "full",
+      "studied": null,
+      "note": "The excerpt was read; the book was not opened."
+    },
+    {
+      "id": "daniels-chapter-4",
+      "kind": "coaching",
+      "authors": "A reader of Jack Daniels",
+      "year": null,
+      "title": "Daniels' Running Formula, chapter 4, summarised by a reader",
+      "published_in": "cdbaca.github.io",
+      "url": "https://cdbaca.github.io/ssg/reading-daniels-running-formula-chapter-4.html",
+      "read": "full",
+      "studied": null,
+      "note": "Second-hand: a reader's summary. The book was not opened."
+    },
+    {
+      "id": "daniels-long-run",
+      "kind": "coaching",
+      "authors": "Canadian Running on Jack Daniels",
+      "year": null,
+      "title": "Daniels' long-run limits",
+      "published_in": "runningmagazine.ca",
+      "url": "https://runningmagazine.ca/?p=99607",
+      "read": "full",
+      "studied": null,
+      "note": "Second-hand: an article about Daniels' limits. The book was not opened."
+    },
+    {
+      "id": "pfitzinger-interrupted",
+      "kind": "coaching",
+      "authors": "Pete Pfitzinger and Scott Douglas",
+      "year": null,
+      "title": "Advanced Marathoning, 4th edition: interrupted training",
+      "published_in": "Publisher's excerpt",
+      "url": "https://us.humankinetics.com/blogs/excerpt/what-to-do-when-your-marathon-training-gets-interrupted",
+      "read": "parts",
+      "studied": null,
+      "note": "Most of the excerpt was read; the book was not opened."
+    },
+    {
+      "id": "pfitzinger-nutrition",
+      "kind": "coaching",
+      "authors": "Pete Pfitzinger and Scott Douglas",
+      "year": null,
+      "title": "Advanced Marathoning, 4th edition: race-day nutrition and hydration",
+      "published_in": "Publisher's excerpt",
+      "url": "https://us.humankinetics.com/blogs/excerpt/marathon-race-day-nutrition-and-hydration",
+      "read": "parts",
+      "studied": null,
+      "note": "Most of the excerpt was read; the book was not opened."
+    },
+    {
+      "id": "friel-zones",
+      "kind": "coaching",
+      "authors": "Joe Friel",
+      "year": null,
+      "title": "Quick guide to setting zones",
+      "published_in": "TrainingPeaks",
+      "url": "https://www.trainingpeaks.com/learn/articles/joe-friel-s-quick-guide-to-setting-zones/",
+      "read": "parts",
+      "studied": null,
+      "note": null
+    },
+    {
+      "id": "friel-decoupling",
+      "kind": "coaching",
+      "authors": "Joe Friel",
+      "year": null,
+      "title": "Efficiency factor and decoupling",
+      "published_in": "TrainingPeaks",
+      "url": "https://www.trainingpeaks.com/blog/efficiency-factor-and-decoupling/",
+      "read": "parts",
+      "studied": null,
+      "note": null
+    },
+    {
+      "id": "trainingpeaks-decoupling",
+      "kind": "coaching",
+      "authors": "TrainingPeaks",
+      "year": null,
+      "title": "Aerobic endurance and decoupling",
+      "published_in": "TrainingPeaks",
+      "url": "https://www.trainingpeaks.com/blog/aerobic-endurance-and-decoupling/",
+      "read": "parts",
+      "studied": null,
+      "note": null
+    },
+    {
+      "id": "furman-three-runs",
+      "kind": "coaching",
+      "authors": "Furman University",
+      "year": null,
+      "title": "Its three-run marathon programme",
+      "published_in": "Furman University news",
+      "url": "https://www.furman.edu/news/first-and-10/",
+      "read": "parts",
+      "studied": null,
+      "note": "The studies behind the programme were not found."
+    },
+    {
+      "id": "daniels-strides",
+      "kind": "coaching",
+      "authors": "Jack Daniels",
+      "year": null,
+      "title": "What are running strides?",
+      "published_in": "V.O2 News",
+      "url": "https://news.vdoto2.com/2022/10/what-are-running-strides/",
+      "read": "full",
+      "studied": null,
+      "note": null
+    }
+  ]
+}

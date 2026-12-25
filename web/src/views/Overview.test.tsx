@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   RouterProvider,
@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { components } from '../api/schema'
 import type { VolumeBarsProps } from '../charts/VolumeBars'
+import type { WeeklyDistanceProps } from '../charts/WeeklyDistance'
 import type { ZoneAreaProps } from '../charts/ZoneArea'
 import { Overview } from './Overview'
 import { statValue } from '../testFixtures'
@@ -27,18 +28,24 @@ vi.mock('../api/client', () => ({
  * spy that records its props, the same boundary `AppShell.test.tsx` draws
  * around the API client rather than the network.
  *
- * `ZoneArea` is replaced the same way, for the same reason: what it draws
- * is `ZoneArea.test.tsx`'s, and which series the Overview hands it for each
- * grouping is this file's.
+ * `ZoneArea` and `WeeklyDistance` are replaced the same way: what each
+ * draws is its own test file's, and what the Overview hands it is this one's.
  */
-const { volumeBarsCalls, zoneAreaCalls } = vi.hoisted(() => ({
+const { volumeBarsCalls, weeklyDistanceCalls, zoneAreaCalls } = vi.hoisted(() => ({
   volumeBarsCalls: [] as VolumeBarsProps[],
+  weeklyDistanceCalls: [] as WeeklyDistanceProps[],
   zoneAreaCalls: [] as ZoneAreaProps[],
 }))
 vi.mock('../charts/VolumeBars', () => ({
   VolumeBars: (props: VolumeBarsProps) => {
     volumeBarsCalls.push(props)
     return <div data-testid="volume-bars-stub" />
+  },
+}))
+vi.mock('../charts/WeeklyDistance', () => ({
+  WeeklyDistance: (props: WeeklyDistanceProps) => {
+    weeklyDistanceCalls.push(props)
+    return <div data-testid="weekly-distance-stub" />
   },
 }))
 vi.mock('../charts/ZoneArea', () => ({
@@ -56,16 +63,18 @@ function week(period_start: string, runs: number, distance_m: number, moving_tim
   return { period_start, runs, distance_m, moving_time_s }
 }
 
-// A 16-week dense series with two weeks off: one buried in history (index 2,
-// outside the last-12 window below) and one that is the *current* week
+// An 18-week dense series with two weeks off: one buried in history (index 1,
+// outside the last-16 window below) and one that is the *current* week
 // (the last entry) - the real, live shape of 2026-08-31, where the newest
 // week held no run at all. Distinguishing
-// the two matters: it is the only way to tell "the full-history strip kept
-// every zero" apart from "the twelve-week window happened to include one."
+// the two matters: it is the only way to tell "the full-history chart kept
+// every zero" apart from "the 16-week window happened to include one."
 const WEEKS: PeriodBucket[] = [
+  week('2026-04-20', 3, 14100, 4600),
+  week('2026-04-27', 0, 0, 0),
   week('2026-05-04', 3, 15230, 5000),
   week('2026-05-11', 4, 21000, 6200),
-  week('2026-05-18', 0, 0, 0),
+  week('2026-05-18', 3, 17800, 5300),
   week('2026-05-25', 3, 18000, 5400),
   week('2026-06-01', 4, 19000, 5800),
   week('2026-06-08', 3, 17500, 5100),
@@ -109,6 +118,10 @@ function overviewFixture(overrides: Partial<Overview> = {}): Overview {
     zone_boundaries_bpm: BOUNDARIES,
     streak: { current_weeks: 8, longest_weeks: 26, longest_ended_week: '2025-11-17' },
     consistency: { weeks_considered: 52, weeks_with_a_run: 48 },
+    last_four_weeks: {
+      distance_m: 55300,
+      change: { earlier_distance_m: 70000, change_m: -14700, change_ratio: -0.21 },
+    },
     first_run_local_date: '2023-11-13',
     // Not `2026-08-17`, the current (zero-run) week's Monday: WEEKS says
     // that week held no run, so the last real run falls inside the
@@ -116,7 +129,7 @@ function overviewFixture(overrides: Partial<Overview> = {}): Overview {
     // there is no reason for the fixture to contradict its own WEEKS array.
     last_run_local_date: '2026-08-14',
     last_activity_local_date: '2026-08-18',
-    this_week_spike: null,
+    this_week_longest_run: null,
     ...overrides,
   }
 }
@@ -158,88 +171,48 @@ function renderOverview(initialPath = '/') {
   return { ...utils, router }
 }
 
-/** The whole stat rail group for one label: its term, value and any detail. */
-function statGroup(container: HTMLElement, label: string): HTMLElement {
-  const labelEl = within(container).getByText(label)
-  const wrapper = labelEl.closest('div')
-  if (wrapper === null) throw new Error(`stat wrapper for "${label}" not found`)
-  return wrapper
-}
-
 beforeEach(() => {
   vi.mocked(api.GET).mockReset()
   volumeBarsCalls.length = 0
+  weeklyDistanceCalls.length = 0
   zoneAreaCalls.length = 0
 })
 
 describe('Overview', () => {
-  it('shows the stat rail as this week, the last four weeks, the streaks and consistency as a count out of a count', async () => {
-    mockOverview(overviewFixture())
-    const { container } = renderOverview()
-    await screen.findByText('This week')
-
-    // "This week" is the *last* entry of the dense series, not the first -
-    // and it is genuinely 0 here, as it was live on 2026-08-31.
-    expect(statValue('This week', container)).toBe('0.00 km')
-    // "Last 4 weeks" sums the last four entries (20100 + 16500 + 18700 + 0 =
-    // 55300 m), not the first four and not the whole series.
-    expect(statValue('Last 4 weeks', container)).toBe('55.30 km')
-    expect(statValue('Current streak', container)).toBe('8 weeks')
-    expect(statValue('Longest streak', container)).toBe('26 weeks')
-    expect(within(container).getByText(/through 17 November 2025/)).toBeInTheDocument()
-
-    // A count out of a count, never a percentage: 48 of 52 is a fact, 92%
-    // is a rounding of it that invites comparing against a target nobody
-    // set (see docs/reference/math/consistency.md).
-    //
-    // Scoped to the consistency stat and its own detail line, not to the
-    // whole page. It used to assert no percentage appeared anywhere in the
-    // document, which was always a wider claim than the rule it came from
-    // and became wrong the moment the zone rows started reporting each
-    // zone's share of the activity - a genuinely different metric that is
-    // a percentage on purpose.
-    const consistency = statGroup(container, 'Consistency')
-    expect(statValue('Consistency', container)).toBe('48 of 52')
-    expect(consistency.textContent).not.toMatch(/\d+(\.\d+)?%/)
-  })
-
-  it('gives the twelve-week chart only the last twelve entries, and the full-history strip every entry with zero weeks marked', async () => {
+  it('gives the recent chart only the last 16 weeks, and the chart under it every week with the zero ones marked', async () => {
     mockOverview(overviewFixture())
     renderOverview()
     await screen.findByText('This week')
 
-    expect(volumeBarsCalls).toHaveLength(2)
-    const [twelveWeekCall, fullHistoryCall] = volumeBarsCalls
-    if (twelveWeekCall === undefined || fullHistoryCall === undefined) {
-      throw new Error('expected two VolumeBars renders')
-    }
+    expect(statValue('Last 4 weeks')).toBe('55.3 km')
+    expect(screen.getByRole('heading', { name: 'Last 16 weeks' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Since 2023, with the 9-week average' })).toBeInTheDocument()
+    expect(weeklyDistanceCalls.at(-1)?.weeks).toEqual(WEEKS.slice(-16))
+    // The week off at index 1 is outside this window, so this alone cannot
+    // tell a full series from a filtered one - the strip's own does.
+    expect(WEEKS.slice(-16).some((p) => p.period_start === '2026-04-27')).toBe(false)
 
-    expect(twelveWeekCall.periods).toHaveLength(12)
-    expect(twelveWeekCall.periods).toEqual(WEEKS.slice(-12))
-    // The week-off buried in history at index 2 is outside this window, so
-    // this call alone cannot tell a full series from a filtered one - the
-    // next assertion is what actually proves that.
-    expect(twelveWeekCall.periods.some((p) => p.period_start === '2026-05-18')).toBe(false)
-
-    expect(fullHistoryCall.periods).toHaveLength(WEEKS.length)
+    expect(volumeBarsCalls).toHaveLength(1)
+    const [fullHistoryCall] = volumeBarsCalls
+    if (fullHistoryCall === undefined) throw new Error('expected a VolumeBars render')
     expect(fullHistoryCall.periods).toEqual(WEEKS)
     // Both zero weeks - the one buried in history and the current one -
     // must still be present, not closed up into an unbroken-looking series.
     expect(fullHistoryCall.periods.filter((p) => p.runs === 0)).toHaveLength(2)
     expect(fullHistoryCall.markEmpty).toBe(true)
-
-    // Both series are weekly, and the hover readout names the period from
-    // this prop - a monthly label over a week's bar would misattribute
-    // every number in it.
-    expect(twelveWeekCall.bucket).toBe('week')
+    // The hover readout names the period from this prop.
     expect(fullHistoryCall.bucket).toBe('week')
+  })
 
-    // The x axis labels differ even though the bucket does not. Over three
-    // years the full-history strip's bare day-and-month ticks repeat the
-    // same twelve month names without saying which year; across twelve
-    // weeks the year is never in doubt and the day is what locates a bar.
-    expect(twelveWeekCall.axisLabel).not.toBe('monthYear')
-    expect(fullHistoryCall.axisLabel).toBe('monthYear')
+  it.each([
+    [16, 'Last 16 weeks'],
+    [3, 'Last 3 weeks'],
+  ])('draws a history of %i weeks once', async (count, heading) => {
+    mockOverview(overviewFixture({ weeks: WEEKS.slice(-count) }))
+    renderOverview()
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
+    expect(weeklyDistanceCalls.at(-1)?.weeks).toEqual(WEEKS.slice(-count))
+    expect(volumeBarsCalls).toHaveLength(0)
   })
 
   describe('the full-history trend', () => {
@@ -257,33 +230,26 @@ describe('Overview', () => {
       mockOverview(overviewFixture(overrides))
       renderOverview()
       await screen.findByText('This week')
-      const [twelveWeekCall, fullHistoryCall] = volumeBarsCalls
-      return { twelveWeek: twelveWeekCall?.trend, fullHistory: fullHistoryCall?.trend }
+      return volumeBarsCalls[0]?.trend
     }
 
-    it('draws a 9-week average on the full-history strip and not on the twelve weeks', async () => {
-      const { twelveWeek, fullHistory } = await trendProps()
-      expect(twelveWeek).toBeUndefined()
+    it('draws a 9-week average on the full-history chart', async () => {
+      const fullHistory = await trendProps()
       expect(fullHistory?.window).toBe(9)
     })
 
     it('ends before the week in progress', async () => {
-      // The last activity is in the current week (index 15), so the line
+      // The last activity is in the current week (index 17), so the line
       // ends on the week before it.
-      const { fullHistory } = await trendProps()
-      expect(fullHistory?.lastIndex).toBe(14)
+      const fullHistory = await trendProps()
+      expect(fullHistory?.lastIndex).toBe(16)
     })
 
     it('ends at the week holding the last activity when the store stops earlier', async () => {
       // An export that ends on 2026-07-30 knows nothing of the two weeks
-      // after it, so the line stops in the week of 27 July, index 12.
-      const { fullHistory } = await trendProps({ last_activity_local_date: '2026-07-30' })
-      expect(fullHistory?.lastIndex).toBe(12)
-    })
-
-    it('says in the section note that the line is the 9-week average', async () => {
-      await trendProps()
-      expect(screen.getByText(/9-week average/)).toBeInTheDocument()
+      // after it, so the line stops in the week of 27 July, index 14.
+      const fullHistory = await trendProps({ last_activity_local_date: '2026-07-30' })
+      expect(fullHistory?.lastIndex).toBe(14)
     })
   })
 
@@ -306,7 +272,13 @@ describe('Overview', () => {
       expect(props.boundariesBpm).toEqual(BOUNDARIES)
       expect(screen.getByRole('radio', { name: 'Month' })).toBeChecked()
       expect(screen.getByRole('radio', { name: '%' })).toBeChecked()
-      expect(screen.getByText("Each zone's share of the time per month, the lowest zone at the bottom")).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Time in zone, share per month' })).toBeInTheDocument()
+    })
+
+    it("folds the note on today's zone boundaries behind the card's i", async () => {
+      mockOverview(overviewFixture())
+      renderOverview()
+      expect(await screen.findByText(/^Every period is read on the zone boundaries configured today/)).not.toBeVisible()
     })
 
     it('switches between shares and time with the buttons, keeping the grouping, and the choice in the URL', async () => {
@@ -318,7 +290,7 @@ describe('Overview', () => {
       await waitFor(() => expect(lastZoneArea().scale).toBe('time'))
       expect(lastZoneArea().grouping).toBe('week')
       expect(router.state.location.search).toEqual({ zones: 'week', zoneScale: 'time' })
-      expect(screen.getByText('Per week, the lowest zone at the bottom')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Time in zone per week' })).toBeInTheDocument()
 
       // Back to the default share writes nothing for the scale.
       fireEvent.click(screen.getByRole('radio', { name: '%' }))
@@ -359,6 +331,14 @@ describe('Overview', () => {
       renderOverview('/?zones=fortnight')
       await screen.findByText('This week')
       expect(lastZoneArea().grouping).toBe('month')
+    })
+
+    it('draws no card where no run has zone time', async () => {
+      mockOverview(overviewFixture({ zone_periods: { weeks: [], months: [], years: [] }, zone_boundaries_bpm: [] }))
+      renderOverview()
+      await screen.findByText('This week')
+      expect(screen.queryByRole('heading', { name: /Time in zone/ })).toBeNull()
+      expect(screen.queryByRole('radio')).toBeNull()
     })
 
     it('opens on the scale the URL names', async () => {

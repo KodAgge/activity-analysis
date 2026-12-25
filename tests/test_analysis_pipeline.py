@@ -14,6 +14,7 @@ from activity_analysis.analysis.pipeline import recompute
 from activity_analysis.analysis.tags import Flag, TagHistory
 from activity_analysis.config import ANALYSIS_VERSION, Paths
 from activity_analysis.ingest.pipeline import ingest
+from activity_analysis.models import LAP_SCHEMA, STREAM_SCHEMA
 from activity_analysis.store import db
 from activity_analysis.store.writer import (
     read_activities,
@@ -26,19 +27,28 @@ from activity_analysis.store.writer import (
     read_profile_observations,
     read_streams,
     read_zone_time,
+    upsert_laps,
     upsert_profile_observations,
+    write_streams,
 )
 
 
-@pytest.fixture
-def ingested(tmp_path: Path, all_fit_fixtures: list[Path]) -> Paths:
-    paths = Paths(root=tmp_path)
-    source = tmp_path / "dump"
+@pytest.fixture(scope="session")
+def _ingested_once(tmp_path_factory: pytest.TempPathFactory, all_fit_fixtures: list[Path]) -> Path:
+    """The store ``ingested`` copies, ingested once per worker and not recomputed."""
+    root = tmp_path_factory.mktemp("ingested-once")
+    source = root / "dump"
     source.mkdir()
     for fixture in all_fit_fixtures:
         shutil.copy(fixture, source / fixture.name)
-    ingest(paths, source, athlete_id="tester")
-    return paths
+    ingest(Paths(root=root), source, athlete_id="tester")
+    return root
+
+
+@pytest.fixture
+def ingested(tmp_path: Path, _ingested_once: Path) -> Paths:
+    shutil.copytree(_ingested_once, tmp_path, dirs_exist_ok=True)
+    return Paths(root=tmp_path)
 
 
 def test_recompute_covers_every_running_activity(ingested: Paths) -> None:
@@ -448,13 +458,62 @@ def test_a_record_carries_the_distance_it_was_set_over(ingested: Paths) -> None:
 INTERVAL_REP_COUNTS = {"2026-08-25T15:41:23+00:00": 5}
 
 
+def _stand_between_reps(paths: Paths) -> str:
+    """Give the 2026-08-28 run a session of six 800 m reps, the rests stood while recording.
+
+    Each rep is 200 s at 4 m/s, or 250 s/km, and each rest 120 s. The average
+    pace is 387 s/km with the rests and 276 without, and a rep has to be at 90%
+    of it: 348 s/km, or 249, which no rep here reaches.
+    """
+    activities = read_activities(paths).set_index("activity_id")
+    start = pd.Timestamp("2026-08-28T18:19:14Z")
+    (run,) = activities.index[activities["start_time_utc"] == start]
+    # Seconds, m/s and cadence of each lap.
+    easy, rep, rest = (300, 2.85, 160.0), (200, 4.0, 178.0), (120, 0.0, 0.0)
+    legs = [easy, *[rep, rest] * 6, easy]
+    seconds = np.array([leg[0] for leg in legs])
+    speed = np.repeat([leg[1] for leg in legs], seconds)
+    t_s = np.arange(seconds.sum() + 1, dtype=float)
+    stream = pd.DataFrame(
+        {
+            "activity_id": run,
+            "t_s": t_s,
+            "timestamp_utc": start + pd.to_timedelta(t_s, unit="s"),
+            "distance_m": np.concatenate([[0.0], np.cumsum(speed)]),
+            "speed_mps": np.concatenate([speed[:1], speed]),
+            "cadence_spm": np.repeat([leg[2] for leg in legs], seconds)[[0, *range(len(speed))]],
+            "hr_bpm": 150.0,
+            "moving": True,
+        }
+    )
+    write_streams(paths, run, stream.reindex(columns=STREAM_SCHEMA.names))
+    begins = np.cumsum(seconds) - seconds
+    laps = pd.DataFrame(
+        {
+            "activity_id": run,
+            "lap_index": range(len(legs)),
+            "start_time_utc": start + pd.to_timedelta(begins, unit="s"),
+            "trigger": "manual",
+            "elapsed_time_s": seconds.astype(float),
+            "distance_m": [n * v for n, v, _ in legs],
+            "avg_cadence_spm": [leg[2] for leg in legs],
+        }
+    )
+    upsert_laps(paths, laps.reindex(columns=LAP_SCHEMA.names))
+    return start.isoformat()
+
+
 def test_an_intervals_tag_carries_its_rep_count(ingested: Paths) -> None:
     """One fixture is a real interval session, so this is exercised end to end.
 
     A count readable only inside ``reason`` is not a column, and a client
     that wants it has to parse prose. Every other tag row, effort or flag,
     must carry a null ``rep_count`` instead of the default going untested.
+
+    A second session has its rests stood with the watch recording. Those leave
+    moving time, and the reps must not be held to the faster average that gives.
     """
+    stood = _stand_between_reps(ingested)
     recompute(ingested)
     tags = read_activity_tags(ingested)
     intervals = tags[tags["tag"] == "intervals"]
@@ -462,7 +521,7 @@ def test_an_intervals_tag_carries_its_rep_count(ingested: Paths) -> None:
     fired = {
         starts[row["activity_id"]].isoformat(): row["rep_count"] for _, row in intervals.iterrows()
     }
-    assert fired == INTERVAL_REP_COUNTS
+    assert fired == INTERVAL_REP_COUNTS | {stood: 6}
     others = tags[tags["tag"] != "intervals"]
     assert set(others["kind"]) == {"effort", "flag"}
     assert others["rep_count"].isna().all()

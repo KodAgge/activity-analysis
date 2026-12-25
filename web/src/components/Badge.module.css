@@ -14,8 +14,11 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  /* A badge is one short phrase and must never wrap mid-phrase: `PR 1k 1mi
-     3k` broken across two lines reads as two badges. */
+  /* A badge is one short phrase and does not wrap mid-phrase: `PR 1k 1mi
+     3k` broken across two lines reads as two badges. `Tag.module.css`
+     overrides this for the activity header's flags, and
+     `Activities.module.css` for a row's badges, where one can be wider than
+     its line. */
   white-space: nowrap;
 }
 

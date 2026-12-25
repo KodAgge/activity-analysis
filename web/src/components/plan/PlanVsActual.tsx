@@ -4,20 +4,26 @@ import { describeApiError } from '../../api/errors'
 import { queries } from '../../api/queries'
 import {
   distance,
+  distanceMeasure,
   duration,
-  heartRate,
+  heartRateMeasure,
   heartRateRange,
   metresLabel,
   NO_VALUE,
   pace,
+  paceMeasure,
   speedRangeAsPace,
   stepAmount,
   stepRoleLabel,
+  wholeNumber,
 } from '../../format'
+import type { Measure } from '../../format'
+import { Stat, StatGroup } from '../Stat'
 import { alignLaps, judgeStep, lapsRunId, plannedSpeed, repCounts, repsHeadline, sessionTotals } from './planActualMath'
 import type { Alignment, StepActual, StepJudgement } from './planActualMath'
 import { sessionDistance } from './planDistance'
 import type { ActivitySummary, Session } from './planMath'
+import { estimatedLoadShare } from '../hrMisreadingMath'
 import { sessionTrimp } from './planLoadMath'
 import type { RunLoad } from './planLoadMath'
 import { KIND_MARK, kindSlotClass } from './sessionMarks'
@@ -38,7 +44,7 @@ export interface PlanVsActualProps {
 /**
  * How a done session went against its plan, in the session's dialog.
  *
- * First the session as a whole: the runs' distance, moving time and pace
+ * First the session as a whole: the runs' distance, time and pace
  * against what the session plans, and their heart rate. Then, when the
  * one run's laps line up with the planned steps (`alignLaps`), each step
  * as it was run: the measured length beside the planned one, the pace
@@ -52,6 +58,9 @@ export function PlanVsActual({ session, runs, headingLevel = 3, runLoads = [] }:
   const lapsQuery = useQuery({ ...queries.laps(lapsId ?? ''), enabled: lapsId !== null })
   const alignment: Alignment | null = lapsQuery.data === undefined ? null : alignLaps(session, lapsQuery.data.laps)
   const lined = alignment !== null && alignment.lined ? alignment.steps : null
+  const misread = runLoads.filter(
+    (load) => load.hr_left_out_s !== null && runs.some((run) => run.activity_id === load.activity_id),
+  )
   const headline = lined === null ? null : repsHeadline(repCounts(session, lined))
 
   return (
@@ -60,6 +69,13 @@ export function PlanVsActual({ session, runs, headingLevel = 3, runLoads = [] }:
       {headline?.pace != null && <p className={styles.headline}>{headline.pace}</p>}
       {headline?.hr != null && <p className={styles.subline}>{headline.hr}</p>}
       <SessionFigures session={session} runs={runs} runLoads={runLoads} />
+      {misread.map((load) => (
+        <p key={load.activity_id} className={styles.whole}>
+          {`The watch read heart rate too low for the first ${duration(load.hr_left_out_s)}` +
+            (runs.length > 1 ? ' of one run' : '') +
+            ', so heart rate and zones leave that part out and the load estimates it.'}
+        </p>
+      ))}
       {runs.length > 1 && (
         <p className={styles.whole}>
           {runs.length} runs on this day: they are compared as a whole, and the steps against neither alone.
@@ -102,45 +118,48 @@ function notLinedUp(reason: Exclude<Alignment, { lined: true }>['reason'], lapCo
 /** One figure of the session row: its name, the run's value and what the plan said. */
 interface Figure {
   label: string
-  value: string
+  value: Measure | string
   plan: string | null
 }
 
 /**
- * The session as a whole: distance and moving time against the planned
+ * The session as a whole: distance and time against the planned
  * ones with the difference, the pace against the pace the two imply, the
  * average and peak heart rate, and the runs' TRIMP when it is known.
  */
 function SessionFigures({ session, runs, runLoads }: { session: Session; runs: ActivitySummary[]; runLoads: RunLoad[] }) {
   const totals = sessionTotals(runs)
   const trimp = sessionTrimp(runs, runLoads)
+  const estimated = estimatedLoadShare(
+    runLoads.filter((load) => runs.some((run) => run.activity_id === load.activity_id)),
+  )
   const plannedM = sessionDistance(session)
   const plannedS = session.planned_duration_s ?? null
   const figures: Figure[] = [
     {
       label: 'Distance',
-      value: distance(totals.distanceM, 1),
+      value: distanceMeasure(totals.distanceM, 1),
       plan:
         plannedM === null
           ? null
           : `planned ${stepAmount(1, plannedM, null)}${totals.distanceM === null ? '' : ` · ${signedKm(totals.distanceM - plannedM)}`}`,
     },
     {
-      label: 'Moving time',
-      value: duration(totals.movingS),
+      label: 'Time',
+      value: duration(totals.timeS),
       plan:
         plannedS === null
           ? null
-          : `planned ${duration(plannedS)}${totals.movingS === null ? '' : ` · ${signedDuration(totals.movingS - plannedS)}`}`,
+          : `planned ${duration(plannedS)}${totals.timeS === null ? '' : ` · ${signedDuration(totals.timeS - plannedS)}`}`,
     },
     {
       label: 'Average pace',
-      value: pace(totals.speedMps),
+      value: paceMeasure(totals.speedMps),
       plan: plannedSpeed(session) === null ? null : `planned ${pace(plannedSpeed(session))}`,
     },
     {
       label: 'Heart rate',
-      value: heartRate(totals.avgHr),
+      value: heartRateMeasure(totals.avgHr),
       plan: totals.peakHr === null ? null : `average · peak ${String(Math.round(totals.peakHr))}`,
     },
     ...(trimp === null
@@ -148,21 +167,22 @@ function SessionFigures({ session, runs, runLoads }: { session: Session; runs: A
       : [
           {
             label: 'Load',
-            value: `${String(Math.round(trimp))} TRIMP`,
-            plan: runs.length > 1 ? 'the runs together' : null,
+            value: { value: wholeNumber(trimp), unit: 'TRIMP' },
+            plan:
+              [runs.length > 1 ? 'the runs together' : null, estimated === null ? null : `${estimated} estimated`]
+                .filter((part) => part !== null)
+                .join(' · ') || null,
           },
         ]),
   ]
   return (
-    <dl className={styles.figures}>
-      {figures.map((f) => (
-        <div key={f.label} className={styles.figure}>
-          <dt className={styles.figureLabel}>{f.label}</dt>
-          <dd className={styles.figureValue}>{f.value}</dd>
-          {f.plan !== null && <dd className={styles.figurePlan}>{f.plan}</dd>}
-        </div>
-      ))}
-    </dl>
+    <div className={styles.figures}>
+      <StatGroup layout="columns">
+        {figures.map((f) => (
+          <Stat key={f.label} label={f.label} value={f.value} detail={f.plan ?? undefined} />
+        ))}
+      </StatGroup>
+    </div>
   )
 }
 

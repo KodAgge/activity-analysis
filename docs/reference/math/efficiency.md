@@ -11,6 +11,8 @@ The **pilot** figures were measured on 2026-09-05 during design, on subsets of t
 The **store** figures were re-measured the same day after this module landed, on exactly the activities the module fits, again on 2026-09-12 after the walk exclusion below narrowed that population by one, and again on 2026-10-16 on the store rebuilt from the full Strava and Garmin exports: 227 of the 335 runs, every one of them carrying heart rate.
 Where the two differ the difference is the population, and both are quoted so the drift is visible rather than hidden.
 A figure dated 2026-09-12 below is kept as the record of an argument made then, and says so.
+All of these include the heart rate that some runs start with before the watch has found the pulse, which has been left out since 2026-12-22 ([hr-misreadings.md](hr-misreadings.md)).
+"Without the wrong starts" re-measures what the change moves, and the decoupling sections carry the new figures.
 "Heart rate lag, measured" is the one section measured differently: its figures come from the committed fixtures and from the synthetic demo store, and its run on the store is quoted only as conclusions.
 
 ## What the metric answers, and why raw values do not
@@ -106,6 +108,31 @@ It is the only stretch of a steadily paced run in which speed and heart rate gen
 
 That drift is cardiac drift, and it is not removed anywhere in this module, because it is the signal of another metric in the same module: aerobic decoupling, below.
 Cleaning it out of one metric while reporting it as another would be incoherent.
+
+### Without the wrong starts
+
+A heart rate that jumps minutes into a run at an even pace enters the fit as a change with no change in speed, and one that reads low while the runner speeds up from the start steepens it.
+Both were in the figures above.
+Re-measured on 2026-12-22 over the 248 fitted runs, with the 117 wrong starts of the store in and out:
+
+| Quantity | With them | Without |
+| --- | ---: | ---: |
+| Runs with a heart rate fit | 248 | 245 |
+| Median own slope, against the median with them | 1 | 0.68 |
+| Standard deviation of the own slopes over their median | 1.81 | 2.05 |
+| Negative own slopes | 50 (20%) | 52 (21%) |
+| Negative after dropping 5 / 10 / 15 minutes | 34% / 34% / 30% | 31% / 32% / 30% |
+| Shared slope $\beta_v$, against the one with them | 1 | 1.56 |
+| Standard error of $\beta_v$ over its size | 0.41 | 0.25 |
+| $\tau$, against the one with them | 1 | 0.80 |
+| Median weight of the own slope | 0.70 | 0.75 |
+| Smoothed heart rate at the median reference | 0 | +3.5 bpm |
+
+The conclusion of this section holds: dropping the warm-up still raises the share of slopes with the wrong sign by half, so the fit keeps it.
+The shared slope's error is smaller because the run medians it is fitted through scatter less.
+The slope itself is 1.35 of the old standard errors steeper, so the old estimate was not far off for its own precision.
+Cadence is unchanged throughout.
+Three runs keep too few seconds of heart rate for a fit and lose their heart rate columns.
 
 ## The shared slope, fitted between runs
 
@@ -261,59 +288,106 @@ One activity's own fitted value is what the activity view shows, and the smoothe
 ## Aerobic decoupling
 
 Efficiency is speed per heartbeat, $v / h$.
-Decoupling compares the first half of a run's usable seconds against the second:
+Decoupling leaves the first ten minutes of moving time out and compares the first half of the run's remaining usable seconds against the second:
 
 $$\text{decoupling} = 100 \cdot \frac{\overline{v}_1 / \overline{h}_1 - \overline{v}_2 / \overline{h}_2}{\overline{v}_1 / \overline{h}_1}.$$
 
-Positive means the second half cost more heart rate for the same speed, which is the usual direction and is the standard measure of endurance durability.
-On the store the median is 9.59%, the interquartile range 5.18% to 14.51%, and 210 of 227 runs are positive.
+Positive means the second half cost more heart rate for the same speed, which is the standard measure of endurance durability.
+A second is usable when it carries both speed and heart rate and is run faster than 1 m/s, the fit's own floor.
+Heart rate from before the watch found the pulse is null and so not usable ([hr-misreadings.md](hr-misreadings.md)).
 `test_decoupling_is_positive_when_heart_rate_drifts_up_at_the_same_speed` checks the arithmetic on a run whose second half is 15 bpm dearer at the same speed: 9.09%.
 
+Measured on 2026-12-22 over the 229 runs of the store with a value, the median is 1.27%, the interquartile range -2.05% to 4.45%, and 137 are positive.
+Before the warm-up and the wrong starts were left out, the median over 248 runs was 9.49% and 229 were positive.
+
 `analysis.efficiency.decoupling` returns the four means $\overline{v}_1$, $\overline{v}_2$, $\overline{h}_1$ and $\overline{h}_2$ beside the percentage, and `activity_efficiency` stores them, because the percentage alone cannot say which of the two moved.
-Measured on 2026-10-03: on the 2026-08-28 reference run the second half's speed was 4.4% lower, its pace 4.6% longer, and its heart rate 14.8 bpm higher, 6:31 to 6:49 /km and 148 to 163 bpm, for 13.08%; on one real run pace held to within 1% while heart rate rose by about 27%, for 20.50%.
+On the 2026-08-28 reference run both halves were run at 2.49 m/s while heart rate went from 158.6 to 163.3 bpm, for 2.79%.
+With its first ten minutes the same run read 13.08%.
 `test_the_halves_reproduce_the_percentage_on_an_odd_count` checks that the four means reproduce the percentage.
 
-Comparing a run against itself is what makes this the one metric in the module that is nearly insensitive to terrain.
-Both halves were run by the same athlete on the same day, so a hilly course inflates both sides of the ratio; only a route whose second half is systematically hillier than its first leaks through.
-It is also why the cardiac drift documented under "Why the warm-up cannot be excluded" is left alone: there it is a nuisance, here it is the measurement, and one module cannot honestly treat the same seconds both ways.
+A run needs `MIN_DECOUPLING_SECONDS` = 600 usable seconds after the warm-up, or the column is null.
 
-A run needs `MIN_DECOUPLING_SECONDS` = 600 seconds carrying both speed and heart rate, or the column is null.
+### The warm-up is left out
+
+Heart rate climbs to the level of an effort over the first minutes of a run, while pace is there from the start.
+Those minutes are cheap in heart rate, they all lie in the first half, and so every run reads as if it had lost efficiency.
+
+Measured on 2026-12-22 over 62 long easy and steady runs, with the wrong starts already out:
+
+| Left out from the start | Median decoupling |
+| --- | ---: |
+| nothing | 6.9% |
+| 5 min | 4.8% |
+| **10 min** | **2.4%** |
+| 15 min | 1.5% |
+| 20 min | 0.1% |
+
+The figure goes on falling after ten minutes, so ten is not where the climb ends.
+A longer cut removes drift along with it, and leaves a 40 minute run too little to compare.
+Ten minutes is a usual length for a warm-up, and what is left is slow: on the logarithm in [hr-misreadings.md](hr-misreadings.md#what-the-load-counts-instead), heart rate climbs 7.6 bpm from the 5th minute to the 10th and as much again only by the 20th.
+
+The cut is `DECOUPLING_WARM_UP_S` = 600 seconds of moving time, not of heart rate, so a run whose first 12 minutes read wrong starts its comparison at 12 minutes and not at 22.
+`decoupling_from_t_s` stores where it starts in elapsed time: a run that stood still for 3 minutes early on starts at 13 minutes.
+
+The reference-pace fit keeps the warm-up, for the reason under "Why the warm-up cannot be excluded": it needs the seconds in which speed varies.
+Decoupling compares two means and does not.
+
+### Halves of different slope
+
+Comparing a run against itself removes the day and the athlete.
+It removes the terrain only when both halves climb alike: a run that goes down and then up again spends more heart rate at a slower pace in its second half, and reads as lost endurance.
+
+`activity_efficiency` therefore stores each half's slope, its net climb over its distance in m/km, and a run whose halves differ by more than `MAX_SLOPE_DIFFERENCE_M_PER_KM` = 15 is left out of the trend.
+Over the 62 runs above the difference has these percentiles:
+
+| 50th | 75th | 90th | 95th | 99th |
+| ---: | ---: | ---: | ---: | ---: |
+| 3.9 | 6.1 | 8.8 | 12.2 | 24 m/km |
+
+One run lies above 15, at 39.
+
+15 m/km, a grade of 1.5%, is a limit for clear cases and does not correct the rest.
+By Minetti's cost of running (Minetti et al., "Energy cost of walking and running at extreme uphill and downhill slopes", Journal of Applied Physiology, 2002), 1.5% of grade costs about 8% more energy than level ground, which is more than the 5% decoupling is read against.
+A run at 10 m/km can therefore still carry several points of terrain, and one long run's figure should not be read alone.
+A run without altitude, on a treadmill, has no slopes and is not left out.
 
 ## The population decoupling is interpretable over
 
 Decoupling is computed for every run that has the seconds for it, and it is only *interpretable* on long aerobic efforts.
 Across all of them it measures the shape of the session rather than the state of the athlete.
 
-Measured on 2026-10-16, it does not separate by session type in any useful direction:
+Measured on 2026-12-22:
 
-| Population | Runs | Median decoupling | On 2026-09-12 |
-| --- | --- | --- | --- |
-| all runs with a value | 227 | 9.59% | 9.37% over 157 |
-| all-out | 64 | 10.37% | 10.29% over 61 |
-| steady | 69 | 8.00% | 7.72% over 61 |
-| easy | 35 | 8.70% | 9.19% over 33 |
-| **easy or steady, 40 fitted minutes or more** | **46** | **7.65%** | 6.98% over 39 |
-| easy or steady, 60 fitted minutes or more | 26 | 6.33% | 3.42% over 22 |
+| Population | Runs | Median decoupling |
+| --- | ---: | ---: |
+| all runs with a value | 229 | 1.27% |
+| all-out | 114 | 0.86% |
+| steady | 78 | 1.43% |
+| easy | 29 | 2.82% |
+| easy or steady, 40 fitted minutes or more | 60 | 2.40% |
+| **the same, without halves of different slope** | **59** | **2.4%** |
+| easy or steady, 60 fitted minutes or more | 34 | 2.40% |
 
-The first four rows are the problem: an all-out session and an easy one differ by under two points, against an interquartile range across all runs over nine points wide, so a chart over all 227 mostly plots which kind of session happened that week.
-The last two narrow toward the efforts the metric is defined on, and the median falls with each restriction.
-At 60 minutes the median is 6.33%, above the conventional 5% line for aerobic durability, with 12 of the 26 under it; on 2026-09-12 it was under the line.
-The population is where reading a run against that line means something, and whether the athlete's long runs clear it is what the series then shows.
+An all-out session reads lower than an easy one, which says nothing about endurance: when the hard part comes late, the second half is faster, and speed per heartbeat rises with speed.
+A chart over all 229 would mostly plot which kind of session happened that week.
 
-`is_aerobic_long_run` marks the 46 rows of the bolded population: `effort_tag` in `AEROBIC_TAGS` = {`easy`, `steady`} and `fit_seconds` at least `MIN_AEROBIC_LONG_RUN_SECONDS` = 2400.
-40 minutes rather than 60 because 26 runs is too thin a series to read, and 46 is only just enough.
+`is_aerobic_long_run` marks the 59 rows of the bolded population: `effort_tag` in `AEROBIC_TAGS` = {`easy`, `steady`}, `fit_seconds` at least `MIN_AEROBIC_LONG_RUN_SECONDS` = 2400, and `decoupling_left_out` null.
+40 minutes rather than 60 because 34 runs is a thin series to read.
+Of the 59, 43 lie under the conventional 5% line for aerobic durability; before the warm-up and the wrong starts were left out, 21 of 63 did.
 
-A run the classifier could not tag is **outside** the population rather than assumed aerobic.
-90 of the 335 runs carry no effort tag, 29 of them on a treadmill, and a run that cannot be shown to have been easy does not qualify; on 2026-09-12 most of the untagged runs carried no heart rate at all.
+`decoupling_left_out` is `slope` on a run that is long and easy or steady but whose halves differ by more than 15 m/km.
+That is one run on the store.
+
+A run the classifier could not tag is **outside** the population rather than assumed aerobic, because a run that cannot be shown to have been easy does not qualify.
 
 **The 90-day window.**
 `decoupling_smoothed_pct` is the trailing mean over that population only, at `DECOUPLING_SMOOTHING_WINDOW_DAYS` = 90 rather than the 42 the reference paces use.
-The population is a fifth the size, 46 runs against 227, so a 42-day window would often hold one qualifying run and smooth nothing.
-At 90 days the median window holds 7 of them, the thinnest holds 1, and the largest gap between two qualifying runs is 74 days.
+The population is a quarter the size, 59 runs against 248, so a 42-day window would often hold one qualifying run and smooth nothing.
+At 90 days the median window holds 8 of them and the thinnest holds 1.
 
 The masking runs on both sides of the window.
 A non-qualifying run's value is nulled before the mean, so no window ever averages a session type the metric does not hold for; and the output is nulled at every non-qualifying run, so the series does not repeat one window's mean across a run of points no activity measured.
-The column is therefore null on 181 of the 227 rows by construction, which is what a chart drawing only the qualifying runs needs.
+The column is therefore null on 189 of the 248 rows by construction, which is what a chart drawing only the qualifying runs needs.
 
 ## The cadence slope as its own metric
 
@@ -675,7 +749,7 @@ print(f"same second with tau forced to 0: scatter {trend(fit(models['same second
 - **A fixed reference pace of 5:00/km.** Rejected because it is an extrapolation for 300 of 335 runs.
 - **A per-activity slope.** Rejected because it is not identifiable at a within-run speed range of 8.8% of the median reference; 19% of fits come out with the wrong sign.
 - **The rescues for the per-activity slope**, tag restriction, lagging heart rate, gating on speed spread. Rejected on the pilot table above; none brought the negative count below 9.
-- **Dropping the warm-up.** Rejected because it removes the only stretch where speed and heart rate co-vary and nearly doubles the share of negative slopes on the store, from 19% to 35% (pilot: from 10% to 29%).
+- **Dropping the warm-up.** Rejected because it removes the only stretch where speed and heart rate co-vary and nearly doubles the share of negative slopes on the store, from 19% to 35% (pilot: from 10% to 29%; without the wrong starts, from 21% to 31%).
 - **A single shared slope with no shrinkage.** Rejected because it makes three reference paces redundant. It remains the zero-weight special case.
 - **OLS standard errors in the shrinkage weight.** Rejected because they are about eight times too small and would send every weight to 1.
 - **Keeping the activity's own intercept under a shrunk slope.** Rejected because the line then passes through none of the activity's data.
@@ -685,13 +759,14 @@ print(f"same second with tau forced to 0: scatter {trend(fit(models['same second
 - **Leaving the smoothing to the frontend.** Rejected because a smoothed series is a metric, and `docs/reference/frontend.md` forbids the frontend from recomputing one the analysis layer owns. It would also have to be recomputed on every render, and every consumer would have to agree on the window.
 - **A centred smoothing window.** Rejected because a run's value would then depend on runs that had not happened yet.
 - **A window counted in activities rather than days.** Rejected because it bridges a break invisibly: six activities either side of a two-month layoff average together as if they were a fortnight apart.
-- **Decoupling over every session type.** Rejected on the table above: across all 227 runs the metric separates all-out from easy by under two points, which is inside its own noise.
-- **A 60-minute threshold for the aerobic population.** Rejected because it leaves 26 runs, too few to read as a series, against 46 at 40 minutes.
+- **Decoupling over every session type.** Rejected on the table above: all-out sessions read lower than easy ones, for how they are built rather than for endurance.
+- **A 60-minute threshold for the aerobic population.** Rejected because it leaves 34 runs, thin to read as a series, against 59 at 40 minutes, and has the same median.
+- **Correcting decoupling for the slope of its halves.** Rejected because it would need a model of what grade costs this athlete, and grade adjustment removed no bias from heart rate at pace on the same runs ([README.md](README.md#9-adjust-speed-for-gradient)). Leaving out the clear cases needs none.
 - **Excluding walks by their seconds rather than as activities.** Rejected because the seconds of a walk with brisk stretches pass the per-second speed filter; only the whole-activity moving speed sees it.
 
 ## The error that survives
 
-- **Terrain.** There is no grade adjustment, so a hilly run at a given pace is a harder effort than a flat one and reads as a higher heart rate at the reference. `ascent_per_km_m` on `activity_metrics` lets a consumer flag or filter hilly runs; decoupling is insulated because it compares a run against itself. Grade-adjusted pace was shelved on 2026-10-16 after measuring that it removes no bias on this athlete's runs ([README.md](README.md#9-adjust-speed-for-gradient)); if it lands only the heart-rate fit takes the adjusted speed column, because cadence follows the ground covered rather than metabolic cost.
+- **Terrain.** There is no grade adjustment, so a hilly run at a given pace is a harder effort than a flat one and reads as a higher heart rate at the reference. `ascent_per_km_m` on `activity_metrics` lets a consumer flag or filter hilly runs; decoupling compares a run against itself, which removes the terrain only when both halves climb alike; "Halves of different slope" above says what is left out and what remains. Grade-adjusted pace was shelved on 2026-10-16 after measuring that it removes no bias on this athlete's runs ([README.md](README.md#9-adjust-speed-for-gradient)); if it lands only the heart-rate fit takes the adjusted speed column, because cadence follows the ground covered rather than metabolic cost.
 - **Session type.** `all_out` sits above `easy` at the same speed by over half the all-tag spread of fitted heart rate, so the mix of sessions in a month moves the trend. The row carries the tag so the consumer can hold it fixed.
 - **Reference drift.** The three paces move as history grows, so a value from 2023 and one from 2026 are evaluated at slightly different paces. The reference is not frozen once it has settled, so a value quoted from a chart can move slightly on the next recompute.
 - **The bootstrap's own noise.** 120 draws give the standard error itself a relative error of roughly 7%, which enters the weight and not the reported value.
@@ -710,7 +785,7 @@ print(f"same second with tau forced to 0: scatter {trend(fit(models['same second
 ## Reproduced against the real store
 
 Measured on 2026-09-05 over the 307 runs in the export, which is not committed, after `uv run activity-analysis recompute`, re-measured on 2026-09-12 after the walk exclusion narrowed the fitted population from 209 to 208, and re-measured on 2026-10-16 over the 335 runs and 227 fitted activities of the store rebuilt from the full exports.
-Every store figure in this document carries the 2026-10-16 value unless it is labelled with an earlier date.
+Every store figure in this document carries the 2026-10-16 value unless it is labelled with another date.
 
 ```bash
 uv run python - <<'PY'
@@ -754,7 +829,7 @@ for aid, years in zip(eff.activity_id, eff.years, strict=True):
             slopes.append(fit_slope(v[m], h[m])[0])
 X = np.column_stack([sp, yrs, np.ones(len(sp))])
 coef, *_ = np.linalg.lstsq(X, np.array(hr), rcond=None)
-print(len(sp), coef)                                          # 227, then speed, years, intercept
+print(len(sp), coef)                                          # runs, then speed, years, intercept
 print(np.median(boot) / np.median(naive))                     # 8.2
 for cut, slopes in warm.items():
     s = np.array(slopes)
@@ -777,7 +852,9 @@ print(con.execute("""
          count(*) filter (where effort_tag in ('easy', 'steady') and fit_seconds >= 2400) n40,
          median(decoupling_pct) filter (where effort_tag in ('easy', 'steady') and fit_seconds >= 2400) med40,
          count(*) filter (where effort_tag in ('easy', 'steady') and fit_seconds >= 3600) n60,
-         median(decoupling_pct) filter (where effort_tag in ('easy', 'steady') and fit_seconds >= 3600) med60
+         median(decoupling_pct) filter (where effort_tag in ('easy', 'steady') and fit_seconds >= 3600) med60,
+         count(*) filter (where is_aerobic_long_run) n_population,
+         median(decoupling_pct) filter (where is_aerobic_long_run) med_population
   from activity_efficiency group by rollup (1)""").df())
 #   the rollup's null row is the whole population
 PY

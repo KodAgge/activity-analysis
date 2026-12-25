@@ -30,6 +30,7 @@ from activity_analysis.basemap.areas import Box, area_id, plan_areas, runs_insid
 from activity_analysis.basemap.manifest import (
     AreaRecord,
     Manifest,
+    installed_sprites,
     read_manifest,
     unreadable_manifest,
     write_manifest,
@@ -59,7 +60,8 @@ FONT_STACKS = (
     "Noto Sans Italic",
     "Noto Sans Devanagari Regular v1",
 )
-SPRITE_FLAVOURS = ("light", "grayscale")
+#: The two map styles the app offers, each in its light and its dark theme.
+SPRITE_FLAVOURS = ("light", "grayscale", "dark", "black")
 
 Fetch = Callable[[str], bytes]
 
@@ -287,6 +289,19 @@ def _install_assets(fetch: Fetch, assets_dir: Path) -> None:
             shutil.rmtree(staging)
 
 
+def _assets_current(paths: Paths, manifest: Manifest) -> bool:
+    """Whether the pinned assets are all on disk, every sprite flavour included.
+
+    The commit alone does not say so: an ``assets`` directory unpacked by an
+    older version of this module, from the same commit, holds fewer flavours.
+    """
+    return (
+        manifest.assets_commit == ASSETS_COMMIT
+        and paths.basemap_assets_dir.is_dir()
+        and set(SPRITE_FLAVOURS) <= set(installed_sprites(paths))
+    )
+
+
 def _describe(box: Box, runs: list[str], traces: dict[str, RunTrace]) -> str:
     places = sorted({traces[r].locality or "?" for r in runs})
     return f"{area_id(box)} {box.as_bbox_arg()}: {len(runs)} run(s), " + ", ".join(places)
@@ -311,7 +326,7 @@ def run_tiles(
         manifest = read_manifest(paths)
     except ValueError as exc:
         raise BasemapError(unreadable_manifest(paths, exc)) from exc
-    assets_current = manifest.assets_commit == ASSETS_COMMIT and paths.basemap_assets_dir.is_dir()
+    assets_current = _assets_current(paths, manifest)
     present = [a for a in manifest.areas if paths.basemap_area_path(a.id).is_file()]
     missing = [a for a in manifest.areas if a not in present]
     records = {a.id: a for a in present}
@@ -322,7 +337,7 @@ def run_tiles(
     for area in missing:
         echo(f"missing {area.id} {area.box.as_bbox_arg()}: listed but its file is gone")
     if manifest.assets_commit == ASSETS_COMMIT and not assets_current:
-        echo(f"missing assets: listed but {paths.basemap_assets_dir} is gone")
+        echo(f"missing assets: {paths.basemap_assets_dir} lacks some of the map's fonts or sprites")
     for box in plan.fetch:
         echo("fetch " + _describe(box, runs_inside(box, trace_boxes), traces))
     for box in plan.keep:

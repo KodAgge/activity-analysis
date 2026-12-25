@@ -14,6 +14,7 @@ const CHECKPOINT = {
   sessionId: 'tt',
   date: '2026-03-10',
   kind: 'time_trial' as const,
+  title: '3 km time trial',
   targetDistanceM: 3000,
   description: 'A 3 km trial',
   targetS: 690,
@@ -28,7 +29,7 @@ describe('PlanPhases', () => {
     expect(screen.getByText('Build')).toBeInTheDocument()
     expect(screen.getByText('Taper')).toBeInTheDocument()
     expect(container.querySelectorAll('[data-mark="checkpoint"]')).toHaveLength(1)
-    expect(screen.getByText('3 km TT 11:30')).toBeInTheDocument()
+    expect(screen.getByText('3 km time trial 11:30')).toBeInTheDocument()
     expect(container.querySelector('[data-mark="race"]')).not.toBeNull()
     expect(screen.getByText('Race 21 Mar')).toBeInTheDocument()
     expect(container.querySelector('[data-mark="today"]')).not.toBeNull()
@@ -178,7 +179,7 @@ describe('PlanPhases', () => {
     const label = screen.getByRole('img', { name: /^Plan phases/ }).getAttribute('aria-label') ?? ''
     expect(label).toContain('Build, weeks 1 to 2, 2 Mar to 15 Mar')
     expect(label).toContain('Taper, week 3, 16 Mar to 22 Mar')
-    expect(label).toContain('checkpoint 10 Mar, 3 km TT 11:30')
+    expect(label).toContain('checkpoint 10 Mar, 3 km time trial 11:30')
     expect(label).toContain('race 21 Mar')
     expect(label).toContain('today 5 Mar')
   })

@@ -1,22 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { components } from '../api/schema'
+import { basemapFlavour } from '../charts/basemapStyle'
 import { thumbKey, thumbQueue } from '../charts/mapThumbnails'
 import type { ThumbJob } from '../charts/mapThumbnails'
 import { readMapFlavour } from '../charts/mapStylePreference'
 import { coveringArea } from '../charts/routeMath'
 import { thumbFrame, thumbPath } from '../charts/trackThumbMath'
 import type { Track } from '../charts/trackThumbMath'
+import { useTheme } from '../theme/useTheme'
 import { useNearViewport } from '../views/useNearViewport'
 import styles from './TrackThumb.module.css'
 
 type Basemap = components['schemas']['Basemap']
 
 /**
- * The thumbnail's side, in CSS px. One size at every width: the card's
- * head is the same height on a phone and on a desktop, and one size means
- * one cached image per activity.
+ * The thumbnail's side, in CSS px. One size at every width, so an activity
+ * has one cached image.
  */
-export const THUMB_SIZE_PX = 88
+export const THUMB_SIZE_PX = 60
 
 /** Device pixels per CSS px the map image is drawn at: sharp on a phone, never more than twice the work. */
 function pixelRatio(): number {
@@ -33,8 +34,8 @@ function useMapImage(job: ThumbJob | null, near: boolean): string | null {
   const current = shown !== null && job !== null && shown.key === job.key ? shown : null
 
   useEffect(() => {
-    // Asked for only while the card is near the screen, and the request
-    // withdrawn when it leaves: a card a fast scroll carried past is dropped
+    // Asked for only while the row is near the screen, and the request
+    // withdrawn when it leaves: a row a fast scroll carried past is dropped
     // from the queue before the map ever draws it.
     if (job === null || !near || current !== null) return
     return thumbQueue.request(job, (url) => {
@@ -51,12 +52,10 @@ export interface TrackThumbProps {
   track: Track | null
   /** `queries.basemap()`'s data; `undefined` while pending or when it failed. */
   basemap: Basemap | undefined
-  /** The host's placement of the square. */
-  className?: string
 }
 
 /**
- * A card's picture of where the activity went: the route over a small
+ * A row's picture of where the activity went: the route over a small
  * basemap image, so runs that share a distance and a weekday can be told
  * apart at a glance.
  *
@@ -67,14 +66,13 @@ export interface TrackThumbProps {
  * The trace alone is what shows abroad, on a store that never fetched a
  * basemap, while the image is still coming, and when it never can.
  *
- * Nothing is drawn until the card is near the screen. A card with no track
+ * Nothing is drawn until the row is near the screen. A row with no track
  * says so in words rather than showing an empty map.
  *
- * Hidden from assistive technology: the card is one link, named by its
+ * Hidden from assistive technology: the row is one link, named by its
  * date, and fifty "map" images read out in a row would bury that.
  */
-export function TrackThumb({ activityId, track, basemap, className }: TrackThumbProps) {
-  const own = className === undefined ? styles.thumb : `${styles.thumb} ${className}`
+export function TrackThumb({ activityId, track, basemap }: TrackThumbProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   // Drawn from the first time it is near, and left drawn: the trace is a
   // few hundred bytes of SVG, and undrawing it on the way past would only
@@ -93,6 +91,7 @@ export function TrackThumb({ activityId, track, basemap, className }: TrackThumb
     return lat === undefined || lon === undefined ? null : frame.project(lat, lon)
   }, [track, frame])
 
+  const theme = useTheme()
   const job = useMemo<ThumbJob | null>(() => {
     if (track === null || frame === null || basemap === undefined) return null
     const area = coveringArea(track.lat_deg, track.lon_deg, basemap.areas)
@@ -100,7 +99,7 @@ export function TrackThumb({ activityId, track, basemap, className }: TrackThumb
     const base = {
       areaId: area.id,
       attribution: basemap.attribution,
-      flavour: readMapFlavour(),
+      flavour: basemapFlavour(readMapFlavour(), theme),
       centerLon: frame.centerLon,
       centerLat: frame.centerLat,
       zoom: frame.zoom,
@@ -109,13 +108,13 @@ export function TrackThumb({ activityId, track, basemap, className }: TrackThumb
       pixelRatio: pixelRatio(),
     }
     return { ...base, key: thumbKey({ ...base, activityId }) }
-  }, [activityId, track, frame, basemap])
+  }, [activityId, track, frame, basemap, theme])
 
   const image = useMapImage(job, near)
 
   if (track === null || path === null) {
     return (
-      <div ref={ref} className={`${own} ${styles.absent}`} data-testid="track-thumb" data-state="no-gps">
+      <div ref={ref} className={`${styles.thumb} ${styles.absent}`} data-testid="track-thumb" data-state="no-gps">
         <svg viewBox="0 0 24 24" width={20} height={20} aria-hidden={true} focusable={false} className={styles.absentMark}>
           <path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21Z" />
           <path d="m4 4 16 16" />
@@ -128,7 +127,7 @@ export function TrackThumb({ activityId, track, basemap, className }: TrackThumb
   return (
     <div
       ref={ref}
-      className={own}
+      className={styles.thumb}
       aria-hidden="true"
       data-testid="track-thumb"
       data-state={!seen ? 'waiting' : image !== null ? 'map' : 'trace'}
@@ -144,7 +143,7 @@ export function TrackThumb({ activityId, track, basemap, className }: TrackThumb
         >
           <path className={styles.casing} d={path} />
           <path className={styles.line} d={path} />
-          {start !== null && <circle className={styles.start} cx={start[0]} cy={start[1]} r={2.6} />}
+          {start !== null && <circle className={styles.start} cx={start[0]} cy={start[1]} r={2.2} />}
         </svg>
       )}
     </div>

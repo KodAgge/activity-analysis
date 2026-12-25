@@ -7,10 +7,10 @@ import pandas as pd
 import pytest
 
 from activity_analysis.analysis.threshold import (
-    LOCK_ON_DROP_BPM,
     MIN_HR_COVERAGE,
     MIN_HR_SLOPE_BPM_PER_MIN,
     MIN_TAIL_S,
+    STOP_DROP_BPM,
     WINDOW_DAYS,
     estimate_at,
     hr_slope,
@@ -23,13 +23,19 @@ from activity_analysis.analysis.threshold import (
 T0 = pd.Timestamp("2026-06-01T08:00:00Z")
 
 
-def make_grid(hr: list[float | None], activity_id: str = "a") -> pd.DataFrame:
+def make_grid(
+    hr: list[float | None], activity_id: str = "a", misread_until: int = 0
+) -> pd.DataFrame:
+    """A grid at ``hr``, its first ``misread_until`` seconds left out as wrong."""
     n = len(hr)
+    kept = pd.Series(hr, dtype="float64")
+    kept[:misread_until] = np.nan
     return pd.DataFrame(
         {
             "activity_id": activity_id,
             "t_s": np.arange(n, dtype="float64"),
-            "hr_bpm": pd.Series(hr, dtype="float64"),
+            "hr_bpm": kept,
+            "hr_recorded_bpm": pd.Series(hr, dtype="float64"),
             "paused": False,
             "outage": False,
         }
@@ -42,7 +48,6 @@ def effort(
     elapsed: float = 2400.0,
     distance_m: float = 8000.0,
     key: str = "8k",
-    pause: bool = False,
 ) -> dict[str, object]:
     return {
         "activity_id": activity_id,
@@ -51,7 +56,6 @@ def effort(
         "elapsed_time_s": elapsed,
         "start_t_s": start,
         "end_t_s": start + elapsed,
-        "contains_pause": pause,
         "contains_outage": False,
         "contains_jump": False,
     }
@@ -87,16 +91,11 @@ def test_a_reading_needs_ninety_percent_heart_rate_coverage() -> None:
     assert out["hr_coverage"] == 0.9
 
 
-def test_a_late_lock_on_is_cut_and_the_reading_taken_from_the_tail() -> None:
-    """A wrist sensor that locks on late reads far low at the window's start.
-
-    The seconds before the heart rate first comes within LOCK_ON_DROP_BPM of
-    the window's median are cut, and the reading is the mean of the rest.
-    """
-    assert LOCK_ON_DROP_BPM == 20.0
-    lock_on = 250
-    hr = [150.0] * 1201 + [130.0] * lock_on + [188.0] * (1200 - lock_on)
-    out = reading(make_grid(hr), pd.Series(effort()))
+def test_a_wrong_start_is_cut_and_the_reading_taken_from_the_tail() -> None:
+    """The seconds before the watch had found the pulse leave the window."""
+    wrong = 1201 + 250
+    hr = [130.0] * wrong + [188.0] * (2401 - wrong)
+    out = reading(make_grid(hr, misread_until=wrong), pd.Series(effort()))
     assert out is not None
     assert out["final_hr_bpm"] == 188.0
     assert out["hr_coverage"] == 1.0
@@ -104,14 +103,19 @@ def test_a_late_lock_on_is_cut_and_the_reading_taken_from_the_tail() -> None:
 
 def test_a_tail_shorter_than_the_minimum_gives_no_reading() -> None:
     assert MIN_TAIL_S == 900.0
-    hr = [150.0] * 1201 + [130.0] * 300 + [188.0] * 900
-    assert reading(make_grid(hr), pd.Series(effort())) is not None
-    hr = [150.0] * 1201 + [130.0] * 301 + [188.0] * 899
+    hr = [130.0] * 1501 + [188.0] * 900
+    assert reading(make_grid(hr, misread_until=1501), pd.Series(effort())) is not None
+    assert reading(make_grid(hr, misread_until=1502), pd.Series(effort())) is None
+
+
+def test_a_low_start_nothing_shows_to_be_wrong_counts_as_missing() -> None:
+    """Whether the start is wrong is decided once, for the whole run, not here again."""
+    hr = [150.0] * 1201 + [130.0] * 250 + [188.0] * 950
     assert reading(make_grid(hr), pd.Series(effort())) is None
 
 
 def test_a_dip_inside_the_window_counts_as_missing_heart_rate() -> None:
-    """A dip after the sensor has locked on is not cut, it is not counted.
+    """A dip is not cut, it is not counted.
 
     Its seconds leave the mean and count against coverage, as seconds with no
     heart rate do, so a walk of more than a tenth of the window rejects it.
@@ -126,13 +130,13 @@ def test_a_dip_inside_the_window_counts_as_missing_heart_rate() -> None:
 
 
 def test_missing_heart_rate_at_the_start_is_not_cut() -> None:
-    """Only a low reading is a lock-on; no reading still counts against coverage."""
+    """Only a wrong reading is cut; no reading counts against coverage."""
     hr: list[float | None] = [150.0] * 1201 + [None] * 121 + [180.0] * 1079
     assert reading(make_grid(hr), pd.Series(effort())) is None
 
 
 def test_a_second_exactly_the_drop_below_the_median_is_kept() -> None:
-    hr = [150.0] * 1201 + [180.0 - LOCK_ON_DROP_BPM] * 200 + [180.0] * 1000
+    hr = [150.0] * 1201 + [180.0 - STOP_DROP_BPM] * 200 + [180.0] * 1000
     out = reading(make_grid(hr), pd.Series(effort()))
     assert out is not None
     assert out["hr_coverage"] == 1.0
@@ -140,7 +144,7 @@ def test_a_second_exactly_the_drop_below_the_median_is_kept() -> None:
 
 
 def test_a_clean_rising_window_is_read_untouched() -> None:
-    """A heart rate that climbs steadily through the window is not a lock-on."""
+    """A heart rate that climbs steadily through the window is not a dip."""
     rising = list(np.linspace(160.0, 199.0, 1200))
     out = reading(make_grid([150.0] * 1201 + rising), pd.Series(effort()))
     assert out is not None
@@ -150,9 +154,17 @@ def test_a_clean_rising_window_is_read_untouched() -> None:
 
 def test_only_efforts_of_thirty_to_sixty_minutes_and_clean_count() -> None:
     grid = make_grid([170.0] * 4000)
-    efforts = pd.DataFrame([effort(elapsed=1799.0), effort(elapsed=3601.0), effort(pause=True)])
+    efforts = pd.DataFrame([effort(elapsed=1799.0), effort(elapsed=3601.0)])
     out = run_readings(efforts, {"a": grid}, runs_frame("a"), set(), {"a"}, MAX_HR)
     assert out.empty
+
+    # A stop the watch recorded has a heart rate to judge; one it fell silent
+    # through does not.
+    grid.loc[1500:1530, "paused"] = True
+    efforts = pd.DataFrame([effort()])
+    assert len(run_readings(efforts, {"a": grid}, runs_frame("a"), set(), {"a"}, MAX_HR)) == 1
+    grid.loc[1500:1530, ["hr_bpm", "hr_recorded_bpm"]] = np.nan
+    assert run_readings(efforts, {"a": grid}, runs_frame("a"), set(), {"a"}, MAX_HR).empty
 
 
 def test_a_run_contributes_its_highest_vdot_effort_only() -> None:
@@ -271,7 +283,7 @@ def test_a_hard_block_then_a_cool_down_gives_no_reading() -> None:
     with_cool_down = effort(start=1000.0, elapsed=2000.0, distance_m=6000.0, key="6k")
     block = effort(start=399.0, elapsed=1800.0, distance_m=5000.0, key="5k")
     window = np.array(hr[1801:3001])
-    assert np.median(window) - LOCK_ON_DROP_BPM < window.min()
+    assert np.median(window) - STOP_DROP_BPM < window.min()
     assert window.mean() == pytest.approx((399 * 186 + 801 * 155) / 1200)
     assert is_hard(grid, pd.Series(with_cool_down), 200.0)
     assert reading(grid, pd.Series(with_cool_down)) is None

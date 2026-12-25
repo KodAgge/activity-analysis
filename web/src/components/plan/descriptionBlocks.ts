@@ -2,7 +2,7 @@
  * A session description as the structure Claude writes it in, so the
  * detail can set it out rather than print one paragraph.
  *
- * The format, which `.claude/skills/training-plan/SKILL.md` step 6 asks
+ * The format, which `src/activity_analysis/plan/coaching.md` step 6 asks
  * for: blocks separated by a blank line; a line ending in `:` on its own is
  * a block's label, such as `Warm-up:`; a line starting `- ` is a list item
  * under it; any other line is a paragraph. A description with no newlines,
@@ -61,7 +61,7 @@ const VERDICT_LABEL = /^verdict$/i
 /**
  * The assessment summary as the page shows it: the verdict on screen and
  * the rest behind "Why this verdict". The verdict is the block labelled
- * `Verdict`, which `.claude/skills/training-plan/SKILL.md` step 6 asks
+ * `Verdict`, which `src/activity_analysis/plan/coaching.md` step 6 asks
  * the summary to open with; without one, a summary of labelled blocks
  * shows its first block, and one with no labels, as every summary before
  * the format was, shows its first paragraph.
@@ -77,4 +77,18 @@ export function splitVerdict(blocks: DescriptionBlock[]): { verdict: Description
   const [opening, ...after] = first.parts
   const verdict = opening === undefined ? [] : [{ label: null, parts: [opening] }]
   return { verdict, rest: after.length === 0 ? others : [{ label: null, parts: after }, ...others] }
+}
+
+/**
+ * The verdict's first point, which the page keeps in sight, and the blocks
+ * that hold the rest of it: the first item of its list, or its first
+ * paragraph.
+ */
+export function firstPoint(verdict: DescriptionBlock[]): { point: string | null; more: DescriptionBlock[] } {
+  const [block, ...others] = verdict
+  const [part, ...parts] = block?.parts ?? []
+  if (block === undefined || part === undefined) return { point: null, more: others }
+  const [point = null, ...items] = part.kind === 'list' ? part.items : [part.text]
+  const left: DescriptionPart[] = items.length > 0 ? [{ kind: 'list', items }, ...parts] : parts
+  return { point, more: left.length > 0 ? [{ label: block.label, parts: left }, ...others] : others }
 }

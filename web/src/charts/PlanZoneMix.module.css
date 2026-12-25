@@ -34,25 +34,24 @@
   overflow: visible;
 }
 
-/* Runna's grid: faint rules the marks stand in front of. */
+/* The one plot line every chart draws. */
 .rule {
-  stroke: var(--border);
+  stroke: var(--chart-rule);
   stroke-width: 1;
 }
 
 .axisLabel {
   fill: var(--ink-dim);
-  font-family: inherit;
-  font-size: var(--text-label);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption);
+  font-family: var(--font-figures);
 }
 
 /*
  * Each band's two colours, set on the band's class beside the bar's: the
  * plan in steps of grey from the weekly distance chart's planned tone
- * (the progress dashes' todo) to `--ink-dim`, darkening with the zone;
- * the run in the app's heart-rate zone ramp, lightest to darkest. Never a
- * workout kind's slot: a zone is not a kind.
+ * (the progress dashes' todo) to `--ink-dim`, further from the ground
+ * with each zone; the run in the app's heart-rate zone ramp, faintest to
+ * strongest. Never a workout kind's slot: a zone is not a kind.
  */
 .z12 {
   --band-planned: color-mix(in srgb, var(--chart-rule) 50%, var(--border));
@@ -72,7 +71,7 @@
 /* A hairline of the card between two bands, as the lead-in's. */
 .runBand,
 .plannedBand {
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 1;
 }
 
@@ -90,7 +89,6 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
   margin: 0;
-  margin-top: auto;
   padding: 0;
   list-style: none;
   color: var(--ink-dim);

@@ -122,6 +122,16 @@ export const queries = {
       },
     }),
 
+  /** The training rules plans are checked against and their sources, which a plan names by id. */
+  planRules: () =>
+    queryOptions({
+      queryKey: ['/api/plans/rules'],
+      queryFn: async () => {
+        const result = await api.GET('/api/plans/rules')
+        return dataOrThrow(result)
+      },
+    }),
+
   plan: (goalId: string) =>
     queryOptions({
       queryKey: ['/api/plans/{goal_id}', goalId],
@@ -131,6 +141,18 @@ export const queries = {
         })
         // A goal id from a stale link is a 404 the Plan view states, not a
         // failure.
+        return dataOrThrow(result)
+      },
+    }),
+
+  /** The chance of reaching a goal's target, per day up to the last one `version` was the plan. */
+  planOdds: (goalId: string, version: number) =>
+    queryOptions({
+      queryKey: ['/api/plans/{goal_id}/odds', goalId, version],
+      queryFn: async () => {
+        const result = await api.GET('/api/plans/{goal_id}/odds', {
+          params: { path: { goal_id: goalId }, query: { version } },
+        })
         return dataOrThrow(result)
       },
     }),
@@ -206,6 +228,48 @@ export const queries = {
       },
     }),
 
+  /** A track run's lanes. A 404 for any other run, so ask only where `surface` is `track`. */
+  trackLanes: (activityId: string) =>
+    queryOptions({
+      queryKey: ['/api/activities/{activity_id}/track-lanes', activityId],
+      queryFn: async () => {
+        const result = await api.GET('/api/activities/{activity_id}/track-lanes', {
+          params: { path: { activity_id: activityId } },
+        })
+        return dataOrThrow(result)
+      },
+    }),
+
+  /** The records that saving `lanes`, or removing the run's with `null`, would touch. */
+  trackLaneRecords: (activityId: string, lanes: { rep: number; rest: number } | null) =>
+    queryOptions({
+      queryKey: ['/api/activities/{activity_id}/track-lanes/records', activityId, lanes?.rep ?? null, lanes?.rest ?? null],
+      queryFn: async () => {
+        const result = await api.GET('/api/activities/{activity_id}/track-lanes/records', {
+          params: {
+            path: { activity_id: activityId },
+            query: lanes === null ? {} : { rep_lane: lanes.rep, rest_lane: lanes.rest },
+          },
+        })
+        return dataOrThrow(result)
+      },
+      // What a save would do depends on what is stored, which a save changes.
+      staleTime: 0,
+      gcTime: 0,
+    }),
+
+  /** The heart rate recorded, for a sport with no 1 Hz grid. */
+  heartRate: (activityId: string) =>
+    queryOptions({
+      queryKey: ['/api/activities/{activity_id}/heart-rate', activityId],
+      queryFn: async () => {
+        const result = await api.GET('/api/activities/{activity_id}/heart-rate', {
+          params: { path: { activity_id: activityId } },
+        })
+        return dataOrThrow(result)
+      },
+    }),
+
   streams: (activityId: string) =>
     queryOptions({
       queryKey: ['/api/activities/{activity_id}/streams', activityId],
@@ -257,6 +321,15 @@ export const queries = {
       },
     }),
 
+  predictionRaces: () =>
+    queryOptions({
+      queryKey: ['/api/predictions/races'],
+      queryFn: async () => {
+        const result = await api.GET('/api/predictions/races')
+        return dataOrThrow(result)
+      },
+    }),
+
   predictionHistory: (distanceM: number) =>
     queryOptions({
       queryKey: ['/api/predictions/history', { distanceM }],
@@ -277,7 +350,7 @@ export const queries = {
         })
         // As for `streams` above, the status matters here: the endpoint 404s for a distance with no efforts (`marathon` on
         // the real store) and for a key the extractor does not know, and
-        // `Progression` renders both as a stated absence rather than as the
+        // `DistanceChart` renders both as a stated absence rather than as the
         // failure a 503 or a network error is. See `api/errors.ts`.
         return dataOrThrow(result)
       },
@@ -288,6 +361,15 @@ export const queries = {
       queryKey: ['/api/threshold'],
       queryFn: async () => {
         const result = await api.GET('/api/threshold')
+        return dataOrThrow(result)
+      },
+    }),
+
+  ceilingPaces: () =>
+    queryOptions({
+      queryKey: ['/api/ceiling-paces'],
+      queryFn: async () => {
+        const result = await api.GET('/api/ceiling-paces')
         return dataOrThrow(result)
       },
     }),

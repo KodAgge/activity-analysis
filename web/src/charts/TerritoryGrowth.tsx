@@ -2,12 +2,13 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import type { components } from '../api/schema'
 import { area, shortLocalDate, trimmedNumber } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
 import { growthSeries, withAlpha } from './territoryMath'
 import { dateAxisSplits, dateTickLabels, paddedDayRange } from './trendChartMath'
 import { UPlot } from './UPlot'
 import { clampReadoutLeft, volumeScale } from './volumeBarsMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './TerritoryGrowth.module.css'
 
 type TerritoryGrowthPoint = components['schemas']['TerritoryGrowthPoint']
@@ -39,8 +40,8 @@ export interface TerritoryGrowthProps {
   onSelectRegion?: (regionId: string) => void
 }
 
-/** `--chart-height` at the 16px root; the box is sized from outside, see `VolumeBars`' `VOLUME_BARS_HEIGHT_PX`. */
-const HEIGHT_PX = 176
+/** The box is sized from outside, see `VolumeBars`' `VOLUME_BARS_HEIGHT_PX`. */
+const HEIGHT_PX = CHART_HEIGHT_PX.normal
 
 /** The axis furniture every chart here shares - see `VolumeBars.tsx` for each figure. */
 const AXIS_FONT = '11px "Schibsted Grotesk", system-ui, sans-serif'
@@ -118,6 +119,7 @@ export function TerritoryGrowth({ growth, regions = [], markedRegionId, onSelect
   }, [markedRegionId])
   const data = useMemo<uPlot.AlignedData>(() => [series.x, series.y], [series])
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     const rule = cssVar('--chart-rule')
@@ -235,7 +237,7 @@ export function TerritoryGrowth({ growth, regions = [], markedRegionId, onSelect
         ],
       },
     }
-  }, [series, growth])
+  }, [cssVar, series, growth])
 
   const point = hover === null ? undefined : growth[hover.index]
   const place = point === undefined ? undefined : regions.find((region) => region.region_id === point.region_id)
@@ -272,10 +274,10 @@ export function TerritoryGrowth({ growth, regions = [], markedRegionId, onSelect
             {place !== undefined && `, ${place.name}`}
           </p>
           <p className={styles.readoutRow}>
-            <span className="mono">{area(point.cumulative_m2)}</span> claimed
+            <span className="figures">{area(point.cumulative_m2)}</span> claimed
           </p>
           <p className={styles.readoutRow}>
-            <span className="mono">+{area(point.new_m2)}</span> from this run
+            <span className="figures">+{area(point.new_m2)}</span> from this run
           </p>
         </div>
       )}

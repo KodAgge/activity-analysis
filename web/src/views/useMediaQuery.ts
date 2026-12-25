@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
 /**
- * The activity view's desktop layout, where the hero is pinned beside the
+ * The activity view's desktop layout, where the hero stands beside the
  * charts: `ActivityDetail.module.css`'s `@media (min-width: 60rem)` block,
  * restated because a stylesheet and a script cannot share a constant. Below
  * it is the phone layout, whose hero collapses instead.
@@ -14,6 +14,12 @@ export const DESKTOP_LAYOUT_QUERY = '(min-width: 60rem)'
  * on a phone asks this instead to keep its grid on paper.
  */
 export const DESKTOP_OR_PRINT_QUERY = `${DESKTOP_LAYOUT_QUERY}, print`
+
+/**
+ * The desktop layout while the planning chat is docked beside the page:
+ * its 60rem plus the chat's own 26rem (`PlannerPanel.module.css`).
+ */
+export const DESKTOP_BESIDE_CHAT_QUERY = '(min-width: 86rem)'
 
 /** Whether `query` matches now, re-rendering the caller when that changes. */
 export function useMediaQuery(query: string): boolean {

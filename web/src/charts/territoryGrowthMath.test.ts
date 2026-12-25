@@ -75,15 +75,4 @@ describe('sparkPath', () => {
     const h = SPARK_HEIGHT
     expect(path).toBe(`M 0 ${String(h * 0.75)} H ${String(w / 2)} V ${String(h / 2)} H ${String(w)} V 0 H ${String(w)}`)
   })
-
-  it('never steps back when a run’s local day is before the one before it', () => {
-    const path = sparkPath([
-      point('2024-01-01T11:00:00Z', 1_000_000, 1_000_000),
-      // Later in UTC, earlier in its own wall clock.
-      point('2024-01-01T12:00:00Z', 1_000_000, 2_000_000, -86_400),
-      point('2024-01-03T11:00:00Z', 1_000_000, 3_000_000),
-    ])
-    const xs = [...path.matchAll(/H (\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]))
-    expect(xs).toEqual([...xs].sort((a, b) => a - b))
-  })
 })

@@ -1,54 +1,54 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { About } from './About'
+import { describe, expect, it, vi } from 'vitest'
+import { About, AboutHeading } from './About'
 
+// How the pop-up opens and closes is `usePopup`'s, tested through `Tag`.
 describe('About', () => {
-  it('is closed by default, so its explanation is out of the way and out of the accessibility tree', () => {
-    const { container } = render(
-      <About>
-        <p>How the number is computed.</p>
-      </About>,
-    )
+  it('is a button named by what it explains, its text hidden until it is pressed', () => {
+    render(<About name="What counts, and why">The rule.</About>)
 
-    const details = container.querySelector('details')
-    expect(details).not.toBeNull()
-    expect(details).not.toHaveAttribute('open')
-    expect(screen.getByText('How the number is computed.')).not.toBeVisible()
+    const mark = screen.getByRole('button', { name: 'What counts, and why', expanded: false })
+    expect(screen.getByText('The rule.')).not.toBeVisible()
+
+    // Enter, Space and a screen reader's press arrive as a click of no pointer.
+    fireEvent.click(mark)
+    expect(screen.getByText('The rule.')).toBeVisible()
+    expect(mark).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(mark)
+    expect(screen.getByText('The rule.')).not.toBeVisible()
   })
 
-  it('is named by its summary alone, the information mark being decoration', () => {
-    const { container } = render(
-      <About summary="What counts, and why">
-        <p>The rule.</p>
-      </About>,
+  it('takes Escape from the page around it only while it is open', () => {
+    const onKeyDown = vi.fn()
+    render(
+      <div onKeyDown={onKeyDown}>
+        <About>
+          <a href="/source">The source</a>
+        </About>
+      </div>,
     )
+    const mark = screen.getByRole('button', { name: 'What this measures' })
+    fireEvent.click(mark)
+    const link = screen.getByRole('link', { name: 'The source' })
+    link.focus()
 
-    const summary = container.querySelector('summary')
-    expect(summary).toHaveTextContent('iWhat counts, and why')
-    expect(summary?.querySelector('[aria-hidden="true"]')).toHaveTextContent('i')
-    expect(screen.getByText('What counts, and why')).toBeInTheDocument()
+    fireEvent.keyDown(link, { key: 'Escape' })
+    expect(onKeyDown).not.toHaveBeenCalled()
+    // The link is gone from the screen, so the focus is back on the mark.
+    expect(mark).toHaveFocus()
+
+    fireEvent.keyDown(mark, { key: 'Escape' })
+    expect(onKeyDown).toHaveBeenCalledOnce()
   })
 
-  it('says what it measures when no other name is given', () => {
-    const { container } = render(
-      <About>
-        <p>The method.</p>
-      </About>,
-    )
+  it('leaves a heading its own name, and is not drawn without a text', () => {
+    const { rerender } = render(<AboutHeading text="The method.">Pace</AboutHeading>)
+    expect(screen.getByRole('heading', { name: 'Pace' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'What this measures' })).toBeInTheDocument()
 
-    expect(container.querySelector('summary')).toHaveTextContent('What this measures')
-  })
-
-  it('opens from its summary and shows the explanation', () => {
-    const { container } = render(
-      <About>
-        <p>The method.</p>
-      </About>,
-    )
-
-    fireEvent.click(screen.getByText('What this measures'))
-
-    expect(container.querySelector('details')).toHaveAttribute('open')
-    expect(screen.getByText('The method.')).toBeVisible()
+    rerender(<AboutHeading text={null}>Pace</AboutHeading>)
+    expect(screen.getByRole('heading', { name: 'Pace' })).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })

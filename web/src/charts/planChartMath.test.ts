@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   LABEL_CHAR_PX,
   PLAN_CHART_HEIGHT_PX,
-  besideLabels,
+  clearestBox,
   labelBox,
   distanceLadder,
   linearScale,
@@ -15,18 +15,15 @@ import {
   trajectoryLayout,
   trajectoryDays,
   volumeSlots,
-  vo2maxLadder,
   heartRateLadder,
-  decouplingLadder,
   weekStride,
+  vo2maxLadder,
   wholeLadder,
-  heldOn,
   hoverDays,
   mondayOf,
   planWeekHeading,
   pointOn,
 } from './planChartMath'
-import type { BesideItem } from './planChartMath'
 
 describe('distanceLadder', () => {
   it('rules zero, a whole-kilometre half and twice that, the top at or above the largest week', () => {
@@ -58,17 +55,17 @@ describe('heartRateLadder', () => {
   })
 })
 
-describe('decouplingLadder', () => {
-  it('brackets the points on half-point steps and up, the durability line among them', () => {
-    expect(decouplingLadder([4.26, 5])).toEqual({ min: 4, max: 5.5, ticks: [4, 4.5, 5, 5.5] })
-  })
-})
-
 describe('vo2maxLadder', () => {
-  it('brackets every value strictly, on the smallest step that keeps to three intervals', () => {
-    expect(vo2maxLadder([44.2, 44.8])).toEqual({ min: 44, max: 45, ticks: [44, 44.5, 45] })
-    // 44 and 46 lie on every step, so each end reaches a step past them.
-    expect(vo2maxLadder([44, 44.8, 45.5, 46])).toEqual({ min: 42, max: 48, ticks: [42, 44, 46, 48] })
+  it('spans at least ten on rules five apart, whatever the values, so a change of one stays small', () => {
+    expect(vo2maxLadder([47, 47])).toEqual({ min: 40, max: 50, ticks: [40, 45, 50] })
+    expect(vo2maxLadder([46, 47.4])).toEqual({ min: 40, max: 50, ticks: [40, 45, 50] })
+    expect(vo2maxLadder([48, 49.2])).toEqual({ min: 45, max: 55, ticks: [45, 50, 55] })
+    // A value on a rule already has one either side of it.
+    expect(vo2maxLadder([50])).toEqual({ min: 45, max: 55, ticks: [45, 50, 55] })
+  })
+
+  it('widens its step for a wide range', () => {
+    expect(vo2maxLadder([38, 56])).toEqual({ min: 30, max: 60, ticks: [30, 40, 50, 60] })
   })
 })
 
@@ -122,22 +119,20 @@ describe('plotBox', () => {
 
 describe('trajectoryLayout', () => {
   it('without checkpoints is the plot and the date labels under it', () => {
-    const { plot, dateY, strip, height } = trajectoryLayout(600, 5, false)
+    const { plot, dateY, stripY, height } = trajectoryLayout(600, 5, false)
     expect(plot.left).toBe(plotBox(600, 0).left)
     expect(plot.right).toBe(plotBox(600, 0).right)
-    expect(strip).toBeNull()
+    expect(stripY).toBeNull()
     expect(dateY).toBeGreaterThan(plot.bottom)
     expect(height).toBeGreaterThan(dateY)
   })
 
   it('seats the checkpoints in a row of their own below the date labels, off the time axis', () => {
-    const { plot, dateY, strip, height } = trajectoryLayout(600, 5, true)
-    if (strip === null) throw new Error('a strip was asked for')
-    expect(strip.ruleY).toBeGreaterThan(dateY)
-    expect(strip.nameY).toBeGreaterThan(strip.ruleY)
-    // Room for a diamond between the row's name and its marks, and under them.
-    expect(strip.markY).toBeGreaterThan(strip.nameY + 6)
-    expect(height).toBeGreaterThan(strip.markY + 6)
+    const { plot, dateY, stripY, height } = trajectoryLayout(600, 5, true)
+    if (stripY === null) throw new Error('a strip was asked for')
+    // A diamond of 5 px clears the date labels' descent, and the drawing holds it.
+    expect(stripY - 5).toBeGreaterThan(dateY + 3)
+    expect(height).toBeGreaterThan(stripY + 6)
     expect(plot.bottom).toBeLessThan(dateY)
   })
 
@@ -145,9 +140,19 @@ describe('trajectoryLayout', () => {
     const tall = trajectoryLayout(366, 4, false).plot
     const short = trajectoryLayout(366, 3, false).plot
     expect(short.bottom - short.top).toBeLessThan(tall.bottom - tall.top)
-    // Beside the target paces on a desktop, it keeps the full height of their shared row.
+    // A desktop keeps the full height.
     const wide = trajectoryLayout(600, 3, false).plot
     expect(wide.bottom - wide.top).toBe(tall.bottom - tall.top)
+  })
+})
+
+describe('trajectoryLayout heights', () => {
+  it('is one of the chart heights with and without checkpoints, compact or not', () => {
+    // A phone's width with three predictions is compact.
+    expect(trajectoryLayout(366, 3, false).height).toBe(112)
+    expect(trajectoryLayout(366, 3, true).height).toBe(176)
+    expect(trajectoryLayout(600, 8, false).height).toBe(176)
+    expect(trajectoryLayout(600, 8, true).height).toBe(224)
   })
 })
 
@@ -169,47 +174,29 @@ describe('weekStride', () => {
   })
 })
 
-describe('besideLabels', () => {
-  const bounds = { left: 0, right: 600, top: 0, bottom: 200 }
-  const item = (over: Partial<BesideItem> = {}): BesideItem => ({
-    cx: 100,
-    half: 5,
-    top: 90,
-    bottom: 110,
-    text: '4:15-4:20',
-    width: 63,
-    prefer: 'start',
-    ...over,
+describe('clearestBox', () => {
+  const over = labelBox(100, 40, 50)
+  const under = labelBox(100, 40, 70)
+
+  it('takes the first place no line passes through, within a segment as well as at its ends', () => {
+    const line = [{ x: 0, y: 45 }, { x: 200, y: 45 }]
+    expect(clearestBox([over, under], [], [])).toBe(over)
+    expect(clearestBox([over, under], [line], [])).toBe(under)
+    // A line that ends before the label, or passes above it, is not in its way.
+    expect(clearestBox([over, under], [[{ x: 0, y: 45 }, { x: 90, y: 45 }], [{ x: 0, y: 30 }, { x: 200, y: 30 }]], [])).toBe(over)
+    // A steep one is read where it passes the label, not by its whole height.
+    expect(clearestBox([over, under], [[{ x: 0, y: 400 }, { x: 100, y: 100 }, { x: 200, y: 90 }]], [])).toBe(over)
   })
 
-  it('sets a label beside its mark, level with its middle, on the side it prefers', () => {
-    const [placed] = besideLabels([item()], [], bounds)
-    expect(placed?.anchor).toBe('start')
-    expect(placed?.x).toBeGreaterThan(105)
-    // The label's box straddles the mark's middle.
-    expect((placed?.baseline ?? 0) - 10).toBeLessThan(100)
-    expect(placed?.baseline ?? 0).toBeGreaterThan(100)
+  it('keeps clear of a label already placed, and covers the fewest where nothing is clear', () => {
+    expect(clearestBox([over, under], [], [labelBox(120, 40, 50)])).toBe(under)
+    const both = [{ x: 0, y: 45 }, { x: 110, y: 45 }, { x: 110, y: 66 }, { x: 200, y: 66 }]
+    expect(clearestBox([over, under], [both], [labelBox(120, 40, 70)])).toBe(over)
   })
 
-  it('takes the other side when the preferred one is blocked, and slides off a line it would cross', () => {
-    const blockRight = { left: 106, right: 300, top: 0, bottom: 200 }
-    expect(besideLabels([item()], [blockRight], bounds)[0]?.anchor).toBe('end')
-    const line = { left: 0, right: 600, top: 98, bottom: 102 }
-    const placed = besideLabels([item()], [line], bounds)[0]
-    if (placed === null || placed === undefined) throw new Error('no place found')
-    const box = labelBox(placed.anchor === 'start' ? placed.x : placed.x - 63, 63, placed.baseline)
-    expect(box.bottom <= line.top || box.top >= line.bottom).toBe(true)
-  })
-
-  it('prints a repeated text once, and drops a label with nowhere to go', () => {
-    const placed = besideLabels([item(), item({ cx: 300 })], [], bounds)
-    expect(placed[0]).not.toBeNull()
-    expect(placed[1]).toBeNull()
-    const walled = [
-      { left: 0, right: 95, top: 0, bottom: 200 },
-      { left: 105, right: 600, top: 0, bottom: 200 },
-    ]
-    expect(besideLabels([item()], walled, bounds)).toEqual([null])
+  it('crosses any number of lines rather than cover a label', () => {
+    const through = [64, 66, 68].map((y) => [{ x: 0, y }, { x: 200, y }])
+    expect(clearestBox([over, under], through, [labelBox(120, 40, 50)])).toBe(under)
   })
 })
 
@@ -311,17 +298,13 @@ describe('the readout helpers', () => {
     expect(hoverDays([[], []], 10, 20)).toEqual([])
   })
 
-  it("finds a point series' value on its own day only, a held series' on any day from its first to its last", () => {
+  it("finds a point series' value on its own day only", () => {
     const points = [
       { day: 10, value: 1 },
       { day: 14, value: 2 },
     ]
     expect(pointOn(points, 14)?.value).toBe(2)
     expect(pointOn(points, 12)).toBeUndefined()
-    expect(heldOn(points, 12)?.value).toBe(1)
-    expect(heldOn(points, 14)?.value).toBe(2)
-    expect(heldOn(points, 15)).toBeUndefined()
-    expect(heldOn(points, 9)).toBeUndefined()
   })
 
   it("reads a double day's later run, as the series' last value of that day", () => {
@@ -331,7 +314,6 @@ describe('the readout helpers', () => {
       { day: 14, value: 3 },
     ]
     expect(pointOn(points, 14)?.value).toBe(3)
-    expect(heldOn(points, 14)?.value).toBe(3)
   })
 
   it("names a day's Monday and a plan week by its label and Monday", () => {

@@ -175,7 +175,7 @@ def test_an_effort_spanning_an_outage_is_flagged() -> None:
     assert not bool(frame.loc["400m", "contains_outage"])
 
 
-def test_the_standard_distances_are_the_twenty_two_the_spec_names() -> None:
+def test_the_standard_distances_are_the_twenty_two_the_spec_names_in_ascending_order() -> None:
     assert list(STANDARD_DISTANCES_M) == [
         "400m",
         "1k",
@@ -201,9 +201,6 @@ def test_the_standard_distances_are_the_twenty_two_the_spec_names() -> None:
         "marathon",
     ]
     assert STANDARD_DISTANCES_M["marathon"] == pytest.approx(42195.0)
-
-
-def test_the_table_is_in_ascending_order() -> None:
     # The records ladder renders in this order and two endpoints sort by
     # position in it, so the order is part of the contract rather than an
     # accident of how the dict was typed.

@@ -11,12 +11,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { components } from '../api/schema'
 import { Absent } from '../components/Absent'
 import { area as areaLabel } from '../format'
-import { buildAreasStyle, type MapFlavour } from './basemapStyle'
+import { basemapFlavour, buildAreasStyle, flavourOptions, type BasemapFlavour, type MapFlavour } from './basemapStyle'
 import { cssVar } from './cssVar'
 import { ensureMapGlobals } from './maplibreGlobals'
 import { readTerritoryFlavour, writeTerritoryFlavour } from './territoryFlavour'
 import { mapScaleBar } from './routeMath'
 import { ScaleBar } from './ScaleBar'
+import { currentTheme } from '../theme/theme'
+import { useTheme } from '../theme/useTheme'
 import {
   boxCentre,
   claimCore,
@@ -53,6 +55,8 @@ export interface TerritoryMapProps {
   /** Every fetched basemap area, `GET /api/basemap`'s; empty draws the ground on a plain background. */
   areas: readonly BasemapArea[]
   attribution: string
+  /** The sprite sheets the store has, `GET /api/basemap`'s `sprites`. */
+  sprites: readonly string[]
 }
 
 /** The territory's own sources and layers, by id, added on every style's `style.load`. */
@@ -71,7 +75,7 @@ const EDGE_ID = 'territory-edge'
  * The claimed ground is a light `--accent` tint over a `--raised`
  * knockout, both drawn over the land and its land cover and under the
  * buildings, the roads and the names (`territoryAnchors`), so the streets
- * of the ground stay white and sharp. The knockout makes the tint one
+ * of the ground stay sharp. The knockout makes the tint one
  * colour: without it `--accent` mixed with what lay under it and the
  * ground came out in three, pink over city blocks, grey-brown over the
  * light flavour's forest green and slate over lakes, the last two in no
@@ -95,7 +99,7 @@ const EDGE_ID = 'territory-edge'
  * a town visited once, an outline with nothing in it. At 0.34 a city's ground read
  * pale enough next to the veiled grey that a critic took its edge for the
  * only line between claimed and unclaimed; 0.44 still leaves the streets
- * inside white and sharp.
+ * inside sharp.
  */
 const FILL_OPACITY = 0.44
 /**
@@ -113,9 +117,16 @@ const KNOCKOUT_OPACITY = 0.88
  * colour on the screen. Light keeps the weaker one, since its land is
  * already pale.
  */
-const VEIL_OPACITY: Record<MapFlavour, DataDrivenPropertyValueSpecification<number>> = {
+const VEIL_OPACITY: Record<BasemapFlavour, DataDrivenPropertyValueSpecification<number>> = {
   grayscale: ['interpolate', ['linear'], ['zoom'], 9, 0.5, 16, 0.4],
   light: ['interpolate', ['linear'], ['zoom'], 9, 0.34, 16, 0.26],
+  black: ['interpolate', ['linear'], ['zoom'], 9, 0.5, 16, 0.4],
+  dark: ['interpolate', ['linear'], ['zoom'], 9, 0.34, 16, 0.26],
+}
+
+/** Whether a flavour's water is coloured, so that a lake in the ground reads as water. */
+function hasColouredWater(flavour: BasemapFlavour): boolean {
+  return flavour === 'light' || flavour === 'dark'
 }
 
 /**
@@ -207,11 +218,6 @@ function boundsOf(box: Box): LngLatBoundsLike {
   ]
 }
 
-const FLAVOURS: { value: MapFlavour; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'grayscale', label: 'Grey' },
-]
-
 type Status = 'loading' | 'ready' | 'failed'
 
 /** The SVG for the fit button: four corners of a frame round a filled shape, drawn in `currentColor`. */
@@ -272,7 +278,9 @@ export default function TerritoryMap({
   onSelectRegion,
   areas,
   attribution,
+  sprites,
 }: TerritoryMapProps) {
+  const theme = useTheme()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const fitControlRef = useRef<ZoomAndFitControl | null>(null)
@@ -294,7 +302,7 @@ export default function TerritoryMap({
   const regionsRef = useRef(regions)
   const onSelectRef = useRef(onSelectRegion)
   const styleKeyRef = useRef('')
-  const styleFlavourRef = useRef<MapFlavour>('light')
+  const styleFlavourRef = useRef<BasemapFlavour>('light')
   const anchorsRef = useRef<TerritoryAnchors>({
     groundBefore: undefined,
     tintBefore: undefined,
@@ -311,11 +319,11 @@ export default function TerritoryMap({
   })
 
   /** The style for a set of areas in a flavour, remembering where in it the territory goes. */
-  const styleFor = (meeting: readonly BasemapArea[], next: MapFlavour, container: HTMLElement) => {
+  const styleFor = (meeting: readonly BasemapArea[], next: BasemapFlavour, container: HTMLElement) => {
     const origin = window.location.origin
     const panel = cssVar('--panel', container)
     const ids = meeting.map((a) => a.id)
-    const style = withCoarseUnderlay(buildAreasStyle(ids, next, origin, attribution, panel), meeting, next, origin)
+    const style = withCoarseUnderlay(buildAreasStyle(ids, next, origin, attribution, panel, sprites), meeting, next, origin)
     anchorsRef.current = territoryAnchors(style.layers.map((layer) => layer.id))
     styleFlavourRef.current = next
     return style
@@ -404,7 +412,7 @@ export default function TerritoryMap({
 
     try {
       ensureMapGlobals()
-      const flavourAtBuild = readTerritoryFlavour()
+      const flavourAtBuild = basemapFlavour(readTerritoryFlavour(), currentTheme())
       const meeting = areasMeetingBox(areas, regionRef.current)
       styleKeyRef.current = `${meeting.map((a) => a.id).join(',')}|${flavourAtBuild}`
       const m = new MapLibreMap({
@@ -441,13 +449,13 @@ export default function TerritoryMap({
           },
           // In Grey over the water as well, so a lake in the ground is the
           // ground's one tone; in Light under it, so the lake keeps its cyan.
-          styleFlavourRef.current === 'light' ? groundBefore : tintBefore,
+          hasColouredWater(styleFlavourRef.current) ? groundBefore : tintBefore,
         )
         m.addLayer(
           { id: FILL_ID, type: 'fill', source: SOURCE_ID, paint: { 'fill-color': accent, 'fill-opacity': FILL_OPACITY } },
           // Light's cyan already says water, and the tint over it came out
           // slate; Grey's water is a grey that inside the pink read as a hole.
-          styleFlavourRef.current === 'light' ? groundBefore : tintBefore,
+          hasColouredWater(styleFlavourRef.current) ? groundBefore : tintBefore,
         )
         m.addLayer(
           {
@@ -514,18 +522,20 @@ export default function TerritoryMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // A region needing other areas, or a flavour switch, is a new style.
+  // A region needing other areas, a flavour switch or a theme is a new
+  // style, whose `style.load` reads the territory's own colours again.
   useEffect(() => {
     const map = mapRef.current
     const container = containerRef.current
     if (map === null || container === null) return
-    const key = `${areaKey}|${flavour}`
+    const next = basemapFlavour(flavour, theme)
+    const key = `${areaKey}|${next}`
     if (key === styleKeyRef.current) return
     styleKeyRef.current = key
-    map.setStyle(styleFor(regionAreas, flavour, container), { diff: false })
-    // `styleFor` reads only `attribution` beyond its arguments.
+    map.setStyle(styleFor(regionAreas, next, container), { diff: false })
+    // `styleFor` reads only `attribution` and `sprites` beyond its arguments.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [areaKey, flavour, attribution])
+  }, [areaKey, flavour, theme, attribution, sprites])
 
   // A different region refits the map to its core and renames the fit button.
   useEffect(() => {
@@ -581,7 +591,7 @@ export default function TerritoryMap({
         <>
           <div className={styles.label} role="img" aria-label={`Map of the ground claimed in ${region.name}`} />
           <div className={styles.switch} role="radiogroup" aria-label="Map style">
-            {FLAVOURS.map((f) => (
+            {flavourOptions(theme).map((f) => (
               <label key={f.value} className={styles.segment}>
                 <input
                   type="radio"

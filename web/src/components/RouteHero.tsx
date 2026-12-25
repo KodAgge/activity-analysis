@@ -1,7 +1,6 @@
 import { Component, Suspense, lazy, useMemo } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { components } from '../api/schema'
-import { cssVar } from '../charts/cssVar'
 import { Route as RouteChart } from '../charts/Route'
 import { PACE_STEP_COUNT, pacePieces, paceScaleEnds, rampSteps } from '../charts/paceColour'
 import type { PaceEnds, RoutePace } from '../charts/paceColour'
@@ -11,6 +10,7 @@ import { distance, duration } from '../format'
 import { currentMoment } from '../moment/momentStore'
 import { useMomentState, useMomentStore } from '../moment/useMoment'
 import { useReplay } from '../moment/useReplay'
+import { useCssVar } from '../theme/useTheme'
 import { PaceLegend } from './PaceLegend'
 import { ReplayControls } from './ReplayControls'
 import styles from './RouteHero.module.css'
@@ -51,7 +51,7 @@ class RouteMapErrorBoundary extends Component<{ fallback: ReactNode; children: R
 }
 
 /**
- * MapLibre is 302 kB gzipped, twice the rest of the app, so it arrives in
+ * MapLibre is as large as the rest of the app, so it arrives in
  * its own chunk on the first covered route rather than with every view.
  */
 const RouteMap = lazy(() => import('../charts/RouteMap'))
@@ -96,6 +96,7 @@ function HeroPicture({
           lon={lon}
           area={area}
           attribution={basemap.attribution}
+          sprites={basemap.sprites}
           pace={pace}
           moment={moment}
           replayHead={replayHead}
@@ -215,9 +216,10 @@ export function RouteHero({ trace, activity, basemap, className, children, ref }
   )
   // The ramp is a run's own tokens, not its own trace - it reads the same
   // five colours whichever activity is shown, so it costs nothing to build
-  // once rather than only when a run turns out to need it.
-  const palette = useMemo(() => rampSteps(PACE_RAMP_TOKENS.map((token) => cssVar(token)), PACE_STEP_COUNT), [])
-  const stoppedColour = useMemo(() => cssVar('--pace-map-stopped'), [])
+  // once a theme rather than only when a run turns out to need it.
+  const cssVar = useCssVar()
+  const palette = useMemo(() => rampSteps(PACE_RAMP_TOKENS.map((token) => cssVar(token)), PACE_STEP_COUNT), [cssVar])
+  const stoppedColour = useMemo(() => cssVar('--pace-map-stopped'), [cssVar])
   const pace: RoutePace | undefined = useMemo(() => {
     if (traceLat === undefined || traceLon === undefined || speed === undefined || paused === undefined || outage === undefined) {
       return undefined
@@ -280,11 +282,11 @@ export function RouteHero({ trace, activity, basemap, className, children, ref }
           aria-hidden="true"
           data-testid="moment-label"
         >
-          <span className="mono">
+          <span className="figures">
             {duration(momentElapsed)} · {distance(momentDistance)}
           </span>
           {momentStopped && ' · stopped'}
-          {replay.status === 'playing' && <span className="mono"> · {speedupLabel(replay.speed)}</span>}
+          {replay.status === 'playing' && <span className="figures"> · {speedupLabel(replay.speed)}</span>}
         </div>
       )}
       {activity !== undefined && trace !== null && <ReplayControls replay={replay} side={replaySide} />}

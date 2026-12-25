@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   Outlet,
@@ -11,7 +11,6 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { components } from '../api/schema'
-import { NO_VALUE } from '../format'
 import { AppShell } from './AppShell'
 import { healthFixture, jsonResult } from '../testFixtures'
 
@@ -58,14 +57,6 @@ function renderShell(initialPath = '/') {
     path: '/trends',
     component: () => <p>trends stub</p>,
   })
-  const progressionRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/progression',
-    // Permissive on purpose: the real route's validation is Progression's
-    // own test's business; this tree only needs the search to survive.
-    validateSearch: (search: Record<string, unknown>) => ({ distance: String(search.distance ?? '') }),
-    component: () => <p>progression stub</p>,
-  })
   const recordsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/records',
@@ -100,7 +91,6 @@ function renderShell(initialPath = '/') {
     recordsRoute,
     routeViewRoute,
     trendsRoute,
-    progressionRoute,
   ])
   const router = createRouter({
     routeTree,
@@ -119,7 +109,7 @@ describe('AppShell', () => {
     vi.mocked(api.GET).mockReset()
   })
 
-  it('shows every view as a navigable link, Trends and Progression included', async () => {
+  it('shows every view as a navigable link', async () => {
     mockHealth(healthFixture())
 
     renderShell()
@@ -128,11 +118,6 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Activities' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Records' })).toHaveAttribute('href', '/records')
     expect(screen.getByRole('link', { name: 'Trends' })).toHaveAttribute('href', '/trends')
-    // The progression link names its default distance, so the address bar
-    // never shows a bare `/progression` that the route would redirect anyway.
-    expect(screen.getByRole('link', { name: 'Progression' })).toHaveAttribute('href', '/progression?distance=5k')
-    // Phase 4 is routed: nothing in the nav is disabled any more.
-    expect(screen.queryByText(/phase 4/)).toBeNull()
   })
 
   it('puts every destination in one named navigation landmark, in reading order', async () => {
@@ -155,14 +140,13 @@ describe('AppShell', () => {
       'Activities',
       'Records',
       'Trends',
-      'Progression',
       'Distributions',
       'Territory',
       'Plan',
     ])
   })
 
-  it('holds the last four behind a More tab that opens and closes their sheet', async () => {
+  it('holds the last three behind a More tab that opens and closes their sheet', async () => {
     // On a phone the bar shows four tabs and More; the stylesheet hides
     // the sheet while closed, which jsdom does not apply, so this pins the
     // state the stylesheet keys on - the button's `aria-expanded` and the
@@ -178,7 +162,7 @@ describe('AppShell', () => {
       within(sheet ?? document.createElement('div'))
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Progression', 'Distributions', 'Territory', 'Plan'])
+    ).toEqual(['Distributions', 'Territory', 'Plan'])
     fireEvent.click(more)
     expect(more).toHaveAttribute('aria-expanded', 'true')
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -202,22 +186,6 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Territory' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('leads with the view, not with the store diagnostics', async () => {
-    // The old shell opened every screen with a brand, a wrapping row of
-    // text links and an activity count, so the first thing on a phone was
-    // three rows of chrome and the screen's own title was the fourth. The
-    // count is ambient and now sits at the end of the scroll: this pins
-    // that the view's content precedes it in the document, which is what
-    // decides both the reading order and the visual hierarchy.
-    mockHealth(healthFixture())
-
-    renderShell()
-
-    const status = await screen.findByRole('status')
-    const view = screen.getByText('overview stub')
-    expect(view.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-  })
-
   it('marks the current view in the nav', async () => {
     mockHealth(healthFixture())
 
@@ -225,22 +193,7 @@ describe('AppShell', () => {
 
     const trends = await screen.findByRole('link', { name: 'Trends' })
     expect(trends).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: 'Progression' })).not.toHaveAttribute('aria-current')
     expect(screen.getByRole('link', { name: 'Overview' })).not.toHaveAttribute('aria-current')
-  })
-
-  it('keeps Progression marked current at a distance other than the one the link points at', async () => {
-    // The link carries `?distance=5k`. TanStack Router compares a link's
-    // search against the location's by default, so at 10 km the view was
-    // still Progression while the nav said nothing was.
-    mockHealth(healthFixture())
-
-    renderShell('/progression?distance=10k')
-
-    const progression = await screen.findByRole('link', { name: 'Progression' })
-    expect(progression).toHaveAttribute('aria-current', 'page')
-    expect(progression).toHaveAttribute('href', '/progression?distance=5k')
-    expect(screen.getByRole('link', { name: 'Trends' })).not.toHaveAttribute('aria-current')
   })
 
   it("marks Plan current on a goal's own page, and More with it", async () => {
@@ -367,28 +320,14 @@ describe('AppShell', () => {
 
     // Wait for the health query to resolve before asserting on its absence,
     // or a pending query would make this pass for the wrong reason.
-    await screen.findByRole('link', { name: 'Overview' })
-    // `role="status"` is the stable handle for the live-updating count,
-    // rather than coupling this test to a presentational CSS class.
-    const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('1944 activities')
+    await screen.findByText('overview stub')
+    await act(async () => {
+      await vi.mocked(api.GET).mock.results[0]?.value
+    })
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('shows the no-value glyph, never a fabricated 0, when the activities count is missing from the response', async () => {
-    // `counts` is a plain `dict[str, int]`, so `noUncheckedIndexedAccess`
-    // types `counts.activities` as possibly `undefined` even though the
-    // real server always populates it - `?? 0` would show that missing key
-    // exactly the way it shows a genuinely empty store, which is the bug
-    // this pins against.
-    mockHealth(healthFixture({ counts: {} }))
-
-    renderShell()
-
-    const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent(`${NO_VALUE} activities`)
-    expect(status).not.toHaveTextContent('0 activities')
+    // Nor anything else of the store's: the count that ended every page is gone.
+    expect(screen.queryByText(/1,944/)).not.toBeInTheDocument()
   })
 
   it('shows the real failure message when the backend is unreachable, not a generic fallback', async () => {

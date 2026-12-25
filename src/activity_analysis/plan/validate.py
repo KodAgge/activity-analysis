@@ -26,6 +26,10 @@ from activity_analysis.plan.models import (
 )
 from activity_analysis.plan.render import format_km
 
+#: Goal ids that name another route: ``GET /api/plans/rules`` serves the training
+#: rules, and the app's ``/plan/method`` explains them.
+RESERVED_GOAL_IDS = frozenset({"rules", "method"})
+
 
 def resolve_pointer(document: Any, pointer: str) -> Any:
     """Follow an RFC 6901 JSON Pointer, raising ``KeyError`` when it does not resolve."""
@@ -68,7 +72,7 @@ def checkpoints_without_result(
 
     That is a checkpoint without a result whose session is dated on or before
     ``data_through`` and has no outcome saying it was not run at its distance:
-    an outcome of ``done``, or none yet. The Checkpoints card shows "Run, no
+    an outcome of ``done``, or none yet. The Key sessions card shows "run, no
     time" for such a checkpoint until a revision records its time. Nothing is
     owed before any run, with ``data_through`` null, and nothing by a
     checkpoint that is the race itself, whose time is the goal's ``result``,
@@ -335,6 +339,8 @@ def check_draft(
     weeks = draft.weeks
     goal = draft.goal
 
+    if goal.goal_id in RESERVED_GOAL_IDS:
+        problems.append(f"goal id {goal.goal_id} is taken by the app; choose another")
     for week in weeks:
         if week.start_date.weekday() != 0:
             problems.append(f"week starting {week.start_date} does not start on a Monday")

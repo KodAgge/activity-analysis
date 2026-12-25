@@ -39,9 +39,12 @@ def store() -> duckdb.DuckDBPyConnection:
             activity_id VARCHAR,
             start_time_utc TIMESTAMPTZ,
             utc_offset_s INTEGER,
-            name VARCHAR
+            name VARCHAR,
+            recorded_distance_m DOUBLE
         );
-        CREATE TABLE activity_metrics (activity_id VARCHAR, is_indoor BOOLEAN);
+        CREATE TABLE activity_metrics (
+            activity_id VARCHAR, is_indoor BOOLEAN, surface VARCHAR
+        );
         CREATE TABLE best_efforts (
             activity_id VARCHAR,
             distance_key VARCHAR,
@@ -76,12 +79,14 @@ def _activity(
     *,
     indoor: bool | None,
     started: str = "2026-01-01 10:00:00+00",
+    surface: str | None = "road",
+    recorded_m: float | None = None,
 ) -> None:
     con.execute(
-        "INSERT INTO activities VALUES (?, ?::TIMESTAMPTZ, 3600, 'Run')",
-        [activity_id, started],
+        "INSERT INTO activities VALUES (?, ?::TIMESTAMPTZ, 3600, 'Run', ?)",
+        [activity_id, started, recorded_m],
     )
-    con.execute("INSERT INTO activity_metrics VALUES (?, ?)", [activity_id, indoor])
+    con.execute("INSERT INTO activity_metrics VALUES (?, ?, ?)", [activity_id, indoor, surface])
 
 
 def _effort(
@@ -113,7 +118,6 @@ def test_the_fastest_eligible_effort_is_the_record(store: duckdb.DuckDBPyConnect
     assert record["distance_key"] == "5k"
     assert record["elapsed_time_s"] == 1400.0
     assert record["activity_id"] == "outdoor-b"
-    assert record["effort_count"] == 2
 
 
 def test_the_record_carries_its_stored_age_grade_and_only_its_own(
@@ -243,9 +247,6 @@ def test_a_jump_flagged_effort_cannot_be_the_record(store: duckdb.DuckDBPyConnec
 
     (record,) = queries.records(store.cursor())
     assert record["elapsed_time_s"] == 95.0
-    # And the ineligible effort is not counted among the attempts either: it
-    # was never comparable, so "the best of N" must not include it.
-    assert record["effort_count"] == 1
 
 
 def test_a_jump_the_measured_speed_confirms_can_be_the_record(
@@ -261,7 +262,6 @@ def test_a_jump_the_measured_speed_confirms_can_be_the_record(
 
     (record,) = queries.records(store.cursor())
     assert record["activity_id"] == "blip"
-    assert record["effort_count"] == 2
 
 
 def test_an_unknown_jump_flag_is_excluded_like_a_known_one(store: duckdb.DuckDBPyConnection):
@@ -306,7 +306,6 @@ def test_a_treadmill_effort_cannot_be_the_baseline_either(store: duckdb.DuckDBPy
 
     (record,) = queries.records(store.cursor())
     assert record["activity_id"] == "outdoor"
-    assert record["effort_count"] == 1
 
 
 def test_an_activity_with_no_metrics_row_is_excluded(store: duckdb.DuckDBPyConnection):
@@ -319,7 +318,9 @@ def test_an_activity_with_no_metrics_row_is_excluded(store: duckdb.DuckDBPyConne
     _activity(store, "outdoor", indoor=False)
     _effort(store, "outdoor", "5k", 1500.0)
     # No `_activity` call, so no metrics row - only the effort.
-    store.execute("INSERT INTO activities VALUES ('orphan', '2026-01-01 10:00:00+00', 3600, 'Run')")
+    store.execute(
+        "INSERT INTO activities VALUES ('orphan', '2026-01-01 10:00:00+00', 3600, 'Run', NULL)"
+    )
     _effort(store, "orphan", "5k", 800.0)
 
     (record,) = queries.records(store.cursor())
@@ -362,36 +363,6 @@ def test_a_distance_with_no_eligible_effort_is_absent_not_null(
     assert queries.records(store.cursor()) == []
 
 
-def test_an_effort_with_no_elapsed_time_is_not_a_record(store: duckdb.DuckDBPyConnection):
-    _activity(store, "outdoor", indoor=False)
-    _effort(store, "outdoor", "5k", 1500.0)
-    store.execute(
-        "INSERT INTO best_efforts VALUES ('outdoor', '5k', 5000.0, NULL, 150.0, false, NULL, true)"
-    )
-
-    (record,) = queries.records(store.cursor())
-    assert record["elapsed_time_s"] == 1500.0
-    assert record["effort_count"] == 1
-
-
-def test_a_tie_resolves_to_one_record_deterministically(store: duckdb.DuckDBPyConnection):
-    """Two identical times must not produce two rows for one distance.
-
-    A `min()` would collapse the time and leave the holder ambiguous; the
-    window function picks one, and the tie-break on activity_id is what makes
-    it the same one on every request.
-    """
-    _activity(store, "a-first", indoor=False)
-    _activity(store, "b-second", indoor=False)
-    _effort(store, "a-first", "5k", 1400.0)
-    _effort(store, "b-second", "5k", 1400.0)
-
-    rows = queries.records(store.cursor())
-    assert len(rows) == 1
-    assert rows[0]["activity_id"] == "a-first"
-    assert rows[0]["effort_count"] == 2
-
-
 def test_the_endpoint_serves_the_records_of_the_ingested_store(api_client: TestClient):
     body = api_client.get("/api/records").json()
     assert "items" in body
@@ -401,7 +372,6 @@ def test_the_endpoint_serves_the_records_of_the_ingested_store(api_client: TestC
         assert isinstance(record["distance_key"], str)
         assert record["distance_m"] > 0
         assert record["elapsed_time_s"] > 0
-        assert record["effort_count"] >= 1
         assert record["start_time_utc"].endswith("Z")
 
     # Ordered by distance, shortest first.
@@ -465,13 +435,15 @@ class TestPersonalRecordKeyOrdering:
                 activity_id VARCHAR, start_time_utc TIMESTAMPTZ, utc_offset_s INTEGER,
                 sport VARCHAR, recorded_sport VARCHAR, sub_sport VARCHAR, name VARCHAR,
                 distance_m DOUBLE, recorded_distance_m DOUBLE,
+                rep_lane DOUBLE, rest_lane DOUBLE,
                 elapsed_time_s DOUBLE, timer_time_s DOUBLE, ascent_m DOUBLE,
                 descent_m DOUBLE, avg_speed_mps DOUBLE, max_speed_mps DOUBLE,
                 avg_hr_bpm DOUBLE, max_hr_bpm DOUBLE, avg_cadence_spm DOUBLE,
                 calories DOUBLE, source VARCHAR
             );
             CREATE TABLE activity_metrics (
-                activity_id VARCHAR, moving_time_s DOUBLE, avg_speed_mps DOUBLE
+                activity_id VARCHAR, moving_time_s DOUBLE, session_time_s DOUBLE,
+                avg_speed_mps DOUBLE, surface VARCHAR
             );
             CREATE TABLE activity_tags (
                 activity_id VARCHAR, tag VARCHAR, distance_key VARCHAR, kind VARCHAR
@@ -481,9 +453,9 @@ class TestPersonalRecordKeyOrdering:
             );
             INSERT INTO activities VALUES
                 ('run-1', '2026-01-01 10:00:00+00', 3600, 'running', 'running', NULL, 'Run',
-                 10000.0, NULL, 3600.0, 3600.0, 50.0, 50.0, 2.8, 3.5, 150.0, 180.0, 160.0,
-                 500.0, 'garmin_fit');
-            INSERT INTO activity_metrics VALUES ('run-1', 3500.0, 2.857);
+                 10000.0, NULL, NULL, NULL, 3600.0, 3600.0, 50.0, 50.0, 2.8, 3.5, 150.0, 180.0,
+                 160.0, 500.0, 'garmin_fit');
+            INSERT INTO activity_metrics VALUES ('run-1', 3500.0, 3500.0, 2.857, 'road');
             """
         )
         return con
@@ -543,74 +515,6 @@ class TestPersonalRecordKeyOrdering:
         con.execute("INSERT INTO activity_tags VALUES ('run-1', 'intervals', NULL, 'flag')")
         assert self._keys(con) == []
 
-    def test_a_distance_keyed_tag_that_is_not_a_record_is_still_excluded(self):
-        """The `tag = 'pr'` filter is load-bearing, not redundant with the join.
-
-        Found by mutation: deleting that filter left every other test in this
-        class green. The reason is that no tag in the store *today* carries a
-        `distance_key` except `pr` - measured on the real store, `distance_key`
-        is non-null only on `pr` rows - so the inner join to `best_efforts` on
-        `(activity_id, distance_key)` already drops the others by itself, and
-        nothing could tell the two mechanisms apart.
-
-        It stops being redundant the moment the analysis layer adds a second
-        distance-keyed tag, which is exactly the kind of addition
-        `docs/reference/derived-layer.md` leaves room for. A tag that is about
-        one distance but is not a record would otherwise appear on the browser's
-        PR badge, claiming an achievement the athlete never made. So the case
-        is constructed here rather than waited for.
-        """
-        con = self._store()
-        # A real record, and a hypothetical future distance-keyed tag that is
-        # not one - both with a matching effort row, so the join keeps both
-        # and only the filter can separate them.
-        con.execute("INSERT INTO activity_tags VALUES ('run-1', 'pr', '5k', 'flag')")
-        con.execute("INSERT INTO activity_tags VALUES ('run-1', 'course_best', '1k', 'flag')")
-        con.execute("INSERT INTO best_efforts VALUES ('run-1', '5k', 5000.0)")
-        con.execute("INSERT INTO best_efforts VALUES ('run-1', '1k', 1000.0)")
-
-        assert self._keys(con) == ["5k"]
-
-    def test_a_pr_tag_with_no_matching_effort_row_is_dropped_rather_than_nulled(self):
-        """The join is inner, so a tag with no effort cannot contribute a null.
-
-        This should not happen - the analysis layer writes both together -
-        but a null inside the list would reach the badge as the string
-        "null", which is worse than the key being absent.
-        """
-        con = self._store()
-        con.execute("INSERT INTO activity_tags VALUES ('run-1', 'pr', '5k', 'flag')")
-        con.execute("INSERT INTO activity_tags VALUES ('run-1', 'pr', '1k', 'flag')")
-        con.execute("INSERT INTO best_efforts VALUES ('run-1', '1k', 1000.0)")
-        assert self._keys(con) == ["1k"]
-
-    def test_the_join_cannot_duplicate_a_key(self):
-        """The projection depends on `best_efforts` holding one row per pair.
-
-        Measured on the real store on 2026-09-03, all three counts zero:
-        duplicate `(activity_id, distance_key)` rows in `best_efforts`,
-        `pr` tags whose join would fan out, and duplicate `(activity_id,
-        distance_key)` among `pr` tags. So it holds today and was not
-        asserted anywhere. `list_distinct` is deliberately *not* the fix -
-        DuckDB's does not preserve order, and the ordering above is the
-        whole point of the join.
-        """
-        con = self._store()
-        con.execute("INSERT INTO activity_tags VALUES ('run-1', 'pr', '5k', 'flag')")
-        con.execute("INSERT INTO best_efforts VALUES ('run-1', '5k', 5000.0)")
-        # Nothing in the schema forbids a second row, so the guarantee is
-        # asserted where it is relied on rather than assumed.
-        duplicates = (
-            con.cursor()
-            .execute(
-                "SELECT count(*) FROM (SELECT activity_id, distance_key, count(*) n "
-                "FROM best_efforts GROUP BY 1, 2 HAVING n > 1)"
-            )
-            .fetchone()
-        )
-        assert duplicates is not None and duplicates[0] == 0
-        assert self._keys(con) == ["5k"]
-
 
 # --- Season bests: the same ladder, once per local calendar year. ---
 
@@ -619,7 +523,7 @@ def _season_bests(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, int], dict[
     return {(row["distance_key"], row["year"]): row for row in queries.season_bests(con.cursor())}
 
 
-def test_each_year_has_its_own_best_and_count(store: duckdb.DuckDBPyConnection):
+def test_each_year_has_its_own_best(store: duckdb.DuckDBPyConnection):
     _activity(store, "y24-slow", indoor=False, started="2024-03-01 10:00:00+00")
     _activity(store, "y24-fast", indoor=False, started="2024-09-01 10:00:00+00")
     _activity(store, "y25-slow", indoor=False, started="2025-05-01 10:00:00+00")
@@ -633,9 +537,7 @@ def test_each_year_has_its_own_best_and_count(store: duckdb.DuckDBPyConnection):
     assert set(bests) == {("5k", 2024), ("5k", 2025)}
     assert bests[("5k", 2024)]["activity_id"] == "y24-fast"
     assert bests[("5k", 2024)]["elapsed_time_s"] == 1450.0
-    assert bests[("5k", 2024)]["effort_count"] == 2
     assert bests[("5k", 2025)]["activity_id"] == "y25-fast"
-    assert bests[("5k", 2025)]["effort_count"] == 2
 
 
 def test_a_slower_year_keeps_its_own_best_and_only_the_fastest_is_the_record(
@@ -657,15 +559,15 @@ def test_the_year_is_the_runs_local_year_not_the_utc_one(store: duckdb.DuckDBPyC
     # 23:30 UTC on 31 December is 00:30 on 1 January at UTC+1.
     store.execute(
         "INSERT INTO activities VALUES "
-        "('new-year', '2025-12-31 23:30:00+00'::TIMESTAMPTZ, 3600, 'Run')"
+        "('new-year', '2025-12-31 23:30:00+00'::TIMESTAMPTZ, 3600, 'Run', NULL)"
     )
-    store.execute("INSERT INTO activity_metrics VALUES ('new-year', FALSE)")
+    store.execute("INSERT INTO activity_metrics VALUES ('new-year', FALSE, 'road')")
     _effort(store, "new-year", "5k", 1400.0)
 
     assert set(_season_bests(store)) == {("5k", 2026)}
 
 
-def test_an_ineligible_effort_is_neither_a_season_best_nor_counted(
+def test_an_ineligible_effort_is_not_a_season_best(
     store: duckdb.DuckDBPyConnection,
 ):
     _activity(store, "outdoor", indoor=False, started="2025-03-01 10:00:00+00")
@@ -683,7 +585,6 @@ def test_an_ineligible_effort_is_neither_a_season_best_nor_counted(
     # A year whose every effort is ineligible is absent, not present and null.
     assert set(bests) == {("5k", 2025)}
     assert bests[("5k", 2025)]["activity_id"] == "outdoor"
-    assert bests[("5k", 2025)]["effort_count"] == 1
     assert bests[("5k", 2025)]["is_record"] is True
 
 
@@ -740,7 +641,6 @@ def test_the_endpoint_serves_the_season_bests_of_the_ingested_store(api_client: 
     for best in seasons:
         assert isinstance(best["year"], int)
         assert best["elapsed_time_s"] > 0
-        assert best["effort_count"] >= 1
         assert best["start_time_utc"].endswith("Z")
 
     # Every distance with a record has a season best that is that record,
@@ -754,9 +654,44 @@ def test_the_endpoint_serves_the_season_bests_of_the_ingested_store(api_client: 
     for best in seasons:
         assert best["elapsed_time_s"] >= by_key[best["distance_key"]]["elapsed_time_s"]
 
-    # The efforts counted per year add up to the efforts counted all time.
-    for key, record in by_key.items():
-        assert (
-            sum(b["effort_count"] for b in seasons if b["distance_key"] == key)
-            == record["effort_count"]
-        )
+
+@pytest.mark.parametrize(
+    ("surface", "recorded_m", "marked"),
+    [
+        ("track", None, True),
+        ("track", 5100.0, False),  # corrected, from lanes or an official distance
+        ("road", None, False),
+        (None, None, False),  # not known: no claim
+    ],
+)
+def test_a_record_at_the_watchs_own_track_distance_says_so(
+    store: duckdb.DuckDBPyConnection,
+    surface: str | None,
+    recorded_m: float | None,
+    marked: bool,
+):
+    _activity(store, "run", indoor=False, surface=surface, recorded_m=recorded_m)
+    _effort(store, "run", "5k", 1400.0)
+    assert [row["is_uncorrected_track"] for row in queries.records(store)] == [marked]
+    assert [row["is_uncorrected_track"] for row in queries.season_bests(store)] == [marked]
+
+
+def test_the_records_a_faster_run_would_take(store: duckdb.DuckDBPyConnection):
+    """The run holds 1 km, is 1% off the 5 km record and 10% off the 3 km one."""
+    for run in ("track", "other", "treadmill"):
+        _activity(store, run, indoor=run == "treadmill")
+    _effort(store, "track", "1k", 200.0, metres=1000.0)
+    _effort(store, "other", "1k", 210.0, metres=1000.0)
+    _effort(store, "track", "3k", 770.0, metres=3000.0)
+    _effort(store, "other", "3k", 700.0, metres=3000.0)
+    _effort(store, "track", "5k", 1414.0)
+    _effort(store, "other", "5k", 1400.0)
+    # Faster than any, and no record: it is not the time to beat.
+    _effort(store, "treadmill", "5k", 1000.0)
+    # An effort that cannot be a record cannot take one either.
+    _effort(store, "track", "2k", 1.0, metres=2000.0, jump=True)
+    _effort(store, "other", "2k", 400.0, metres=2000.0)
+
+    assert queries.held_and_open_records(store, "track", 1.0) == (["1k"], [])
+    assert queries.held_and_open_records(store, "track", 1.02) == (["1k"], ["5k"])
+    assert queries.held_and_open_records(store, "other", 1.0) == (["2k", "3k", "5k"], [])

@@ -65,7 +65,7 @@ async function serveFixtureBasemap(page: Page): Promise<string[]> {
     (route) => route.abort(),
   )
   await page.route('**/api/basemap', (route) =>
-    route.fulfill({ json: { areas: [AREA], attribution: 'fixture &copy; OpenStreetMap' } }),
+    route.fulfill({ json: { areas: [AREA], attribution: 'fixture &copy; OpenStreetMap', sprites: ['light', 'grayscale', 'dark', 'black'] } }),
   )
   await page.route('**/api/basemap/areas/*.pmtiles', (route) => serveByRange(route, ARCHIVE))
   await page.route('**/api/basemap/assets/**', (route) => {
@@ -100,4 +100,81 @@ test('a covered route loads its map from fixtures, and a flavour switch keeps it
   await expect(style).toBeVisible()
   await expect(page.getByTestId('route-underlay')).toBeHidden()
   expect(errors).toEqual([])
+})
+
+// The hero is at its shortest on a wide route at the narrowest width, where
+// the pace key above and the replay's controls below have the least room.
+test('the pace key stays clear of the replay controls at 320 px', async ({ page }) => {
+  test.setTimeout(90_000)
+  await serveFixtureBasemap(page)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
+  await expect(page.getByRole('radiogroup', { name: 'Map style' })).toBeVisible({ timeout: 60_000 })
+
+  const legend = page.getByTestId('pace-legend')
+  // Wider paces than any run here: the key's width follows its two ends.
+  await legend.locator('span').evaluateAll((ends) => ends.forEach((end) => (end.textContent = '19:59/km')))
+  const replay = page.getByRole('button', { name: /^Replay/ })
+  const clear = async () => {
+    const key = await legend.boundingBox()
+    const controls = await page.locator('[data-side]').boundingBox()
+    expect((controls?.y ?? 0) - ((key?.y ?? 0) + (key?.height ?? 0))).toBeGreaterThan(4)
+  }
+  await clear()
+  await replay.click()
+  await expect(page.getByRole('radiogroup', { name: /speed/i })).toBeVisible()
+  await clear()
+})
+
+// A WebGL canvas prints blank, so paper gets the SVG trace under the map,
+// with its scale bar and pace key and none of what floats on the hero, from a
+// loaded map and from the bare trace, whose replay shows an outline on screen.
+test('prints the route line and its pace key in place of the map', async ({ page }) => {
+  test.setTimeout(90_000)
+  await serveFixtureBasemap(page)
+  await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
+  const style = page.getByRole('radiogroup', { name: 'Map style' })
+  await expect(style).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('button', { name: /^Replay/ }).click()
+  const hero = page.getByRole('region', { name: 'Route' })
+  const trace = hero.getByTestId('route-underlay').getByRole('img', { name: 'Route map' })
+
+  await page.emulateMedia({ media: 'print' })
+  // A phone, an A4 page's width, and paper wide enough for the desktop layout.
+  for (const width of [390, 794, 1123]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(trace).toBeVisible()
+    await expect(style).toBeHidden()
+    await expect(page.locator('.maplibregl-map')).toBeHidden()
+    await expect(hero.getByRole('button')).toHaveCount(0)
+    await expect(hero.getByRole('link')).toHaveCount(0)
+
+    const drawn = await trace.boundingBox()
+    if (drawn === null) throw new Error('the trace has no box')
+    expect(drawn.height).toBeGreaterThan(100)
+    expect(drawn.x).toBeGreaterThanOrEqual(0)
+    expect(drawn.x + drawn.width).toBeLessThanOrEqual(width)
+    // One column below 60rem, so centred on the page.
+    if (width < 960) expect(Math.abs(drawn.x + drawn.width / 2 - width / 2)).toBeLessThan(2)
+    const scaleRule = hero.getByTestId('route-underlay').getByTestId('scale-bar-rule')
+    await expect(scaleRule).toBeVisible()
+    const key = hero.getByTestId('pace-legend')
+    expect((await key.boundingBox())?.y).toBeGreaterThanOrEqual(drawn.y + drawn.height)
+    await expect(key.locator('div').first()).toHaveCSS('print-color-adjust', 'exact')
+  }
+
+  // No basemap: the bare trace is the picture, and it draws the replay.
+  await page.emulateMedia({ media: 'screen' })
+  await page.route('**/api/basemap', (route) => route.fulfill({ status: 500 }))
+  await page.reload()
+  await page.getByRole('button', { name: /^Replay/ }).click()
+  const bare = hero.getByRole('img', { name: 'Route map' })
+  const full = bare.locator('g[data-print-only] polyline').first()
+  const outline = bare.locator('g[data-screen-only] polyline').first()
+  await expect(outline).toBeVisible()
+  await expect(full).toBeHidden()
+  await page.emulateMedia({ media: 'print' })
+  await expect(full).toBeVisible()
+  await expect(outline).toBeHidden()
+  await expect(hero.getByRole('button')).toHaveCount(0)
 })

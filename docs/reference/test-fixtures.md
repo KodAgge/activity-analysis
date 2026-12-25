@@ -24,6 +24,8 @@ The 2026-08-28 run is additionally present as `run-2026-08-28.gpx`, a Strava exp
 Its positions are the relocated FIT's, to 7 decimals, and everything else in it is as Strava wrote it.
 That pair is the cross-format and deduplication fixture.
 
+The 2026-08-25 run is an interval session on a 400 m track with road at either end, the one real run whose `surface` is `track`; the other four are road runs.
+
 `scripts/build_demo_store.py` re-times these five runs into a three-year demo store for screenshots; `docs/reference/demo-store.md` describes it.
 
 ### Garmin export fixtures

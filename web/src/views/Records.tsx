@@ -1,147 +1,171 @@
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { describeApiError } from '../api/errors'
 import { queries } from '../api/queries'
-import { validateRecordsSearch } from '../api/recordsSearch'
-import type { components } from '../api/schema'
-import { Absent } from '../components/Absent'
-import { About } from '../components/About'
-import { Badge } from '../components/Badge'
-import { Row, RowList } from '../components/RowList'
-import { ageGradeBasis } from '../components/ageGradeCopy'
 import {
-  ageGradeBand,
-  ageGradePercent,
-  distance,
-  distanceKeyLabel,
-  distanceKeyStatesTheDistance,
-  duration,
-  heartRate,
-  pace,
-  runCount,
-  shortLocalDate,
-} from '../format'
-import styles from './Records.module.css'
-
-type RouteSummary = components['schemas']['RouteSummary']
-type AgeGrade = components['schemas']['AgeGrade']
-type Record_ = components['schemas']['Record']
-type SeasonBest = components['schemas']['SeasonBest']
+  DEFAULT_DISTANCE_KEY,
+  NO_DISTANCE,
+  OPEN_DISTANCE_ID,
+  validateRecordsSearch,
+  type RecordsSearch,
+} from '../api/recordsSearch'
+import { About } from '../components/About'
+import { Absent } from '../components/Absent'
+import { Card, CardStack, CardStackHead, CardSurface } from '../components/Card'
+import { Pills } from '../components/Pills'
+import { BestEfforts } from '../components/records/BestEfforts'
+import { BestRoutes } from '../components/records/BestRoutes'
+import { DistanceChart, EffortCounts } from '../components/records/DistanceChart'
+import { EFFORT_RULES_NAME, EffortRules } from '../components/records/EffortRules'
+import { exactDistance, type Effort } from '../components/records/effortCopy'
+import styles from '../components/records/records.module.css'
+import { Status } from '../components/Status'
+import { distanceKeyLabel, duration, pace, shortLocalDate } from '../format'
+import { DESKTOP_OR_PRINT_QUERY, useMediaQuery } from './useMediaQuery'
 
 /**
- * A record's age grade as its row's last meta fragment, `Age grade 55.0%`,
- * with the band's name once it has one: `Age grade 61.2%, local class`.
- * Null, an empty slot, where the record has none, so the columns stay
- * aligned down the ladder.
+ * The period picker's first pill; each year the store holds an eligible
+ * effort in follows it, most recent first. All-time records thin out as the
+ * athlete improves while a season best keeps moving, and a year slower than
+ * the one before is invisible on an all-time ladder.
  */
-function ageGradeMeta(grade: AgeGrade | null): string | null {
-  if (grade === null) return null
-  const band = ageGradeBand(grade.grade)
-  const percent = ageGradePercent(grade.grade)
-  return band === null ? `Age grade ${percent}` : `Age grade ${percent}, ${band.toLowerCase()}`
+const ALL_TIME = 'all'
+
+/** The distance open when the URL names none: the default where the ladder has it, else its shortest. */
+function defaultDistance(efforts: readonly Effort[] | undefined): string | null {
+  if (efforts === undefined || efforts.some((effort) => effort.distance_key === DEFAULT_DISTANCE_KEY)) {
+    return DEFAULT_DISTANCE_KEY
+  }
+  return efforts[0]?.distance_key ?? null
 }
 
 /**
- * The athlete's best time at each extracted distance, shortest first.
+ * "What am I capable of at 5 km, when did that happen, and how did I get
+ * there": the athlete's best time at each distance, and every effort behind
+ * the one that is open.
  *
- * **Why this is a view and not a filter on the browser.** Both exist, and
- * they answer different questions. `/activities?has_pr=true` answers "which
- * runs set records", which is a fact about runs. This answers "what am I
- * capable of at 5 k, and when did that happen", which is a fact about the
- * athlete - and it is the question the incumbents answer worst, which is why
- * the maintainer asked for it as its own page rather than only as a badge.
+ * Joined from two pages, Records and Progression, at the maintainer's choice
+ * of 2026-12-23. The open distance is in the URL, so a view of the 10 km is
+ * a shareable link, and `/progression` leads here with its distance open.
  *
- * Nothing here decides what a record is. The endpoint returns the fastest
- * eligible effort at each distance, and the eligibility rule belongs to the
- * analysis layer and is documented in docs/reference/derived-layer.md: a
- * treadmill effort cannot be a record, and an effort whose
- * `distance_trusted` is not true cannot be one either: it holds a jump in
- * the recorded distance that the measured speed does not confirm. That last
- * is not a formality - measured on the real store, the five fastest 400 m
- * efforts are all flagged `contains_jump`, the quickest implying a speed
- * above the 100 m world record's average, and none is confirmed, so a page that computed its own records would lead
- * with a number no human has run.
+ * An open distance is a row of the ladder on a phone and the card beside it
+ * on a desktop. One the ladder does not hold, a distance never run or one
+ * whose every effort is ineligible, has no row to open, so it gets the card
+ * at both widths and says there what is missing.
  *
- * `contains_jump` is defined on the recorded distance alone: an advance
- * whose implied speed exceeds the analysis layer's threshold. It names no
- * cause and neither does this comment. What causes them is genuinely open -
- * on the one effort anyone has examined the position and speed channels
- * were clean while the odometer alone blipped, while the fact that they
- * appear on outdoor runs and never on treadmill ones is evidence the other
- * way. This wording used to call them GPS reacquisition jumps, which
- * asserted the answer; asserting the opposite would be the same mistake.
- *
- * A distance with a single eligible effort is a record here, with "best of 1"
- * beside it, and the `pr` tag behind the list's badge agrees: the first
- * eligible effort at a distance is a record on both sides, the rule
- * `analysis.tags` adopted on 2026-09-05. See docs/reference/math/tags.md.
- *
- * **What a row is.** The reference screen this was rebuilt against
- * (`.claude/design-bar/strava/stats-totals-and-best-efforts.jpg`, which is
- * this very ladder) gives a row one label and one bold value hard right,
- * with a chevron where it leads somewhere. Ours has five things to say per
- * distance rather than one, so the row keeps that silhouette and hangs the
- * rest off it:
- *
- * - the **distance** is the label, in words;
- * - the **time** is the value - it is what the reader came for;
- * - the **pace** sits directly under the time, because it is that time
- *   interpreted rather than a separate quantity. A column of durations
- *   rising from 1:31 at 400 m to over two hours at the longest rung the
- *   store holds says nothing about how the efforts compare, and a column of
- *   paces beside it, starting at 3:48 per kilometre, says everything, which
- *   is why it is on the page at all. The far end moves as the athlete runs
- *   further, which is why it is not pinned here;
- * - the **exact metres**, the **day**, the **heart rate** and **how many
- *   efforts this one is the best of** are the quiet line under the label,
- *   in that order: what the distance actually is, then which run it was,
- *   then how hard, then how well attested - and the metres appear only on
- *   the rows where they are not the label again, see
- *   `labelAlreadyStatesTheDistance`;
- * - the whole row **links** to the run that set it, which is what the
- *   chevron means;
- * - the **age grade** closes the quiet line where the record has one: a
- *   distance the 2025 road tables cover, from 1 mile up, for an athlete
- *   whose sex and birth date are known. It is the analysis layer's stored
- *   grade, read and formatted, never computed here.
- *
- * Five equal columns is what this screen used to be, and at 412 px the
- * heart rate ran off the right edge of the phone.
- *
- * **Routes** follow the distance records as a second group of the same
- * rows - see `RoutesSection` - rather than as a view of their own, because
- * a route record answers the same "what is my best"
- * question over a loop instead of a distance.
+ * **Routes** are here rather than on a page of their own, because a route's
+ * best answers the same question over a loop instead of a distance.
  */
 export function Records() {
-  const { data, isPending, isError, error } = useQuery(queries.records())
-  const seasonsQuery = useQuery(queries.seasonBests())
-  const routesQuery = useQuery(queries.routes())
-  const athleteQuery = useQuery(queries.athlete())
-  const { year } = validateRecordsSearch(useSearch({ strict: false }))
+  const records = useQuery(queries.records())
+  const seasons = useQuery(queries.seasonBests())
+  const routes = useQuery(queries.routes())
+  // Re-validated here as well as in the route: the router merges the
+  // validated search back over the raw one.
+  const search = validateRecordsSearch(useSearch({ strict: false }))
   const navigate = useNavigate()
+  const wide = useMediaQuery(DESKTOP_OR_PRINT_QUERY)
+  const rowPanelId = useId()
 
-  if (isPending) {
-    return <p>Loading the records…</p>
+  // The all-time ladder still answers when the season bests failed.
+  const year = seasons.isError ? undefined : search.year
+  const ofYear = (value: number) => seasons.data?.items.filter((best) => best.year === value)
+  const efforts: readonly Effort[] | undefined = year === undefined ? records.data?.items : ofYear(year)
+  const failed = year === undefined && records.isError
+
+  const openKey = search.distance === NO_DISTANCE ? null : (search.distance ?? defaultDistance(efforts))
+  const openEffort = efforts?.find((effort) => effort.distance_key === openKey)
+  const unlisted = efforts !== undefined && openEffort === undefined
+
+  // Most recent first; over every distance, because a year can hold a short
+  // distance and not a long one.
+  const years = [...new Set(seasons.data?.items.map((best) => best.year))].sort((a, b) => b - a)
+
+  // A link into the open distance, from `/progression`, lands on it once what
+  // stands above it is drawn, and never again: see `FitnessTab`.
+  const scrolledToHash = useRef(false)
+  const settled = efforts !== undefined && !seasons.isPending
+  useEffect(() => {
+    if (!settled || scrolledToHash.current) return
+    scrolledToHash.current = true
+    if (window.location.hash === `#${OPEN_DISTANCE_ID}`) {
+      document.getElementById(OPEN_DISTANCE_ID)?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [settled])
+
+  // On a desktop the chart is beside the top of the ladder, so a row pressed
+  // far down it brings the chart into sight.
+  const pressed = useRef(false)
+  useLayoutEffect(() => {
+    if (pressed.current && wide) document.getElementById(OPEN_DISTANCE_ID)?.scrollIntoView({ block: 'nearest' })
+    pressed.current = false
+  }, [openKey, wide])
+
+  function show(next: RecordsSearch) {
+    // `to: '.'` is this route wherever it is mounted. `resetScroll: false`
+    // because the router scrolls to the top on every navigation by default.
+    void navigate({ to: '.', search: validateRecordsSearch({ ...next }), replace: true, resetScroll: false })
   }
 
-  if (isError) {
-    return <p role="alert">Could not load the records: {describeApiError(error)}</p>
+  function toggle(key: string) {
+    pressed.current = true
+    show({ ...search, distance: key === openKey ? NO_DISTANCE : key })
   }
 
-  // Most recent first, as the endpoint orders the years within a distance;
-  // collected over every distance because a year can hold a short distance
-  // and not a long one.
-  const years = seasonsQuery.isSuccess
-    ? [...new Set(seasonsQuery.data.items.map((best) => best.year))].sort((a, b) => b - a)
-    : []
-  const seasonYear = seasonsQuery.isError ? undefined : year
+  const rules = (
+    <EffortRules
+      season={year !== undefined && efforts !== undefined}
+      track={efforts?.some((effort) => effort.is_uncorrected_track) === true}
+    />
+  )
+  const chartInRow = openEffort !== undefined && !wide
+  const chartCard = openKey !== null && !failed && !chartInRow && (wide || unlisted) && (
+    <Card
+      id={OPEN_DISTANCE_ID}
+      className={styles.anchor}
+      title={`${distanceKeyLabel(openKey)} over time`}
+      about={
+        <>
+          <EffortCounts distanceKey={openKey} />
+          {rules}
+        </>
+      }
+      aboutName={EFFORT_RULES_NAME}
+      // A line's room until the ladder says which run it names.
+      {...(openEffort !== undefined
+        ? { note: <RunLine effort={openEffort} withTime /> }
+        : efforts === undefined && { note: '\u00a0' })}
+    >
+      <DistanceChart distanceKey={openKey} />
+    </Card>
+  )
+  const routesCard = routes.isError ? (
+    <CardSurface>
+      <Status failed>Could not load the routes: {describeApiError(routes.error)}</Status>
+    </CardSurface>
+  ) : (
+    routes.isSuccess && routes.data.length > 0 && <BestRoutes routes={routes.data} />
+  )
 
-  return (
-    <div className={styles.records}>
-      <h1>Records</h1>
-
-      {data.items.length === 0 ? (
+  const title = year === undefined ? 'Best efforts' : `Season bests ${String(year)}`
+  const ladder = (() => {
+    if (failed) {
+      return (
+        <CardSurface>
+          <Status failed>Could not load the records: {describeApiError(records.error)}</Status>
+        </CardSurface>
+      )
+    }
+    if (efforts === undefined) {
+      return (
+        <Card title={title} className={styles.ladderRoom}>
+          <Status>{year === undefined ? 'Loading the records…' : 'Loading the season bests…'}</Status>
+        </Card>
+      )
+    }
+    if (efforts.length === 0) {
+      return year === undefined ? (
         <Absent
           label="No records yet"
           reason={
@@ -151,276 +175,96 @@ export function Records() {
           }
         />
       ) : (
-        <>
-          {years.length > 0 && (
-            <PeriodPicker
-              years={years}
-              year={year}
-              onChange={(next) => {
-                void navigate({ to: '.', search: next === undefined ? {} : { year: next }, replace: true, resetScroll: false })
-              }}
-            />
-          )}
-          {seasonsQuery.isError && (
-            <p role="alert">Could not load the season bests: {describeApiError(seasonsQuery.error)}</p>
-          )}
-
-          {seasonYear === undefined ? (
-            <RowList title="Best efforts">
-              {data.items.map((record) => (
-                <EffortRow key={record.distance_key} effort={record} />
-              ))}
-            </RowList>
-          ) : seasonsQuery.isSuccess ? (
-            <SeasonLadder year={seasonYear} items={seasonsQuery.data.items} />
-          ) : (
-            <p>Loading the season bests…</p>
-          )}
-
-          <About summary="What counts, and why" className={styles.about}>
-            <p>
-              Best efforts are elapsed time and span their pauses, so a five-minute stop inside a
-              10 km window counts. Treadmill runs are excluded, and so is any effort crossing a jump
-              in the recorded distance, unless the watch's measured speed confirms that distance to
-              within 1%. Both are excluded on both sides: an ineligible effort neither sets a record
-              nor becomes the time a later one has to beat. <strong>Best of</strong> counts the eligible
-              efforts at that distance - the number this one is the best of.
-            </p>
-            {seasonYear !== undefined && seasonsQuery.isSuccess && (
-              <p>
-                A season best is the fastest eligible effort at a distance within one calendar year, dated
-                by the run's own local clock, under the same rule. Its <strong>best of</strong> counts
-                that year's eligible efforts, and it is compared with the year before's season best.
-              </p>
-            )}
-            {athleteQuery.isSuccess && <p>{ageGradeBasis(athleteQuery.data)}</p>}
-          </About>
-        </>
-      )}
-
-      {routesQuery.isError ? (
-        <p role="alert">Could not load the routes: {describeApiError(routesQuery.error)}</p>
-      ) : (
-        routesQuery.isSuccess && routesQuery.data.length > 0 && <RoutesSection routes={routesQuery.data} />
-      )}
-    </div>
-  )
-}
-
-/**
- * All time or one year: the period the best-efforts ladder is taken over.
- *
- * All-time records thin out as the athlete improves, while a season best
- * keeps moving, and a year slower than the one before is invisible on an
- * all-time ladder. So each year the store holds an eligible effort in is
- * one pill, most recent first, after `All time`.
- *
- * Drawn as Progression's distance chips, composed from its stylesheet, and
- * for its reason: the choice is one of a set the reader should see, and the
- * row scrolls sideways once the years outgrow a phone rather than wrapping
- * or truncating.
- */
-function PeriodPicker({
-  years,
-  year,
-  onChange,
-}: {
-  years: number[]
-  year: number | undefined
-  onChange: (year: number | undefined) => void
-}) {
-  const options: { value: number | undefined; label: string }[] = [
-    { value: undefined, label: 'All time' },
-    ...years.map((value) => ({ value, label: String(value) })),
-  ]
-  return (
-    <fieldset className={styles.picker}>
-      <legend className={styles.pickerLabel}>Period</legend>
-      <div className={styles.pills}>
-        {options.map((option) => (
-          <label key={option.label} className={styles.pill}>
-            <input
-              className={styles.pillInput}
-              type="radio"
-              name="records-period"
-              value={option.label}
-              checked={option.value === year}
-              onChange={() => onChange(option.value)}
-            />
-            <span className={styles.pillBody}>{option.label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  )
-}
-
-/**
- * One year's ladder: the year's best at each distance it holds an eligible
- * effort at, in the endpoint's order, which is shortest first.
- *
- * Each row adds to an all-time row a fragment saying how it compares with
- * the year before's season best at the same distance, which is what shows
- * a year slower than the last, and the list's `PR` badge beside the label
- * where it is also the all-time record, the endpoint's `is_record`. The comparison is the difference of
- * the two times as they are printed, so it agrees with what the reader
- * subtracts in their head; a distance the year before holds no eligible
- * effort at says nothing, rather than reaching further back.
- */
-function SeasonLadder({ year, items }: { year: number; items: SeasonBest[] }) {
-  const rows = items.filter((best) => best.year === year)
-  if (rows.length === 0) {
+        <Absent
+          label={`No season bests in ${String(year)}`}
+          reason="No run that year has an eligible effort at any distance."
+        />
+      )
+    }
     return (
-      <Absent
-        label={`No season bests in ${String(year)}`}
-        reason="No run that year has an eligible effort at any distance."
+      <BestEfforts
+        title={title}
+        efforts={efforts}
+        {...(year === undefined ? {} : { before: new Map(ofYear(year - 1)?.map((best) => [best.distance_key, best])) })}
+        openKey={openKey}
+        onToggle={toggle}
+        wide={wide}
+        panelId={wide ? OPEN_DISTANCE_ID : rowPanelId}
+        panel={
+          chartInRow && (
+            <>
+              {/* The row is the chart's title here, and a button, so the mark stands at the end of the line under it. */}
+              <div className={styles.runLine}>
+                <RunLine effort={openEffort} />
+                <About name={EFFORT_RULES_NAME}>
+                  <EffortCounts distanceKey={openEffort.distance_key} />
+                  {rules}
+                </About>
+              </div>
+              <DistanceChart distanceKey={openEffort.distance_key} />
+            </>
+          )
+        }
+        rules={openKey === null && rules}
       />
     )
-  }
-  const previous = new Map(
-    items.filter((best) => best.year === year - 1).map((best) => [best.distance_key, best]),
-  )
+  })()
+
+  const beside = chartCard !== false || routesCard !== false
   return (
-    <RowList title={`Season bests ${String(year)}`}>
-      {rows.map((best) => (
-        <EffortRow
-          key={best.distance_key}
-          effort={best}
-          comparison={comparedWith(best, previous.get(best.distance_key))}
-          isRecord={best.is_record}
-        />
-      ))}
-    </RowList>
-  )
-}
-
-/**
- * `0:57 faster than 2024`, `1:37 slower than 2022` or `as fast as 2024`,
- * from the two times rounded to the second as `format.duration` prints
- * them. Null without a year before to compare with.
- */
-function comparedWith(best: SeasonBest, before: SeasonBest | undefined): string | null {
-  if (before === undefined) return null
-  const gap = Math.round(before.elapsed_time_s) - Math.round(best.elapsed_time_s)
-  const label = String(before.year)
-  if (gap === 0) return `as fast as ${label}`
-  return `${duration(Math.abs(gap))} ${gap > 0 ? 'faster' : 'slower'} than ${label}`
-}
-
-/**
- * The desktop meta columns of a season ladder: metres, date, heart rate,
- * count, comparison and age grade. Equal columns cut the comparison to
- * `0:15 slower t…`, so each track is sized to its longest usual fragment,
- * `21.10 km`, `30 Sep 2025`, `193 bpm`, `best of 107` and
- * `14:27 faster than 2024`, and the age grade takes what is left. A GPX
- * run's `UTC` date suffix is the one fragment this cuts short.
- */
-const SEASON_META_TRACKS = '3.5rem 5rem 3.5rem 4.25rem 8rem minmax(0, 1fr)'
-
-/**
- * One best effort as a ladder row, all-time or one year's: the shape
- * described on `Records` above. A season best passes `comparison`, slotted
- * before the age grade so it stays the last fragment on both ladders, and
- * `isRecord`, the `PR` badge the activity list marks a record with.
- */
-function EffortRow({
-  effort,
-  comparison,
-  isRecord = false,
-}: {
-  effort: Record_ | SeasonBest
-  comparison?: string | null
-  isRecord?: boolean
-}) {
-  const isSeason = comparison !== undefined
-  const label = distanceKeyLabel(effort.distance_key)
-  return (
-    <Row
-      label={
-        isRecord ? (
-          <>
-            {label}{' '}
-            <Badge tone="accent" title="All-time record">
-              PR
-            </Badge>
-          </>
+    <CardStack>
+      <CardStackHead>
+        <h1>Records</h1>
+        {years.length > 0 ? (
+          <Pills
+            legend="Period"
+            legendHidden
+            options={[
+              { value: ALL_TIME, label: 'All time' },
+              ...years.map((value) => ({ value: String(value), label: String(value) })),
+            ]}
+            value={year === undefined ? ALL_TIME : String(year)}
+            onChange={(next) => {
+              const distance = openEffort?.distance_key ?? search.distance
+              const kept = distance === undefined ? {} : { distance }
+              show(next === ALL_TIME ? kept : { ...kept, year: Number(next) })
+            }}
+          />
         ) : (
-          label
-        )
-      }
-      value={duration(effort.elapsed_time_s)}
-      /*
-       * Pace from the effort's own distance and time, which is
-       * presentation arithmetic rather than a metric: the
-       * analysis layer stores speed and never pace (CLAUDE.md),
-       * and `format.pace` is the one place that reciprocal is
-       * taken.
-       */
-      detail={pace(effort.distance_m / effort.elapsed_time_s)}
-      meta={[
-        // The metres behind the key, so `1 mile` and `Half
-        // marathon` are not names the reader has to already know
-        // the length of - and so a key the analysis layer added
-        // after this build, which `distanceKeyLabel` passes
-        // through as itself, still says how far it is.
-        //
-        // `null` rather than a dropped entry on the rows whose
-        // label is already the distance: `Row`'s `meta` is
-        // positional, and an empty slot keeps the date under the
-        // dates and the count under the counts when the desktop
-        // layout turns the run into columns.
-        distanceKeyStatesTheDistance(effort.distance_key) ? null : distance(effort.distance_m),
-        shortLocalDate(effort.start_time_utc, effort.utc_offset_s),
-        heartRate(effort.avg_hr_bpm),
-        `best of ${String(effort.effort_count)}`,
-        ...(isSeason ? [comparison] : []),
-        ageGradeMeta(effort.age_grade),
-      ]}
-      metaTracks={isSeason ? SEASON_META_TRACKS : undefined}
-      link={{
-        to: '/activities/$activityId',
-        params: { activityId: effort.activity_id },
-      }}
-    />
+          seasons.isPending && <div className={styles.periodRoom} />
+        )}
+        {seasons.isError && (
+          <Status failed>Could not load the season bests: {describeApiError(seasons.error)}</Status>
+        )}
+      </CardStackHead>
+      <div className={beside ? `${styles.column ?? ''} ${styles.beside ?? ''}` : styles.column}>
+        {ladder}
+        {beside && (
+          <div className={styles.column}>
+            {chartCard}
+            {routesCard}
+          </div>
+        )}
+      </div>
+    </CardStack>
   )
 }
 
 /**
- * Every route the store holds, in the endpoint's order - most runs first,
- * then by name - each row linking to its route view.
- *
- * The value is the record pace, the one number the route view leads with,
- * and it is `format.pace` over the stored `record_speed_mps`: no pace is
- * stored anywhere. A route whose every run is ineligible has no record, so
- * its value is the no-value glyph and its date slot is empty.
- *
- * The date is the record's, in the record run's own wall clock from
- * `record_utc_offset_s`.
- *
- * `meta` is date then run count on every row, with `null` in the date slot
- * rather than a dropped entry, so the desktop columns stay aligned.
- *
- * Nothing is drawn while the list is loading or when it is empty: the
- * group is a second list under the ladder, and the ladder already speaks
- * for the page.
+ * The run that holds the open distance's best. The ladder's row already
+ * gives its time beside it on a phone, so there the line is the link alone.
  */
-function RoutesSection({ routes }: { routes: RouteSummary[] }) {
+function RunLine({ effort, withTime = false }: { effort: Effort; withTime?: boolean }) {
+  const day = shortLocalDate(effort.start_time_utc, effort.utc_offset_s)
+  const exact = exactDistance(effort.distance_key, effort.distance_m)
   return (
-    <RowList title="Routes">
-      {routes.map((route) => (
-        <Row
-          key={route.route_id}
-          label={route.name}
-          value={pace(route.record_speed_mps)}
-          meta={[
-            route.record_start_time_utc === null
-              ? null
-              : shortLocalDate(route.record_start_time_utc, route.record_utc_offset_s),
-            runCount(route.run_count),
-          ]}
-          link={{ to: '/routes/$routeId', params: { routeId: route.route_id } }}
-        />
-      ))}
-    </RowList>
+    <>
+      {withTime && `${duration(effort.elapsed_time_s)} on `}
+      <Link to="/activities/$activityId" params={{ activityId: effort.activity_id }} className={styles.link}>
+        {withTime ? day : `See the run on ${day}`}
+      </Link>
+      {withTime && `, ${pace(effort.distance_m / effort.elapsed_time_s)}`}
+      {exact !== null && `${withTime ? '.' : ' ·'} ${exact}`}
+    </>
   )
 }

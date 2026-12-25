@@ -10,6 +10,8 @@ const WEEKS: MixWeek[] = [
   { startDate: '2026-03-16', easyM: 0, qualityM: 0, raceM: 0, outlineM: 30000 },
 ]
 
+const FIRST_WEEK = { kind: 'week', start: '2026-03-02' } as const
+
 function segments(container: HTMLElement, week: string): Record<string, number> {
   const out: Record<string, number> = {}
   for (const r of Array.from(container.querySelectorAll(`[data-week="${week}"]`))) {
@@ -20,7 +22,7 @@ function segments(container: HTMLElement, week: string): Record<string, number> 
 
 describe('PlanIntensity', () => {
   it('stacks each detailed week by intensity and draws an outline week as one bar', () => {
-    const { container } = render(<PlanIntensity weeks={WEEKS} />)
+    const { container } = render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
     const w1 = segments(container, '1')
     expect(Object.keys(w1).sort()).toEqual(['easy', 'quality'])
     expect((w1.easy ?? 0) / (w1.quality ?? 1)).toBeCloseTo(20 / 6, 6)
@@ -30,7 +32,7 @@ describe('PlanIntensity', () => {
   })
 
   it('stacks the segments without gaps, easy at the bottom', () => {
-    const { container } = render(<PlanIntensity weeks={WEEKS} />)
+    const { container } = render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
     const rect = (s: string) => container.querySelector(`[data-week="2"][data-segment="${s}"]`)
     const easyTop = Number(rect('easy')?.getAttribute('y'))
     const qualityBottom = Number(rect('quality')?.getAttribute('y')) + Number(rect('quality')?.getAttribute('height'))
@@ -38,19 +40,24 @@ describe('PlanIntensity', () => {
   })
 
   it('keys the three intensities, and not yet detailed when a week is an outline', () => {
-    const { container } = render(<PlanIntensity weeks={WEEKS} />)
+    const { container } = render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
     const key = Array.from(container.querySelectorAll('ul li')).map((li) => li.textContent)
     expect(key).toEqual(['Easy', 'Quality', 'Race or trial', 'Not yet detailed'])
   })
 
-  it('leads with the detailed weeks\' kilometres of each intensity', () => {
-    const { container } = render(<PlanIntensity weeks={WEEKS} />)
-    const figures = Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
-    expect(figures).toEqual(['Easy38.0 km', 'Quality10.0 km', 'Race or trial3.0 km'])
+  it("leads with this week's planned distance and its kinds, over the detailed weeks' kilometres of each", () => {
+    const { container, rerender } = render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
+    const figures = () => Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
+    expect(figures()).toEqual(['This week26.0 km planned20.0 easy, 6.0 quality'])
+    expect(screen.getByText('Written out so far: 38.0 km easy, 10.0 quality, 3.0 race or trial')).toBeInTheDocument()
+    rerender(<PlanIntensity moment={{ kind: 'week', start: '2026-03-16' }} weeks={WEEKS} />)
+    expect(figures()).toEqual(['This week30.0 km plannednot yet detailed'])
+    rerender(<PlanIntensity moment={{ kind: 'after' }} weeks={WEEKS} />)
+    expect(figures()).toEqual([])
   })
 
   it('has an accessible name and states every week', () => {
-    render(<PlanIntensity weeks={WEEKS} />)
+    render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
     const label = screen.getByRole('img', { name: /^Weekly intensity mix/ }).getAttribute('aria-label') ?? ''
     expect(label).toContain('W1: 26.0 km, 20.0 km easy, 6.0 km quality')
     expect(label).toContain('W2: 25.0 km, 18.0 km easy, 4.0 km quality, 3.0 km race or trial')
@@ -58,7 +65,7 @@ describe('PlanIntensity', () => {
   })
 
   it('states an absence for a plan with no weeks', () => {
-    render(<PlanIntensity weeks={[]} />)
+    render(<PlanIntensity moment={FIRST_WEEK} weeks={[]} />)
     expect(screen.queryByRole('img')).toBeNull()
   })
 
@@ -66,7 +73,7 @@ describe('PlanIntensity', () => {
     const readout = () => screen.getByTestId('plan-intensity-readout')
 
     it("lists a detailed week's intensities top first with each one's share, and the week in all", () => {
-      render(<PlanIntensity weeks={WEEKS} />)
+      render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
       hoverSvgAt(chartSvg(/Weekly intensity mix/), weekCentreX(3, 1))
       expect(readout().querySelector('p')).toHaveTextContent('W2 · week of 9 Mar')
       expect(readoutRows(readout())).toEqual({
@@ -78,7 +85,7 @@ describe('PlanIntensity', () => {
     })
 
     it('reads an outline week as its one bar, not yet detailed', () => {
-      render(<PlanIntensity weeks={WEEKS} />)
+      render(<PlanIntensity moment={FIRST_WEEK} weeks={WEEKS} />)
       hoverSvgAt(chartSvg(/Weekly intensity mix/), weekCentreX(3, 2))
       expect(readoutRows(readout())).toEqual({ outline: ['Not yet detailed', '30.0 km'] })
     })

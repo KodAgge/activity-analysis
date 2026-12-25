@@ -1,7 +1,7 @@
 # Thumbnail tracks
 
-The activity browser draws each card's route as an 88 px square map, so that two runs of one distance on one weekday can be told apart by where they went.
-A card needs the shape of the route, not every recorded fix.
+The activity browser draws each row's route as a 60 px square map, so that two runs of one distance on one weekday can be told apart by where they went.
+A row needs the shape of the route, not every recorded fix.
 `analysis/tracks.py` simplifies each activity's recorded positions once, in `recompute`, and `activity_tracks.parquet` stores the result; the API serves it unchanged.
 
 This document derives the tolerance, the cap on points and the error the stored track carries.
@@ -9,8 +9,8 @@ This document derives the tolerance, the cap on points and the error the stored 
 ## The problem
 
 The reference activity, `run-2026-08-28.fit`, records 626 fixes, and a run at 1 Hz records one per second.
-A page of the browser is 50 cards, and drawing a card's route from its full stream would mean shipping every fix of every run on the page.
-Most of them carry nothing a thumbnail can show: at 88 px a 2 km route is about 30 m to the pixel.
+A page of the browser is 50 activities, and drawing each one's route from its full stream would mean shipping every fix of every run on the page.
+Most of them carry nothing a thumbnail can show: at 60 px a 2 km route is about 44 m to the pixel.
 
 ## Douglas-Peucker on a local plane
 
@@ -36,11 +36,11 @@ The thumbnail fits the track's larger extent $E$ to a fixed width, so the tolera
 
 $$\tau = \max(0.005 \, E, \; 1 \text{ m})$$
 
-The frame (`web/src/charts/trackThumbMath.ts`) pads the track by 12% of the square on each side, so $E$ spans at most $88 \times 0.76 = 66.9$ CSS px, 134 device pixels at a device pixel ratio of 2, the most the renderer draws at.
-$0.005 \, E$ is then at most $0.005 \times 134 = 0.67$ device pixels: **no fix is further than two thirds of a pixel from the drawn line.**
+The frame (`web/src/charts/trackThumbMath.ts`) pads the track by 12% of the square on each side, so $E$ spans at most $60 \times 0.76 = 45.6$ CSS px, 91 device pixels at a device pixel ratio of 2, the most the renderer draws at.
+$0.005 \, E$ is then at most $0.005 \times 91 = 0.46$ device pixels: **no fix is further than half a pixel from the drawn line.**
 
 The 1 m floor applies below $E = 200$ m, where a fix's own precision is the limit.
-Such a track is framed at no less than 300 m of ground (`MIN_FRAME_M`), 2.24 m to a device pixel, so the floor is 0.45 px.
+Such a track is framed at no less than 300 m of ground (`MIN_FRAME_M`), 3.3 m to a device pixel, so the floor is 0.3 px.
 
 On the reference activity $E$ is 2212 m, $\tau$ is 11.06 m, and the 626 fixes become 67 points.
 On the five committed FIT fixtures the kept tracks hold 53 to 153 points, from 450 to 870 fixes.
@@ -56,7 +56,7 @@ On the real store the kept tracks hold a median of 31 points and 83 at the 90th 
 ## Rounding
 
 Coordinates are stored to 5 decimal places.
-$10^{-5}$ degrees is 1.11 m of latitude and less of longitude, so rounding moves a kept point by at most $\frac{1}{2}\sqrt{2} \times 1.11 = 0.79$ m, under half a device pixel at the closest a thumbnail frames.
+$10^{-5}$ degrees is 1.11 m of latitude and less of longitude, so rounding moves a kept point by at most $\frac{1}{2}\sqrt{2} \times 1.11 = 0.79$ m, a quarter of a device pixel at the closest a thumbnail frames.
 
 ## What it costs
 

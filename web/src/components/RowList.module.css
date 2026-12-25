@@ -23,10 +23,8 @@
  * surface lifted toward the reader, which is the opposite of what a group
  * heading is.
  *
- * Tracking is near zero because the reference's is: its band sets 7.4 dp
- * per character against a 7.7 dp natural uppercase advance, so the letters
- * are not opened up at all. 0.02em is that, kept non-zero only because 11 px
- * uppercase needs the hair of air to stop the caps touching.
+ * Tracked at `--tracking-caps`, the one spacing every line of capitals
+ * takes, where the reference's band is not opened up at all.
  */
 .band {
   display: flex;
@@ -39,7 +37,7 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  letter-spacing: 0.02em;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
 }
 
@@ -108,7 +106,7 @@ a.inner:focus-visible {
  * A size larger than its label as well as bolder - measured, see
  * `RowList.tsx`.
  *
- * **Tabular figures, and this is a reversal.** The first cut set
+ * **Equal-width figures, and this is a reversal.** The first cut set
  * proportional ones, on the argument that a value is read across from its
  * own label rather than down a column. That is wrong for this component:
  * the values are right-aligned in a track of their own, which *is* a
@@ -117,22 +115,9 @@ a.inner:focus-visible {
  * which is most of a digit. Measured off the phone capture: two five-
  * character times of the real ladder differed by 4.3 px of ink, and the
  * colon in its twelve times sat at three different x positions spanning 5 px, so the
- * minutes were not over the minutes. `tnum` puts every digit, and the period
- * and comma, on a 1300/2048 advance; after it the colon lands on the same
- * pixel in all twelve and the two times differ by 0.4 px, which is the last
- * glyph's side bearing and not its advance.
- *
- * The face carries the feature: `schibsted-grotesk-700.woff2`'s GSUB lists
- * `tnum`, mapping each digit to a `.tf` variant. This is not the `.mono`
- * class - the value stays in the sans, which is piece 1's measured finding
- * about the reference and is not up for revision; only the figure set
- * changes.
- *
- * The colon is in the `tnum` mapping too, widened from its 623 advance to
- * the figures' 1300, like the period and comma, so a time here reads with
- * looser colons than in running text. In this right-aligned column that is
- * the price of minutes that sit over minutes; a lone value elsewhere takes
- * `proportional-nums` instead (`docs/reference/frontend.md`, beside `Stat`).
+ * minutes were not over the minutes. `--font-figures` gives every digit the
+ * same 1300/2048 advance and leaves the colon its own, so the minutes sit
+ * over the minutes and a time still reads `1:23:45`.
  */
 .value {
   grid-area: value;
@@ -140,16 +125,26 @@ a.inner:focus-visible {
   font-size: var(--text-stat);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
   letter-spacing: -0.01em;
   text-align: right;
   white-space: nowrap;
 }
 
+/*
+ * A wrapped line never starts with a middot, and CSS has no selector for
+ * "first on its line". So every fragment holds a slot of this width before
+ * it, the run is pulled left by the same width and that strip is clipped:
+ * the dot of whatever starts a line falls in the strip.
+ */
 .meta {
+  --separator-slot: 1.2em;
+
   display: flex;
   flex-wrap: wrap;
   grid-area: meta;
+  margin-left: calc(-1 * var(--separator-slot));
+  clip-path: inset(0 0 0 var(--separator-slot));
   min-width: 0;
   color: var(--ink-dim);
   font-size: var(--text-caption);
@@ -157,6 +152,8 @@ a.inner:focus-visible {
 }
 
 .metaItem {
+  position: relative;
+  padding-left: var(--separator-slot);
   white-space: nowrap;
 }
 
@@ -180,7 +177,10 @@ a.inner:focus-visible {
 }
 
 .separator {
-  padding: 0 0.4em;
+  position: absolute;
+  left: 0;
+  width: var(--separator-slot);
+  text-align: center;
 }
 
 /*
@@ -195,12 +195,12 @@ a.inner:focus-visible {
   color: var(--ink-dim);
   font-size: var(--text-label);
   line-height: var(--leading-body);
-  /* Tabular for the same reason `.value` is: it sits in the same
+  /* Equal-width for the same reason `.value` is: it sits in the same
      right-aligned track, directly under the value, and a column of paces
      whose digits do not line up with each other is the same miss one step
      quieter. `.meta` is left as proportional figures - it is a run of prose
      fragments on a phone, not a column. */
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
   text-align: right;
   white-space: nowrap;
 }
@@ -251,26 +251,39 @@ a.inner:focus-visible {
 }
 
 /*
- * Desktop: the same row on one line.
+ * Desktop: the qualifiers beside the label rather than under it.
  *
- * The qualifiers stack under the label at 412 px because there is no room
- * beside it. At 1088 px there is, and a two-line phone row stretched across
- * a desktop leaves the value marooned from a half-empty second line.
+ * They stack under the label at 412 px because there is no room beside it.
+ * On a desktop there is, and a phone row stretched across it leaves the
+ * value marooned from a half-empty second line. Until 80rem the detail stays
+ * under the value, which is what leaves the qualifiers room for columns.
  * Nothing moves in the DOM - only the grid areas change - so the reading
- * order and the accessible name are identical at both widths.
+ * order and the accessible name are identical at every width.
  */
 @media (min-width: 60rem) {
   .inner {
-    grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr) auto auto auto;
-    grid-template-areas: 'label meta value detail chevron';
+    grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'label meta value chevron'
+      '. meta detail chevron';
     row-gap: 0;
+  }
+
+  /*
+   * Every row is its own grid, so the right-hand columns have stated
+   * widths: sized by their content, a short value left the meta column wider
+   * than a long one did, and its columns started in a different place on each
+   * row. 6rem holds a time in hours, minutes and seconds.
+   */
+  .value {
+    min-width: 6rem;
   }
 
   /*
    * The qualifiers become columns.
    *
    * On a phone they are one run of text separated by middots, because there
-   * is only room for a run. Given 1088 px there is room for the run to
+   * is only room for a run. Given the width there is room for the run to
    * spread, and spread evenly they line up down the page - every row of a
    * list like this carries the same fragments in the same order, so the
    * dates land under the dates and the counts under the counts, and the
@@ -290,13 +303,13 @@ a.inner:focus-visible {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
-    /* `Row`'s `metaTracks`, for a list whose fragments differ in width;
-       `none` leaves every slot to the equal auto columns above. */
-    grid-template-columns: var(--meta-tracks, none);
     column-gap: var(--space-4);
+    margin-left: 0;
+    clip-path: none;
   }
 
   .metaItem {
+    padding-left: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -311,8 +324,23 @@ a.inner:focus-visible {
     display: block;
   }
 
+  /* The run takes its baseline from its first slot, and an empty box has
+     none of its own: a zero-width space keeps a row that starts with an
+     empty slot on the same baseline as its neighbours. */
+  .metaItemEmpty::before {
+    content: '\200b';
+  }
+
   .separator {
     display: none;
+  }
+}
+
+/* Wide enough for the whole row on one line. */
+@media (min-width: 80rem) {
+  .inner {
+    grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'label meta value detail chevron';
   }
 
   .detail {

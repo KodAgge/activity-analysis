@@ -1,32 +1,22 @@
-.decoupling {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.note,
-.caveat {
-  margin: 0;
-  color: var(--ink-dim);
-  font-size: var(--text-small);
-}
-
-.headline {
+/* The title, and the number at the far end of its line. */
+.head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
+  justify-content: space-between;
+  gap: 0 var(--space-4);
 }
 
 .value {
-  font-size: var(--text-stat-lg);
+  margin: 0;
+  font-size: var(--text-stat);
   font-weight: var(--weight-bold);
   font-variant-numeric: proportional-nums;
+  line-height: var(--leading-tight);
 }
 
 .reading {
+  margin: 0;
   color: var(--ink-dim);
   font-size: var(--text-small);
 }
@@ -35,37 +25,27 @@
   white-space: nowrap;
 }
 
-/* The same shape as the zone table above it (`charts/ZoneBar.module.css`):
-   caption-size uppercase column heads, values in ink at the bold weight. */
+.trend a {
+  color: var(--ink);
+}
+
 .halves {
+  width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-small);
 }
 
 .halves th,
 .halves td {
-  padding: var(--space-1) var(--space-6) var(--space-1) 0;
+  padding: var(--space-1) 0;
+  color: var(--ink-dim);
+  font-weight: var(--weight-regular);
   text-align: left;
   white-space: nowrap;
 }
 
-.halves thead th {
-  padding-bottom: var(--space-2);
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.halves tbody th {
-  color: var(--ink-dim);
-  font-size: var(--text-small);
-  font-weight: var(--weight-regular);
-}
-
-.halves td {
+.halves tbody td {
   color: var(--ink);
-  font-size: var(--text-small);
   font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
 }

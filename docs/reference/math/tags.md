@@ -71,6 +71,8 @@ The two thresholds are deliberately not one boundary.
 The 20 spm band between 120 and 140 is "neither", which is where a warm-up or cool-down kilometre - run at an ordinary training cadence, not a walk - lands without being mistaken for either a rep or a recovery.
 
 **`REP_PACE_FRACTION = 0.90`** is relative to the activity's own average moving pace rather than an absolute pace, because a rep is fast for this run, not fast in some universal sense.
+The average is over the activity's `session_time_s`, elapsed time less only the stops the watch fell silent through, because the fraction was calibrated on that average.
+Since `ANALYSIS_VERSION` 34 `moving_time_s` leaves out recorded standstill too, and over it a session with standing rests would have to run its reps faster to have them counted: six 800 m reps at 250 s/km with 2 minute rests average 387 s/km with the rests and 276 without, and 90% of the second is 249.
 A rep for a 6:30/km easy-day athlete and a rep for a 3:30/km speed session are different absolute paces.
 Anchoring to the run's own average is what makes one rule work for both.
 
@@ -140,14 +142,17 @@ Concretely: a 90 minute run whose optical sensor records 40 s of a spurious 190 
 `test_a_short_burst_of_heart_rate_does_not_classify_the_run` is that case.
 
 The threshold comes from the real distribution rather than from taste.
-The denominator is every second on the derived grid, including the paused and outage seconds across which the derived layer nulls heart rate, which is why ordinary runs sit below full coverage at all.
+The denominator is every second on the derived grid, including the seconds of a recording gap, stop or outage, across which the derived layer nulls heart rate, which is why ordinary runs sit below full coverage at all.
 Measured on 2026-08-31 over the 223 of 307 runs that carry any heart rate: the lowest coverage is 66.25%, the first percentile is 84.6%, the fifth is 91.0% and the median is 100%.
 50% therefore rejects none of them and leaves over 16 points of margin below the worst real run, while the failure it exists for sits at 0.7%.
 `test_ordinary_partial_heart_rate_coverage_still_classifies` pins the other direction, that a run at 70% coverage is still classified.
 
 The reason strings say **recorded seconds** rather than "the run" wherever the denominator is the recorded seconds, because those are not the same number and the All out reason used to claim the larger one.
 
-So `classify_effort` declines in three cases, always with a reason string naming which input was missing rather than guessing: no heart rate at all and no qualifying reps, heart rate covering less than `MIN_HR_COVERAGE` of the run, or heart rate present but no maximum HR in the athlete profile interval covering the activity, recorded or taken from its top zone boundary.
+A run can also fall under the 50% because the watch read its start wrong and those seconds are left out ([hr-misreadings.md](hr-misreadings.md)); the reason string then says how long that start was.
+Measured on 2026-12-22, that takes the tag from 15 runs, and 10 others become all out, since a median taken without the low minutes is higher.
+
+So `classify_effort` declines in three cases, always with a reason string naming which input was missing rather than guessing: no heart rate at all and no qualifying reps, heart rate covering less than `MIN_HR_COVERAGE` of the run, a wrong start left out included, or heart rate present but no maximum HR in the athlete profile interval covering the activity, recorded or taken from its top zone boundary.
 `test_no_heart_rate_and_no_reps_is_unclassified_with_a_stated_reason`, `test_a_short_burst_of_heart_rate_does_not_classify_the_run` and `test_no_max_heart_rate_is_unclassified_with_a_stated_reason` are these cases.
 
 ## The history flags
@@ -253,7 +258,7 @@ laps = con.execute("""
   where a.sport='running' order by l.activity_id, l.lap_index
 """).df()
 base = con.execute("""
-  select a.activity_id, a.start_time_utc::date as d, m.moving_time_s, m.distance_m
+  select a.activity_id, a.start_time_utc::date as d, m.session_time_s, m.distance_m
   from activities a join activity_metrics m using (activity_id) where a.sport='running'
 """).df().set_index("activity_id")
 
@@ -262,7 +267,7 @@ for aid, g in laps.groupby("activity_id"):
     if aid not in base.index: continue
     row = base.loc[aid]
     if not row["distance_m"] or row["distance_m"] <= 0: continue
-    reps, pattern = interval_reps(g, row["moving_time_s"] / (row["distance_m"] / 1000.0))
+    reps, pattern = interval_reps(g, row["session_time_s"] / (row["distance_m"] / 1000.0))
     if reps >= MIN_REPS:
         fired.append((str(row["d"])[:10], reps, pattern))
 print(f"{len(fired)} of 307 runs classified as intervals")

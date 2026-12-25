@@ -1,9 +1,9 @@
 # VO2max against published populations
 
 `analysis/vo2max_norms.py` places each of Garmin's daily VO2max readings in four published populations of the athlete's sex and age on that day.
-`recompute` writes the result into `device_vo2max_percentiles`, and the Trends view draws it twice: each population's curve for the athlete's sex and age, with the latest reading as one vertical line crossing each curve at its own percentile, and every reading's percentile in each population over time.
+`recompute` writes the result into `device_vo2max_percentiles`, and the Trends view draws the latest: each population's curve for the athlete's sex and age, with the reading as one vertical line crossing each curve at its own percentile.
 `/api/fitness` serves the latest reading's placements alone, with the one age they were read at, because an age on every day's reading would give away the birth date in the plan snapshot, which embeds that response.
-`/api/fitness/populations`, which the snapshot does not read, serves every day's placements with the band each was read in, and the bundled bands the curves are drawn from.
+`/api/fitness/populations` serves the bundled bands the curves are drawn from.
 There is no tier and no badge: the populations disagree by more than any tier boundary is wide.
 
 ## The populations
@@ -163,7 +163,6 @@ Near the median of men 20-29, 0.5 mL/kg/min is about 2.5 percentile points, so i
 - **Garmin's own estimate.** The watch reads heart rate against running speed, the same family as this project's heart rate estimate (`vo2max.md`, "Against Garmin's own"); consumer wearables' estimates are acceptable on average across a group and off by several percent for one person (Molina-Garcia et al. 2022, *Sports Med* 52:1577-1597).
 
 The page draws the spread for these reasons, one reading crossing every population's curve, and states no tier: a tier boundary would sit in a different place for each line, and a birthday moves the HUNT 3 reading across a decade boundary without any change in fitness.
-The chart over time shows that last point directly: on the first reading in a new age band a population's line steps with no change in the reading, and the hover readout names the new band.
 
 ## Drawing the curves
 

@@ -24,6 +24,7 @@ from activity_analysis.config import Paths
 from activity_analysis.models import ACTIVITY_SCHEMA, PROFILE_OBSERVATION_SCHEMA, empty_frame
 from activity_analysis.store.db import connect
 from activity_analysis.store.writer import (
+    read_run_load,
     upsert_activities,
     upsert_profile_observations,
     write_streams,
@@ -52,6 +53,12 @@ def paths(tmp_path: Path) -> Paths:
     return paths
 
 
+#: Two runs on later days whose speed is not comparable with the others'.
+OUTSIDERS: list[tuple[str, int, float, float | None]] = [
+    ("treadmill", 14, 4.5, 130.0),
+    ("gpx", 15, 4.5, 130.0),
+]
+
 #: The last run's local day, c1's: standing on it, nothing is decayed.
 LAST_DAY = date(2026, 6, 7)
 
@@ -68,8 +75,12 @@ def client(paths: Paths) -> Iterator[TestClient]:
         yield client
 
 
-def test_threshold_current_has_four_boundaries(client: TestClient) -> None:
-    body = client.get("/api/threshold").json()
+def test_threshold_current_has_four_boundaries_at_the_newest_run(paths: Paths) -> None:
+    """A match over a year after the readings, and after every run, changes nothing."""
+    write_session(paths, "t1", 400, "tennis", 160.0)
+    assert recompute(paths).errors == []
+    with _client_on(paths, LAST_DAY) as client:
+        body = client.get("/api/threshold").json()
     assert body == {
         "current": {
             "lthr_bpm": 180.0,
@@ -93,6 +104,48 @@ def test_threshold_is_null_on_an_empty_store(tmp_path: Path) -> None:
             "weeks": [],
             "runs": [],
         }
+
+
+def test_ceiling_paces_are_served_lowest_first(tmp_path: Path) -> None:
+    """None until there are enough easy runs, then one item per bpm they cover.
+
+    The easy runs share a level of 130 bpm over a rest of 50, so 2.5 m/s
+    there and nine tenths of it at 122. The newest started at 23:30 UTC on 13
+    June, UTC+1, so it is dated the 14th. A treadmill run, a GPX-sourced
+    one and a bike ride, all faster and later, count for nothing.
+    """
+    paths = Paths(root=tmp_path)
+    write_store(paths)
+    recompute(paths)
+    with _client_on(paths, LAST_DAY) as client:
+        assert client.get("/api/ceiling-paces").json() == {
+            "newest_run_date": None,
+            "runs": 0,
+            "long_runs": 0,
+            "items": [],
+        }
+    write_store(paths, [(f"e{n}", 8 + n, 2.5, 130.0) for n in range(5)] + OUTSIDERS)
+    activities = pd.read_parquet(paths.activities_parquet)
+    activities.loc[activities["activity_id"] == "treadmill", "sub_sport"] = "treadmill"
+    activities.loc[activities["activity_id"] == "gpx", "source"] = "gpx"
+    activities.to_parquet(paths.activities_parquet)
+    write_session(paths, "bike", 16, "cycling", 130.0, speed=8.0)
+    assert recompute(paths).errors == []
+    # The ride has the rest the estimate would need, so only its sport keeps it out.
+    assert read_run_load(paths).set_index("activity_id").loc["bike", "rest_bpm"] == 50.0
+
+    with _client_on(paths, LAST_DAY) as client:
+        body = client.get("/api/ceiling-paces").json()
+    # The store's own easy run, b1, is the sixth.
+    assert (body["newest_run_date"], body["runs"], body["long_runs"]) == ("2026-06-14", 6, 0)
+    assert [item["ceiling_bpm"] for item in body["items"]] == list(range(120, 141))
+    at = {item["ceiling_bpm"]: item for item in body["items"]}
+    assert at[130] == {
+        "ceiling_bpm": 130,
+        "speed_mps": pytest.approx(2.5),
+        "long_speed_mps": None,
+    }
+    assert at[122]["speed_mps"] == pytest.approx(0.9 * 2.5)
 
 
 def test_training_load_filters_by_local_date(client: TestClient) -> None:
@@ -123,7 +176,7 @@ def test_run_load_carries_the_histogram_as_parallel_lists(client: TestClient) ->
     runs = {r["activity_id"]: r for r in client.get("/api/training-load").json()["runs"]}
     easy = runs["b1"]
     assert len(easy["hr_bpm"]) == len(easy["hr_seconds"]) == 2
-    assert easy["hr_bpm"] == [120, 140]
+    assert easy["hr_bpm"] == [121, 140]
     assert sum(easy["hr_seconds"]) == pytest.approx(GRID_S)
     assert easy["lthr_bpm"] == 180.0
     assert easy["trimp"] > 0
@@ -242,7 +295,7 @@ def test_trimp_per_minute_leaves_out_the_minutes_without_trimp(tmp_path: Path) -
 
 
 def test_a_hiit_session_is_in_the_load_but_not_the_price_of_a_zone(tmp_path: Path) -> None:
-    """A HIIT session's zone minutes join its week's mix, not the plan's rates.
+    """A HIIT session's zone minutes join its week's mix, not the plan's rates or runs.
 
     h1, at 160 bpm in zone 2, sits between a3 and b1. The weekly mix is what
     the athlete did, so it holds h1's minutes; the TRIMP a minute in a zone
@@ -263,6 +316,8 @@ def test_a_hiit_session_is_in_the_load_but_not_the_price_of_a_zone(tmp_path: Pat
     assert week["zone_minutes"][1] == pytest.approx(
         (GRID_S + loads["a3"]["zone_seconds"][1]) / 60.0
     )
+    assert week["trimp"] - week["trimp_running"] == pytest.approx(loads["h1"]["trimp"])
+    assert (loads["h1"]["sport"], loads["a3"]["sport"]) == ("hiit", "running")
 
     # The same store without h1 prices every zone the same.
     plain = Paths(root=tmp_path / "plain")
@@ -270,16 +325,13 @@ def test_a_hiit_session_is_in_the_load_but_not_the_price_of_a_zone(tmp_path: Pat
     assert recompute(plain).errors == []
     span = {"since": date(2026, 6, 1), "through": date(2026, 6, 7)}
     rates = queries.trimp_per_minute_by_zone(cur, **span)
-    assert rates == queries.trimp_per_minute_by_zone(connect(plain).cursor(), **span)
+    runs_alone = connect(plain).cursor()
+    assert rates == queries.trimp_per_minute_by_zone(runs_alone, **span)
     assert rates[1] is not None
-
-
-def test_openapi_lists_the_two_endpoints(client: TestClient) -> None:
-    paths = client.get("/openapi.json").json()["paths"]
-    assert "/api/threshold" in paths
-    assert "/api/training-load" in paths
-    params = {p["name"] for p in paths["/api/training-load"]["get"]["parameters"]}
-    assert params == {"from", "to", "runs", "decay"}
+    # The running part of the week is the whole of the week without h1.
+    plain_week = queries.weekly_load(runs_alone, since=date(2026, 6, 1), through=date(2026, 6, 1))
+    assert week["zone_minutes_running"] == plain_week[0]["zone_minutes"]
+    assert week["trimp_running"] == pytest.approx(plain_week[0]["trimp"])
 
 
 def test_training_load_without_runs_keeps_the_series(client: TestClient) -> None:
@@ -294,17 +346,17 @@ def test_training_load_serves_trimp_ctl_atl_and_form(client: TestClient) -> None
     assert set(days[0]) == {
         "local_date",
         "trimp",
+        "trimp_running",
         "ctl",
         "atl",
         "form",
         "distance_m",
-        "distance_7d_m",
         "decayed",
     }
     for day in days:
         assert day["form"] == pytest.approx(day["ctl"] - day["atl"])
     assert days[0]["trimp"] > 0
-    assert days[-1]["distance_7d_m"] >= days[-1]["distance_m"] >= 0
+    assert days[-1]["distance_m"] >= 0
 
 
 def test_training_load_serves_weeks(client: TestClient) -> None:
@@ -315,6 +367,8 @@ def test_training_load_serves_weeks(client: TestClient) -> None:
         "week_start",
         "days",
         "trimp",
+        "trimp_running",
+        "trimp_estimated",
         "ctl_mean",
         "atl_mean",
         "form_mean",
@@ -425,8 +479,9 @@ def test_training_load_decays_the_last_day_through_today(paths: Paths) -> None:
     with _client_on(paths, LAST_DAY + timedelta(days=10)) as client:
         body = client.get("/api/training-load", params={"runs": "false"}).json()
     assert body["measured_through"] == "2026-06-07"
-    assert "fatigue is understated if a run since then has not been loaded" in body["decay_warning"]
-    assert "2026-06-07" in body["decay_warning"]
+    warning = body["decay_warning"]
+    assert "fatigue is understated if a session since then has not been loaded" in warning
+    assert "2026-06-07" in warning
     days = body["days"]
     assert days[-1]["local_date"] == "2026-06-17"
     measured = [d for d in days if not d["decayed"]]
@@ -502,3 +557,44 @@ def test_training_load_windows_the_decay_by_the_requested_dates(paths: Paths) ->
     # A window ending before the last run serves no decayed day and no warning.
     assert before["decay_warning"] is None
     assert before["measured_through"] == "2026-06-07"
+
+
+def test_a_page_for_another_sport_has_its_heart_rate_and_a_hiit_its_load(tmp_path: Path) -> None:
+    paths = Paths(root=tmp_path)
+    write_store(paths)
+    write_session(paths, "d1", 3, "hiit", 160.0, every_s=20.0)
+    write_session(paths, "d2", 4, "training", 90.0, every_s=20.0)
+    write_session(paths, "d3", 5, "hiit", float("nan"))
+    write_session(paths, "d4", 6, "training", 150.0, sub_sport="cardio_training")
+    assert recompute(paths).errors == []
+    loads = {
+        r["activity_id"]: r["trimp"]
+        for r in queries.run_loads(connect(paths).cursor(), since=None, through=None)
+    }
+
+    with TestClient(create_app(paths), base_url="http://localhost") as client:
+        pages = {
+            key: client.get(f"/api/activities/{key}").json() for key in ("a3", "d1", "d2", "d4")
+        }
+        traces = {
+            key: client.get(f"/api/activities/{key}/heart-rate").json() for key in ("d1", "d2")
+        }
+        silent = client.get("/api/activities/d3").json()
+        no_heart = client.get("/api/activities/d3/heart-rate").json()
+        unknown = client.get("/api/activities/ffff/heart-rate")
+
+    assert pages["a3"]["trimp"] == loads["a3"]
+    assert pages["d1"]["trimp"] == loads["d1"] > 0
+    assert "training load" in pages["d1"]["derived_absent_reason"]
+    assert pages["d2"]["trimp"] is None
+    assert "training load" not in pages["d2"]["derived_absent_reason"]
+    # Garmin's Cardio mode shares the gym's sport.
+    assert pages["d4"]["trimp"] == loads["d4"] > 0
+    assert "training load" in pages["d4"]["derived_absent_reason"]
+    assert silent["trimp"] is None
+    # As recorded, every 20 s, not filled in.
+    assert traces["d1"]["t_s"][:3] == [0.0, 20.0, 40.0]
+    assert set(traces["d1"]["hr_bpm"]) == {160.0}
+    assert set(traces["d2"]["hr_bpm"]) == {90.0}
+    assert (no_heart["t_s"], no_heart["hr_bpm"]) == ([], [])
+    assert unknown.status_code == 404

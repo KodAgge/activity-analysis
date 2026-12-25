@@ -61,6 +61,10 @@ Between them they carried:
 None held a record, a route run or an efficiency row.
 The efficiency fit already excluded the long outdoor walk under its own 8:00/km walk rule, and its other nine were treadmill sessions or too short.
 
+Since `ANALYSIS_VERSION` 34 a stop the watch recorded leaves $t_\text{moving}$ too, and the rule catches 9 of 378 running activities rather than 10.
+The one it lets go is the short outdoor one: it stood still for a third of its time and moves at 73% of the threshold's time per kilometre.
+No run became a walk, and none can by this change, since a shorter moving time only raises $\bar v$.
+
 ## Effect on the derived layer
 
 Measured by `recompute` on a copy of the store of 2026-10-06, before and after:
@@ -94,7 +98,7 @@ ORDER BY r.avg_speed_mps;
 
 ## Not modelled
 
-- **No per-activity override.** A walk faster than 9:00/km stays a run, and a run slower than 9:00/km becomes a walk. An override needs somewhere to write it, and none exists: the HTTP API writes nothing but a run's perceived effort, and `recompute` rebuilds the derived layer from the canonical one.
+- **No per-activity override.** A walk faster than 9:00/km stays a run, and a run slower than 9:00/km becomes a walk. An override needs somewhere to write it, and none exists: no HTTP route writes one, and `recompute` rebuilds the derived layer from the canonical one.
 - **Outages count as moving time.** A run with a long recording outage across which the odometer barely advanced keeps those seconds in $t_\text{moving}$ and could fall under the threshold. Nothing in the history is in that state; `efficiency.md` records the same limit for the 8:00/km rule.
 - **Only running is judged.** A walk recorded as a hike, or a run recorded as a walk, is left as the device wrote it.
 - **The athlete profile is unchanged.** It is versioned from the recorded sport, because an activity started on the running profile carries that profile's settings whatever the athlete then did.

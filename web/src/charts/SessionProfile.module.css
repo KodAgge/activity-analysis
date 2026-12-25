@@ -43,7 +43,7 @@
 /*
  * Warm-up and cool-down: one slate tone on every kind, never a tint of
  * `--kind`, which on an interval session read as faded work. `--ink-dim`
- * holds 3:1 against `--raised` and `--page` (5.13 and 4.39), which
+ * holds 3:1 against `--raised` and `--page` (6.19 and 5.30), which
  * `SessionProfile.test.tsx` checks; recovery is the lighter `--chart-rule`,
  * told apart from it by lightness.
  */
@@ -55,7 +55,7 @@
   fill: var(--kind);
 }
 
-/* Strides: the darkest ink, a thin spike that reads apart from every kind's colour. */
+/* Strides: the strongest ink, a thin spike that reads apart from every kind's colour. */
 .strides {
   fill: var(--ink);
 }
@@ -97,9 +97,8 @@
 
 .axisLabel {
   fill: var(--ink);
-  font-family: inherit;
-  font-size: var(--text-small);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption);
+  font-family: var(--font-figures);
 }
 
 .setLabel {
@@ -115,7 +114,7 @@
  * draws its own: out of flow, so it adds no height however tall it gets.
  * It stands on the panel's foot beside the pointer or the focused segment,
  * `left` from `sessionProfileMath.readoutBeside`, and grows upward: below
- * the panel it would cover the key, and hung over the top the detail
+ * the panel it would cover what follows it, and hung over the top the detail
  * sheet's own scroll edge would cut it off.
  */
 .readout {
@@ -137,8 +136,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .readoutRow {
@@ -149,7 +146,7 @@
   font-variant-numeric: proportional-nums;
 }
 
-/* Under the axis: the key. */
+/* Over the plot: the key. */
 .legend {
   display: flex;
   flex-wrap: wrap;

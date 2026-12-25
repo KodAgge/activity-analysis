@@ -11,8 +11,8 @@
 //   MEASURE_LAUNCH_ARGS='--use-gl=angle --use-angle=swiftshader' node scripts/measure-moment.mjs
 //
 // `vite preview` proxies `/api` the same way the dev server does
-// (`server.proxy` is honoured by `preview` too in this project's Vite
-// 8.2.2; there is no separate `preview.proxy` in vite.config.ts). Point it
+// (Vite's `preview` falls back to `server.proxy`;
+// there is no separate `preview.proxy` in vite.config.ts). Point it
 // elsewhere with MEASURE_BASE_URL, e.g. to compare against a different
 // commit's build served on a different port.
 //

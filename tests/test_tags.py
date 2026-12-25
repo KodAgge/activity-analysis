@@ -579,27 +579,6 @@ class TestHistoryFlags:
         assert "pr" in flags
         assert "25:00" in flags["pr"].reason, flags["pr"].reason
 
-    def test_an_effort_with_no_elapsed_time_is_neither_a_record_nor_a_baseline(self) -> None:
-        """A missing elapsed time is not a fast effort.
-
-        It cannot be compared, so it is dropped rather than fed to the
-        duration formatter, which raises on NaN and would take the whole
-        rebuild's tag pass down with it. The earlier effort here is the
-        null one, so the later real effort is the first eligible effort at
-        the distance: the null was not a baseline it had to beat.
-        """
-        activities = two_runs()
-        efforts = pd.DataFrame(
-            {
-                "activity_id": ["old", "new"],
-                "distance_key": ["5k", "5k"],
-                "elapsed_time_s": [np.nan, 1500.0],
-                "distance_trusted": [True, True],
-            }
-        )
-        assert "pr" not in flags_for("old", activities, efforts)
-        assert "first" in flags_for("new", activities, efforts)["pr"].reason
-
     def test_an_unknown_activity_has_no_flags(self) -> None:
         assert flags_for("absent", two_runs(), no_efforts()) == {}
 

@@ -1,126 +1,148 @@
 /*
- * See `Stat.tsx` for what was measured off the reference screenshots and
- * where. Everything here is a token; a one-off size in this file would be
- * the thing the type scale exists to remove.
+ * A label over a number, the one build of it in the app. `Stat.tsx` says
+ * what the reference measures and what each prop is for.
+ *
+ * **A row aligns on its numbers.** Every group sets `align-items: baseline`,
+ * and the label keeps its own baseline to itself (`.label`), so a stat's
+ * baseline is its number's. The numbers of a row therefore share one line,
+ * every label ends on one line above them, and the captions start on one
+ * line under them, whichever label or caption wraps.
  */
-
 .group {
-  display: grid;
-  /*
-   * Six tracks, so a row can be thirds, two-thirds-and-a-third, or halves
-   * and still run gutter to gutter. See `Stat.tsx` for why a fixed
-   * three-wide grid could not, and why a group should build its rows out
-   * of thirds rather than mixing thirds with halves.
-   *
-   * Not `auto-fit`/`minmax`: that makes the column count a function of the
-   * container's width, so the same five stats sat three across on one
-   * screen and two across on the next, and neither matched the reference's
-   * own count.
-   *
-   * The row gap is the whole gap between two rows here, because a group
-   * with no caption anywhere reserves no caption line (see `.reserved`).
-   * 16px measures about 24px of ink between a value and the label under
-   * it, against the 21.7dp the reference runs between its own two stat
-   * rows (`activity-detail-map-hero-and-sheet.jpg`, value ink ending at
-   * y 1926 and the next label starting at 1991, at 3x on a 360dp phone).
-   * That figure is the activity feed card's, measured there first and true
-   * of the detail screen's grid for the same reason: same component, same
-   * two rows, same absence of captions.
-   */
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--space-4);
+  align-items: baseline;
+  gap: var(--space-4) var(--stat-column-gap, var(--space-4));
   margin: 0;
 }
 
 /*
- * A group in which at least one stat carries a caption, which `StatGroup`
- * decides from its own children - see `Stat.tsx`.
- *
- * Its rows are 21px taller, because every stat in it holds the caption
- * line open (`.reserved`), so the gap between them comes back down to 8px:
- * the two together put about 44px between one row's value baseline and the
- * next row's label baseline, against the 34pt - about 36px at our width -
- * the reference runs between blocks.
+ * Six tracks, so a row can be thirds or halves and still run gutter to
+ * gutter; see `share` in `Stat.tsx`. Not `auto-fit`/`minmax`, which makes
+ * the column count a function of the container's width, so the same five
+ * stats sat three across on one screen and two on the next.
  */
-.captioned {
-  row-gap: var(--space-2);
+.shares {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
-.third {
+.shares > .third {
   grid-column: span 2;
 }
 
-/* Two of the three columns, gap included, so a `two-thirds` beside a
-   `third` puts both rows' cells on the same column edges. */
-.twoThirds {
-  grid-column: span 4;
-}
-
-.half {
+.shares > .half {
   grid-column: span 3;
 }
 
-.full {
+.shares > .full {
   grid-column: 1 / -1;
 }
 
 /*
+ * As many figures of at least 6rem as fit share a line. A flex row rather
+ * than equal columns: a figure is never narrower than its number, which
+ * does not wrap, so a wide one such as `44:15 to 51:40` takes the room it
+ * needs or moves to the next line instead of printing over its neighbour.
+ */
+.fit {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.fit > .stat {
+  flex: 1 0 6rem;
+  min-width: auto;
+}
+
+.fit .value {
+  white-space: nowrap;
+}
+
+/* The columns of the thing the row stands over or in, which the caller
+   names in `--stat-columns`. */
+.columns {
+  display: grid;
+  grid-template-columns: var(--stat-columns);
+}
+
+/*
  * Deliberately no fill, no border, no radius and no horizontal padding.
- * The stat is text on the page. See `Stat.tsx`.
+ * The stat is text on whatever it stands on. See `Stat.tsx`.
  */
 .stat {
   min-width: 0;
 }
 
 /*
- * The caption's height, held open on a stat that has no caption *in a
- * group where something else does*, so every stat in a row is the same
- * object.
+ * `contain: layout` is what aligns a row on its numbers: a box with layout
+ * containment gives its parent no baseline, so the stat takes the next one
+ * down, its number's.
  *
- * Two neighbouring cells coming out different heights - one with a caption
- * and one without - was named by both round-1 critics. The reservation is
- * padding on the wrapper rather than an empty `<dd>`: an empty description
- * is a real thing in the accessibility tree, and this is a layout concern.
- *
- * It is conditional on the group, not on the stat, because a group where
- * no stat has a caption has no ragged row to prevent and reserving there
- * is pure dead air: on the activity detail screen at 412px it made the row
- * pitch 71.9px against a reference 56, and left 21px of nothing above the
- * rule under the last row. `StatGroup` decides; no caller passes a flag,
- * because a caller who forgot one would get exactly the raggedness this
- * exists to remove.
- *
- * It is `.detail`'s own line box plus its top margin, restated from the
- * same tokens so the two cannot drift - `--text-label` here because that
- * is what `.detail` is set at.
+ * Medium, where the reference's own labels measure 400: our stats carry a
+ * caption and the reference's never do, and at 400 dim grey above the value
+ * and below it the two read as the same object on opposite sides of the
+ * number. Weight is the axis left, since the palette has one dim ink and
+ * 11px is the type floor.
  */
-.reserved {
-  padding-bottom: calc(var(--space-1) + var(--text-label) * var(--leading-body));
-}
-
 .label {
+  contain: layout;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
   margin: 0;
   color: var(--ink-dim);
   font-size: var(--text-label);
-  /*
-   * Medium, where the reference's own labels measure 400.
-   *
-   * A deliberate deviation, and the reason is that our stats carry a
-   * caption and the reference's never do: at 400 dim grey above the value
-   * and 400 dim grey below it, the two read as the same object on opposite
-   * sides of the number, which both round-1 critics said in the same
-   * words. The palette has one dim ink and fading it would fail contrast,
-   * and 11px is this project's type floor - which is also why label and
-   * caption now share a size (see `.detail`) - so weight is the axis
-   * left: 500 above, 700 for the value, 400 below.
-   */
   font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
+}
+
+/* The label or the detail and the longest it may take, unseen, in one cell:
+   as many lines as the longer needs; `room` in `Stat.tsx`. */
+.label[data-room],
+.detail[data-room] {
+  display: grid;
+}
+
+.label[data-room] > span,
+.label[data-room]::after,
+.detail[data-room] > span,
+.detail[data-room]::after {
+  grid-row: 1;
+  grid-column: -2 / -1;
+}
+
+/* An icon keeps its place before both. */
+.label[data-room]:has(> .icon) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.label[data-room]::after,
+.detail[data-room]::after {
+  content: attr(data-room);
+  visibility: hidden;
+}
+
+/* One icon size per number size, 16 px here and 18 px in `.lg`. The
+   negative margin keeps a label's line the height of its text, so a row
+   whose labels carry icons is no taller than one whose labels do not. */
+.icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin-block: -0.125rem;
+}
+
+.lg .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-block: -0.1875rem;
 }
 
 /*
  * The one measured step between a stat's name and its number: 10.4 pt in
  * the reference, `--stat-gap` here. Nothing else separates them.
+ *
+ * A value wider than its column wraps rather than printing over its
+ * neighbour, and the row still aligns on its first line.
  */
 .value {
   margin: var(--stat-gap) 0 0;
@@ -128,49 +150,72 @@
   font-size: var(--text-stat);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  /* Not `tabular-nums`. A stat value is a single headline number, not a
-     column, and tabular figures buy alignment at the cost of fitting -
-     which is the wrong trade when nothing is being aligned. The `.mono`
-     class in global.css is still right for a column of times. */
+  /* Not `tabular-nums`: a stat value is a single headline number, not a
+     column. */
   font-variant-numeric: proportional-nums;
   letter-spacing: -0.01em;
 }
 
-.number {
-  /* Nothing of its own: it exists so the unit beside it can differ, and so
-     a value can be styled without the unit inheriting it. */
-  white-space: nowrap;
+/* The width of the widest text the value may take, with no height and
+   nothing printed; `room` in `Stat.tsx`. */
+.value[data-room]::after {
+  content: attr(data-room);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
-/*
- * At `1em` and `--weight-bold` this is the same size and weight as the
- * number in front of it, which is what the reference does - see the
- * measurements in `Stat.tsx`. The tokens are the seam for a screen that
- * has to differ.
- */
+/* The second of the two sizes, for a figure that heads its section or
+   card: a clear step over the heading above it. */
+.lg .value {
+  font-size: var(--text-stat-lg);
+}
+
+/* The one unit style: dim, at one size beside either number, so the number
+   is the reading and `spm per m/s` is not. */
 .unit {
-  font-size: var(--stat-unit-size);
-  font-weight: var(--stat-unit-weight);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+}
+
+/* A sentence standing where a number is missing, read as a line. */
+.group .sentence {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  letter-spacing: 0;
+}
+
+/* A comparison: the caption's size, with the amount in ink so it is read
+   before what it is against. One colour for up and down; see `Stat.tsx`. */
+.change {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  line-height: var(--leading-body);
+  text-wrap: pretty;
+}
+
+.amount {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
   white-space: nowrap;
 }
 
+.arrow {
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-right: 0.125rem;
+  vertical-align: -0.125rem;
+}
+
 /*
- * The caption: `--text-label`, the same size as the label above the value,
- * at `--weight-regular`.
- *
- * Same size on purpose. At `--text-caption` it was one pixel of cap height
- * off the label - "cap-height 9 against a cap-height 10 label, which is a
- * wobble rather than a step" (round-3 critic) - and a step that small is
- * read as a misalignment rather than as a level. The rungs below 12px are
- * spoken for: 11px is this project's measured type floor, so there is no
- * real step to take, and the honest move is to stop implying one. The
- * three tiers of a stat are then value 18/700 ink, label 12/500 dim,
- * caption 12/400 dim - one axis, moving one way, twice.
- *
- * `balance` splits a caption that does wrap across its lines evenly rather
- * than orphaning its last word. Nothing in the rail wraps at the shares it
- * uses (checked at 412px: "through 10 November 2025" in a two-thirds cell,
- * "weeks with a run" in a third); this is the guard for the next group.
+ * The caption: the label's size at the regular weight. A smaller size was
+ * one pixel of cap height off the label, which reads as a misalignment
+ * rather than as a level. `balance` keeps a caption that wraps from
+ * orphaning its last word.
  */
 .detail {
   margin: var(--space-1) 0 0;
@@ -179,4 +224,13 @@
   font-weight: var(--weight-regular);
   line-height: var(--leading-body);
   text-wrap: balance;
+}
+
+/* The lines of a detail whose room is kept, spaced as two details are. */
+.line {
+  display: block;
+}
+
+.line + .line {
+  margin-top: var(--space-1);
 }

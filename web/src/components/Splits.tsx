@@ -4,6 +4,7 @@ import type { components } from '../api/schema'
 import { cadence, distance, duration, elevationChange, heartRate, netElevationChange, pace } from '../format'
 import { Absent } from './Absent'
 import styles from './Splits.module.css'
+import { Segmented } from './Segmented'
 import type { ClassifiedLap, LapRole, PaceScale } from './splitsMath'
 import { paceBarScale, paceBarWidthPercent, perKilometreSplits, rolesFromPattern } from './splitsMath'
 
@@ -11,7 +12,7 @@ type Lap = components['schemas']['Lap']
 
 function lapsTabLabel(laps: Lap[], repCount: number | null): string {
   if (repCount !== null) return `Laps · ${repCount} rep${repCount === 1 ? '' : 's'}`
-  return `Laps · ${laps.length} lap${laps.length === 1 ? '' : 's'}`
+  return `Laps · ${laps.length}`
 }
 
 function kmTabLabel(splitCount: number | null): string {
@@ -28,13 +29,23 @@ interface RowData {
   key: string
   label: string
   distanceM: number | null
-  elapsedS: number | null
+  movingS: number | null
+  /** What the row's time leaves out, named beside it from `SHOWN_STOP_S`. */
+  stoppedS: number | null
   avgSpeedMps: number | null
   avgHrBpm: number | null
   avgCadenceSpm: number | null
   elevationChangeM: number | null
   role: LapRole
   partial: boolean
+}
+
+/** A stop that runs over a row's end can leave a second or two in the next row, which is not worth naming there. */
+const SHOWN_STOP_S = 5
+
+/** What a lap's moving time leaves out of its elapsed time. */
+function lapStoppedS(lap: Lap): number | null {
+  return lap.moving_time_s === null || lap.elapsed_time_s === null ? null : lap.elapsed_time_s - lap.moving_time_s
 }
 
 const ROLE_CLASS: Record<LapRole, string> = {
@@ -73,6 +84,10 @@ interface SplitColumn {
   numeric?: boolean
   /** A column whose header names something the cell shows visually. */
   headerHidden?: boolean
+  /** A column a phone leaves out, so split, pace, bar and heart rate fit it. */
+  wideOnly?: boolean
+  /** Added to the column's cells. */
+  className?: string
   render: (row: RowData, scale: PaceScale) => ReactNode
 }
 
@@ -80,29 +95,34 @@ const SPLIT_COLUMNS: SplitColumn[] = [
   {
     key: 'split',
     header: 'Split',
-    render: (row) => (
-      <>
-        {row.label}
-        {row.partial && <span className={styles.partialTag}>partial</span>}
-      </>
-    ),
+    render: (row) => row.label,
   },
   {
     key: 'distance',
     header: 'Distance',
     numeric: true,
+    wideOnly: true,
     render: (row) => distance(row.distanceM),
   },
   {
     key: 'time',
     header: 'Time',
     numeric: true,
-    render: (row) => duration(row.elapsedS),
+    wideOnly: true,
+    render: (row) => (
+      <>
+        {duration(row.movingS)}
+        {row.stoppedS !== null && row.stoppedS >= SHOWN_STOP_S && (
+          <span className={styles.stopped}> +{duration(row.stoppedS)} stopped</span>
+        )}
+      </>
+    ),
   },
   {
     key: 'pace',
     header: 'Pace',
     numeric: true,
+    className: styles.pace,
     render: (row) => pace(row.avgSpeedMps),
   },
   {
@@ -138,15 +158,21 @@ const SPLIT_COLUMNS: SplitColumn[] = [
     key: 'cadence',
     header: 'Cadence',
     numeric: true,
+    wideOnly: true,
     render: (row) => cadence(row.avgCadenceSpm),
   },
   {
     key: 'elevation',
     header: 'Elevation',
     numeric: true,
+    wideOnly: true,
     render: (row) => elevationChange(row.elevationChangeM),
   },
 ]
+
+function cellClass(...classes: (string | false | undefined)[]): string | undefined {
+  return classes.filter(Boolean).join(' ') || undefined
+}
 
 function SplitTable({ rows, elevationHeaderTitle }: { rows: RowData[]; elevationHeaderTitle: string }) {
   // Every row takes part on equal terms, roles included. Why the lap roles
@@ -163,7 +189,7 @@ function SplitTable({ rows, elevationHeaderTitle }: { rows: RowData[]; elevation
               <th
                 key={column.key}
                 title={column.key === 'elevation' ? elevationHeaderTitle : undefined}
-                className={column.numeric ? styles.numericHeader : undefined}
+                className={cellClass(column.numeric && styles.numericHeader, column.wideOnly && styles.wideOnly)}
               >
                 {column.headerHidden === true ? (
                   <span className={styles.srOnly}>{column.header}</span>
@@ -178,7 +204,14 @@ function SplitTable({ rows, elevationHeaderTitle }: { rows: RowData[]; elevation
           {rows.map((row) => (
             <tr key={row.key} data-role={row.role} data-partial={row.partial} className={ROLE_CLASS[row.role]}>
               {SPLIT_COLUMNS.map((column) => (
-                <td key={column.key} className={column.numeric ? `mono ${styles.numeric}` : undefined}>
+                <td
+                  key={column.key}
+                  className={cellClass(
+                    column.numeric && `figures ${styles.numeric ?? ''}`,
+                    column.wideOnly && styles.wideOnly,
+                    column.className,
+                  )}
+                >
                   {column.render(row, scale)}
                 </td>
               ))}
@@ -194,8 +227,10 @@ export interface SplitsStreams {
   t: number[]
   distanceM: (number | null)[]
   hrBpm: (number | null)[]
+  hrRecordedBpm: (number | null)[]
   cadenceSpm: (number | null)[]
   altitudeM: (number | null)[]
+  paused: (boolean | null)[]
 }
 
 export interface SplitsProps {
@@ -209,7 +244,7 @@ export interface SplitsProps {
   laps: Lap[]
   /**
    * Whether `derived.tags` carries a `kind: "effort", tag: "intervals"`
-   * row - the intervals-tag rule, and the *only* input that
+   * row - the intervals-tag rule, and the input that
    * decides which tab leads. Not derived from `repCount` being non-null:
    * that is true only of an `intervals` row today, but a predicate that
    * actually reads `tag === 'intervals'` stays correct even if some other
@@ -243,40 +278,28 @@ export interface SplitsProps {
    * reason. `null` when there is no such reason.
    */
   streamsFailureReason: string | null
+  /** Placement from the caller, added to the section's own class. */
+  className?: string
 }
 
-/** The leading tab for a freshly-seen activity, per the intervals-tag rule. */
-function leadingTab(isIntervalsSession: boolean): 'laps' | 'km' {
-  return isIntervalsSession ? 'laps' : 'km'
-}
+type SplitsTab = 'laps' | 'km'
 
 /**
- * The splits section: recorded laps and per-kilometre splits as two tabs
- * over the same run.
+ * The splits section: recorded laps and per-kilometre splits, one at a time
+ * under a switch on the title's line.
  *
- * Which tab **leads** is decided once per activity, from `isIntervalsSession`
- * alone - never from how many laps are manual, a rule tried first and
- * rejected (recovery presses on an interval session are manual; the reps themselves are usually
- * distance-triggered auto-laps). The other tab stays one click away either
- * way. The per-kilometre math and the lap rep/recovery lookup both live in
- * `splitsMath.ts`, kept pure and independently testable, the same split
- * `charts/streamPanelMath.ts` draws for `StreamPanel`.
+ * Which one **leads** is decided from `isIntervalsSession` alone - never
+ * from how many laps are manual, a rule tried first and rejected (recovery
+ * presses on an interval session are manual; the reps themselves are usually
+ * distance-triggered auto-laps) - except where the 1 Hz grid is missing,
+ * which leaves only the laps to show. The per-kilometre math and the lap
+ * rep/recovery lookup both live in `splitsMath.ts`, kept pure and
+ * independently testable, the same split `charts/streamPanelMath.ts` draws
+ * for `StreamPanel`.
  *
- * **The leading tab is reset whenever `activityId` changes, and only then.**
- * An earlier version picked it once, in `useState`'s initialiser, which
- * only ever runs on a component's first mount. `ActivityDetail` renders
- * `Splits` at a fixed position with no `key`, and the query client holds
- * `staleTime: Infinity`, so revisiting an already-cached activity reused the
- * same mounted instance and carried over whatever tab a *previous* activity
- * had been left on - reversing the intervals-tag rule on the second visit rather than the
- * first. This compares `activityId` against the id the current tab
- * selection was made for on every render (the standard React pattern for
- * "adjust state when a prop changes", called during render rather than in
- * an effect so the stale tab is never actually painted) and resets to
- * `leadingTab(isIntervalsSession)` the moment they disagree - which also
- * means a reader who switches tabs and then triggers some unrelated
- * re-render (new data for the *same* activity, say) keeps whatever tab they
- * chose, because `activityId` has not moved.
+ * **The reader's choice holds for the activity it was made on.** The
+ * component can stay mounted between two activities, and a choice carried
+ * over would reverse the rule on the next one.
  */
 export function Splits({
   activityId,
@@ -287,35 +310,38 @@ export function Splits({
   streams,
   streamsAbsentReason,
   streamsFailureReason,
+  className,
 }: SplitsProps) {
   const splits = useMemo(
     () =>
       streams === null
         ? null
-        : perKilometreSplits(streams.t, streams.distanceM, streams.hrBpm, streams.cadenceSpm, streams.altitudeM),
+        : perKilometreSplits(
+            streams.t,
+            streams.distanceM,
+            streams.hrBpm,
+            streams.hrRecordedBpm,
+            streams.cadenceSpm,
+            streams.altitudeM,
+            streams.paused,
+          ),
     [streams],
   )
 
   const classifiedLaps = useMemo(() => rolesFromPattern(laps, repPattern), [laps, repPattern])
 
-  const [tabState, setTabState] = useState<{ activityId: string; tab: 'laps' | 'km' }>(() => ({
-    activityId,
-    tab: leadingTab(isIntervalsSession),
-  }))
-  if (tabState.activityId !== activityId) {
-    setTabState({ activityId, tab: leadingTab(isIntervalsSession) })
-  }
-  const activeTab = tabState.activityId === activityId ? tabState.tab : leadingTab(isIntervalsSession)
-
-  function selectTab(tab: 'laps' | 'km') {
-    setTabState({ activityId, tab })
-  }
+  // The intervals-tag rule, unless the grid is missing and only the laps can be shown.
+  const unavailable = streamsAbsentReason !== null || streamsFailureReason !== null
+  const leading: SplitsTab = isIntervalsSession || (unavailable && laps.length > 0) ? 'laps' : 'km'
+  const [chosen, setChosen] = useState<{ activityId: string; tab: SplitsTab } | null>(null)
+  const activeTab = chosen !== null && chosen.activityId === activityId ? chosen.tab : leading
 
   const lapRows: RowData[] = classifiedLaps.map((classified) => ({
     key: `lap-${String(classified.lap.lap_index)}`,
     label: lapRoleLabel(classified),
     distanceM: classified.lap.distance_m,
-    elapsedS: classified.lap.elapsed_time_s,
+    movingS: classified.lap.moving_time_s ?? classified.lap.elapsed_time_s,
+    stoppedS: lapStoppedS(classified.lap),
     avgSpeedMps: classified.lap.avg_speed_mps,
     avgHrBpm: classified.lap.avg_hr_bpm,
     avgCadenceSpm: classified.lap.avg_cadence_spm,
@@ -329,7 +355,8 @@ export function Splits({
       key: `km-${String(split.index)}`,
       label: split.partial ? 'Partial' : `Km ${String(split.index)}`,
       distanceM: split.distanceM,
-      elapsedS: split.elapsedS,
+      movingS: split.movingS,
+      stoppedS: split.stoppedS,
       avgSpeedMps: split.avgSpeedMps,
       avgHrBpm: split.avgHrBpm,
       avgCadenceSpm: split.avgCadenceSpm,
@@ -339,26 +366,19 @@ export function Splits({
     })) ?? null
 
   return (
-    <div className={styles.splits}>
-      <div className={styles.tabs} role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'laps'}
-          className={activeTab === 'laps' ? styles.tabActive : styles.tab}
-          onClick={() => selectTab('laps')}
-        >
-          {lapsTabLabel(laps, repCount)}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'km'}
-          className={activeTab === 'km' ? styles.tabActive : styles.tab}
-          onClick={() => selectTab('km')}
-        >
-          {kmTabLabel(kmRows?.length ?? null)}
-        </button>
+    <section className={className === undefined ? styles.splits : `${styles.splits} ${className}`} aria-labelledby="section-splits">
+      <div className={styles.head}>
+        <h2 id="section-splits">Splits</h2>
+        <Segmented
+          legend="Split the run by"
+          legendHidden
+          options={[
+            { value: 'laps', label: lapsTabLabel(laps, repCount) },
+            { value: 'km', label: kmTabLabel(kmRows?.length ?? null) },
+          ]}
+          value={activeTab}
+          onChange={(tab) => setChosen({ activityId, tab })}
+        />
       </div>
 
       {activeTab === 'laps' &&
@@ -380,6 +400,6 @@ export function Splits({
         ) : (
           <SplitTable rows={kmRows} elevationHeaderTitle={ELEVATION_HEADER_TITLE.km} />
         ))}
-    </div>
+    </section>
   )
 }

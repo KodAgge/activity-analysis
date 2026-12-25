@@ -1,39 +1,12 @@
 /*
- * The accumulated card, `PlanAccumulated.tsx`. A card of its own, full
- * width, so it carries no pair's subgrid: its parts stack in the card as
+ * Planned against run, added up. Its parts stack in the card as
  * `PlanVolume.module.css`'s do.
  */
-.views {
+.chart {
   /* The progress dashes' two tones, as weekly distance's bars take them. */
   --accumulated-planned: color-mix(in srgb, var(--chart-rule) 50%, var(--border));
   --accumulated-run: var(--ink);
-}
 
-/* The switch's chosen segment in ink: on this page the accent red is the
-   intervals' colour. */
-.switch {
-  --segmented-accent: var(--ink);
-}
-
-/* One view shows at a time; the switch on the title's line picks it. */
-.views[data-view='distance'] .load,
-.views[data-view='load'] .distance {
-  display: none;
-}
-
-/* On paper distance shows, whichever view is chosen, and the switch is left off. */
-@media print {
-  .views[data-view] .distance {
-    display: block;
-  }
-
-  .views[data-view] .load,
-  .switch {
-    display: none;
-  }
-}
-
-.chart {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -59,15 +32,14 @@
 }
 
 .rule {
-  stroke: var(--border);
+  stroke: var(--chart-rule);
   stroke-width: 1;
 }
 
 .axisLabel {
   fill: var(--ink-dim);
   font-family: inherit;
-  font-size: var(--text-label);
-  /* Proportional: tabular figures space out the comma and the period. */
+  font-size: var(--text-caption);
   font-variant-numeric: proportional-nums;
 }
 
@@ -83,6 +55,11 @@
 
 .run {
   stroke: var(--accumulated-run);
+}
+
+/* Other cardio, in the colour the calendar draws other sports in. */
+.other {
+  stroke: var(--other-cardio);
 }
 
 /* Where the run line ends: a dotted rule, quieter than either line. */
@@ -130,9 +107,6 @@
   background: var(--accumulated-run);
 }
 
-/* `print-color-adjust`, so the grey line and its swatch print. */
-@media print {
-  .views {
-    print-color-adjust: exact;
-  }
+.swatchOther {
+  background: var(--other-cardio);
 }

@@ -6,21 +6,17 @@ import {
   accumulatedDistance,
   accumulatedLoad,
   bestEffortsRate,
-  checkpointRows,
   expectedAt,
   expectedRate,
   gapWords,
   kilometres,
   marginWords,
-  measuredMoveWords,
   planGap,
   plannedShares,
   raceDayState,
-  rateWords,
-  sessionCounts,
-  sessionDetailWords,
   sessionMark,
   weekSessionMarks,
+  trendWords,
 } from './planProgressMath'
 import type { RunLoad } from './planLoadMath'
 import type { SessionState } from './planMath'
@@ -30,11 +26,11 @@ type S = components['schemas']
 const day = calendarDayOfDate
 
 function session(id: string, date: string, over: Partial<S['Session']> = {}): S['Session'] {
-  return { id, date, kind: 'easy', title: id, description: '', steps: [], ...over }
+  return { id, date, kind: 'easy', title: id, description: '', rules: [], steps: [], ...over }
 }
 
 function week(start: string, sessions: S['Session'][], over: Partial<S['Week']> = {}): S['Week'] {
-  return { start_date: start, phase: 'build', focus: '', planned_distance_m: 0, detailed: true, sessions, ...over }
+  return { start_date: start, phase: 'build', focus: '', planned_distance_m: 0, detailed: true, rules: [], sessions, ...over }
 }
 
 function plan(weeks: S['Week'][], over: Partial<S['PlanVersion']> = {}): S['PlanVersion'] {
@@ -64,12 +60,15 @@ function point(date: string, bestEffortsS: number | null): S['PredictionHistoryP
   }
 }
 
-function runLoad(date: string, trimp: number | null): RunLoad {
+function runLoad(date: string, trimp: number | null, sport = 'running'): RunLoad {
   return {
     activity_id: date,
     local_date: date,
     lthr_bpm: 170,
+    sport,
     trimp,
+    trimp_estimated: 0,
+    hr_left_out_s: null,
     rest_bpm: 50,
     max_bpm: 200,
     rest_from_setting: false,
@@ -114,10 +113,22 @@ describe('planGap', () => {
     expect(gap).toEqual({ day: day('2027-01-06'), measuredS: 1293, expectedS: 1290, gapS: 3 })
   })
 
-  it('is null when the newest point has no best-efforts time or falls off the line', () => {
-    expect(planGap(line, [point('2027-01-06', null)])).toBeNull()
-    expect(planGap(line, [point('2027-01-20', 1280)])).toBeNull()
-    expect(planGap(line, [])).toBeNull()
+  it('reads the last point on or before the race once runs have come after it', () => {
+    const gap = planGap(line, [point('2027-01-06', 1293), point('2027-01-11', 1278), point('2027-01-12', 1270)])
+    expect(gap).toEqual({ day: day('2027-01-11'), measuredS: 1278, expectedS: 1280, gapS: -2 })
+  })
+
+  it('is on plan for a version just written, on the run its line starts from', () => {
+    expect(planGap(line, [point('2027-01-01', 1300)])).toEqual({ day: day('2027-01-01'), measuredS: 1300, expectedS: 1300, gapS: 0 })
+  })
+
+  it('is null without a run on the line, and when the newest on it has no best-efforts time', () => {
+    for (const history of [[], [point('2026-12-31', 1310), point('2027-01-12', 1270)], [point('2027-01-01', null)]]) {
+      expect(planGap(line, history)).toBeNull()
+    }
+    const unmeasured = [point('2027-01-02', 1310), point('2027-01-06', null)]
+    expect(planGap(line, unmeasured)).toBeNull()
+    expect(planGap([], [point('2027-01-02', 1310)])).toBeNull()
   })
 })
 
@@ -163,17 +174,24 @@ describe('words', () => {
     expect(gapWords(-8)).toBe('8 s ahead of plan')
     expect(gapWords(0.3)).toBe('On plan')
     expect(gapWords(65)).toBe('1:05 behind plan')
-    expect(rateWords(-9.6)).toBe('10 s a week')
-    expect(measuredMoveWords(1.2)).toBe('improved 1 s a week')
-    expect(measuredMoveWords(-2)).toBe('slowed 2 s a week')
-    expect(measuredMoveWords(0.2)).toBe('held level')
-    expect(marginWords(690, 685.4)).toBe('5 s inside')
-    expect(marginWords(690, 702)).toBe('12 s outside')
-    expect(marginWords(690, 690.3)).toBe('On target')
+    expect(gapWords(-3725)).toBe('1:02:05 ahead of plan')
+    expect(trendWords(8.4, 1.2)).toBe(
+      'The plan expects the trend to improve 8 s a week from here to the race. The trend improved 1 s a week over the last 4 weeks.',
+    )
+    expect(trendWords(-9.6, -2)).toBe(
+      'The plan expects the trend to slow 10 s a week from here to the race. The trend slowed 2 s a week over the last 4 weeks.',
+    )
+    expect(trendWords(0.3, 0.2)).toBe(
+      'The plan expects the trend to hold level from here to the race. The trend held level over the last 4 weeks.',
+    )
+    expect(trendWords(null, null)).toBe('')
+    expect(marginWords(690, 685.4)).toBe('5 s inside target')
+    expect(marginWords(690, 702)).toBe('12 s outside target')
+    expect(marginWords(690, 690.3)).toBe('on target')
   })
 })
 
-describe('sessionMark and sessionCounts', () => {
+describe('sessionMark', () => {
   it('sets partial and missed apart from done', () => {
     expect(sessionMark(undefined)).toBe('todo')
     expect(sessionMark({ state: 'upcoming' })).toBe('todo')
@@ -184,28 +202,6 @@ describe('sessionMark and sessionCounts', () => {
     expect(sessionMark(judged('replaced'))).toBe('done')
     expect(sessionMark(judged('partial'))).toBe('partial')
     expect(sessionMark(judged('missed'))).toBe('missed')
-  })
-
-  it('counts running sessions decided so far, leaving out rest and those to come', () => {
-    const version = plan([
-      week('2027-01-25', [
-        session('a', '2027-01-25'),
-        session('b', '2027-01-26'),
-        session('r', '2027-01-27', { kind: 'rest' }),
-        session('c', '2027-01-28'),
-        session('d', '2027-01-29'),
-        session('e', '2027-01-30'),
-      ]),
-    ])
-    const states = new Map<string, SessionState>([
-      ['a', judged('done')],
-      ['b', judged('partial')],
-      ['r', judged('done')],
-      ['c', { state: 'missed' }],
-      ['d', { state: 'ran', runs: [] }],
-      ['e', { state: 'upcoming' }],
-    ])
-    expect(sessionCounts(version, states)).toEqual({ done: 2, partial: 1, missed: 1, due: 4 })
   })
 })
 
@@ -304,63 +300,19 @@ describe('accumulatedLoad', () => {
     expect(acc?.unplannedWeeks).toBe(1)
     expect(acc?.plannedByToday).toBe(30)
     expect(acc?.runSoFar).toBe(40)
+    expect(acc?.other).toEqual([])
+
+    // Tennis on the day of the plan's second run: a load of its own, and no
+    // run that would count that day's planned one as due.
+    const tennis = [runLoad('2027-01-25', 40), runLoad('2027-01-20', 70, 'tennis'), runLoad('2027-01-27', 95, 'tennis')]
+    const played = accumulatedLoad(version, tennis, day('2027-01-27'))
+    expect(played?.runSoFar).toBe(40)
+    expect(played?.other).toEqual([{ day: day('2027-01-27'), value: 95 }])
+    expect(played?.plannedByToday).toBe(30)
   })
 
   it('shares evenly when no session states a planned time', () => {
     expect(plannedShares([session('a', '2027-01-25'), session('b', '2027-01-26')])).toEqual([0.5, 0.5])
-  })
-})
-
-describe('checkpoint rows', () => {
-  const trial = session('tt', '2027-01-27', {
-    kind: 'time_trial',
-    steps: [{ role: 'work', repeat: 1, distance_m: 3000 }],
-  })
-  const later = session('tt2', '2027-02-10', { kind: 'time_trial', steps: [{ role: 'work', repeat: 1, distance_m: 3000 }] })
-  const run = activitySummaryFixture({ activity_id: 'run-tt' })
-
-  function version(checkpoints: S['Checkpoint'][]): S['PlanVersion'] {
-    return plan([week('2027-01-25', [trial]), week('2027-02-08', [later])], { checkpoints })
-  }
-
-  const states = new Map<string, SessionState>([['tt', { state: 'ran', runs: [run] }]])
-  const today = day('2027-01-30')
-
-  it("leaves a run checkpoint's time a dash until Claude records it, puts the race last and says what is to come", () => {
-    const v = version([
-      { session_id: 'tt2', description: '', target_time_s: 770 },
-      { session_id: 'tt', description: '', target_time_s: 690 },
-    ])
-    const rows = checkpointRows(v, states, null, today)
-    expect(rows.map((r) => [r.key, r.ranS, r.source, r.status])).toEqual([
-      ['tt', null, null, 'ran'],
-      ['tt2', null, null, 'upcoming'],
-      ['race', null, null, 'upcoming'],
-    ])
-    expect(rows.at(-1)).toMatchObject({ race: true, distanceM: 5000, targetS: 1200 })
-  })
-
-  it("takes Claude's recorded time", () => {
-    const v = version([{ session_id: 'tt', description: '', target_time_s: 690, result_time_s: 684.4 }])
-    const rows = checkpointRows(v, states, null, today)
-    expect(rows[0]).toMatchObject({ ranS: 684.4, source: 'recorded', status: 'ran' })
-  })
-
-  it("shows a missed checkpoint as missed and the race's result on its row", () => {
-    const v = version([{ session_id: 'tt', description: '', target_time_s: 690 }])
-    const missed = new Map<string, SessionState>([['tt', { state: 'missed' }]])
-    const rows = checkpointRows(v, missed, { achieved: true, time_s: 1190, note: '' } as S['RaceResult'], day('2027-02-22'))
-    expect(rows[0]).toMatchObject({ status: 'missed', ranS: null })
-    expect(rows.at(-1)).toMatchObject({ race: true, ranS: 1190, source: 'result', status: 'ran' })
-  })
-})
-
-describe('sessionDetailWords', () => {
-  it('says the partial and missed sessions apart, and nothing when every one was done', () => {
-    expect(sessionDetailWords({ done: 7, partial: 1, missed: 1, due: 9 })).toBe('1 partial, 1 missed')
-    expect(sessionDetailWords({ done: 7, partial: 2, missed: 0, due: 9 })).toBe('2 partial, none missed')
-    expect(sessionDetailWords({ done: 7, partial: 0, missed: 2, due: 9 })).toBe('2 missed')
-    expect(sessionDetailWords({ done: 9, partial: 0, missed: 0, due: 9 })).toBeNull()
   })
 })
 

@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-router'
 import type { RouterHistory } from '@tanstack/react-router'
 import { validatePlanSearch } from '../api/planSearch'
+import { PlanMethod } from '../views/PlanMethod'
 import { NotInSnapshot, SnapshotPlan, SnapshotShell } from './SnapshotApp'
 import type { SnapshotData } from './snapshotData'
 
@@ -20,6 +21,9 @@ import type { SnapshotData } from './snapshotData'
  * fragment, so the phone's back button still closes it. Any other route,
  * an activity a run chip links to or another goal, is the
  * not-in-snapshot page.
+ *
+ * `/plan/method`, how a plan is made, is the app's own page, drawn from the
+ * training rules the file embeds.
  *
  * The page's tabs are `?tab=` in the fragment too, so the phone's back
  * button steps back through them. The snapshot offers Summary, Progression
@@ -73,8 +77,14 @@ export function createSnapshotRouter(snapshot: SnapshotData, history: RouterHist
     component: () => <SnapshotPlan goalId={goalId} />,
   })
 
+  const planMethodRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/plan/method',
+    component: PlanMethod,
+  })
+
   return createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, planRoute, planGoalRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, planRoute, planGoalRoute, planMethodRoute]),
     history,
   })
 }

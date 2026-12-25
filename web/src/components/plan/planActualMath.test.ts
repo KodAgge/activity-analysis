@@ -22,7 +22,9 @@ function laps(distances: number[], triggers: string[] = []): Lap[] {
     start_time_utc: '2027-02-02T07:00:00Z',
     trigger: triggers[i] ?? 'manual',
     elapsed_time_s: d / 4,
+    moving_time_s: null,
     distance_m: d,
+    moving_distance_m: null,
     avg_speed_mps: 4,
     avg_hr_bpm: 150,
     max_hr_bpm: 160,
@@ -131,6 +133,18 @@ describe('alignLaps', () => {
     // A 1 km lap is 25% over 800 m.
     const long = laps([2500, 1000, 400, 800, 400, 800, 400, 800, 400, 800, 400, 800, 1500])
     expect(alignLaps(SIX_BY_800, long)).toEqual({ lined: false, reason: 'no-fit' })
+  })
+
+  it('has no reps to line up in an easy run whose laps do not add up to it, with or without strides', () => {
+    const easy = step('work', { distance_m: 6000 })
+    const long = laps([1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 200])
+    const none = { lined: false, reason: 'nothing-to-line-up' }
+    expect(alignLaps(session([easy]), long)).toEqual(none)
+    expect(alignLaps(session([easy, step('strides', { repeat: 4, duration_s: 20 })]), long)).toEqual(none)
+    // Laps that do fit still line up, and a tempo between a warm-up and a cool-down keeps its advice.
+    expect(alignLaps(session([easy]), laps([6000])).lined).toBe(true)
+    const tempo = session([step('warmup', { distance_m: 2000 }), step('work', { distance_m: 5000 }), step('cooldown', { distance_m: 1000 })])
+    expect(alignLaps(tempo, laps([2000, 3000, 1000]))).toEqual({ lined: false, reason: 'no-fit' })
   })
 
   it('does not line up a run auto-lapped every kilometre against reps that are not kilometres', () => {
@@ -791,6 +805,10 @@ describe('judgeStep', () => {
   it('reads a pace that prints as the range end as inside it', () => {
     // 1000/3.8462 is 259.998 s, printed 4:20; a rep at 260.4 s/km prints 4:20 too.
     expect(judgeStep(REP, [lap(1000, 260.4)]).pace).toEqual({ verdict: 'in', gapS: 0 })
+    // A stop inside a rep is not run slower, nor the 16 m the odometer drifted
+    // in it run faster; the time and distance beside it are still the watch's.
+    const stopped = judgeStep(REP, [{ ...lap(1016, 320.4), moving_time_s: 260.4, moving_distance_m: 1000 }])
+    expect(stopped).toMatchObject({ pace: { verdict: 'in', gapS: 0 }, elapsedS: 320.4, distanceM: 1016 })
   })
 
   it('judges heart rate on the peak, against a range and a ceiling', () => {
@@ -818,10 +836,10 @@ describe('judgeStep', () => {
 })
 
 describe('sessionTotals', () => {
-  it('sums the runs and weighs their heart rates by moving time', () => {
-    const a = activitySummaryFixture({ distance_m: 6000, moving_time_s: 1800, avg_hr_bpm: 140, max_hr_bpm: 160 })
-    const b = activitySummaryFixture({ distance_m: 4000, moving_time_s: 600, avg_hr_bpm: 180, max_hr_bpm: 190 })
-    expect(sessionTotals([a, b])).toEqual({ distanceM: 10000, movingS: 2400, speedMps: 10000 / 2400, avgHr: 150, peakHr: 190 })
+  it('sums the runs and weighs their heart rates by time, recorded rests counted', () => {
+    const a = activitySummaryFixture({ distance_m: 6000, moving_time_s: 1200, session_time_s: 1800, avg_hr_bpm: 140, max_hr_bpm: 160 })
+    const b = activitySummaryFixture({ distance_m: 4000, session_time_s: 600, avg_hr_bpm: 180, max_hr_bpm: 190 })
+    expect(sessionTotals([a, b])).toEqual({ distanceM: 10000, timeS: 2400, speedMps: 10000 / 2400, avgHr: 150, peakHr: 190 })
     expect(sessionTotals([{ ...a, avg_hr_bpm: null }]).avgHr).toBeNull()
   })
 })

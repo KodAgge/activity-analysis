@@ -76,6 +76,7 @@ interface CanvasSpyState {
   fillRect: { canvas: HTMLCanvasElement; x: number; y: number; generation: number }[]
   arc: { canvas: HTMLCanvasElement; x: number; y: number; radius: number; generation: number }[]
   fillText: { canvas: HTMLCanvasElement; text: string; x: number; y: number; generation: number }[]
+  verticalLine: { canvas: HTMLCanvasElement; x: number; generation: number }[]
 }
 
 declare global {
@@ -86,7 +87,7 @@ declare global {
 
 export async function installCanvasSpy(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const state: CanvasSpyState = { fillRect: [], arc: [], fillText: [] }
+    const state: CanvasSpyState = { fillRect: [], arc: [], fillText: [], verticalLine: [] }
     window.__canvasSpy = state
 
     // One counter per canvas: bumped on every `clearRect` seen on that
@@ -132,6 +133,23 @@ export async function installCanvasSpy(page: Page): Promise<void> {
     ): void {
       state.arc.push({ canvas: this.canvas, x, y, radius, generation: currentGeneration(this.canvas) })
       originalArc.call(this, x, y, radius, startAngle, endAngle, counterclockwise)
+    }
+
+    // A solid vertical line: a gridline or a tick mark. A pause band's edges
+    // are dashed, and uPlot strokes a series through a `Path2D`.
+    const penX = new Map<HTMLCanvasElement, number>()
+    const originalMoveTo = CanvasRenderingContext2D.prototype.moveTo
+    CanvasRenderingContext2D.prototype.moveTo = function (this: CanvasRenderingContext2D, x: number, y: number): void {
+      penX.set(this.canvas, x)
+      originalMoveTo.call(this, x, y)
+    }
+    const originalLineTo = CanvasRenderingContext2D.prototype.lineTo
+    CanvasRenderingContext2D.prototype.lineTo = function (this: CanvasRenderingContext2D, x: number, y: number): void {
+      if (penX.get(this.canvas) === x && this.getLineDash().length === 0) {
+        state.verticalLine.push({ canvas: this.canvas, x, generation: currentGeneration(this.canvas) })
+      }
+      penX.set(this.canvas, x)
+      originalLineTo.call(this, x, y)
     }
 
     const originalFillText = CanvasRenderingContext2D.prototype.fillText
@@ -242,4 +260,17 @@ export async function fillTextCalls(canvas: ElementHandle<HTMLCanvasElement>): P
       .map((call) => ({ text: call.text, x: call.x, y: call.y }))
   })
   return dedupeText(raw)
+}
+
+/**
+ * Where this canvas's vertical gridlines stand, in canvas pixels from the
+ * left, from its most recent complete draw only.
+ */
+export async function verticalLineXs(canvas: ElementHandle<HTMLCanvasElement>): Promise<number[]> {
+  const raw = await canvas.evaluate((el) => {
+    const onThisCanvas = (window.__canvasSpy?.verticalLine ?? []).filter((call) => call.canvas === el)
+    const latestGeneration = onThisCanvas.reduce((max, call) => Math.max(max, call.generation), 0)
+    return onThisCanvas.filter((call) => call.generation === latestGeneration).map((call) => Math.round(call.x))
+  })
+  return [...new Set(raw)].sort((a, b) => a - b)
 }

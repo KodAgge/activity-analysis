@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Phases 1 through 3 are implemented as of 2026-09-01**: ingestion, the canonical Parquet store, the derived layer, DuckDB views, the CLI, the read-only HTTP API and the React frontend.
 **Phase 4 is complete as of 2026-09-11**: the efficiency fits, cadence and heart rate at three reference paces plus aerobic decoupling, are computed as of 2026-09-05.
-The fitness series, the race predictions and the four phase 4 endpoints are computed and served as of 2026-09-06, and the Trends and Progression views that read them are built as of 2026-09-11.
+The fitness series, the race predictions and the four phase 4 endpoints are computed and served as of 2026-09-06, and the views that read them are built as of 2026-09-11.
 The Distributions view, a histogram of any of fifteen per-run variables with period, weekday, surface and year comparisons, is built and served by `GET /api/distributions` as of 2026-09-28.
 The territory backend is built as of 2026-10-02: `recompute` writes the ground every outdoor loop run encloses, computed with `shapely`, and `GET /api/territory` serves it; the `/territory` view that maps it is built as of 2026-10-03.
 The activity page's aerobic decoupling section, the percentage with each half's pace and heart rate, is built as of 2026-10-03, at `ANALYSIS_VERSION` 12.
@@ -14,8 +14,9 @@ A run slower than 9:00/km is counted as a walk as of 2026-10-06, at `ANALYSIS_VE
 The training plan is built as of 2026-11-14: the `/training-plan` skill writes and revises a plan through `activity-analysis plan`, stored under `data/plans/`, served by `GET /api/plans` and drawn at `/plan`.
 Plans steer by heart rate and plan in TRIMP as of 2026-11-15, at `ANALYSIS_VERSION` 15: `ingest` reads the daily resting heart rate from a Garmin export, `recompute` estimates the threshold heart rate from all-out efforts and weighs every run in Banister's TRIMP, and every plan week not yet ended carries planned zone minutes and an expected VO2max; the Trends view draws the weekly training load with fitness, fatigue and form.
 Plans carry the fitness, fatigue and form their planned load is expected to reach as of 2026-11-16: `plan propose` stamps them, `plan check` prints them for a draft without storing it, and the Plan view draws them against the measured weekly means.
-Predicted race times are drawn over time as of 2026-11-16, at `ANALYSIS_VERSION` 16: `recompute` stores a best-efforts and an ordinary-runs prediction VDOT on each `fitness_series` row, smoothed over 42 days, which replace the Riegel and Cameron models; `GET /api/predictions/history` serves them as times, and Trends, Progression and the Plan trajectory draw them.
-A HIIT session, which is how the watch records a Hyrox race, counts towards the training load as of 2026-12-08, at `ANALYSIS_VERSION` 24: it gets a `run_load` row and adds TRIMP but no distance; every other sport still adds nothing.
+Predicted race times are drawn over time as of 2026-11-16, at `ANALYSIS_VERSION` 16: `recompute` stores a best-efforts and an ordinary-runs prediction VDOT on each `fitness_series` row, smoothed over 42 days, which replace the Riegel and Cameron models; `GET /api/predictions/history` serves them as times, and Trends, Records and the Plan trajectory draw them.
+Tennis and the other racket sports, cycling, rowing, swimming, cross-country skiing, the cardio machines, Garmin's Cardio mode and HIIT, which is how the watch records a Hyrox race, count towards the training load as of 2026-12-25, at `ANALYSIS_VERSION` 37: a session gets a `run_load` row and adds TRIMP but no distance, `trimp_running` holds the runs' part, which is what a plan is compared with, and the gym, walks, hikes, golf, alpine skiing, climbing and any sport not named here add nothing.
+Heart rate the watch read wrong at the start of a run, before it found the pulse, is left out of every figure as of 2026-12-22, at `ANALYSIS_VERSION` 33, and only the training load estimates it: `recompute` records the stretch and its evidence in `hr_misreadings`, and the run's page says why.
 Measurements these documents attribute to "the real store" were taken on the maintainer's own Strava and Garmin Connect exports, ingested as of 2026-10-06: 2903 activities, 2901 of them from the Garmin files.
 345 are recorded as runs and 335 count as runs, resampled to 871939 rows at 1 Hz.
 
@@ -35,7 +36,8 @@ uv run activity-analysis recompute        # rebuild data/derived from data/canon
 # Both exit 1 if any file or activity failed, while still doing the rest of the work.
 uv run activity-analysis activities
 uv run activity-analysis info
-uv run activity-analysis serve          # HTTP API on 127.0.0.1:8000, read-only but for run efforts, plus web/dist at / when built
+uv run activity-analysis serve          # HTTP API on 127.0.0.1:8000, read-only but for run efforts and track lanes, plus web/dist at / when built
+uv run activity-analysis serve --planner # also the in-app planning chat and the Accept and Reject routes, which write (key in $ANTHROPIC_API_KEY or ~/anthropic/key.txt)
 uv run activity-analysis openapi        # dump the OpenAPI document; web/scripts/generate-api.sh's source
 uv run activity-analysis tiles           # fetch the basemap areas the stored runs need (sends each area's box to Protomaps)
 uv run activity-analysis athlete [--sex male|female] [--birth-date YYYY-MM-DD]  # show or set what age grades and VO2max norms read; recomputes after a change
@@ -61,7 +63,7 @@ Plotting raw cadence or raw average heart rate over time is what the incumbents 
 ## Stack
 
 Python 3.12 managed with `uv`.
-FastAPI, pandas, DuckDB querying canonical Parquet, `fitdecode` for FIT parsing, `typer` for the CLI, `shapely` for the territory geometry.
+FastAPI, pandas, DuckDB querying canonical Parquet, `fitdecode` for FIT parsing, `typer` for the CLI, `shapely` for the territory geometry, `anthropic` for the planning chat's calls to Claude.
 React and TypeScript via Vite for the frontend, with uPlot for the time-series charts and plain SVG where a chart needs per-point hit testing, TanStack Query and Router, and API types generated by `openapi-typescript`.
 MapLibre GL, `pmtiles` and `@protomaps/basemaps` render the route hero's basemap; `docs/reference/frontend.md` has how it is fetched, served and drawn.
 The `pmtiles` CLI, 1.31.2, is an external binary `activity-analysis tiles` needs on `PATH`, installed outside `uv` and `npm`.
@@ -84,16 +86,21 @@ data/raw/          unpacked export archives, single_runs/, garmin_api/ (what pul
 data/canonical/    activities.parquet, laps.parquet, streams/<activity_id>.parquet,
                    profile_observations.parquet, device_vo2max.parquet, resting_hr.parquet,
                    athlete_details.parquet
-   -> analysis/    resample(1 Hz) -> best_efforts -> efficiency fits -> predictions
+   -> analysis/    resample(1 Hz) -> leave out wrong heart rate -> best_efforts -> efficiency fits -> predictions
 data/derived/      CURRENT, naming the published <generation>/, which holds
                    streams_1hz/, activity_metrics.parquet, best_efforts.parquet,
                    activity_tags.parquet, zone_time.parquet, athlete_profile.parquet,
                    activity_efficiency.parquet, athlete_fit.parquet, fitness_series.parquet,
+                   race_scorecard.parquet, prediction_errors.parquet,
                    routes.parquet, route_runs.parquet, territory_claims.parquet,
                    territory_regions.parquet, territory_parts.parquet, activity_tracks.parquet,
+                   tracks.parquet, track_runs.parquet,
                    sport_reclassifications.parquet, distance_corrections.parquet,
+                   lap_corrections.parquet, hr_misreadings.parquet, lap_heart_rates.parquet,
+                   lap_moving_times.parquet,
                    threshold_readings.parquet, run_load.parquet, zone_time_estimated.parquet,
                    hr_histogram.parquet, training_load.parquet, training_load_weekly.parquet,
+                   ceiling_paces.parquet,
                    athlete.parquet, age_grades.parquet, device_vo2max_percentiles.parquet
    -> store/db.py  DuckDB views over both layers
    -> api/         FastAPI, JSON
@@ -104,14 +111,15 @@ data/basemap/      manifest.json, areas/<id>.pmtiles, assets/ (fetched by tiles,
 
 data/athlete.json  the athlete's sex and birth date setting (written by athlete, read by recompute)
 
-data/plans/        <goal_id>/index.json, v<NNN>.json, v<NNN>.context.json (written by plan, gitignored)
+data/plans/        <goal_id>/index.json, v<NNN>.json, v<NNN>.context.json (written by plan and serve --planner, gitignored)
    -> api/         read as files, not through DuckDB
 ```
 
 The point of the split is that a metric bugfix means rerunning `recompute`, not reparsing several thousand FIT files.
 Do not collapse these layers or add compute-on-read shortcuts in the API.
 That was considered and rejected: a metric computed on read is computed again on every request and can disagree with the same metric in the stored layer.
-One exception is the training load decayed from the last loaded run to today: the closed form of the last stored row, the rolling 7-day distance over the stored tail and the decayed days, and the last loaded run's week's means re-taken over its stored and decayed days, which read no canonical data and recompute no metric; `docs/reference/api.md` states its limit.
+One exception is a goal's odds, a plan's gap counted in the stored prediction errors, since `recompute` never reads a plan.
+The other is the training load decayed from the last loaded session to today: the closed form of the last stored row, the rolling 7-day distance over the stored tail and the decayed days, and the last loaded session's week's means re-taken over its stored and decayed days, which read no canonical data and recompute no metric; `docs/reference/api.md` states its limit.
 
 ## Domain constraints that are easy to get wrong
 
@@ -149,7 +157,7 @@ Version the table, but do not read anything physiological into the shape of its 
 
 **Records are irregularly sampled at 1 to 9 second intervals.**
 All rolling-window analysis runs on the resampled 1 Hz derived grid, never on raw records.
-A gap over 15 s across which the implied speed is under 0.5 m/s is a stop, and one over 120 s that is not a stop is an outage: stopped seconds leave moving time, outage seconds stay in it, neither reaches time in zone because heart rate is null across both, and the grid flags each with `paused` and `outage`.
+15 s or more under 0.5 m/s, recorded or across a gap, is a stop, and a gap over 120 s that is not a stop is an outage: stopped seconds leave moving time, outage seconds stay in it, heart rate is null across a gap of either kind but kept and counted in time in zone where the watch recorded a standstill, and the grid flags each with `paused` and `outage`.
 **The grid never holds distance across either.**
 Distance and position interpolate across every gap and only the sensor channels are nulled, because the odometer is the record of what happened.
 Holding was tried and it manufactured 400 m best efforts of 0.89 s and of 88 s at 4.5 m/s, unflagged, by dumping a whole gap's advance into the second the recording resumed.
@@ -209,6 +217,14 @@ Real noisy data has no independent ground truth, so a test against it proves not
 Use the real files for ingestion and parsing tests, synthetic data for maths.
 The single exception is the device's own `time_in_zone` totals, the one place in this project where a derived metric has real ground truth on real data, so `tests/test_zones.py` asserts against them.
 
+**Add to an existing test where one covers the behaviour.**
+Write a new test only if it can fail when no existing test does.
+
+**Test each behaviour in the lowest layer that can show it.**
+Browser tests are for layout, navigation and real requests, and check several widths on one page load.
+
+**When a change replaces behaviour, delete its old tests and any code only tests still use**, in the same PR.
+
 `docs/reference/test-fixtures.md` has the fixture inventory, the golden values for the 2026-08-28 reference activity, and the device's field coverage.
 Read it before writing ingestion or parsing tests.
 
@@ -244,6 +260,6 @@ Anything that only matters for one kind of task belongs in `docs/reference/` beh
 **Bigger changes go through a pull request**, not straight to `master`: implementing a plan phase, a new subsystem, a refactor, a dependency change.
 Small doc touch-ups can land directly. Never merge a PR without being asked.
 
-**CI runs the Python and frontend suites under "Commands", and the Playwright suite, on every pull request**, from `.github/workflows/ci.yml`.
+**CI runs the Python and frontend suites under "Commands", and the Playwright suite, on every pull request that is not a draft, skipping what reads none of the changed files**, from `.github/workflows/ci.yml`.
 
 Machine-local setup, such as accounts, the remote and the review gate, lives in a gitignored `CLAUDE.local.md` beside this file when the machine has one.

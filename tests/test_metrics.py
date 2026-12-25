@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from activity_analysis.analysis.metrics import activity_metrics
+from activity_analysis.analysis.metrics import activity_metrics, lap_moving_times
 
 
 def _grid(
@@ -29,6 +29,7 @@ def _grid(
             "distance_m": distance_m,
             "hr_bpm": np.full(seconds, 150.0) if hr else np.full(seconds, np.nan),
             "cadence_spm": np.full(seconds, 165.0),
+            "speed_mps": np.where(paused, 0.0, 3.0),
             "lat_deg": np.full(seconds, 57.78) if gps else np.full(seconds, np.nan),
             "lon_deg": np.full(seconds, 14.16) if gps else np.full(seconds, np.nan),
             "paused": paused,
@@ -52,10 +53,47 @@ def _activity(**overrides: object) -> pd.Series:
 
 
 def test_moving_time_excludes_paused_seconds() -> None:
-    metrics = activity_metrics(_grid(101, paused_from=61), _activity())
+    grid = _grid(101, paused_from=61)
+    # The watch recorded the first 10 s of the stop and fell silent for the rest.
+    grid.loc[grid["t_s"] > 70, "speed_mps"] = np.nan
+    metrics = activity_metrics(grid, _activity())
     assert metrics["elapsed_time_s"] == pytest.approx(100.0)
     assert metrics["moving_time_s"] == pytest.approx(60.0)
     assert metrics["paused_time_s"] == pytest.approx(40.0)
+    assert metrics["session_time_s"] == pytest.approx(70.0)
+
+
+def test_a_laps_pace_leaves_out_its_stopped_seconds_and_their_metres() -> None:
+    # 100 s at 4 m/s, a halt over 3 s, 117 s standing while the odometer
+    # catches up at 2 m/s for 6 s and then drifts, and 30 s at 4 m/s.
+    advance = np.concatenate(
+        [np.full(100, 4.0), np.full(3, 3.0), np.full(6, 2.0), np.full(111, 0.05), np.full(30, 4.0)]
+    )
+    grid = _grid(len(advance) + 1)
+    began = pd.Timestamp("2026-01-01T08:00:00Z")
+    grid["timestamp_utc"] = began + pd.to_timedelta(grid["t_s"], unit="s")
+    # The first record carries no distance, which no later lap may notice.
+    grid["distance_m"] = np.concatenate([[np.nan], np.cumsum(advance)])
+    grid["paused"] = grid["t_s"].between(104, 220)
+    laps = pd.DataFrame(
+        [
+            # Without a stop, the watch's own time and distance.
+            (0, 0.0, 99.7, 401.3),
+            # A standing recovery: 9 m in the 3 s before the halt.
+            (1, 100.0, 120.0, 26.55),
+            # Stood through but for the 0.4 s the start's rounding leaves at the
+            # end, which cannot have covered the 4 m it leaves with them.
+            (2, 110.0, 110.4, 9.5),
+            (3, 110.0, 105.0, 5.25),
+            (4, 220.0, float("nan"), 100.0),
+        ],
+        columns=["lap_index", "start", "elapsed_time_s", "distance_m"],
+    )
+    laps["start_time_utc"] = began + pd.to_timedelta(laps["start"], unit="s")
+    times = lap_moving_times(laps, grid)
+    assert times["lap_index"].tolist() == [0, 1, 2, 3]
+    assert times["moving_time_s"].tolist() == [99.7, 3.0, 0.4, 0.0]
+    assert times["moving_distance_m"].tolist() == pytest.approx([401.3, 9.0, 1.6, 0.0])
 
 
 def test_elapsed_time_is_the_span_the_grid_covers_not_its_row_count() -> None:

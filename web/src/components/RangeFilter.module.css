@@ -9,25 +9,20 @@
 .filter {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-1);
   min-width: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-label);
   color: var(--ink-dim);
 }
 
 /*
- * Matched to `.field` in Activities.module.css, the label style every other
- * control in that filter row carries. A range filter is a generic component
- * and does not know it is in that row, but a sentence-case label beside six
- * uppercase ones reads as a mistake rather than as a distinction - seen in
- * a rendered screenshot, not in a test, because no assertion here looks at
- * letter case.
+ * Matched to `.field` in Field.module.css, the label style every other
+ * control in the Activities filter row carries: a label set differently
+ * from the ones beside it reads as a mistake rather than as a distinction.
  */
 .label {
-  font-size: 0.75rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
 }
 
 .readout {
@@ -47,7 +42,7 @@
 .track {
   position: relative;
   height: 1.25rem;
-  margin-top: 0.2rem;
+  margin-top: var(--space-1);
 }
 
 .track::before {
@@ -57,7 +52,7 @@
   top: 50%;
   height: 3px;
   transform: translateY(-50%);
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--border);
 }
 
@@ -68,7 +63,7 @@
   top: 50%;
   height: 3px;
   transform: translateY(-50%);
-  border-radius: 2px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
 }
 
@@ -97,7 +92,7 @@
 .handle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .handle::-webkit-slider-thumb {

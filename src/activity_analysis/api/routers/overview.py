@@ -13,14 +13,17 @@ import duckdb
 from fastapi import APIRouter
 
 from activity_analysis.analysis import consistency as consistency_module
+from activity_analysis.analysis.volume_change import recent_volume
 from activity_analysis.api import queries
 from activity_analysis.api.deps import CursorDep
 from activity_analysis.api.models import (
     Consistency,
+    LongestRun,
     Overview,
     PeriodBucket,
+    RecentVolume,
     Streak,
-    WeekSpike,
+    VolumeChange,
     ZonePeriod,
     ZonePeriods,
 )
@@ -56,12 +59,17 @@ def overview(cur: CursorDep) -> Overview:
     # here describe different stretches of the athlete's history.
     through = consistency_module.week_end(today)
 
-    local_dates = queries.run_local_dates(cur, through=through)
+    runs = queries.run_distances(cur, through=through)
+    local_dates = [day for day, _ in runs]
     weeks = consistency_module.week_starts(local_dates)
     streak = consistency_module.streak(weeks, today=today)
     active = consistency_module.consistency(weeks, today=today)
+    last_activity = queries.last_activity_local_date(cur, through=through)
+    volume = recent_volume(runs, today=today, history_through=last_activity)
     # The current week's runs, inside the same window as everything else.
-    spike = queries.week_spike(cur, since=consistency_module.week_start(today), through=through)
+    longest = queries.longest_run_between(
+        cur, since=consistency_module.week_start(today), through=through
+    )
 
     return Overview(
         weeks=[
@@ -87,8 +95,18 @@ def overview(cur: CursorDep) -> Overview:
             weeks_considered=active.weeks_considered,
             weeks_with_a_run=active.weeks_with_a_run,
         ),
+        last_four_weeks=RecentVolume(
+            distance_m=volume.distance_m,
+            change=VolumeChange(
+                earlier_distance_m=volume.change.earlier_distance_m,
+                change_m=volume.change.change_m,
+                change_ratio=volume.change.change_ratio,
+            )
+            if volume.change is not None
+            else None,
+        ),
         first_run_local_date=local_dates[0] if local_dates else None,
         last_run_local_date=local_dates[-1] if local_dates else None,
-        last_activity_local_date=queries.last_activity_local_date(cur, through=through),
-        this_week_spike=WeekSpike(**spike) if spike is not None else None,
+        last_activity_local_date=last_activity,
+        this_week_longest_run=LongestRun(**longest) if longest is not None else None,
     )

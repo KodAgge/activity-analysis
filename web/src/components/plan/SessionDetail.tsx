@@ -22,18 +22,30 @@ import {
   speedRangeAsKmh,
   speedRangeAsPace,
   stepAmount,
+  stepLengthMeasure,
   stepRoleLabel,
   weekdayDayMonthNear,
 } from '../../format'
 import { SessionProfile } from '../../charts/SessionProfile'
 import { EffortPicker } from '../EffortPicker'
-import { EffortAbout } from '../RunEffort'
+import { AboutHeading, Marked } from '../About'
+import { useAbout } from '../useAbout'
+import { EFFORT_ABOUT, EFFORT_ABOUT_NAME } from '../RunEffort'
+import { LanePrompt } from '../TrackLanes'
 import { isHard, stepSpeed } from '../../charts/sessionProfileMath'
-import { PlanCard, PlanSurface } from './PlanCard'
+import { Stat, StatGroup } from '../Stat'
+import { Card, CardSurface } from '../Card'
+import { CEILING_PACE_ABOUT_NAME, CeilingPaceAbout } from './CeilingPaceAbout'
+import { ceilingPace, ceilingPaceText, sessionCeilingPace } from './ceilingPace'
+import type { CeilingPace, CeilingPaceSource } from './ceilingPace'
 import { PlanProse } from './PlanProse'
+import { RuleExceptions, RuleReasons } from './RuleReasons'
+import { explainedRules } from './planRules'
+import type { RuleException } from './planRules'
 import { sessionDistance } from './planDistance'
 import { countedRuns, isDone, isMissed } from './planMath'
 import { PlanVsActual } from './PlanVsActual'
+import { StopRule } from './StopRule'
 import type { ActivitySummary, Outcome, Session, SessionEntry, SessionState, WeekEntry } from './planMath'
 import { ceilingShare } from './planLoadMath'
 import type { RunLoad } from './planLoadMath'
@@ -53,14 +65,18 @@ export interface SessionDetailProps {
   /**
    * From `sessionStates`: whether the session is done or missed, which the
    * head states under the kind. Null or left out, it states neither, as on
-   * the next session and on paper.
+   * paper.
    */
   state?: SessionState | null
+  /** Whether the session is done, so that no pace is estimated for it. From `state` unless given, as on paper. */
+  done?: boolean
   /** From `runsByLocalDay`: the runs done on the session's day, and the matched runs' dates. */
   runsByDay: Map<number, ActivitySummary[]>
   today: Date
   /** The version's zone boundaries in bpm, to label a heart rate target with its zone. */
   zoneBoundaries?: readonly number[] | null
+  /** What each heart rate ceiling is likely to be run at, for a session still to come. */
+  ceilingPaces: CeilingPaceSource
   /** The loaded runs' heart rate histograms, for a matched run's share under the ceiling. */
   runLoads?: RunLoad[]
   /**
@@ -73,17 +89,11 @@ export interface SessionDetailProps {
   /**
    * Whether the body sits on cards of its own, as in the dialog, whose
    * ground is the page's: the head and the profile on one, the steps and
-   * the description on one each. Inside a card, as the next session and the
-   * print appendix are, the parts are divided by whitespace instead, since
+   * the description on one each. Inside a card, as the print appendices
+   * are, the parts are divided by whitespace instead, since
    * a card never holds another.
    */
   framed?: boolean
-  /**
-   * Whether the body holds the description. The next session's card ends
-   * at its steps, as Runna's workout card ends at its stats, and
-   * `NextSession` gives the description a card of its own.
-   */
-  withDescription?: boolean
   /**
    * How the run went against the plan, set after the workout card: the
    * dialog's `PlanVsActual` for a done session. None elsewhere.
@@ -95,17 +105,13 @@ export interface SessionDetailProps {
    */
   effort?: ReactNode
   /**
-   * Whether the body holds the steps. `NextSession` sets them on a card of
-   * their own, `StepTable`, as the dialog sets them on a surface of their
-   * own, so the page and the dialog are one layout.
+   * The training rules the session follows, by id, behind a mark by the
+   * title. None in the print appendices, where the calendar's weeks carry
+   * the rules.
    */
-  withSteps?: boolean
-}
-
-/** One figure in the stat row: its name and its value. */
-interface Stat {
-  label: string
-  value: string
+  rules?: readonly string[]
+  /** The rules it breaks on purpose, in the open at the end of the workout card. */
+  exceptions?: readonly RuleException[]
 }
 
 /**
@@ -118,8 +124,8 @@ interface Stat {
  * passed, Claude's verdict with the runs it matched, the run that did it
  * a day early or late, and every other run done that day.
  *
- * One body for the next session, the calendar's detail dialog and the
- * print appendix, so the three never say a session differently. It lays
+ * One body for the calendar's detail dialog and the print appendices, so
+ * they never say a session differently. It lays
  * itself out by its own width, a container query, so the same body sets
  * its stats under the title on a phone and beside it in a desktop's card
  * or sheet.
@@ -128,32 +134,31 @@ export function SessionDetail({
   entry,
   outcome,
   state = null,
+  done = isDone(state ?? undefined),
   runsByDay,
   today,
   zoneBoundaries = null,
+  ceilingPaces,
   runLoads = [],
   headingLevel = 3,
   titleId,
   framed = false,
-  withDescription = true,
-  withSteps = true,
   actual = null,
   effort = null,
+  rules = [],
+  exceptions = [],
 }: SessionDetailProps) {
   const { session, phase } = entry
   const Title = headingLevel === 2 ? 'h2' : 'h3'
   const Sub = headingLevel === 2 ? 'h3' : 'h4'
   const todayDay = calendarDayOfLocalDate(today)
   const day = calendarDayOfDate(session.date)
-  const plannedDistance = stepAmount(1, sessionDistance(session), null)
-  const plannedDuration = stepAmount(1, null, session.planned_duration_s ?? null)
-  const stats: Stat[] = [
-    ...(plannedDistance === NO_VALUE ? [] : [{ label: 'Distance', value: plannedDistance }]),
-    ...(plannedDuration === NO_VALUE ? [] : [{ label: 'Time', value: plannedDuration }]),
-    { label: 'Phase', value: phaseLabel(phase) },
-  ]
+  const plannedDistance = stepLengthMeasure(sessionDistance(session), null)
+  const plannedDuration = stepLengthMeasure(null, session.planned_duration_s ?? null)
+  const hasDistance = plannedDistance.value !== NO_VALUE
+  const hasDuration = plannedDuration.value !== NO_VALUE
   // "Planned" said once for the row, under it, rather than under each figure.
-  const planned = plannedFiguresNote(plannedDistance !== NO_VALUE, plannedDuration !== NO_VALUE)
+  const planned = plannedFiguresNote(hasDistance, hasDuration)
   const matchedIds = outcome?.activity_ids ?? []
   const ceiling = sessionCeiling(session)
   const shares =
@@ -170,8 +175,12 @@ export function SessionDetail({
       ? state.runs.find((r) => localCalendarDay(r.start_time_utc, r.utc_offset_s) !== day)
       : undefined
   const kind = kindSlotClass(session.kind)
-  const hasSteps = withSteps && session.steps.length > 0
-  const hasDescription = withDescription && session.description.trim() !== ''
+  const hasSteps = session.steps.length > 0
+  const hasDescription = session.description.trim() !== ''
+
+  // Only while it can still help: a run done has its own pace.
+  const estimates = day >= todayDay && !done ? { source: ceilingPaces, todayDay } : null
+  const estimate = estimates === null ? null : sessionCeilingPace(session, estimates.source, todayDay)
 
   const steps = hasSteps && (
     <Part framed={framed} className={styles.stepsPart}>
@@ -180,6 +189,9 @@ export function SessionDetail({
         easyMps={entry.profile?.easyMps ?? null}
         zoneBoundaries={zoneBoundaries}
         heading={<Sub className={styles.sub}>Steps</Sub>}
+        estimates={estimates}
+        // On paper, where each session has its own steps, the figure's `about` is enough.
+        aboutPace={framed && estimate !== null ? <CeilingPaceAbout estimate={estimate} source={ceilingPaces} /> : null}
       />
     </Part>
   )
@@ -197,27 +209,29 @@ export function SessionDetail({
           {day === todayDay && 'Today · '}
           {weekdayDayMonthNear(day, todayDay)}
         </p>
-        <Title id={titleId} className={styles.title}>
+        <AboutHeading
+          level={Title}
+          id={titleId}
+          className={styles.title}
+          name="Why this session"
+          text={rules.length === 0 ? null : <RuleReasons ids={rules} />}
+        >
           {session.title}
-        </Title>
+        </AboutHeading>
         <p className={styles.kindLine}>
           <span className={`${styles.tag} ${KIND_MARK.tint}`}>{sessionKindLabel(session.kind)}</span>
           {state !== null && <StateTag state={state} day={day} todayDay={todayDay} />}
         </p>
       </div>
       <div className={styles.statBlock}>
-        <dl className={styles.stats}>
-          {stats.map((s) => (
-            <div key={s.label} className={styles.stat}>
-              <dt className={styles.statLabel}>{s.label}</dt>
-              <dd className={styles.statValue}>
-                <StatValue value={s.value} />
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <StatGroup size="lg" layout="columns">
+          {hasDistance && <Stat label="Distance" value={plannedDistance} />}
+          {hasDuration && <Stat label="Time" value={plannedDuration} />}
+          <Stat label="Phase" value={phaseLabel(phase)} />
+        </StatGroup>
         {planned !== null && <p className={styles.statNote}>{planned}</p>}
       </div>
+      <StopRule rule={session.stop_rule} className={styles.stopRule} />
     </div>
   )
   const profile = (
@@ -231,10 +245,11 @@ export function SessionDetail({
       {framed ? (
         // The dialog's first card is the workout card, the head and the
         // profile on one surface, as the next session's card holds them.
-        <PlanSurface className={styles.workout}>
+        <CardSurface className={styles.workout}>
           {head}
           {profile}
-        </PlanSurface>
+          {exceptions.length > 0 && <RuleExceptions exceptions={exceptions} />}
+        </CardSurface>
       ) : (
         // One block on paper too, so a page never parts the head from its profile.
         <div className={styles.workout}>
@@ -249,7 +264,9 @@ export function SessionDetail({
       )}
       {effort !== null && (
         <Part framed={framed}>
-          <Sub className={styles.sub}>How it felt</Sub>
+          <AboutHeading level={Sub} className={styles.sub} name={EFFORT_ABOUT_NAME} text={EFFORT_ABOUT}>
+            How it felt
+          </AboutHeading>
           {effort}
         </Part>
       )}
@@ -326,7 +343,7 @@ function runDayLabel(run: ActivitySummary, day: number, todayDay: number): strin
 
 /**
  * Whether the session is done or missed, beside its kind in the head: a
- * done one in its kind's dark ink, `✓ Done · Run at 18:46, 12.3 km` before
+ * done one in its kind's deep colour, `✓ Done · Run at 18:46, 12.3 km` before
  * Claude has judged it, `✓ Done · Run on Friday 12 February at
  * 18:30, 9.4 km` when the run was a day early or late, Claude's verdict's glyph and word once it has; a
  * missed one outlined, `Missed · No run on this day`. Nothing for a
@@ -372,23 +389,7 @@ function plannedFiguresNote(hasDistance: boolean, hasDuration: boolean): string 
 /** A part of the body: a card of its own in the dialog, a divided block inside a card. */
 function Part({ framed, className, children }: { framed: boolean; className?: string; children: ReactNode }) {
   const name = className === undefined ? styles.part : `${styles.part} ${className}`
-  return framed ? <PlanSurface className={name}>{children}</PlanSurface> : <div className={name}>{children}</div>
-}
-
-/**
- * A stat's value with its unit set smaller, as Runna sets `4.52KM`: `10 km`
- * is the number, then the unit. A value with no unit after a space, a
- * phase or `1:30`, is set whole.
- */
-function StatValue({ value }: { value: string }) {
-  const match = /^(.*\d)\s+([A-Za-z/]+)$/.exec(value)
-  if (match === null) return <span className={styles.statNumber}>{value}</span>
-  return (
-    <>
-      <span className={styles.statNumber}>{match[1]}</span>
-      <span className={styles.statUnit}> {match[2]}</span>
-    </>
-  )
+  return framed ? <CardSurface className={name}>{children}</CardSurface> : <div className={name}>{children}</div>
 }
 
 /** The ceiling the session writes: its highest heart rate step with no floor, or null. */
@@ -414,6 +415,10 @@ export interface StepTableProps {
   /** The athlete's easy speed, from the session's profile, which tells hard steps from easy ones. */
   easyMps: number | null
   zoneBoundaries?: readonly number[] | null
+  /** What a step run by a heart rate ceiling alone reads its pace from; null for a session with nothing left to run. */
+  estimates?: { source: CeilingPaceSource; todayDay: number } | null
+  /** What the pace of a step under a heart rate ceiling is, behind a mark by the column's name; null for no mark. */
+  aboutPace?: ReactNode
   /** The table's own heading, in its name column; none where a card's title names it. */
   heading?: ReactNode
 }
@@ -424,7 +429,8 @@ export interface StepTableProps {
  * it lays itself out by its width inside `SessionDetail` and on the next
  * session's Steps card alike.
  */
-export function StepTable({ session, easyMps, zoneBoundaries = null, heading }: StepTableProps) {
+export function StepTable({ session, easyMps, zoneBoundaries = null, estimates = null, aboutPace = null, heading }: StepTableProps) {
+  const about = useAbout({ name: CEILING_PACE_ABOUT_NAME, text: aboutPace, side: 'over' })
   return (
     <div className={styles.table}>
       {/* The heading in the name column; the target columns' names stand
@@ -434,12 +440,18 @@ export function StepTable({ session, easyMps, zoneBoundaries = null, heading }: 
       <div className={styles.stepsHead}>
         {heading}
         {TARGET_COLUMNS.map(({ name, unit }) => (
-          <span key={name} aria-hidden="true" className={styles.columnName}>
-            {name}
-            <span className={styles.columnUnit}> {unit}</span>
-          </span>
+          <div key={name} className={styles.columnName}>
+            <Marked mark={name === 'Pace' ? about.mark : null}>
+              <span aria-hidden="true">{name}</span>
+            </Marked>
+            <span aria-hidden="true" className={styles.columnUnit}>
+              {' '}
+              {unit}
+            </span>
+          </div>
         ))}
       </div>
+      {about.text}
       <ol className={`${styles.steps} ${kindSlotClass(session.kind)}`} aria-label="Steps">
         {session.steps.map((step, i) => (
           <StepRow
@@ -448,6 +460,7 @@ export function StepTable({ session, easyMps, zoneBoundaries = null, heading }: 
             kind={session.kind}
             hard={isHard(step.role, stepSpeed(session, step, easyMps), easyMps)}
             boundaries={zoneBoundaries}
+            estimate={estimates === null ? null : ceilingPace(session, step, estimates.source, estimates.todayDay)}
           />
         ))}
       </ol>
@@ -456,11 +469,15 @@ export function StepTable({ session, easyMps, zoneBoundaries = null, heading }: 
 }
 
 /** A step's targets, each named, in column order: the pace, the treadmill's km/h and the heart rate, null where unset. */
-function stepTargets(step: Step, boundaries: readonly number[] | null): { name: string; value: string | null }[] {
+function stepTargets(
+  step: Step,
+  boundaries: readonly number[] | null,
+  estimate: CeilingPace | null,
+): { name: string; value: string | null }[] {
   const speed = step.speed ?? null
   const hr = step.heart_rate ?? null
   return [
-    { name: 'Pace', value: speed === null ? null : speedRangeAsPace(speed.low_mps, speed.high_mps) },
+    { name: 'Pace', value: speed === null ? ceilingPaceText(estimate) : speedRangeAsPace(speed.low_mps, speed.high_mps) },
     { name: 'Treadmill', value: speed === null ? null : speedRangeAsKmh(speed) },
     { name: 'Heart rate', value: hr === null ? null : heartRateRange(hr.low_bpm, hr.high_bpm, boundaries) },
   ]
@@ -500,20 +517,24 @@ function StepRow({
   kind,
   hard,
   boundaries,
+  estimate,
 }: {
   step: Step
   kind: Session['kind']
   hard: boolean
   boundaries: readonly number[] | null
+  /** From `ceilingPace`: null for a step that has none to show, not for one still loading. */
+  estimate: CeilingPace | null
 }) {
   const role = stepRoleLabel(step.role)
   const written = (step.note ?? '').trim()
   const note = written.toLowerCase() === role.toLowerCase() ? '' : written
   const amount = stepAmount(step.repeat, step.distance_m ?? null, step.duration_s ?? null)
-  const targets = stepTargets(step, boundaries)
+  const targets = stepTargets(step, boundaries, estimate)
   const work = step.role === 'work'
-  // Only a heart rate set: a phone puts it on the name line.
-  const hrOnly = targets.every((t) => (t.name === 'Heart rate') === (t.value !== null))
+  // Only a heart rate set: a phone puts it on the name line. A step with an
+  // estimate keeps its columns before the estimate is in.
+  const hrOnly = estimate === null && targets.every((t) => (t.name === 'Heart rate') === (t.value !== null))
   return (
     <li
       className={`${styles.step} ${work ? `${styles.work} ${KIND_MARK.tint}` : styles.line}`}
@@ -550,13 +571,14 @@ function StepRow({
  * the unit, or the zone, smaller, as the head's stats set their units.
  */
 function TargetValue({ value }: { value: string }) {
-  const match = /^(.*\d)(\/km| km\/h| bpm)(.*)$/.exec(value)
+  const match = /^(about )?(.*\d)(\/km| km\/h| bpm)(.*)$/.exec(value)
   if (match === null) return <>{value}</>
   return (
     <>
-      {match[1]}
-      <span className={styles.unit}>{match[2]}</span>
-      {match[3] !== '' && <span className={styles.zone}>{match[3]}</span>}
+      {match[1] !== undefined && <span className={styles.about}>{match[1]}</span>}
+      {match[2]}
+      <span className={styles.unit}>{match[3]}</span>
+      {match[4] !== '' && <span className={styles.zone}>{match[4]}</span>}
     </>
   )
 }
@@ -585,12 +607,12 @@ function MatchedRun({ id, runsByDay }: { id: string; runsByDay: Map<number, Acti
 export interface SessionDialogProps extends Omit<SessionDetailProps, 'headingLevel' | 'titleId'> {
   /** The dialog has closed, by Escape, its close button or a click outside the sheet. */
   onClose: () => void
-  /** Whose button for the session focus goes back to as it closes, the calendar's or the Quality reps card's. */
+  /** Whose button for the session focus goes back to as it closes, that of the calendar or of a card. */
   returnFocus: SessionOrigin
 }
 
-/** Where a session's dialog was opened from: the calendar, or the Quality reps card's row. */
-export type SessionOrigin = 'calendar' | 'quality'
+/** Where a session's dialog was opened from: the calendar, or a row of the Key sessions or the This week card. */
+export type SessionOrigin = 'calendar' | 'key' | 'week'
 
 /**
  * A session's detail over the page: a native modal `<dialog>`, so the
@@ -603,8 +625,8 @@ export type SessionOrigin = 'calendar' | 'quality'
  * Mounted only while a session is open, and opened as it mounts. Every way
  * it closes goes through the element's own `close` event, which calls
  * `onClose` once; the view then drops `?session=` and unmounts it, and
- * focus goes back to the session's button in the Quality reps card when
- * `returnFocus` says it was opened there, else to its button in the
+ * focus goes back to the session's row in the Key sessions or the This week
+ * card when `returnFocus` says it was opened there, else to its button in the
  * calendar, which a shared link's session goes back to as well, or to
  * the current tab when neither is on screen (`focusSessionButton`). The
  * browser's back button removes it without a `close` event, so it is
@@ -619,6 +641,7 @@ export function SessionDialog({ onClose, returnFocus, ...detail }: SessionDialog
   const closeRef = useRef<HTMLButtonElement>(null)
   const titleId = useId()
   const id = detail.entry.session.id
+  const exceptions = detail.entry.exceptions ?? []
   const [keyboard, setKeyboard] = useState(() => keyboardLast)
   const writes = useContext(WritesContext)
 
@@ -663,6 +686,8 @@ export function SessionDialog({ onClose, returnFocus, ...detail }: SessionDialog
           headingLevel={2}
           titleId={titleId}
           framed
+          rules={explainedRules(detail.entry.session.rules, exceptions)}
+          exceptions={exceptions}
           actual={
             compared.length > 0 ? (
               <PlanVsActual session={detail.entry.session} runs={compared} runLoads={detail.runLoads} />
@@ -700,10 +725,10 @@ function SessionEffort({ runs }: { runs: ActivitySummary[] }) {
               effort={efforts.get(run.activity_id) ?? null}
               label={runs.length > 1 ? `How hard the run of ${named} felt` : 'How hard the run felt'}
             />
+            <LanePrompt run={run} when={named} />
           </div>
         )
       })}
-      <EffortAbout />
     </>
   )
 }
@@ -722,12 +747,13 @@ if (typeof document !== 'undefined') {
 }
 
 /**
- * Focuses a session's button in the Quality reps card for `quality`, if
- * the card draws one, else its button in the calendar, if that draws one.
- * Both are on the Plan view's Schedule tab, so a session opened over
- * another tab, from a link without `?tab=`, finds them in a `hidden` panel
- * where `focus()` does nothing and focus would fall to `<body>`; focus
- * goes to the tab bar's current tab instead, the top of what is on screen.
+ * Focuses a session's row in the card it was opened from, Key sessions for
+ * `key` and This week for `week`, if the card draws one, else its button in
+ * the calendar, if that draws one. The calendar is on the Plan view's
+ * Schedule tab, so a session a link without `?tab=` opened over Summary
+ * finds its button in a `hidden` panel where `focus()` does nothing and
+ * focus would fall to `<body>`; focus goes to the tab bar's current tab
+ * instead, the top of what is on screen.
  */
 function focusSessionButton(id: string, from: SessionOrigin): void {
   const shown = (element: HTMLElement) => element.closest('[hidden]') === null
@@ -736,15 +762,17 @@ function focusSessionButton(id: string, from: SessionOrigin): void {
       (b) => b.getAttribute(attribute) === id && shown(b),
     )
   const button =
-    (from === 'quality' ? find('data-quality-session-id') : undefined) ??
+    (from === 'calendar' ? undefined : find(`data-${from}-session-id`)) ??
     find('data-session-id') ??
     document.querySelector<HTMLElement>('[data-plan-tab][aria-current="page"]')
   button?.focus()
 }
 
-export interface SessionAppendixProps extends Pick<SessionDetailProps, 'zoneBoundaries' | 'runLoads'> {
+export interface SessionAppendixProps extends Pick<SessionDetailProps, 'zoneBoundaries' | 'runLoads' | 'ceilingPaces'> {
   entries: SessionEntry[]
   outcomes: Map<string, Outcome>
+  /** From `sessionStates`: a session already done has no pace estimated. */
+  states: Map<string, SessionState>
   runsByDay: Map<number, ActivitySummary[]>
   today: Date
 }
@@ -756,30 +784,33 @@ export interface SessionAppendixProps extends Pick<SessionDetailProps, 'zoneBoun
  * one line cannot. Hidden on screen, where the calendar opens each one
  * instead, and in the short PDF, which prints the page as it is shown.
  */
-export function SessionAppendix({ entries, outcomes, runsByDay, today, ...hr }: SessionAppendixProps) {
+export function SessionAppendix({ entries, outcomes, states, runsByDay, today, ...hr }: SessionAppendixProps) {
   if (entries.length === 0) return null
   return (
     <div className={styles.appendix}>
-      <PlanCard title="Session details">
+      <Card title="Session details">
         {entries.map((entry) => (
           <article key={entry.session.id} className={styles.appendixSession}>
             <SessionDetail
               entry={entry}
               outcome={outcomes.get(entry.session.id) ?? null}
+              done={isDone(states.get(entry.session.id))}
               runsByDay={runsByDay}
               today={today}
               {...hr}
             />
           </article>
         ))}
-      </PlanCard>
+      </Card>
     </div>
   )
 }
 
-export interface WeekAppendixProps extends Pick<SessionDetailProps, 'zoneBoundaries' | 'runLoads'> {
+export interface WeekAppendixProps extends Pick<SessionDetailProps, 'zoneBoundaries' | 'runLoads' | 'ceilingPaces'> {
   entry: WeekEntry
   outcomes: Map<string, Outcome>
+  /** From `sessionStates`: a session already done has no pace estimated. */
+  states: Map<string, SessionState>
   runsByDay: Map<number, ActivitySummary[]>
   today: Date
   /** The week's load block, which opens the card; omitted, the card opens on the sessions. */
@@ -788,28 +819,30 @@ export interface WeekAppendixProps extends Pick<SessionDetailProps, 'zoneBoundar
 
 /**
  * The next week's sessions written out in full, in the week PDF only
- * (`printPlan`'s `week` mode), which prints the header and this and
+ * (`printPlan`'s `week` mode), which prints the goal, how the plan stands and this and
  * nothing else. Hidden on screen and in the other two PDFs. The section is
  * marked `data-plan-week`, the attribute `Plan.module.css` keeps in that
  * mode.
  */
-export function WeekAppendix({ entry, outcomes, runsByDay, today, load = null, ...hr }: WeekAppendixProps) {
+export function WeekAppendix({ entry, outcomes, states, runsByDay, today, load = null, ...hr }: WeekAppendixProps) {
   return (
     <div className={styles.week} data-plan-week="">
-      <PlanCard title={`Week of ${weekRangeLabel(entry)}`} note={weekSummary(entry)}>
+      <Card title={`Week of ${weekRangeLabel(entry)}`} note={weekSummary(entry)}>
+        <RuleExceptions exceptions={entry.exceptions ?? []} />
         {load !== null && <WeekLoad {...load} />}
         {entry.sessions.map((e) => (
           <article key={e.session.id} className={styles.appendixSession}>
             <SessionDetail
               entry={e}
               outcome={outcomes.get(e.session.id) ?? null}
+              done={isDone(states.get(e.session.id))}
               runsByDay={runsByDay}
               today={today}
               {...hr}
             />
           </article>
         ))}
-      </PlanCard>
+      </Card>
     </div>
   )
 }

@@ -20,13 +20,20 @@ from activity_analysis.models import (
     ATHLETE_PROFILE_SCHEMA,
     ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
+    CEILING_PACE_SCHEMA,
     DEVICE_VO2MAX_SCHEMA,
     DISTANCE_CORRECTION_SCHEMA,
     FITNESS_SERIES_SCHEMA,
     GRID_SCHEMA,
     HR_HISTOGRAM_SCHEMA,
+    HR_MISREADING_SCHEMA,
+    LAP_CORRECTION_SCHEMA,
+    LAP_HEART_RATE_SCHEMA,
+    LAP_MOVING_TIME_SCHEMA,
     LAP_SCHEMA,
+    PREDICTION_ERROR_SCHEMA,
     PROFILE_OBSERVATION_SCHEMA,
+    RACE_SCORECARD_SCHEMA,
     RESTING_HR_SCHEMA,
     ROUTE_RUN_SCHEMA,
     ROUTE_SCHEMA,
@@ -37,6 +44,8 @@ from activity_analysis.models import (
     TERRITORY_PART_SCHEMA,
     TERRITORY_REGION_SCHEMA,
     THRESHOLD_READING_SCHEMA,
+    TRACK_RUN_SCHEMA,
+    TRACK_SCHEMA,
     TRAINING_LOAD_WEEKLY_SCHEMA,
     TRAINING_SERIES_SCHEMA,
     VO2MAX_PERCENTILE_SCHEMA,
@@ -47,10 +56,10 @@ from activity_analysis.models import (
 )
 
 
-def _read(path: Path, schema: pa.Schema) -> pd.DataFrame:
+def _read(path: Path, schema: pa.Schema, columns: list[str] | None = None) -> pd.DataFrame:
     if not path.exists():
-        return empty_frame(schema)
-    frame: pd.DataFrame = pd.read_parquet(path)
+        return empty_frame(schema) if columns is None else empty_frame(schema)[columns]
+    frame: pd.DataFrame = pd.read_parquet(path, columns=columns)
     return frame
 
 
@@ -232,8 +241,11 @@ def write_derived_stream(paths: Paths, activity_id: str, frame: pd.DataFrame) ->
     )
 
 
-def read_derived_stream(paths: Paths, activity_id: str) -> pd.DataFrame:
-    return _read(paths.derived_stream_path(activity_id), GRID_SCHEMA)
+def read_derived_stream(
+    paths: Paths, activity_id: str, columns: list[str] | None = None
+) -> pd.DataFrame:
+    """One run's 1 Hz grid, or only the ``columns`` named, which reads faster."""
+    return _read(paths.derived_stream_path(activity_id), GRID_SCHEMA, columns)
 
 
 def _write_table(path: Path, schema: pa.Schema, frame: pd.DataFrame) -> None:
@@ -317,6 +329,22 @@ def read_fitness_series(paths: Paths) -> pd.DataFrame:
     return _read(paths.fitness_series_parquet, FITNESS_SERIES_SCHEMA)
 
 
+def write_race_scorecard(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.race_scorecard_parquet, RACE_SCORECARD_SCHEMA, frame)
+
+
+def read_race_scorecard(paths: Paths) -> pd.DataFrame:
+    return _read(paths.race_scorecard_parquet, RACE_SCORECARD_SCHEMA)
+
+
+def write_prediction_errors(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.prediction_errors_parquet, PREDICTION_ERROR_SCHEMA, frame)
+
+
+def read_prediction_errors(paths: Paths) -> pd.DataFrame:
+    return _read(paths.prediction_errors_parquet, PREDICTION_ERROR_SCHEMA)
+
+
 def write_routes(paths: Paths, frame: pd.DataFrame) -> None:
     _write_table(paths.routes_parquet, ROUTE_SCHEMA, frame)
 
@@ -357,6 +385,22 @@ def read_activity_tracks(paths: Paths) -> pd.DataFrame:
     return _read(paths.activity_tracks_parquet, ACTIVITY_TRACK_SCHEMA)
 
 
+def write_tracks(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.tracks_parquet, TRACK_SCHEMA, frame)
+
+
+def read_tracks(paths: Paths) -> pd.DataFrame:
+    return _read(paths.tracks_parquet, TRACK_SCHEMA)
+
+
+def write_track_runs(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.track_runs_parquet, TRACK_RUN_SCHEMA, frame)
+
+
+def read_track_runs(paths: Paths) -> pd.DataFrame:
+    return _read(paths.track_runs_parquet, TRACK_RUN_SCHEMA)
+
+
 def write_territory_parts(paths: Paths, frame: pd.DataFrame) -> None:
     _write_table(paths.territory_parts_parquet, TERRITORY_PART_SCHEMA, frame)
 
@@ -379,6 +423,34 @@ def write_distance_corrections(paths: Paths, frame: pd.DataFrame) -> None:
 
 def read_distance_corrections(paths: Paths) -> pd.DataFrame:
     return _read(paths.distance_corrections_parquet, DISTANCE_CORRECTION_SCHEMA)
+
+
+def write_lap_corrections(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.lap_corrections_parquet, LAP_CORRECTION_SCHEMA, frame)
+
+
+def read_lap_corrections(paths: Paths) -> pd.DataFrame:
+    return _read(paths.lap_corrections_parquet, LAP_CORRECTION_SCHEMA)
+
+
+def write_hr_misreadings(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.hr_misreadings_parquet, HR_MISREADING_SCHEMA, frame)
+
+
+def read_hr_misreadings(paths: Paths) -> pd.DataFrame:
+    return _read(paths.hr_misreadings_parquet, HR_MISREADING_SCHEMA)
+
+
+def write_lap_heart_rates(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.lap_heart_rates_parquet, LAP_HEART_RATE_SCHEMA, frame)
+
+
+def read_lap_heart_rates(paths: Paths) -> pd.DataFrame:
+    return _read(paths.lap_heart_rates_parquet, LAP_HEART_RATE_SCHEMA)
+
+
+def write_lap_moving_times(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.lap_moving_times_parquet, LAP_MOVING_TIME_SCHEMA, frame)
 
 
 def write_threshold_readings(paths: Paths, frame: pd.DataFrame) -> None:
@@ -427,6 +499,10 @@ def write_training_load_weekly(paths: Paths, frame: pd.DataFrame) -> None:
 
 def read_training_load_weekly(paths: Paths) -> pd.DataFrame:
     return _read(paths.training_load_weekly_parquet, TRAINING_LOAD_WEEKLY_SCHEMA)
+
+
+def write_ceiling_paces(paths: Paths, frame: pd.DataFrame) -> None:
+    _write_table(paths.ceiling_paces_parquet, CEILING_PACE_SCHEMA, frame)
 
 
 def write_athlete(paths: Paths, frame: pd.DataFrame) -> None:

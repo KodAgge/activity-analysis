@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pyarrow as pa
@@ -40,12 +41,19 @@ from activity_analysis.models import (
     ATHLETE_PROFILE_SCHEMA,
     ATHLETE_SCHEMA,
     BEST_EFFORT_SCHEMA,
+    CEILING_PACE_SCHEMA,
     DEVICE_VO2MAX_SCHEMA,
     DISTANCE_CORRECTION_SCHEMA,
     FITNESS_SERIES_SCHEMA,
     GRID_SCHEMA,
     HR_HISTOGRAM_SCHEMA,
+    HR_MISREADING_SCHEMA,
+    LAP_CORRECTION_SCHEMA,
+    LAP_HEART_RATE_SCHEMA,
+    LAP_MOVING_TIME_SCHEMA,
     LAP_SCHEMA,
+    PREDICTION_ERROR_SCHEMA,
+    RACE_SCORECARD_SCHEMA,
     RESTING_HR_SCHEMA,
     ROUTE_RUN_SCHEMA,
     ROUTE_SCHEMA,
@@ -56,6 +64,8 @@ from activity_analysis.models import (
     TERRITORY_PART_SCHEMA,
     TERRITORY_REGION_SCHEMA,
     THRESHOLD_READING_SCHEMA,
+    TRACK_RUN_SCHEMA,
+    TRACK_SCHEMA,
     TRAINING_LOAD_WEEKLY_SCHEMA,
     TRAINING_SERIES_SCHEMA,
     VO2MAX_PERCENTILE_SCHEMA,
@@ -93,6 +103,22 @@ def read_grid(paths: Paths, activity_id: str) -> pa.Table | None:
     if not path.exists():
         return None
     return _project(pq.read_table(path), GRID_SCHEMA)
+
+
+def read_heart_rate(paths: Paths, activity_id: str) -> dict[str, list[Any]]:
+    """One activity's recorded ``t_s`` and ``hr_bpm``, from its canonical stream's own file.
+
+    Both empty when the activity has no stream or no heart rate in it.
+    """
+    if not _ACTIVITY_ID.match(activity_id):
+        raise ValueError(f"not an activity id: {activity_id!r}")
+    path = paths.stream_path(activity_id)
+    columns = ["t_s", "hr_bpm"]
+    if path.exists():
+        table = pq.read_table(path, columns=columns)
+        if table.column("hr_bpm").null_count < table.num_rows:
+            return {name: table.column(name).to_pylist() for name in columns}
+    return {name: [] for name in columns}
 
 
 def _project(table: pa.Table, schema: pa.Schema) -> pa.Table:
@@ -249,12 +275,16 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
         ("activity_efficiency", paths.activity_efficiency_parquet, ACTIVITY_EFFICIENCY_SCHEMA),
         ("athlete_fit", paths.athlete_fit_parquet, ATHLETE_FIT_SCHEMA),
         ("fitness_series", paths.fitness_series_parquet, FITNESS_SERIES_SCHEMA),
+        ("race_scorecard", paths.race_scorecard_parquet, RACE_SCORECARD_SCHEMA),
+        ("prediction_errors", paths.prediction_errors_parquet, PREDICTION_ERROR_SCHEMA),
         ("routes", paths.routes_parquet, ROUTE_SCHEMA),
         ("route_runs", paths.route_runs_parquet, ROUTE_RUN_SCHEMA),
         ("territory_claims", paths.territory_claims_parquet, TERRITORY_CLAIM_SCHEMA),
         ("territory_regions", paths.territory_regions_parquet, TERRITORY_REGION_SCHEMA),
         ("territory_parts", paths.territory_parts_parquet, TERRITORY_PART_SCHEMA),
         ("activity_tracks", paths.activity_tracks_parquet, ACTIVITY_TRACK_SCHEMA),
+        ("tracks", paths.tracks_parquet, TRACK_SCHEMA),
+        ("track_runs", paths.track_runs_parquet, TRACK_RUN_SCHEMA),
         (
             "sport_reclassifications",
             paths.sport_reclassifications_parquet,
@@ -265,6 +295,10 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
             paths.distance_corrections_parquet,
             DISTANCE_CORRECTION_SCHEMA,
         ),
+        ("lap_corrections", paths.lap_corrections_parquet, LAP_CORRECTION_SCHEMA),
+        ("hr_misreadings", paths.hr_misreadings_parquet, HR_MISREADING_SCHEMA),
+        ("lap_heart_rates", paths.lap_heart_rates_parquet, LAP_HEART_RATE_SCHEMA),
+        ("lap_moving_times", paths.lap_moving_times_parquet, LAP_MOVING_TIME_SCHEMA),
         ("threshold_readings", paths.threshold_readings_parquet, THRESHOLD_READING_SCHEMA),
         ("run_load", paths.run_load_parquet, RUN_LOAD_SCHEMA),
         (
@@ -274,6 +308,7 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
         ),
         ("hr_histogram", paths.hr_histogram_parquet, HR_HISTOGRAM_SCHEMA),
         ("training_load", paths.training_load_parquet, TRAINING_SERIES_SCHEMA),
+        ("ceiling_paces", paths.ceiling_paces_parquet, CEILING_PACE_SCHEMA),
         ("athlete", paths.athlete_parquet, ATHLETE_SCHEMA),
         ("age_grades", paths.age_grades_parquet, AGE_GRADE_SCHEMA),
         (
@@ -315,26 +350,54 @@ def connect(paths: Paths) -> duckdb.DuckDBPyConnection:
     # the session carries none, so it is null exactly on a run that was not
     # corrected. See docs/reference/math/best-efforts.md, "Correcting
     # a run to its official distance". `canonical_laps` is the laps likewise.
+    #
+    # A track run the athlete gave lanes is served the same way, at the
+    # distance those lanes measure, with `rep_lane` and `rest_lane` saying
+    # which they were. Its laps each have a factor of their own.
+    #
+    # A run whose first minutes were read wrong is served the average heart
+    # rate of the rest, null when that is under half of the recorded seconds,
+    # and so are its laps. The highest heart rate stays the device's on the run, since the
+    # wrong readings are the low ones. See docs/reference/math/hr-misreadings.md.
+    #
+    # A run's lap is served the pace of its moving seconds, the metres the
+    # odometer added in its stopped ones left out, and none when the athlete
+    # stood through all of it. Its distance stays the recorded one. A lap of an
+    # activity without a grid keeps the device's speed.
     con.execute(
         "CREATE OR REPLACE VIEW activities AS "
         "SELECT a.* REPLACE ("
         "coalesce(r.sport, a.sport) AS sport, "
-        "coalesce(c.official_distance_m, a.distance_m) AS distance_m, "
+        "coalesce(c.official_distance_m, c.lane_distance_m, a.distance_m) AS distance_m, "
+        "CASE WHEN h.activity_id IS NULL THEN a.avg_hr_bpm ELSE h.avg_hr_bpm END AS avg_hr_bpm, "
         "a.avg_speed_mps * coalesce(c.scale, 1.0) AS avg_speed_mps, "
         "a.max_speed_mps * coalesce(c.scale, 1.0) AS max_speed_mps), "
         "a.sport AS recorded_sport, "
-        "coalesce(c.recorded_distance_m, c.grid_distance_m) AS recorded_distance_m "
+        "coalesce(c.recorded_distance_m, c.grid_distance_m) AS recorded_distance_m, "
+        "c.rep_lane, c.rest_lane "
         "FROM canonical_activities a "
         "LEFT JOIN sport_reclassifications r USING (activity_id) "
-        "LEFT JOIN distance_corrections c USING (activity_id)"
+        "LEFT JOIN distance_corrections c USING (activity_id) "
+        "LEFT JOIN hr_misreadings h USING (activity_id)"
     )
     con.execute(
         "CREATE OR REPLACE VIEW laps AS "
         "SELECT l.* REPLACE ("
-        "l.distance_m * coalesce(c.scale, 1.0) AS distance_m, "
-        "l.avg_speed_mps * coalesce(c.scale, 1.0) AS avg_speed_mps) "
+        "l.distance_m * coalesce(k.scale, c.scale, 1.0) AS distance_m, "
+        "CASE WHEN t.moving_distance_m IS NULL THEN l.avg_speed_mps "
+        "WHEN t.moving_time_s > 0 THEN t.moving_distance_m / t.moving_time_s END "
+        "* coalesce(k.scale, c.scale, 1.0) AS avg_speed_mps, "
+        "CASE WHEN h.lap_index IS NULL THEN l.avg_hr_bpm ELSE h.avg_hr_bpm END AS avg_hr_bpm, "
+        "CASE WHEN h.lap_index IS NULL THEN l.max_hr_bpm ELSE h.max_hr_bpm END AS max_hr_bpm), "
+        "t.moving_time_s, "
+        "t.moving_distance_m * coalesce(k.scale, c.scale, 1.0) AS moving_distance_m "
         "FROM canonical_laps l "
-        "LEFT JOIN distance_corrections c USING (activity_id)"
+        "LEFT JOIN distance_corrections c USING (activity_id) "
+        "LEFT JOIN lap_corrections k USING (activity_id, lap_index) "
+        "LEFT JOIN lap_moving_times t ON t.activity_id = l.activity_id "
+        "AND t.lap_index = l.lap_index "
+        "LEFT JOIN lap_heart_rates h ON h.activity_id = l.activity_id "
+        "AND h.lap_index = l.lap_index"
     )
 
     # One Parquet file per activity, so the view is a glob rather than a list.

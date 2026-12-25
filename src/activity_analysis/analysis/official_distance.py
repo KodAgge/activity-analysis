@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from activity_analysis.corrections import scale_for
@@ -53,17 +54,34 @@ def grid_distance(grid: pd.DataFrame) -> float | None:
 
 @dataclass(frozen=True)
 class Correction:
-    """One run's correction, as ``distance_corrections`` records it."""
+    """One run's correction, as ``distance_corrections`` records it.
+
+    Either to an official distance or, on a track run, from its lanes
+    (``analysis.track_lanes``); the other's fields are None.
+    """
 
     activity_id: str
     #: The athlete's official distance, which the run now measures.
-    official_distance_m: float
+    official_distance_m: float | None
     #: The canonical session distance, None when the device wrote none.
     recorded_distance_m: float | None
     #: The distance the grid's odometer covers, before the correction.
     grid_distance_m: float
-    #: ``official_distance_m / grid_distance_m``.
+    #: The corrected distance over ``grid_distance_m``.
     scale: float
+    #: The run's distance along the lanes given, and those lanes.
+    lane_distance_m: float | None = None
+    rep_lane: float | None = None
+    rest_lane: float | None = None
+
+    @property
+    def distance_m(self) -> float:
+        """The distance the run now has."""
+        distance = (
+            self.lane_distance_m if self.official_distance_m is None else self.official_distance_m
+        )
+        assert distance is not None
+        return distance
 
 
 def correction_for(activity: pd.Series, grid: pd.DataFrame, official_m: float) -> Correction:
@@ -105,15 +123,15 @@ def scale_grid(grid: pd.DataFrame, correction: Correction) -> pd.DataFrame:
     end = np.nanmax(recorded)
     scaled["speed_mps"] = scaled["speed_mps"].to_numpy(dtype=np.float64) * correction.scale
     distance = (recorded - start) * correction.scale
-    distance[recorded >= end] = correction.official_distance_m
+    distance[recorded >= end] = correction.distance_m
     scaled["distance_m"] = distance
     return scaled
 
 
-def correct_activity(activity: pd.Series, official_m: float, scale: float) -> pd.Series:
-    """One canonical activity row at its official distance, its speeds scaled."""
+def correct_activity(activity: pd.Series, distance_m: float, scale: float) -> pd.Series:
+    """One canonical activity row at its corrected distance, its speeds scaled."""
     corrected = activity.copy()
-    corrected["distance_m"] = official_m
+    corrected["distance_m"] = distance_m
     for column in ACTIVITY_SPEEDS:
         if column in corrected.index:
             corrected[column] = corrected[column] * scale
@@ -134,17 +152,21 @@ def correct_activities(activities: pd.DataFrame, corrections: pd.DataFrame) -> p
     if not hit.any():
         return activities
     corrected = activities.copy()
-    official = ids[hit].map(by_id["official_distance_m"]).astype("float64")
+    distances = (
+        by_id["official_distance_m"]
+        .astype("float64")
+        .fillna(by_id["lane_distance_m"].astype("float64"))
+    )
     scale = ids[hit].map(by_id["scale"]).astype("float64")
-    corrected.loc[hit, "distance_m"] = official
+    corrected.loc[hit, "distance_m"] = ids[hit].map(distances)
     for column in ACTIVITY_SPEEDS:
         if column in corrected.columns:
             corrected.loc[hit, column] = corrected.loc[hit, column].astype("float64") * scale
     return corrected
 
 
-def scale_laps(laps: pd.DataFrame, scale: float) -> pd.DataFrame:
-    """One run's laps with their distance and speed multiplied by ``scale``."""
+def scale_laps(laps: pd.DataFrame, scale: float | npt.NDArray[np.float64]) -> pd.DataFrame:
+    """One run's laps with their distance and speed multiplied by ``scale``, one for all or each."""
     if laps.empty:
         return laps
     scaled = laps.copy()

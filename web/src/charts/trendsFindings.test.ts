@@ -60,6 +60,7 @@ function run(overrides: Partial<TrendPoint> = {}): TrendPoint {
     cadence_slope_weight: 0.5,
     decoupling_pct: 4,
     is_aerobic_long_run: true,
+    decoupling_left_out: null,
     decoupling_smoothed_pct: 4,
     fit_seconds: 2400,
     ...overrides,
@@ -150,7 +151,7 @@ describe('sideOf', () => {
 })
 
 describe('heartRateRecordStart', () => {
-  it('counts the runs before the first with heart rate, and every run without', () => {
+  it('counts the runs before the first with a heart rate fit, and every run without', () => {
     const items = [
       run({ activity_id: 'a', start_time_utc: octoberNoon(1), ...NO_HEART_RATE }),
       run({ activity_id: 'b', start_time_utc: octoberNoon(2), ...NO_HEART_RATE }),
@@ -161,13 +162,13 @@ describe('heartRateRecordStart', () => {
     // Handed out of order, because the payload's contract promises none.
     expect(heartRateRecordStart([...items].reverse())).toEqual({
       fitted: 5,
-      withoutHeartRate: 3,
+      withoutHeartRateFit: 3,
       beforeFirst: 2,
       withCadence: 4,
     })
   })
 
-  it('has nothing to say when the first run already carries heart rate', () => {
+  it('has nothing to say when the first run already has a heart rate fit', () => {
     expect(
       heartRateRecordStart([
         run({ start_time_utc: octoberNoon(1) }),
@@ -176,7 +177,7 @@ describe('heartRateRecordStart', () => {
     ).toBeNull()
   })
 
-  it('has nothing to say when no run carries heart rate, where the chart is empty', () => {
+  it('has nothing to say when no run has a heart rate fit, where the chart is empty', () => {
     expect(heartRateRecordStart([run(NO_HEART_RATE), run(NO_HEART_RATE)])).toBeNull()
   })
 })

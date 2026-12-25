@@ -2,14 +2,16 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type uPlot from 'uplot'
 import type { components } from '../api/schema'
 import { calendarDayOfDate, dayCount } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { fillBarPath } from './barPath'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
-import { dateAxisSplits, dateTickLabels } from './trendChartMath'
-import { HALF_WEEK_DAYS, loadXRange } from './trainingLoadMath'
+import { dateTickLabels } from './trendChartMath'
+import { HALF_WEEK_DAYS, loadAxisSplits, loadXRange } from './trainingLoadMath'
+import { PlotLoading } from './PlotLoading'
 import { UPlot } from './UPlot'
 import { bucketHeading, clampReadoutLeft } from './volumeBarsMath'
 import { bandShare, bandsTotal, zoneMixScale, zoneMixWeekAt, zoneMixWeeks, type ZoneMixWeek } from './zoneMixMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './ZoneMixChart.module.css'
 
 type LoadDay = components['schemas']['LoadDay']
@@ -24,13 +26,15 @@ export interface ZoneMixChartProps {
   ariaLabel: string
   /** The local calendar date, `YYYY-MM-DD`: only the week holding it reads `so far`. */
   today: string
+  /** What the chart is waiting for: the key and an empty panel at its height, under this line. */
+  loading?: string
 }
 
 /**
  * The placeholder canvas height in CSS pixels, used only until `UPlot.tsx`
- * measures the box `--chart-zone-mix-height` in `theme/tokens.css` sizes.
+ * measures the box `ZoneMixChart.module.css` sizes.
  */
-const ZONE_MIX_HEIGHT_PX = 176
+const ZONE_MIX_HEIGHT_PX = CHART_HEIGHT_PX.normal
 
 /**
  * The three bands, bottom up, in the app's heart-rate zone ramp, the
@@ -55,9 +59,8 @@ const RULE_WIDTH_PX = 1
 const AXIS_FONT_PX = 11
 const AXIS_FONT = `${String(AXIS_FONT_PX)}px "Schibsted Grotesk", system-ui, sans-serif`
 const AXIS_LABEL_HALF_PX = 8
-/** The load chart's two label columns, so the plots above and below share their edges. */
-const LEFT_AXIS_SIZE_PX = 34
-const RIGHT_AXIS_SIZE_PX = 44
+/** The load chart's label column, so the two plots are inset the same. */
+const LOAD_AXIS_SIZE_PX = 34
 const X_AXIS_SIZE_PX = 22
 
 /** `120 min` or `2 h 05 min`. */
@@ -95,10 +98,10 @@ interface HoverState {
 }
 
 /**
- * The Trends view's heart-rate mix: minutes of runs and HIIT sessions per
+ * The Trends view's heart-rate mix: minutes of runs and other cardio per
  * week in the estimated zones 1-2, 3 and 4-5, stacked bottom up, on the training load
- * chart's date axis and label columns so each week's stack stands under its
- * TRIMP bar.
+ * chart's date axis and label column, so the two read as a pair side by side
+ * or one under the other.
  *
  * Every minute is `GET /api/training-load`'s `zone_minutes`, summed by the
  * API from the stored `zone_time_estimated`; the grouping is the Plan
@@ -109,7 +112,7 @@ interface HoverState {
  * first threshold estimate, draws no stack, and the readout says so rather
  * than reading it as a rest week.
  */
-export function ZoneMixChart({ days, weeks, ariaLabel, today }: ZoneMixChartProps) {
+export function ZoneMixChart({ days, weeks, ariaLabel, today, loading }: ZoneMixChartProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
   const readoutRef = useRef<HTMLDivElement | null>(null)
   const [readoutWidthPx, setReadoutWidthPx] = useState(0)
@@ -126,6 +129,7 @@ export function ZoneMixChart({ days, weeks, ariaLabel, today }: ZoneMixChartProp
     [placed],
   )
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     const grid = cssVar('--chart-rule')
@@ -159,16 +163,16 @@ export function ZoneMixChart({ days, weeks, ariaLabel, today }: ZoneMixChartProp
           ticks: { show: false },
           border: { show: false },
           splits: (u, _axisIdx, scaleMin, scaleMax) =>
-            dateAxisSplits(scaleMin, scaleMax, u.bbox.width / cssPixelRatio()),
+            loadAxisSplits(scaleMin, scaleMax, u.bbox.width / cssPixelRatio()),
           values: (_u, splits) => dateTickLabels(splits),
         },
         {
           scale: 'y',
-          side: 3,
+          side: 1,
           stroke: inkDim,
           font: AXIS_FONT,
-          size: LEFT_AXIS_SIZE_PX,
-          align: 1,
+          size: LOAD_AXIS_SIZE_PX,
+          align: 2,
           alignTo: 2,
           gap: 0,
           grid: { stroke: grid, width: RULE_WIDTH_PX },
@@ -176,18 +180,6 @@ export function ZoneMixChart({ days, weeks, ariaLabel, today }: ZoneMixChartProp
           border: { show: false },
           splits: () => scale.splits,
           values: (_u, splits) => splits.map((s) => String(Math.round(s))),
-        },
-        {
-          // An empty column the width of the load chart's distance ladder,
-          // so the two plots end at one x.
-          scale: 'y',
-          side: 1,
-          size: RIGHT_AXIS_SIZE_PX,
-          grid: { show: false },
-          ticks: { show: false },
-          border: { show: false },
-          splits: () => [],
-          values: () => [],
         },
       ],
       hooks: {
@@ -249,7 +241,7 @@ export function ZoneMixChart({ days, weeks, ariaLabel, today }: ZoneMixChartProp
         ],
       },
     }
-  }, [placed, scale, xRange])
+  }, [cssVar, placed, scale, xRange])
 
   const hovered = hover === null ? undefined : zoneMixWeekAt(placed, hover.x)
 
@@ -269,9 +261,20 @@ export function ZoneMixChart({ days, weeks, ariaLabel, today }: ZoneMixChartProp
             {b.label}
           </li>
         ))}
+        {/* The ladder's unit, which its bare numbers do not say. */}
+        <li className={styles.legendItem}>Minutes a week</li>
       </ul>
-      <div className={styles.chart} role="img" aria-label={`${ariaLabel}. ${summary(placed)}`}>
-        <UPlot data={data} options={options} />
+      <div
+        className={styles.chart}
+        {...(loading === undefined
+          ? { role: 'img', 'aria-label': `${ariaLabel}. ${summary(placed)}` }
+          : { 'data-loading': 'true' })}
+      >
+        {loading === undefined ? (
+          <UPlot data={data} options={options} />
+        ) : (
+          <PlotLoading statuses={[{ text: loading, loading: true }]} />
+        )}
         {hover !== null && hovered !== undefined && (
           <div
             ref={readoutRef}

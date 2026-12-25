@@ -1,6 +1,6 @@
 import type { components } from '../api/schema'
 import { calendarDayOfDate, perDayAsWeekly } from '../format'
-import { axisScale, type AxisScale } from './trendChartMath'
+import { axisScale, dateAxisSplits, type AxisScale } from './trendChartMath'
 import { volumeScale } from './volumeBarsMath'
 
 /**
@@ -8,15 +8,14 @@ import { volumeScale } from './volumeBarsMath'
  * of `TrainingLoadChart.tsx` for the reason every chart's math is: a pure
  * module is testable with a synthetic payload and a known answer.
  *
- * Nothing here computes a load. TRIMP, fitness, fatigue, form and the
- * 7-day distance are stored columns of `training_load` and its weekly
+ * Nothing here computes a load. TRIMP, fitness, fatigue and form are stored columns of `training_load` and its weekly
  * table, served by `GET /api/training-load`; this places them on one
  * calendar axis, picks a week, and solves the ladders they are read on.
  *
- * The days after the last loaded run through today are served `decayed`:
+ * The days after the last loaded session through today are served `decayed`:
  * the last stored day's values decayed with no training. They are split
  * into series of their own so the chart draws them apart from the measured
- * days, since a run since then that is not loaded leaves fatigue understated.
+ * days, since a session since then that is not loaded leaves fatigue understated.
  */
 
 type LoadDay = components['schemas']['LoadDay']
@@ -29,7 +28,7 @@ type LoadWeek = components['schemas']['LoadWeek']
  */
 export const HALF_WEEK_DAYS = 3.5
 
-/** A day's middle, where its 7-day distance sits, so a week's middle and its Thursday share one x. */
+/** A day's middle, so a week's middle and its Thursday share one x. */
 const DAY_MIDDLE = 0.5
 
 /** Days in a week, for the axis's end and for finding the week a day falls in. */
@@ -42,31 +41,31 @@ const FORM_MAX_INTERVALS = 2
  * Every series of the chart on one shared x: the day number of each day's
  * middle, and each week at its Thursday's middle, ascending.
  *
- * A weekly series is `undefined` on the days between its weeks, which uPlot
- * draws a line through, and a value only where its week sits; the 7-day
- * distance is daily and `undefined` only where a week sits outside the days
- * sent.
+ * A series is `undefined` on the days between its weeks, which uPlot draws a
+ * line through, and a value only where its week sits. The days are on the
+ * axis so that the readout can name any of them.
  */
 export interface LoadPlot {
   x: number[]
   /** The week's summed TRIMP, drawn as a bar. */
   trimp: (number | undefined)[]
+  /**
+   * The other cardio's part of `trimp`, the bar's upper part; undefined on a
+   * store that predates the split.
+   */
+  other: (number | undefined)[]
   /** The week's mean fitness (CTL), per day times seven. */
   fitness: (number | undefined)[]
   /** The week's mean fatigue (ATL), per day times seven. */
   fatigue: (number | undefined)[]
-  /** The running distance over the 7 days ending that day, in metres. */
-  distance: (number | undefined)[]
   /** The week's mean form, per day, as stored. */
   form: (number | undefined)[]
   /**
-   * The same four lines over the decayed days and the weeks holding one,
-   * each starting from the last measured point so the two parts join.
+   * The same three lines over the weeks holding a decayed day, each starting from the last measured point so the two parts join.
    * All `undefined` when nothing is decayed.
    */
   fitnessDecayed: (number | undefined)[]
   fatigueDecayed: (number | undefined)[]
-  distanceDecayed: (number | undefined)[]
   formDecayed: (number | undefined)[]
 }
 
@@ -90,34 +89,48 @@ export function decayStart(
   return calendarDayOfDate(measuredThrough) + 1
 }
 
+/** The part of a week's or a day's TRIMP that is not running; undefined on a store that predates the split. */
+export function otherTrimp(load: Pick<LoadDay, 'trimp' | 'trimp_running'>): number | undefined {
+  return load.trimp_running === null ? undefined : Math.max(0, load.trimp - load.trimp_running)
+}
+
 /**
  * Whether any week or day carries TRIMP: a rest week is zero, and a store
- * whose runs have no heart rate is zero throughout. The days are read too,
+ * whose sessions have no heart rate is zero throughout. The days are read too,
  * because a period shorter than a week that starts after a Monday holds
  * days and no week.
  */
-export function weighsAnyRun(weeks: readonly LoadWeek[], days: readonly LoadDay[]): boolean {
+export function weighsAnything(weeks: readonly LoadWeek[], days: readonly LoadDay[]): boolean {
   return weeks.some((w) => w.trimp > 0) || days.some((d) => d.trimp > 0)
 }
 
 /**
- * The latest week all seven of whose days are in the series and, given the
- * period's last day, inside the period, which is what the section's three
- * figures read. The current week is not over and its means are of the days
- * so far, the first week of a history can start mid-week, and the endpoint
- * serves a week by its Monday, so a week starting inside a period can end
- * past it. Picked by date, not by position: nothing in the payload's
- * contract promises an order.
+ * The newest day whose load is measured, whose fitness, fatigue and form
+ * the three figures on Trends' Training load card and in the Plan view are:
+ * a decayed day assumes no training, so it is not one. Picked by date, not
+ * by position: nothing in the payload's contract promises an order.
  */
-export function latestCompleteWeek(weeks: readonly LoadWeek[], lastDay?: string): LoadWeek | undefined {
-  const last = lastDay === undefined ? Number.POSITIVE_INFINITY : calendarDayOfDate(lastDay)
-  let best: LoadWeek | undefined
-  for (const w of weeks) {
-    if (w.days !== WEEK_DAYS) continue
-    if (calendarDayOfDate(w.week_start) + WEEK_DAYS - 1 > last) continue
-    if (best === undefined || w.week_start > best.week_start) best = w
+export function latestMeasuredDay(days: readonly LoadDay[]): LoadDay | undefined {
+  let best: LoadDay | undefined
+  for (const d of days) {
+    if (d.decayed) continue
+    if (best === undefined || d.local_date > best.local_date) best = d
   }
   return best
+}
+
+/** Half a `Jan 2026` tick label's width, in CSS px, with the pixels of air a label needs. */
+const DATE_LABEL_HALF_PX = 26
+
+/**
+ * `dateAxisSplits` for a plot that starts at its card's text edge, as the
+ * load chart and the heart-rate mix do: a tick whose centred label would run
+ * past the canvas's left edge is left out, unless it is the only one.
+ */
+export function loadAxisSplits(minDay: number, maxDay: number, widthPx: number): number[] {
+  const splits = dateAxisSplits(minDay, maxDay, widthPx)
+  const clear = splits.filter((day) => ((day - minDay) / (maxDay - minDay)) * widthPx >= DATE_LABEL_HALF_PX)
+  return clear.length > 0 ? clear : splits
 }
 
 /** The chart's series on one x, see `LoadPlot`. */
@@ -133,11 +146,9 @@ export function loadPlot(days: readonly LoadDay[], weeks: readonly LoadWeek[]): 
   }
   const x = [...byX.keys()].sort((a, b) => a - b)
   const at = x.map((key) => byX.get(key) ?? {})
-  // The last measured week and day, where each decayed line starts.
+  // The last measured week, where each decayed line starts.
   const firstDecayedWeek = at.findIndex((p) => p.week !== undefined && isDecayedWeek(p.week))
   const lastMeasuredWeek = lastIndexBefore(at, firstDecayedWeek, (p) => p.week !== undefined)
-  const firstDecayedDay = at.findIndex((p) => p.day?.decayed === true)
-  const lastMeasuredDay = lastIndexBefore(at, firstDecayedDay, (p) => p.day !== undefined)
   const weekly = (part: 'measured' | 'decayed', value: (w: LoadWeek) => number) =>
     at.map((p, i) => {
       if (p.week === undefined) return undefined
@@ -145,25 +156,18 @@ export function loadPlot(days: readonly LoadDay[], weeks: readonly LoadWeek[]): 
       const shown = part === 'measured' ? !decayed : decayed || i === lastMeasuredWeek
       return shown ? value(p.week) : undefined
     })
-  const daily = (part: 'measured' | 'decayed') =>
-    at.map((p, i) => {
-      if (p.day === undefined) return undefined
-      const shown = part === 'measured' ? !p.day.decayed : p.day.decayed || i === lastMeasuredDay
-      return shown ? p.day.distance_7d_m : undefined
-    })
   const ctl = (w: LoadWeek) => perDayAsWeekly(w.ctl_mean)
   const atl = (w: LoadWeek) => perDayAsWeekly(w.atl_mean)
   const form = (w: LoadWeek) => w.form_mean
   return {
     x,
     trimp: at.map((p) => p.week?.trimp),
+    other: at.map((p) => (p.week === undefined ? undefined : otherTrimp(p.week))),
     fitness: weekly('measured', ctl),
     fatigue: weekly('measured', atl),
-    distance: daily('measured'),
     form: weekly('measured', form),
     fitnessDecayed: weekly('decayed', ctl),
     fatigueDecayed: weekly('decayed', atl),
-    distanceDecayed: daily('decayed'),
     formDecayed: weekly('decayed', form),
   }
 }
@@ -196,12 +200,10 @@ export function loadXRange(days: readonly LoadDay[], weeks: readonly LoadWeek[])
   return [Math.min(...starts), Math.max(...ends)]
 }
 
-/** The three ladders the chart is read on. */
+/** The two ladders the chart is read on. */
 export interface LoadScales {
   /** TRIMP per week, the bars and fitness and fatigue times seven. From zero. */
   load: AxisScale
-  /** The 7-day distance in metres, on the right. From zero. */
-  distance: AxisScale
   /** Form per day, in the panel below. Always holds zero, its line's reference. */
   form: AxisScale
 }
@@ -218,12 +220,8 @@ function fromZero(maxValue: number): AxisScale {
 /**
  * The ladders, solved from what each one carries.
  *
- * **The load and distance ladders share one grid.** Both are
- * `volumeScale`'s three rungs from zero, the Overview's own weekly distance
- * ladder, so both put a rung at zero, at their middle and at their top:
- * on one plot height those land on the same three rules, and each rule
- * carries a TRIMP on the left and a distance on the right rather than the
- * plot carrying two grids.
+ * The load ladder is `volumeScale`'s three rungs from zero, the Overview's
+ * own weekly distance ladder.
  *
  * Form is not zero-anchored, since it goes negative, but its ladder always
  * holds zero, where the panel's zero line is drawn.
@@ -242,7 +240,6 @@ export function loadScales(plot: LoadPlot): LoadScales {
         largest(plot.fatigueDecayed),
       ),
     ),
-    distance: fromZero(Math.max(largest(plot.distance), largest(plot.distanceDecayed))),
     form: axisScale(formLow, formHigh, FORM_MAX_INTERVALS),
   }
 }
@@ -254,7 +251,7 @@ export interface LoadReading {
   /**
    * True when `week` holds `today` and is short of seven days: the week in
    * progress. A short last week that ended before today is where a series
-   * served without decay stops, the last run's week, and is complete.
+   * served without decay stops, the last session's week, and is complete.
    */
   weekInProgress: boolean
   day: LoadDay | undefined

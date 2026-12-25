@@ -38,11 +38,14 @@ def report_recompute(result: RecomputeResult) -> bool:
         f"{result.efficiency_rows} efficiency rows, {result.fitness_rows} fitness rows"
         f", {result.threshold_readings} threshold readings"
         f", {result.reclassified} run(s) counted as walks"
+        f", {result.hr_misreadings} run(s) with a wrong heart rate at the start"
         f", {result.distance_corrections} run(s) at an official distance"
+        f", {result.lane_corrections} at the lanes given"
         f", {result.routes} routes"
         f", {result.territory_claims} territory claims"
         f" ({result.territory_area_m2 / 1e6:.2f} km2)"
-        f", {result.tracks} tracks"
+        f", {result.track_runs} track runs"
+        f", {result.tracks} route thumbnails"
         f", {result.age_grades} age grades"
     )
     if result.skipped_no_streams:

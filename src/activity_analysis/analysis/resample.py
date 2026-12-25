@@ -13,15 +13,26 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-#: A gap must exceed this before it can be a stop at all. Measured over all
-#: 307 runs on 2026-08-29: the device's smart recording produces intervals up
-#: to 9 s during ordinary running, and gaps of 10 to 14 s carry a median
-#: implied speed of 1.60 m/s, so the athlete was still moving through them.
-PAUSE_MIN_GAP_S = 15.0
+#: Standing still this long is a stop, whether the watch recorded it or fell
+#: silent. A gap has to exceed it, since a gap of 16 s holds 15 unrecorded
+#: seconds. Measured over all 307 runs on 2026-08-29: the device's smart
+#: recording produces intervals up to 9 s during ordinary running, and gaps of
+#: 10 to 14 s carry a median implied speed of 1.60 m/s, so the athlete was
+#: still moving through them.
+STOP_MIN_S = 15.0
 
-#: Below this the athlete was not running. In the 20 to 30 second band the
-#: median implied speed across a gap is 0.11 m/s.
-PAUSE_MAX_IMPLIED_SPEED_MPS = 0.5
+#: Below this the athlete stood still: the watch's own speed where it
+#: recorded one, the odometer's advance over the gap where it did not. In the
+#: 20 to 30 second band the median implied speed across a gap is 0.11 m/s.
+STOP_MAX_SPEED_MPS = 0.5
+
+#: A watch can record a speed of 0 while the athlete runs, before it has a fix
+#: or after it lost one. Cadence at or above walking and an odometer advancing
+#: faster than ``STOP_MAX_SPEED_MPS``, together for this long, are believed
+#: over it. Shorter spells are the odometer catching up as the athlete halts:
+#: on the real store nearly all of them last under 10 s and the rest up to minutes.
+MOVING_MIN_CADENCE_SPM = 100.0
+MOVING_MIN_S = 10
 
 #: Beyond this a gap is never ordinary recording, whatever the distance says.
 #: Nothing plausible keeps a running watch silent for two minutes mid-effort.
@@ -76,6 +87,7 @@ GRID_COLUMNS = [
     "distance_m",
     "speed_mps",
     "hr_bpm",
+    "hr_recorded_bpm",
     "cadence_spm",
     "paused",
     "outage",
@@ -111,8 +123,8 @@ def find_gaps(t_s: np.ndarray, distance_m: np.ndarray) -> list[Gap]:
     """Classify every stretch of activity time that carries no samples.
 
     Duration alone does not separate a stop from a recording dropout, so the
-    rule has two conditions. A gap longer than ``PAUSE_MIN_GAP_S`` across
-    which the implied speed is under ``PAUSE_MAX_IMPLIED_SPEED_MPS`` is a
+    rule has two conditions. A gap longer than ``STOP_MIN_S`` across
+    which the implied speed is under ``STOP_MAX_SPEED_MPS`` is a
     stop: the athlete was standing still. A gap longer than
     ``PAUSE_UNCONDITIONAL_GAP_S`` that is not a stop is an outage: the
     odometer advanced, so the athlete did move, but no watch goes quiet for
@@ -138,12 +150,50 @@ def find_gaps(t_s: np.ndarray, distance_m: np.ndarray) -> list[Gap]:
         implied = np.where(gaps > 0, advanced / gaps, np.inf)
     implied = np.nan_to_num(implied, nan=np.inf)
 
-    stopped = (gaps > PAUSE_MIN_GAP_S) & (implied < PAUSE_MAX_IMPLIED_SPEED_MPS)
+    stopped = (gaps > STOP_MIN_S) & (implied < STOP_MAX_SPEED_MPS)
     outage = (gaps > PAUSE_UNCONDITIONAL_GAP_S) & ~stopped
     return [
         Gap(float(t_s[i]), float(t_s[i + 1]), GAP_STOP if stopped[i] else GAP_OUTAGE)
         for i in np.flatnonzero(stopped | outage)
     ]
+
+
+def _spells(mask: np.ndarray, at_least: float) -> list[tuple[int, int]]:
+    """The half-open row ranges where ``mask`` holds for ``at_least`` rows on end."""
+    edges = np.diff(np.concatenate(([0], mask.astype(np.int8), [0])))
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    return [(int(a), int(b)) for a, b in zip(starts, ends, strict=True) if b - a >= at_least]
+
+
+def _silent(grid: np.ndarray, t_s: np.ndarray) -> np.ndarray:
+    """The grid seconds strictly inside a gap long enough to be classified."""
+    after = np.clip(np.searchsorted(t_s, grid, side="left"), 1, len(t_s) - 1)
+    silent: np.ndarray = (
+        (grid > t_s[after - 1]) & (grid < t_s[after]) & (t_s[after] - t_s[after - 1] > STOP_MIN_S)
+    )
+    return silent
+
+
+def _stood_still(
+    speed: np.ndarray, cadence: np.ndarray, distance: np.ndarray, silent: np.ndarray
+) -> np.ndarray:
+    """The seconds whose recorded speed says the athlete stood still.
+
+    Speed is the watch's own reading rather than the odometer's advance,
+    which drifts with the GPS while the athlete stands. A run whose speed
+    never reaches ``STOP_MAX_SPEED_MPS`` has a dead channel, as a treadmill
+    without a footpod does, and says nothing. Neither does an interpolated
+    speed inside a ``silent`` gap, which `find_gaps` judges.
+    """
+    if not (speed >= STOP_MAX_SPEED_MPS).any():
+        return np.zeros(len(speed), dtype=bool)
+    still: np.ndarray = (speed < STOP_MAX_SPEED_MPS) & ~silent
+    advancing = np.diff(distance, prepend=np.nan) >= STOP_MAX_SPEED_MPS
+    # A null cadence contradicts nothing, so the odometer decides alone.
+    running = still & advancing & ~(cadence < MOVING_MIN_CADENCE_SPM)
+    for start, end in _spells(running, MOVING_MIN_S):
+        still[start:end] = False
+    return still
 
 
 def resample_to_1hz(streams: pd.DataFrame) -> pd.DataFrame:
@@ -170,10 +220,16 @@ def resample_to_1hz(streams: pd.DataFrame) -> pd.DataFrame:
     a discontinuity, and a best-effort window interpolated into that jump
     comes back faster than the athlete ever ran.
 
-    `paused` and `outage` say what kind of gap a second sits in. They no
-    longer influence distance: `paused` keeps those seconds out of moving
-    time, and both mark where the measured channels are null, which is what
-    keeps them out of time in zone.
+    `paused` marks the stops: ``STOP_MIN_S`` or more under
+    ``STOP_MAX_SPEED_MPS``, recorded, a gap, or one running into the other.
+    It keeps those seconds out of moving time and does not touch distance.
+    Only the seconds inside a gap are null in the measured channels. A heart
+    rate the watch recorded while the athlete stood is a measurement and
+    stays, so it counts in time in zone and in the load.
+
+    `hr_bpm` and `hr_recorded_bpm` are equal here. `analysis.hr_misreading`
+    nulls the first where the watch had not found the pulse, and the second
+    keeps what it wrote.
     """
     if streams.empty:
         return pd.DataFrame(columns=GRID_COLUMNS)
@@ -200,6 +256,12 @@ def resample_to_1hz(streams: pd.DataFrame) -> pd.DataFrame:
 
     paused = np.zeros(len(grid), dtype=bool)
     outage = np.zeros(len(grid), dtype=bool)
+    still = _stood_still(
+        columns["speed_mps"],
+        columns["cadence_spm"],
+        columns["distance_m"],
+        _silent(grid, t_s) if len(t_s) > 1 else outage,
+    )
     for gap in find_gaps(t_s, monotone):
         inside = (grid > gap.start_t_s) & (grid < gap.end_t_s)
         if not inside.any():
@@ -210,10 +272,13 @@ def resample_to_1hz(streams: pd.DataFrame) -> pd.DataFrame:
             paused |= inside
         else:
             outage |= inside
+    for start, end in _spells(still | paused, STOP_MIN_S):
+        paused[start:end] = True
 
     result = pd.DataFrame(columns)
     result["paused"] = paused
     result["outage"] = outage
+    result["hr_recorded_bpm"] = result["hr_bpm"]
 
     start_time = pd.Timestamp(frame["timestamp_utc"].iloc[0])
     result["timestamp_utc"] = start_time + pd.to_timedelta(grid, unit="s")
@@ -221,17 +286,19 @@ def resample_to_1hz(streams: pd.DataFrame) -> pd.DataFrame:
 
 
 def resample_heart_rate(streams: pd.DataFrame) -> pd.DataFrame:
-    """The 1 Hz grid of a session without an odometer, for its heart rate alone.
+    """The 1 Hz grid of a session of another sport, for its heart rate alone.
 
-    A Garmin HIIT session records distance 0 throughout because the watch
-    keeps no odometer in that mode, so 0 says nothing about whether the
-    athlete moved. Read as an observation, it would make every gap over
-    ``PAUSE_MIN_GAP_S`` a stop and null the heart rate across it. The
-    distance is therefore dropped before the gaps are classified: a gap is
+    A Garmin HIIT, padel or trainer session records distance 0 throughout
+    because the watch keeps no odometer in that mode, so 0 says nothing about
+    whether the athlete moved. A tennis match records the little the GPS saw,
+    and standing between two points is part of the match. Read as an
+    observation, either would make every gap over ``STOP_MIN_S`` a stop and
+    null the heart rate across it. The distance is therefore dropped before
+    the gaps are classified, a ride's real one too: a gap is
     then never a stop, a gap of up to ``PAUSE_UNCONDITIONAL_GAP_S`` is
     ordinary smart recording and interpolates, and a longer one is an outage
-    with no heart rate. Only ``t_s``, ``hr_bpm`` and ``paused`` are kept,
-    which is what the load reads.
+    with no heart rate. Only ``t_s`` and ``hr_bpm`` are kept, which is what
+    the load reads.
     """
     grid = resample_to_1hz(streams.assign(distance_m=np.nan))
-    return grid[["t_s", "hr_bpm", "paused"]]
+    return grid[["t_s", "hr_bpm"]]

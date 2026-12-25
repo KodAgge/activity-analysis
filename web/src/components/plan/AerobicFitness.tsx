@@ -2,182 +2,212 @@ import { useQuery } from '@tanstack/react-query'
 import type { components } from '../../api/schema'
 import { describeApiError } from '../../api/errors'
 import { queries } from '../../api/queries'
-import { calendarDayOfLocalDate, dayMonthNear, formatDecoupling, heartRateMeasure, pace } from '../../format'
+import {
+  NO_VALUE,
+  calendarDayOfDate,
+  calendarDayOfLocalDate,
+  decouplingMeasure,
+  heartRateMeasure,
+  monthName,
+  pace,
+} from '../../format'
 import { PlanAerobic } from '../../charts/PlanAerobic'
 import chartCard from '../../charts/PlanChartCard.module.css'
-import { durabilityReading } from '../decouplingMath'
-import { PlanCard } from './PlanCard'
-import { aerobicFitness, aerobicSeries, changeWords } from './aerobicFitnessMath'
-import type { Comparison, Reading } from './aerobicFitnessMath'
+import { PlanChartStats } from '../../charts/PlanChartStats'
+import type { PlanChartStat } from '../../charts/PlanChartStats'
+import type { ChartStatus } from '../../charts/chartStatus'
+import { durabilitySide } from '../decouplingMath'
+import { Card } from '../Card'
+import {
+  DECOUPLING_WINDOW_DAYS,
+  HEART_RATE_WINDOW_DAYS,
+  aerobicFitness,
+  aerobicSeries,
+  comparisonWords,
+  staleWords,
+} from './aerobicFitnessMath'
+import type { Reading } from './aerobicFitnessMath'
 import styles from './AerobicFitness.module.css'
 
 type TrendPoint = components['schemas']['TrendPoint']
 
 export interface AerobicFitnessProps {
-  /** The page's today, which only decides whether a date carries its year. */
+  /** The question the card answers, its title. */
+  question: string
+  /** The page's today, where the measured lines end while the plan runs. */
   today: Date
-  /**
-   * The chart's date axis as day numbers, from where the trajectory's
-   * measured lines start to the race; the plan view passes
-   * `planMath.measuredFrom` and the race date.
-   */
-  chartDays: { firstDay: number; lastDay: number }
+  /** The first day of the chart's axis, `planLoadMath.fitnessSeries`' own, so it and Fitness and fatigue share one. */
+  firstDay: number
+  /** The race's day, where the chart ends. */
+  raceDay: number
+  /** The version's `aerobicFitnessMath.vo2maxForecast`; empty when it expects none. */
+  forecast: Reading[]
 }
 
-interface Figure {
-  key: string
-  label: string
-  value: string
-  /** A unit after the value, dim and smaller, as the glance card sets `km`. */
-  unit?: string | null
-  details: string[]
-}
+const LOADING_HEART_RATE: ChartStatus = { text: 'Loading heart rate.', loading: true }
+const LOADING_VO2MAX: ChartStatus = { text: 'Loading VO2max.', loading: true }
+/** The longest detail the heart rate takes in the common case, whose room the card keeps while it loads. */
+const DETAIL_ROOM = '0 lower than 4 weeks ago, 0 higher than 12'
 
 /**
- * The headline aerobic fitness trend, heart rate at the median reference
- * pace and the long runs' decoupling, on the Plan view so the phone's
- * snapshot carries it: asked for by the maintainer on 2026-12-05 from the
- * app-gap scan, since the page drew load, fitness and fatigue but not the
- * signal the project exists for.
+ * Whether the aerobic base is growing: heart rate at the median reference
+ * pace against 4 and 12 weeks before, the long runs' decoupling, and
+ * Garmin's VO2max beside what the plan expects of it by the race, over a
+ * chart of the first and the last to race day.
  *
- * Every figure is a value `/api/trends` serves as the analysis layer
- * stored it, `aerobicFitnessMath` only picks which run's; the Trends view
- * draws the same series over the whole history, and the card's chart,
- * asked for on 2026-12-18, draws them over the plan's weeks.
+ * Every figure is a value the API serves as it was stored,
+ * `aerobicFitnessMath` only picks which run's, and dates one too old to
+ * read as today's (`staleWords`); the Trends view draws the
+ * same series over the whole history, and decoupling's only there. A plan
+ * whose race has passed reads them as of race day.
  *
- * A chart card (`PlanChartCard.module.css`), the figures in its stat row and
- * the chart over its plot and key rows, since it stands in a pair beside
- * the VO2max outlook.
+ * A chart card (`PlanChartCard.module.css`). While a request is on its way
+ * its figures hold `–` and the plot its height. With no reading and no
+ * VO2max once both are in, the card is not drawn; with
+ * a figure but nothing over the chart's days, a sentence stands in the
+ * chart's place.
  */
-export function AerobicFitness({ today, chartDays }: AerobicFitnessProps) {
+export function AerobicFitness({ question, today, firstDay, raceDay, forecast }: AerobicFitnessProps) {
   const trendsQuery = useQuery(queries.trends())
-  const referenceMps = trendsQuery.data?.references.median_mps ?? null
-  const atPace = referenceMps === null ? 'the median reference pace' : `${pace(referenceMps)}, the median reference pace`
-  const body = trendsQuery.isPending ? (
-    <p className={styles.state}>Loading the heart rate at reference pace.</p>
-  ) : trendsQuery.isError ? (
-    <p className={styles.state}>The heart rate at reference pace could not be loaded: {describeApiError(trendsQuery.error)}.</p>
-  ) : (
-    <>
-      <Figures items={trendsQuery.data.items} today={today} />
-      <Chart items={trendsQuery.data.items} {...chartDays} />
-    </>
-  )
-  return (
-    <PlanCard
-      className={chartCard.card}
-      title="Aerobic fitness"
-      note={`Heart rate at ${atPace}, a 42-day mean.`}
-      about="Lower heart rate at the same pace is fitter. Decoupling is the heart rate's drift against pace over the long easy runs, a 90-day mean."
-    >
-      {body}
-    </PlanCard>
-  )
-}
-
-/**
- * The two series over the chart's days, under the figures; nothing when no
- * run anywhere has a reading, which the figures already say.
- */
-function Chart({ items, firstDay, lastDay }: { items: TrendPoint[]; firstDay: number; lastDay: number }) {
-  if (aerobicFitness(items).now === null) return null
-  const series = aerobicSeries(items, firstDay, lastDay)
-  return (
-    <div className={styles.chart}>
-      <PlanAerobic heartRate={series.heartRate} decoupling={series.decoupling} firstDay={firstDay} lastDay={lastDay} />
-    </div>
-  )
-}
-
-/** The figures, or that no run has a heart rate at reference pace to show. */
-function Figures({ items, today }: { items: TrendPoint[]; today: Date }) {
-  const fitness = aerobicFitness(items)
-  if (fitness.now === null) {
-    return <p className={styles.state}>No run has heart rate at reference pace yet.</p>
-  }
+  const fitnessQuery = useQuery(queries.fitness())
   const todayDay = calendarDayOfLocalDate(today)
-  const now = fitness.now
-  const heartRate: Figure[] = [
-    { key: 'now', label: 'Now', ...heartRateMeasure(now.value), details: [`Newest run ${dayMonthNear(now.day, todayDay)}`] },
-    ...fitness.earlier.map((c) => comparisonFigure(c, now, todayDay)),
+  const lastDay = Math.min(todayDay, raceDay)
+  const referenceMps = trendsQuery.data?.references.median_mps ?? null
+  const items = trendsQuery.data?.items ?? []
+  const vo2max = vo2maxStat(fitnessQuery, forecast.at(-1)?.value ?? null, lastDay, todayDay, raceDay)
+  const noRun = trendsQuery.isSuccess && aerobicFitness(items, lastDay).now === null
+  if (noRun && vo2max.length === 0) return null
+  const series = aerobicSeries(items, fitnessQuery.data?.device ?? [], firstDay, lastDay)
+  const heartRateNote = trendsQuery.isError
+    ? `The heart rate at reference pace could not be loaded: ${describeApiError(trendsQuery.error)}.`
+    : noRun
+      ? 'No run has heart rate at reference pace yet.'
+      : trendsQuery.isSuccess && series.heartRate.length === 0
+        ? 'No run over these weeks has heart rate at reference pace.'
+        : null
+  const nothingToDraw =
+    heartRateNote !== null && series.vo2max.length === 0 && forecast.length === 0 && !fitnessQuery.isPending
+  const stats = [
+    ...(trendsQuery.isPending
+      ? [
+          { ...HEART_RATE_ROOM, value: NO_VALUE },
+          { label: DECOUPLING, value: NO_VALUE },
+        ]
+      : noRun
+        ? []
+        : trendStats(items, lastDay, todayDay, referenceMps)),
+    ...vo2max,
   ]
   return (
-    <div className={styles.body} data-part="stats">
-      <dl className={styles.heartRate} aria-label="Heart rate at the median reference pace">
-        {heartRate.map((f) => (
-          <FigureItem key={f.key} figure={f} />
-        ))}
-      </dl>
-      <dl className={styles.decoupling}>
-        <FigureItem figure={decouplingFigure(fitness.decoupling, todayDay)} />
-      </dl>
-    </div>
+    <Card
+      className={chartCard.card}
+      title={question}
+      note="Aerobic fitness"
+      about={
+        <>
+          <p>
+            Lower heart rate at the same pace is fitter. The heart rate is a 42-day mean at the median reference pace.
+          </p>
+          <p>
+            Decoupling is the heart rate's drift against pace over the long easy runs after their first 10 minutes, a 90-day
+            mean. Trends draws it over time.
+          </p>
+          <p>
+            Garmin's VO2max is the watch's own, a whole number. The dashed line is what this plan expects it to be at the
+            end of each week, and in the last week on race day.
+          </p>
+        </>
+      }
+    >
+      <PlanChartStats stats={stats} />
+      {nothingToDraw ? (
+        <p className={styles.state} role="status">
+          {heartRateNote}
+        </p>
+      ) : (
+        <PlanAerobic
+          {...series}
+          forecast={forecast}
+          firstDay={firstDay}
+          raceDay={raceDay}
+          note={heartRateNote}
+          heartRateStatus={trendsQuery.isPending ? LOADING_HEART_RATE : null}
+          vo2maxStatus={fitnessQuery.isPending ? LOADING_VO2MAX : null}
+        />
+      )}
+    </Card>
   )
 }
 
-function FigureItem({ figure }: { figure: Figure }) {
-  return (
-    <div className={styles.item} data-aerobic={figure.key}>
-      <dt className={styles.label}>{figure.label}</dt>
-      <dd className={styles.value}>
-        {figure.value}
-        {figure.unit !== undefined && figure.unit !== null && <span className={styles.unit}> {figure.unit}</span>}
-      </dd>
-      {figure.details.map((d) => (
-        <dd key={d} className={styles.detail}>
-          {d}
-        </dd>
-      ))}
-    </div>
-  )
+const DECOUPLING = 'Long-run decoupling'
+const HEART_RATE_ROOM = {
+  label: 'Heart rate',
+  unit: 'bpm',
+  room: { label: 'Heart rate at 0:00/km', detail: DETAIL_ROOM },
 }
 
-/**
- * An earlier heart rate with how now stands against it, or, without one,
- * why: the history does not reach that far back, or no run fell near then.
- */
-function comparisonFigure(comparison: Comparison, now: Reading, todayDay: number): Figure {
-  const label = `${String(comparison.weeks)} weeks ago`
-  switch (comparison.kind) {
-    case 'reading':
-      return {
-        key: `weeks-${String(comparison.weeks)}`,
-        label,
-        ...heartRateMeasure(comparison.reading.value),
-        details: [changeWords(now.value, comparison.reading.value), dayMonthNear(comparison.reading.day, todayDay)],
-      }
-    case 'short':
-      return {
-        key: `weeks-${String(comparison.weeks)}`,
-        label,
-        value: 'Not yet',
-        details: [`Needs ${String(comparison.weeks)} weeks of runs with heart rate`],
-      }
-    case 'gap':
-      return {
-        key: `weeks-${String(comparison.weeks)}`,
-        label,
-        value: 'No run',
-        details: ['No run with heart rate near then'],
-      }
-  }
+/** The heart rate and the decoupling, each a stored value with what it is read against. */
+function trendStats(items: TrendPoint[], lastDay: number, todayDay: number, referenceMps: number | null): PlanChartStat[] {
+  const { now, earlier, decoupling } = aerobicFitness(items, lastDay)
+  if (now === null) return []
+  const heartRate = heartRateMeasure(now.value)
+  return [
+    {
+      ...HEART_RATE_ROOM,
+      label: `Heart rate at ${referenceMps === null ? 'reference pace' : pace(referenceMps)}`,
+      value: heartRate.value,
+      detail: [...staleWords(now.day, HEART_RATE_WINDOW_DAYS, lastDay, todayDay), ...comparisonWords(now, earlier)],
+    },
+    decouplingStat(decoupling, lastDay, todayDay),
+  ]
 }
 
 /** The long runs' smoothed decoupling against the durability line, or what would give one. */
-function decouplingFigure(decoupling: Reading | null, todayDay: number): Figure {
-  const label = 'Long-run decoupling'
+function decouplingStat(decoupling: Reading | null, lastDay: number, todayDay: number): PlanChartStat {
   if (decoupling === null) {
     return {
-      key: 'decoupling',
-      label,
+      label: DECOUPLING,
       value: 'None yet',
-      details: ['Needs an easy or steady run of 40 minutes or more with heart rate'],
+      detail: 'needs an easy or steady run of 40 minutes or more with heart rate',
     }
   }
+  const { value, unit } = decouplingMeasure(decoupling.value)
   return {
-    key: 'decoupling',
-    label,
-    value: formatDecoupling(decoupling.value),
-    details: [durabilityReading(decoupling.value), `Newest long run ${dayMonthNear(decoupling.day, todayDay)}`],
+    label: DECOUPLING,
+    value,
+    ...(unit === null ? {} : { unit }),
+    detail: [
+      ...staleWords(decoupling.day, DECOUPLING_WINDOW_DAYS, lastDay, todayDay),
+      `${durabilitySide(decoupling.value)} the 5% line`,
+    ],
   }
+}
+
+/**
+ * Garmin's newest VO2max by the chart's last day, whole as the watch shows
+ * it, over what the plan expects of it by the race; no figure when there
+ * is neither.
+ */
+function vo2maxStat(
+  query: { isPending: boolean; isError: boolean; data?: components['schemas']['Fitness'] | undefined },
+  expected: number | null,
+  lastDay: number,
+  todayDay: number,
+  raceDay: number,
+): PlanChartStat[] {
+  const newest = query.data?.device.filter((d) => calendarDayOfDate(d.calendar_date) <= lastDay).at(-1)
+  if (newest === undefined && expected === null && !query.isPending && !query.isError) return []
+  return [
+    {
+      label: 'Garmin VO2max',
+      value: newest === undefined ? NO_VALUE : String(newest.vo2max_reported),
+      detail: [
+        ...(newest === undefined
+          ? []
+          : staleWords(calendarDayOfDate(newest.calendar_date), HEART_RATE_WINDOW_DAYS, lastDay, todayDay)),
+        ...(query.isError ? ['could not be loaded'] : []),
+        ...(expected === null ? [] : [`${String(Math.round(expected))} expected in ${monthName(raceDay)}`]),
+      ],
+    },
+  ]
 }

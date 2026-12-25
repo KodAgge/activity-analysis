@@ -16,6 +16,7 @@ from activity_analysis.plan.models import (
     Session,
     Step,
     VersionStatus,
+    Week,
     planned_trimp,
 )
 
@@ -86,6 +87,8 @@ def _session_lines(session: Session, boundaries: list[float] | None) -> list[str
         extent = f", {format_duration(session.planned_duration_s)}"
     lines = [f"  {session.date:%a} {session.date}  {session.kind}  {session.title}{extent}"]
     lines.extend(f"      {_step_line(step, boundaries)}" for step in session.steps)
+    if session.stop_rule:
+        lines.append(f"      Stop rule: {session.stop_rule}")
     return lines
 
 
@@ -133,6 +136,25 @@ def _week_span(week: ExpectedLoadWeek) -> str | None:
     )
 
 
+def _outline_line(week: Week) -> str | None:
+    """What an outline week states of the sessions it does not write out."""
+    parts = []
+    if week.long_run_m is not None:
+        parts.append(f"long run {format_km(week.long_run_m)}")
+    if week.hard_sessions is not None:
+        parts.append(f"{week.hard_sessions} hard session{'' if week.hard_sessions == 1 else 's'}")
+    return f"  Outline: {', '.join(parts)}" if parts else None
+
+
+def _exception_lines(version: PlanVersion, week_start: date | None) -> list[str]:
+    """The training rules a week, or with None the whole plan, breaks, with their reasons."""
+    return [
+        f"{'' if week_start is None else '  '}Exception to {e.rule}: {e.reason}"
+        for e in version.rule_exceptions
+        if e.week_start == week_start
+    ]
+
+
 def render_version(version: PlanVersion, status: VersionStatus) -> str:
     provenance = version.provenance
     lines = [
@@ -144,6 +166,7 @@ def render_version(version: PlanVersion, status: VersionStatus) -> str:
     if expected is not None:
         lines.extend(expected_load_lines(expected))
     expected_weeks = {} if expected is None else {w.week_start: w for w in expected.weeks}
+    lines.extend(_exception_lines(version, None))
     boundaries = provenance.zone_boundaries_bpm
     before: float | None = None
     for week in version.weeks:
@@ -152,6 +175,10 @@ def render_version(version: PlanVersion, status: VersionStatus) -> str:
         distance = week_distance_m(week)
         line = f"Week {week.start_date} to {end}: {week.phase}, {week.focus}"
         lines.append(line if distance is None else f"{line}, {format_km(distance)}")
+        outline = _outline_line(week)
+        if outline is not None:
+            lines.append(outline)
+        lines.extend(_exception_lines(version, week.start_date))
         load = None
         if week.planned_zone_minutes is not None and provenance.trimp_per_minute is not None:
             load = planned_trimp(week.planned_zone_minutes, provenance.trimp_per_minute)

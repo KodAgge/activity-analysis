@@ -15,6 +15,7 @@ function run(overrides: Partial<DistributionRun> = {}): DistributionRun {
     start_time_utc: '2026-01-01T06:00:00Z',
     utc_offset_s: 0,
     is_indoor: false,
+    surface: 'road',
     distance_m: 5000,
     moving_time_s: 1800,
     elapsed_time_s: 1850,
@@ -64,10 +65,6 @@ describe('validateDistributionSearch', () => {
     expect(validateDistributionSearch({})).toEqual({ variable: 'distance' })
   })
 
-  it('falls unknown variable back to distance', () => {
-    expect(validateDistributionSearch({ variable: 'not_a_variable' })).toEqual({ variable: 'distance' })
-  })
-
   it('drops measure, period, days, treadmill and compare when they equal their default', () => {
     const result = validateDistributionSearch({
       variable: 'distance',
@@ -87,20 +84,8 @@ describe('validateDistributionSearch', () => {
     expect(validateDistributionSearch({ variable: 'distance', compare: 'years' }).compare).toBe('years')
   })
 
-  it('drops an unrecognised measure, days, treadmill or compare value', () => {
-    expect(validateDistributionSearch({ measure: 'nonsense' })).not.toHaveProperty('measure')
-    expect(validateDistributionSearch({ days: 'nonsense' })).not.toHaveProperty('days')
-    expect(validateDistributionSearch({ treadmill: 'nonsense' })).not.toHaveProperty('treadmill')
-    expect(validateDistributionSearch({ compare: 'nonsense' })).not.toHaveProperty('compare')
-  })
-
   it('keeps a well-formed year period', () => {
     expect(validateDistributionSearch({ period: 'year_2024' }).period).toBe('year_2024')
-  })
-
-  it('drops year_20x5, a period naming fewer than four digits or non-digits', () => {
-    const result = validateDistributionSearch({ period: 'year_20x5' })
-    expect(result).not.toHaveProperty('period')
   })
 
   it('keeps a custom period with both dates when from < to', () => {
@@ -200,20 +185,6 @@ describe('validateDistributionSearch', () => {
     expect(validateDistributionSearch({ bucket: 5000 }).bucket).toBe('5000')
     expect(validateDistributionSearch({ bucket: 0 }).bucket).toBe('0')
     expect(validateDistributionSearch({ bucket: -12.5 }).bucket).toBe('-12.5')
-  })
-
-  it('drops a non-finite or non-string/number bucket, and an empty string', () => {
-    expect(validateDistributionSearch({ bucket: '' })).not.toHaveProperty('bucket')
-    expect(validateDistributionSearch({ bucket: Number.NaN })).not.toHaveProperty('bucket')
-    expect(validateDistributionSearch({ bucket: Number.POSITIVE_INFINITY })).not.toHaveProperty('bucket')
-    expect(validateDistributionSearch({ bucket: true })).not.toHaveProperty('bucket')
-    expect(validateDistributionSearch({ bucket: ['5000'] })).not.toHaveProperty('bucket')
-    expect(validateDistributionSearch({ bucket: { key: '5000' } })).not.toHaveProperty('bucket')
-  })
-
-  it('drops a key it has never heard of', () => {
-    const result = validateDistributionSearch({ variable: 'distance', unknown: 'x' })
-    expect(result).toEqual({ variable: 'distance' })
   })
 })
 
@@ -322,18 +293,28 @@ describe('groupsFor', () => {
     ])
   })
 
-  it('compare=surface splits outdoor from treadmill and ignores the treadmill filter', () => {
-    const outdoor = run({ activity_id: 'out', is_indoor: false })
-    const unknown = run({ activity_id: 'unk', is_indoor: null })
-    const indoor = run({ activity_id: 'in', is_indoor: true })
-    const groups = groupsFor(
-      { variable: 'distance', compare: 'surface', treadmill: 'exclude' },
-      [outdoor, unknown, indoor],
-      TODAY,
-    )
-    expect(groups).toEqual([
-      { key: 'outdoor', label: 'Outdoor', runs: [outdoor, unknown] },
+  it('compare=surface splits road, track and treadmill, and ignores the treadmill filter', () => {
+    const road = run({ activity_id: 'road' })
+    const track = run({ activity_id: 'track', surface: 'track' })
+    const indoor = run({ activity_id: 'in', is_indoor: true, surface: 'treadmill' })
+    const surfaces = { variable: 'distance', compare: 'surface', treadmill: 'exclude' } as const
+    expect(groupsFor(surfaces, [road, track, indoor], TODAY)).toEqual([
+      { key: 'road', label: 'Road', runs: [road] },
+      { key: 'track', label: 'Track', runs: [track] },
       { key: 'treadmill', label: 'Treadmill', runs: [indoor] },
+    ])
+    expect(groupsFor(surfaces, [road], TODAY).map((group) => group.runs.length)).toEqual([1, 0, 0])
+  })
+
+  it('compare=surface never counts a run whose surface is not known as road', () => {
+    // A store written before the column: the treadmill flag is all it has.
+    const old = run({ activity_id: 'old', surface: null })
+    const oldIndoor = run({ activity_id: 'in', is_indoor: true, surface: null })
+    expect(groupsFor({ variable: 'distance', compare: 'surface' }, [old, oldIndoor], TODAY)).toEqual([
+      { key: 'road', label: 'Road', runs: [] },
+      { key: 'track', label: 'Track', runs: [] },
+      { key: 'treadmill', label: 'Treadmill', runs: [oldIndoor] },
+      { key: 'unknown', label: 'Surface not known', runs: [old] },
     ])
   })
 

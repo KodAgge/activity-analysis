@@ -14,11 +14,10 @@ projection of the canonical `device_vo2max` table, Garmin's own VO2max by day.
 table for the latest of those days alone, where it sits in each bundled
 population, and `populations` names them from `analysis.vo2max_norms`.
 
-`/api/fitness/populations` serves the same table for every day, and the
-bundled band each population's latest placement was read in, so a chart can
-draw the curves the percentiles come from. It is a separate route because
-the plan snapshot embeds `/api/fitness`, and a dated band shows the day it
-steps, which is a birthday.
+`/api/fitness/populations` serves the bundled band each population's latest
+placement was read in, so a chart can draw the curves the percentiles come
+from. It is a separate route because the plan snapshot embeds `/api/fitness`
+and draws no curve.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from activity_analysis.analysis.vo2max_norms import POPULATIONS, band_for
 from activity_analysis.api import queries
 from activity_analysis.api.deps import CursorDep
 from activity_analysis.api.models import (
-    DeviceVo2maxPercentileDay,
     DeviceVo2maxPercentiles,
     DeviceVo2maxPoint,
     DeviceVo2maxPopulations,
@@ -62,7 +60,7 @@ def fitness(cur: CursorDep) -> Fitness:
 
 @router.get("/api/fitness/populations")
 def fitness_populations(cur: CursorDep) -> DeviceVo2maxPopulations:
-    """Every Garmin reading's percentile in each population, and the latest one's bands.
+    """The band of each population Garmin's latest reading was placed in.
 
     The bands are the bundled tables themselves, looked up at the sex and
     age the stored latest placement was read at, so a curve drawn from them
@@ -94,10 +92,4 @@ def fitness_populations(cur: CursorDep) -> DeviceVo2maxPopulations:
                     highest_percentile=highest,
                 )
             )
-    return DeviceVo2maxPopulations(
-        bands=bands,
-        days=[
-            DeviceVo2maxPercentileDay.model_validate(day)
-            for day in queries.device_percentile_days(cur)
-        ],
-    )
+    return DeviceVo2maxPopulations(bands=bands)

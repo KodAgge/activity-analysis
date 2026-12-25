@@ -11,8 +11,8 @@ import { API_ORIGIN, PROJECT_ROOT, STORE_ROOT, WEB_ORIGIN } from './e2eServers'
  *
  * ## The failure this exists to stop
  *
- * `playwright.config.ts` starts both servers with `reuseExistingServer` on
- * outside CI, which is the right default - restarting a server whose
+ * `playwright.config.ts` starts the API and dev servers with
+ * `reuseExistingServer` on outside CI, which is the right default - restarting a server whose
  * readiness check touches every table costs real seconds, and a human
  * working in `web/` often already has one running. But "reuse" is decided
  * purely by whether something answers on the port. A server left running

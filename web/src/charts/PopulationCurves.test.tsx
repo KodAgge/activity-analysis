@@ -75,7 +75,7 @@ describe('PopulationCurves', () => {
     expect(dots.map((d) => d.textContent)).toEqual(['38th', '65th', 'over 90th'])
     // Past the table: a hollow dot, the page inside a ring of the population's colour.
     const hollow = dots[2]?.querySelector('circle')
-    expect(hollow?.getAttribute('fill')).toBe('var(--page)')
+    expect(hollow?.getAttribute('fill')).toBe('var(--surface)')
     expect(hollow?.getAttribute('stroke')).toBe('var(--series-3)')
     expect(dots[0]?.querySelector('circle')?.getAttribute('fill')).toBe('var(--series-1)')
   })
@@ -88,14 +88,14 @@ describe('PopulationCurves', () => {
     expect(anchored?.getAttribute('d')?.split(/[ML]/).filter((s) => s !== '')).toHaveLength(6)
   })
 
-  it('keys every population with its test', () => {
+  it('keys every population by its name', () => {
     renderCurves()
     const key = screen.getByRole('list', { name: 'Populations' })
     const entries = within(key).getAllByRole('listitem')
     expect(entries.map((e) => e.textContent)).toEqual([
-      'TreadmillThe Treadmill test',
-      'Cycle oneThe Cycle one test',
-      'Cycle twoThe Cycle two test',
+      'Treadmill',
+      'Cycle one',
+      'Cycle two',
     ])
   })
 

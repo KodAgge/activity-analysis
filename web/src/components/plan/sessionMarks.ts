@@ -46,7 +46,7 @@ export function otherSlotClass(kind: OtherSportKind): string {
 
 /** The legend's key for the other sports, drawn only when the calendar has one. */
 export const OTHER_SLOT_KEY: readonly { kind: OtherSportKind; label: string }[] = [
-  { kind: 'cardio', label: 'Other cardio' },
+  { kind: 'cardio', label: 'Other sport' },
   { kind: 'strength', label: 'Gym' },
 ]
 

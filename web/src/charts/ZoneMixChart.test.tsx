@@ -23,11 +23,13 @@ function week(weekStart: string, zoneMinutes: number[] | null, overrides: Partia
     week_start: weekStart,
     days: 7,
     trimp: 300,
+    trimp_running: null,
     ctl_mean: 40,
     atl_mean: 50,
     form_mean: -10,
     distance_m: 30000,
     decayed_days: 0,
+    trimp_estimated: 0,
     zone_minutes: zoneMinutes,
     ...overrides,
   }
@@ -122,7 +124,7 @@ describe('ZoneMixChart', () => {
 
   it('keys the three bands and sums the period for assistive technology', () => {
     render(<ZoneMixChart days={[]} weeks={WEEKS} ariaLabel="Heart-rate mix" today="2026-11-11" />)
-    expect(screen.getByRole('list', { name: 'Heart-rate mix legend' })).toHaveTextContent('Zones 1-2Zone 3Zones 4-5')
+    expect(screen.getByRole('list', { name: 'Heart-rate mix legend' })).toHaveTextContent('Zones 1-2Zone 3Zones 4-5Minutes a week')
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
       'Heart-rate mix. 3 h 15 min with heart rate over 3 weeks: 69% in zones 1-2, 15% in zone 3, 15% in zones 4-5.',
     )

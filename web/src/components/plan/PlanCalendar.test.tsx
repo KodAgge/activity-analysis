@@ -1,6 +1,6 @@
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from '@tanstack/react-router'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { components } from '../../api/schema'
 import { PlanCalendar } from './PlanCalendar'
 import { runsByLocalDay } from './planMath'
@@ -17,7 +17,7 @@ type ActivitySummary = S['ActivitySummary']
  * rest day and a Sunday long run.
  */
 function session(id: string, date: string, over: Partial<Session> = {}): Session {
-  return { id, date, kind: 'easy', title: 'Easy', description: '', steps: [], ...over }
+  return { id, date, kind: 'easy', title: 'Easy', description: '', rules: [], steps: [], ...over }
 }
 
 const INTERVALS = session('w1-int', '2026-11-17', {
@@ -35,6 +35,7 @@ const INTERVALS = session('w1-int', '2026-11-17', {
  */
 function version(outcomes: S['Outcome'][] = []): PlanVersion {
   return {
+    goal: { distance_m: 10000, target_time_s: 3000, race_date: '2026-12-20' },
     weeks: [
       {
         start_date: '2026-11-16',
@@ -74,6 +75,19 @@ function version(outcomes: S['Outcome'][] = []): PlanVersion {
   } as unknown as PlanVersion
 }
 
+/** `count` Monday weeks from 16 November, each with an easy run on its Tuesday but for the last `outline`, not written out. */
+function longVersion(count: number, outline = 0): PlanVersion {
+  const day = (n: number) => new Date(Date.UTC(2026, 10, 16 + n)).toISOString().slice(0, 10)
+  const weeks = Array.from({ length: count }, (_, i) => ({
+    start_date: day(7 * i),
+    phase: 'build',
+    focus: 'Volume',
+    detailed: i < count - outline,
+    sessions: i < count - outline ? [session(`w${String(i + 1)}`, day(7 * i + 1))] : [],
+  }))
+  return { ...version(), weeks } as unknown as PlanVersion
+}
+
 function run(id: string, start: string, distance: number): ActivitySummary {
   return activitySummaryFixture({ activity_id: id, start_time_utc: start, utc_offset_s: 3600, distance_m: distance })
 }
@@ -108,6 +122,9 @@ function renderCalendar(props: {
   today?: Date
   runsLoading?: boolean
   runsError?: string | null
+  openWeek?: string
+  openSession?: string
+  onToggleWeek?: (startDate: string, open: boolean) => void
   onOpenSession?: (id: string) => void
 }) {
   const rootRoute = createRootRoute({
@@ -120,6 +137,9 @@ function renderCalendar(props: {
         today={props.today ?? new Date(2026, 10, 27)}
         runsLoading={props.runsLoading}
         runsError={props.runsError}
+        openWeek={props.openWeek}
+        openSession={props.openSession}
+        onToggleWeek={props.onToggleWeek}
         onOpenSession={props.onOpenSession ?? (() => {})}
       />
     ),
@@ -128,170 +148,257 @@ function renderCalendar(props: {
   return render(<RouterProvider router={router} />)
 }
 
-/** The app's desktop width, at which the calendar is a grid rather than a list. */
-function atDesktopWidth(): void {
-  stubMedia((query) => query === '(min-width: 60rem)')
+/** A day, by its ISO date: a folded week's too, whose days are in the document and hidden. */
+async function findDay(iso: string): Promise<HTMLElement> {
+  await screen.findByRole('list', { name: 'Key' })
+  const day = document.querySelector<HTMLElement>(`time[datetime="${iso}"]`)?.closest('li')
+  if (day === null || day === undefined) throw new Error(`no day ${iso}`)
+  return day
 }
 
-/** A narrow page that is being printed: the grid is kept, as on paper. */
-function whenPrinting(): void {
-  stubMedia((query) => query === 'print')
+/** A session's block, by its id. */
+async function findBlock(id: string): Promise<HTMLElement> {
+  await screen.findByRole('list', { name: 'Key' })
+  const block = document.querySelector<HTMLElement>(`[data-session-id="${id}"]`)
+  if (block === null) throw new Error(`no block ${id}`)
+  return block
 }
 
-/** Stubs `matchMedia`, answering each single-condition query of the comma-separated list. */
-function stubMedia(matches: (condition: string) => boolean): void {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query.split(', ').some(matches),
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }))
+/** A week by its number, open or folded. */
+async function findWeek(number: number): Promise<HTMLElement> {
+  const heading = await screen.findByRole('heading', { level: 3, name: new RegExp(`^Week ${String(number)} `) })
+  const week = heading.closest<HTMLElement>('[data-week]')
+  if (week === null) throw new Error('the heading is in no week')
+  return week
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
-/** A day's cell, found by the full date it names for a screen reader. */
-async function findDay(name: string): Promise<HTMLElement> {
-  return screen.findByRole('cell', { name: new RegExp(name) })
+/** Whether each week can be folded and stands open: null for one with no fold. */
+function folds(): (string | null)[] {
+  return screen
+    .getAllByRole('heading', { level: 3 })
+    .map((h) => h.querySelector('button')?.getAttribute('aria-expanded') ?? null)
 }
 
 describe('PlanCalendar', () => {
-  it('draws a mini workout profile in every running session, in the grid and the phone list alike', async () => {
-    for (const layout of [atDesktopWidth, () => {}]) {
-      layout()
-      const { unmount } = renderCalendar({ version: version() })
-      const buttons = await screen.findAllByRole('button', { name: /,/ })
-      const profiles = buttons.map((b) => b.querySelector('svg[aria-hidden="true"] [data-mark="segment"]') !== null)
-      // Intervals, the long run and the week 2 easy run have something to
-      // draw; the rest day and the easy run with no distance do not.
-      expect(buttons.map((b) => b.dataset.sessionId)).toEqual(['w1-int', 'w1-rest', 'w1-long', 'w2-easy', 'w3-easy'])
-      expect(profiles).toEqual([true, false, true, true, false])
+  it('opens this week and the next, and folds every other to a row of its sessions or its focus', async () => {
+    renderCalendar({ version: version(), today: new Date(2026, 10, 24) })
+
+    const week1 = await findWeek(1)
+    // The outline week has no session, run or rule to open.
+    expect(folds()).toEqual(['false', null, null, null])
+    // The rest day is no session to run.
+    expect(within(week1).getAllByRole('listitem').map((i) => i.textContent)).toEqual(['6 × 800 m', 'Long run'])
+    expect(week1).toHaveTextContent('Week 1 Build 16-22 Nov')
+    expect(within(await findWeek(2)).getByRole('button', { name: /^Tuesday 24 November/ })).toBeInTheDocument()
+    const week4 = await findWeek(4)
+    expect(week4).toHaveTextContent('Week 4 Sharpen 7-13 Dec')
+    expect(week4).toHaveTextContent('Speed and a time trial')
+    expect(week4).toHaveTextContent('30.0 km')
+  })
+
+  it.each([
+    ['its first two before it begins', new Date(2026, 9, 1), [null, null, 'false', null]],
+    ['none once it is over, the weeks before the final one behind one row', new Date(2027, 0, 20), ['false', null]],
+  ])('opens %s', async (_, today, expected) => {
+    renderCalendar({ version: version(), today })
+    await screen.findByRole('list', { name: 'Key' })
+    expect(folds()).toEqual(expected)
+  })
+
+  it.each([
+    ['before the plan', 10, new Date(2026, 9, 1), ['Week 1', 'Week 2', 'Weeks 3 to 9', 'Week 10']],
+    ['in its middle', 10, new Date(2026, 11, 16), ['Weeks 1 to 4', 'Week 5', 'Week 6', 'Weeks 7 to 9', 'Week 10']],
+    ['with one week on either side', 5, new Date(2026, 10, 24), ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5']],
+    ['with the final week next', 5, new Date(2026, 11, 8), ['Weeks 1 to 3', 'Week 4', 'Week 5']],
+    ['in the final week', 5, new Date(2026, 11, 15), ['Weeks 1 to 4', 'Week 5']],
+    ['once it is over', 5, new Date(2027, 5, 1), ['Weeks 1 to 4', 'Week 5']],
+    ['of one week', 1, new Date(2026, 10, 17), ['Week 1']],
+    ['of two weeks, over', 2, new Date(2027, 5, 1), ['Week 1', 'Week 2']],
+  ])('keeps this week, the next and the final one in sight, %s', async (_, count, today, expected) => {
+    renderCalendar({ version: longVersion(count), today })
+    await screen.findByRole('list', { name: 'Key' })
+    const names = screen.getAllByRole('heading', { level: 3 }).map((h) => /^Weeks? \d+( to \d+)?/.exec(h.textContent)?.[0])
+    expect(names).toEqual(expected)
+  })
+
+  it('shows the rows of the weeks behind a row, with the note above the first not written out', async () => {
+    renderCalendar({ version: longVersion(10, 5), today: new Date(2026, 10, 17) })
+    const row = await screen.findByRole('button', { name: 'Weeks 3 to 9 30 Nov - 17 Jan' })
+    const note = screen.getByText(/^Sessions are written out/)
+    expect(note).not.toBeVisible()
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(note).toBeVisible()
+    expect(note.closest('li')).toContainElement(await findWeek(6))
+    // Weeks 1 and 2 are open, week 3 opens on its own, and the final week stays a row.
+    expect(folds()).toEqual([null, null, 'true', 'false', 'false', 'false', null, null, null, null, null])
+  })
+
+  it('opens the weeks behind a row for a week or a session the URL names', async () => {
+    const props = { version: longVersion(10), today: new Date(2026, 10, 17) }
+    const { unmount } = renderCalendar({ ...props, openSession: 'w4' })
+    await findWeek(4)
+    expect(folds()).toEqual([null, null, 'true', 'false', 'true', 'false', 'false', 'false', 'false', 'false', 'false'])
+    unmount()
+
+    renderCalendar({ ...props, openWeek: '2026-12-07' })
+    const row = await screen.findByRole('button', { name: /^Weeks 3 to 9/ })
+    expect(await findBlock('w4')).toBeVisible()
+    fireEvent.click(row)
+    expect(await findBlock('w4')).not.toBeVisible()
+  })
+
+  it('opens and folds a week from its row, and says which', async () => {
+    const onToggleWeek = vi.fn()
+    renderCalendar({ version: version(), onToggleWeek })
+
+    const row = await screen.findByRole('button', { name: /^Week 1 / })
+    expect(screen.queryByRole('button', { name: /^Tuesday 17 November/ })).toBeNull()
+    fireEvent.click(row)
+    expect(screen.getByRole('button', { name: /^Tuesday 17 November/ })).toBeInTheDocument()
+    // The blocks say what the row did, so the row's titles go.
+    expect(within(await findWeek(1)).getAllByText('Long run').filter((e) => e.closest('[hidden]') === null)).toHaveLength(1)
+    fireEvent.click(row)
+    expect(screen.queryByRole('button', { name: /^Tuesday 17 November/ })).toBeNull()
+    expect(onToggleWeek.mock.calls).toEqual([
+      ['2026-11-16', true],
+      ['2026-11-16', false],
+    ])
+  })
+
+  it('opens the week the URL names, and the week of the session it names', async () => {
+    for (const named of [{ openWeek: '2026-11-16' }, { openSession: 'w1-long' }]) {
+      const { unmount } = renderCalendar({ version: version(), ...named })
+      await findWeek(1)
+      expect(folds()).toEqual(['true', null, null, null])
       unmount()
-      vi.unstubAllGlobals()
     }
   })
 
-  it("a day shows its planned session, the run done that day and Claude's verdict", async () => {
-    atDesktopWidth()
-    renderCalendar({
-      version: version([{ session_id: 'w1-int', verdict: 'done', activity_ids: ['run-1'], note: 'All six on pace.' }]),
-      runs: [run('run-1', '2026-11-17T06:30:00Z', 8400)],
-    })
-
-    const tuesday = await findDay('Tuesday 17 November')
-    expect(tuesday).toHaveTextContent('6 × 800 m')
-    // The work step's 3.8462 to 3.9216 m/s, as paces.
-    expect(tuesday).toHaveTextContent('4:15-4:20')
-    // The run Claude matched is drawn inside the session's block, not as a chip.
-    expect(within(tuesday).queryByRole('link')).toBeNull()
-    const block = within(tuesday).getByRole('button')
-    expect(block).toHaveTextContent('Run 8.4 km')
-    expect(within(tuesday).getByText('Done')).toBeInTheDocument()
-    // The glyph is visible and hidden from a screen reader, which reads the word.
-    expect(within(tuesday).getByText('✓')).toHaveAttribute('aria-hidden', 'true')
-  })
-
-  it('fills a session done by a run on its day before Claude judges it, with the run inside it', async () => {
-    for (const layout of [atDesktopWidth, () => {}]) {
-      layout()
-      const { unmount } = renderCalendar({
+  it('says on a folded row which session was missed, moved, cut short, run on another day or changed', async () => {
+    const said = async (props: Parameters<typeof renderCalendar>[0]) => {
+      const { unmount } = renderCalendar({ today: new Date(2026, 11, 10), ...props })
+      // Weeks 1 to 3 are behind one row, which counts what they hold while it is closed.
+      const group = await screen.findByRole('button', { name: /^Weeks 1 to 3 / })
+      const row = group.closest('h3')?.parentElement
+      const closed = row?.textContent.replace(group.textContent, '')
+      fireEvent.click(group)
+      expect(row?.textContent).toBe(group.textContent)
+      const items = [1, 2, 3].map(async (n) => within(await findWeek(n)).getAllByRole('listitem').map((i) => i.textContent))
+      const texts = (await Promise.all(items)).flat()
+      unmount()
+      return [closed, ...texts]
+    }
+    const outcome = (session_id: string, verdict: S['Outcome']['verdict']) => ({ session_id, verdict, activity_ids: [], note: '' })
+    expect(
+      await said({
+        version: version([outcome('w1-int', 'done'), outcome('w1-long', 'missed'), outcome('w2-easy', 'moved'), outcome('w3-easy', 'partial')]),
+      }),
+    ).toEqual(['1 missed', '6 × 800 m', 'Long run missed', 'Easy moved', 'Easy partial'])
+    // Before Claude judges them: the long run a day late, and no other session run.
+    expect(
+      await said({
         version: version(),
-        runs: [run('run-1', '2026-11-17T17:46:00Z', 12291.85)],
-        today: new Date(2026, 10, 17),
-      })
-      const block = await screen.findByRole('button', { name: /^Tuesday 17 November|^Today/ })
-      expect(block.dataset.sessionId).toBe('w1-int')
-      expect(block.className).toMatch(/done/)
-      expect(block).toHaveTextContent('Run 12.3 km')
-      expect(block).toHaveAccessibleName(/Done$/)
-      // The run is inside the block, so no chip links to it beside it.
-      expect(screen.queryByRole('link', { name: /12\.3 km/ })).toBeNull()
-      // The week counts it, and the next session is the long run.
-      const dashes = screen.getAllByRole('img')[0]
-      expect(dashes).toHaveAccessibleName('Week 1: 1 of 2 sessions run, Long run next')
-      unmount()
-      vi.unstubAllGlobals()
-    }
+        runs: [run('monday', '2026-11-23T07:00:00Z', 12400), run('later', '2026-12-09T07:00:00Z', 5000)],
+        changed: new Set(['w3-easy']),
+      }),
+    ).toEqual(['3 missed1 changed in this proposal', '6 × 800 m missed', 'Long run run on 23 Nov', 'Easy missed', 'Easy missed, changed in this proposal'])
+    // A rest day has a place on the row only when it says something.
+    expect(await said({ version: version([outcome('w1-rest', 'replaced')]) })).toContain('Rest replaced')
+    expect(await said({ version: version(), changed: new Set(['w1-rest']) })).toContain('Rest changed in this proposal')
+    // Nothing out of the ordinary.
+    expect((await said({ version: version() }))[0]).toBe('')
+  })
+
+  it('draws a mini workout profile in every running session, in a folded week too', async () => {
+    renderCalendar({ version: version() })
+    await findWeek(1)
+    const blocks = Array.from(document.querySelectorAll<HTMLElement>('[data-session-id]'))
+    // Intervals, the long run and the week 2 easy run have something to
+    // draw; the rest day and the easy run with no distance do not.
+    expect(
+      blocks.map((b) => [b.dataset.sessionId, b.querySelector('svg[aria-hidden="true"] [data-mark="segment"]') !== null]),
+    ).toEqual([
+      ['w1-int', true],
+      ['w1-rest', false],
+      ['w1-long', true],
+      ['w2-easy', true],
+      ['w3-easy', false],
+    ])
+  })
+
+  it('fills a session done by a run on its day before Claude judges it, with the run where its target stood', async () => {
+    renderCalendar({
+      version: version(),
+      runs: [{ ...run('run-1', '2026-11-17T17:46:00Z', 12291.85), moving_time_s: 1800, session_time_s: 2520 }],
+      today: new Date(2026, 10, 17),
+    })
+    const block = await screen.findByRole('button', { name: /^Tuesday 17 November, Intervals: 6 × 800 m Done/ })
+    expect(block.className).toMatch(/done/)
+    expect(block).toHaveTextContent('Run 12.3 km · 42:00')
+    // The work step's 3.8462 to 3.9216 m/s, as paces.
+    expect(block).not.toHaveTextContent('4:15-4:20')
+    // The tick says it, the word is a screen reader's.
+    expect(within(block).getByText('✓')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(block).getByText('Done').className).toMatch(/hidden/)
+    // The run is inside the block, so no chip links to it beside it.
+    expect(screen.queryByRole('link', { name: /12\.3 km/ })).toBeNull()
+    // The next session to run is the long run, and no other.
+    expect(screen.getAllByText('Next')).toHaveLength(1)
+    expect(await findBlock('w1-long')).toHaveTextContent('Next')
   })
 
   it('fills a session run the day after with that run inside it, naming its day, and draws it on no other day', async () => {
-    for (const layout of [atDesktopWidth, () => {}]) {
-      layout()
-      // Sunday's 12 km long run, run on the Monday, which has no session.
-      const { unmount } = renderCalendar({
-        version: version(),
-        runs: [run('monday', '2026-11-23T07:00:00Z', 12400)],
-        today: new Date(2026, 10, 24),
-      })
-      const block = await screen.findByRole('button', { name: /^Sunday 22 November/ })
-      expect(block.className).toMatch(/done/)
-      expect(block).not.toHaveTextContent('Missed')
-      expect(block).toHaveTextContent('Run 23 Nov 12.4 km')
-      expect(screen.queryByRole('link', { name: /12\.4 km/ })).toBeNull()
-      // The Monday reads as a day with nothing on it: no wide column, no row of its own.
-      if (layout === atDesktopWidth) {
-        const header = (d: string) => screen.getByRole('columnheader', { name: d }).className
-        expect(header('Mon')).toBe(header('Thu'))
-        expect(header('Mon')).not.toBe(header('Tue'))
-      } else {
-        expect(document.querySelector('time[datetime="2026-11-23"]')).toBeNull()
-      }
-      unmount()
-      vi.unstubAllGlobals()
-    }
+    // Sunday's 12 km long run, run on the Monday, which has no session.
+    renderCalendar({
+      version: version(),
+      runs: [run('monday', '2026-11-23T07:00:00Z', 12400)],
+      today: new Date(2026, 10, 24),
+    })
+    const block = await findBlock('w1-long')
+    expect(block.className).toMatch(/done/)
+    expect(block).not.toHaveTextContent('Missed')
+    expect(block).toHaveTextContent('Run 23 Nov 12.4 km')
+    expect(screen.queryByRole('link', { name: /12\.4 km/ })).toBeNull()
+    // The Monday reads as a day with nothing on it, which is not listed.
+    expect(document.querySelector('time[datetime="2026-11-23"]')).toBeNull()
   })
 
   it('marks a past running session with no run and no verdict missed, and no rest day or later session', async () => {
-    atDesktopWidth()
     // A run on the Monday after shows the days before it are in.
     renderCalendar({ version: version(), runs: [run('late', '2026-11-23T07:00:00Z', 5000)], today: new Date(2026, 10, 25) })
 
-    const missed = await screen.findByRole('button', { name: /^Tuesday 17 November/ })
+    const missed = await findBlock('w1-int')
     expect(missed.className).toMatch(/missed/)
     expect(missed).toHaveTextContent('Missed')
-    expect(await screen.findByRole('button', { name: /^Sunday 22 November/ })).toHaveTextContent('Missed')
-    expect(screen.getByRole('button', { name: /^Wednesday 18 November/ })).not.toHaveTextContent('Missed')
-    expect(screen.getByRole('button', { name: /^Tuesday 1 December/ })).not.toHaveTextContent('Missed')
-    expect(screen.getByRole('list', { name: 'Key' })).toHaveTextContent('Missed')
+    // Its target stays, since no run takes its place.
+    expect(missed).toHaveTextContent('7.2 km · 4:15-4:20')
+    expect(await findBlock('w1-long')).toHaveTextContent('Missed')
+    expect(await findBlock('w1-rest')).not.toHaveTextContent('Missed')
+    expect(await findBlock('w3-easy')).not.toHaveTextContent('Missed')
   })
 
   it('reads a past session as missed only once a later day has a run', async () => {
-    atDesktopWidth()
     renderCalendar({ version: version(), runs: [], today: new Date(2026, 10, 25) })
-    const block = await screen.findByRole('button', { name: /^Tuesday 17 November/ })
+    expect(await findBlock('w1-int')).not.toHaveTextContent('Missed')
+  })
+
+  it.each([
+    ['load', { runsLoading: true }],
+    ['have failed', { runsError: 'HTTP 500' }],
+  ])('reads nothing as run or missed while the runs %s, and says so', async (_, state) => {
+    renderCalendar({ version: version(), today: new Date(2026, 10, 25), ...state })
+    const block = await findBlock('w1-int')
+    expect(block.className).not.toMatch(/missed|done/)
     expect(block).not.toHaveTextContent('Missed')
-  })
-
-  it('reads nothing as run or missed while the runs load or after they failed', async () => {
-    atDesktopWidth()
-    for (const state of [{ runsLoading: true }, { runsError: 'boom' }]) {
-      const { unmount } = renderCalendar({ version: version(), today: new Date(2026, 10, 25), ...state })
-      const block = await screen.findByRole('button', { name: /^Tuesday 17 November/ })
-      expect(block.className).not.toMatch(/missed|done/)
-      expect(block).not.toHaveTextContent('Missed')
-      unmount()
-    }
-  })
-
-  it('keeps a run no session on its day counts as a chip', async () => {
-    atDesktopWidth()
-    renderCalendar({
-      version: version(),
-      runs: [run('run-rest', '2026-11-18T06:30:00Z', 5000)],
-      today: new Date(2026, 10, 19),
-    })
-    const wednesday = await findDay('Wednesday 18 November')
-    expect(within(wednesday).getByRole('link')).toHaveTextContent('5.0 km')
+    const week1 = await findWeek(1)
+    expect(week1).toHaveTextContent('Distance 19.2 km')
+    expect(week1).not.toHaveTextContent('/19.2 km')
+    if ('runsLoading' in state) expect(screen.getByRole('status')).toHaveTextContent('Loading the runs')
+    else expect(screen.getByRole('alert')).toHaveTextContent('Could not load the runs: HTTP 500')
   })
 
   it('draws another sport as a small card with its name and figures, which does no session', async () => {
-    atDesktopWidth()
     renderCalendar({
       version: version(),
       // A later run, without which no past session reads as missed.
@@ -302,54 +409,27 @@ describe('PlanCalendar', () => {
         other('trainer', '2026-11-20T17:00:00Z', 'cycling', 2700, { sub_sport: 'indoor_cycling', distance_m: 0 }),
       ],
       today: new Date(2026, 10, 27),
+      openWeek: '2026-11-16',
     })
 
     // Cardio: its distance and average heart rate.
-    const sunday = await findDay('Sunday 22 November')
+    const sunday = await findDay('2026-11-22')
     const ride = within(sunday).getByRole('link', { name: 'Cycling 21.0 km · 132 bpm' })
     expect(ride).toHaveAttribute('href', '/activities/ride')
     // The ride on the long run's day does not do it.
     expect(sunday).toHaveTextContent('Missed')
     // An indoor ride records no distance, so it states its time.
-    expect(within(await findDay('Friday 20 November')).getByRole('link')).toHaveTextContent('Indoor cycling 45:00 · 132 bpm')
+    expect(within(await findDay('2026-11-20')).getByRole('link')).toHaveTextContent('Indoor cycling 45:00 · 132 bpm')
     // The gym: its time and heart rate, as the store keeps no sets or weight.
-    expect(within(await findDay('Thursday 19 November')).getByRole('link')).toHaveTextContent('Strength training 45:00 · 132 bpm')
+    expect(within(await findDay('2026-11-19')).getByRole('link')).toHaveTextContent('Strength training 45:00 · 132 bpm')
     // The two kinds take two colours, and the key names both.
-    expect(ride.className).not.toBe(within(await findDay('Thursday 19 November')).getByRole('link').className)
+    expect(ride.className).not.toBe(within(await findDay('2026-11-19')).getByRole('link').className)
     const key = screen.getByRole('list', { name: 'Key' })
-    expect(key).toHaveTextContent('Other cardio')
+    expect(key).toHaveTextContent('Other sport')
     expect(key).toHaveTextContent('Gym')
   })
 
-  it('keys no other sport when the calendar draws none', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version() })
-    const key = await screen.findByRole('list', { name: 'Key' })
-    expect(key).not.toHaveTextContent('Other cardio')
-    expect(key).not.toHaveTextContent('Gym')
-  })
-
-  it('on a phone a day with only another sport is listed, and an outline week lists its other sports', async () => {
-    renderCalendar({
-      version: version(),
-      others: [other('tennis', '2026-11-20T17:00:00Z', 'tennis', 5400), other('later', '2026-12-08T17:00:00Z', 'cycling', 2700)],
-    })
-
-    const week1 = (await screen.findByRole('heading', { level: 3, name: /Week 1/ })).closest('li')
-    if (week1 === null) throw new Error('the week heading is not in a list item')
-    const friday = within(week1)
-      .getAllByRole('listitem')
-      .find((d) => d.querySelector('time')?.textContent === 'Friday 20 November')
-    if (friday === undefined) throw new Error('the day with only tennis is not listed')
-    expect(within(friday).getByRole('link')).toHaveTextContent('Tennis 21.0 km · 132 bpm')
-    expect(friday).not.toHaveTextContent('Nothing planned.')
-    const week4 = screen.getByRole('heading', { level: 3, name: /Week 4/ }).closest('li')
-    if (week4 === null) throw new Error('the week heading is not in a list item')
-    expect(within(week4).getByRole('link')).toHaveAttribute('href', '/activities/later')
-  })
-
   it('gives every verdict its own mark and word', async () => {
-    atDesktopWidth()
     const sessions = ['w1-int', 'w1-long', 'w2-easy', 'w3-easy', 'w1-rest']
     const verdicts = ['done', 'partial', 'missed', 'moved', 'replaced'] as const
     renderCalendar({
@@ -357,166 +437,113 @@ describe('PlanCalendar', () => {
       today: new Date(2026, 11, 5),
     })
 
-    expect(await findDay('Tuesday 17 November')).toHaveTextContent('Done')
-    expect(await findDay('Sunday 22 November')).toHaveTextContent('Partial')
-    expect(await findDay('Tuesday 24 November')).toHaveTextContent('Missed')
-    expect(await findDay('Tuesday 1 December')).toHaveTextContent('Moved')
-    expect(await findDay('Wednesday 18 November')).toHaveTextContent('Replaced')
+    expect(await findDay('2026-11-17')).toHaveTextContent('Done')
+    expect(await findDay('2026-11-22')).toHaveTextContent('Partial')
+    expect(await findDay('2026-11-24')).toHaveTextContent('Missed')
+    expect(await findDay('2026-12-01')).toHaveTextContent('Moved')
+    expect(await findDay('2026-11-18')).toHaveTextContent('Replaced')
     const glyphs = ['✓', '½', '✗', '→', '⇄']
-    const grid = screen.getByRole('table')
-    for (const glyph of glyphs) expect(within(grid).getByText(glyph)).toHaveAttribute('aria-hidden', 'true')
+    for (const glyph of glyphs) {
+      // The glyph in its block, and once more in the key, but for missed, which the key draws dashed.
+      const drawn = screen.getAllByText(glyph)
+      expect(drawn).toHaveLength(glyph === '✗' ? 1 : 2)
+      for (const g of drawn) expect(g).toHaveAttribute('aria-hidden', 'true')
+    }
   })
 
-  it('an unplanned run on a rest day is shown', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version(), runs: [run('run-2', '2026-11-18T16:00:00Z', 5000)] })
+  it('keys only what the calendar draws', async () => {
+    // A session the proposal removes is drawn nowhere, so it adds no entry.
+    const { unmount } = renderCalendar({ version: version(), today: new Date(2026, 9, 1), changed: new Set(['removed']) })
+    const words = async () =>
+      within(await screen.findByRole('list', { name: 'Key' })).getAllByRole('listitem').map((i) => i.textContent)
+    expect(await words()).toEqual(['Intervals', 'Long run', 'Easy or strides', 'Paces per kilometre'])
+    unmount()
 
-    const wednesday = await findDay('Wednesday 18 November')
-    expect(wednesday).toHaveTextContent('Rest')
-    expect(within(wednesday).getByRole('link')).toHaveAttribute('href', '/activities/run-2')
-    expect(wednesday).toHaveTextContent('5.0 km')
+    const plain = version([{ session_id: 'w1-long', verdict: 'missed', activity_ids: [], note: '' }])
+    plain.weeks = plain.weeks.slice(0, 1).map((w) => ({ ...w, sessions: w.sessions.filter((s) => s.id === 'w1-long') }))
+    renderCalendar({ version: plain, changed: new Set(['w1-long']) })
+    expect(await words()).toEqual(['Long run', 'Missed', 'Changed in this proposal'])
   })
 
-  it('a day with two runs shows both', async () => {
-    atDesktopWidth()
+  it("lists a day with only another sport, and opens an outline week for what was done in it", async () => {
     renderCalendar({
       version: version(),
-      runs: [run('am', '2026-11-19T06:00:00Z', 5000), run('pm', '2026-11-19T17:00:00Z', 3000)],
+      others: [other('tennis', '2026-11-20T17:00:00Z', 'tennis', 5400), other('later', '2026-12-08T17:00:00Z', 'cycling', 2700)],
     })
+    expect(within(await findDay('2026-11-20')).getByText('Tennis')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Week 4 / }))
+    expect(within(await findWeek(4)).getByRole('link')).toHaveAttribute('href', '/activities/later')
+  })
 
-    const thursday = await findDay('Thursday 19 November')
-    expect(within(thursday).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
-      '/activities/am',
-      '/activities/pm',
-    ])
+  it('shows a run no session counts as a chip on its day, each of two', async () => {
+    renderCalendar({
+      version: version(),
+      openWeek: '2026-11-16',
+      runs: [
+        run('rest', '2026-11-18T16:00:00Z', 5000),
+        run('am', '2026-11-19T06:00:00Z', 5000),
+        run('pm', '2026-11-19T17:00:00Z', 3000),
+      ],
+    })
+    const links = (day: HTMLElement) => within(day).getAllByRole('link').map((a) => a.getAttribute('href'))
+    const wednesday = await findDay('2026-11-18')
+    expect(wednesday).toHaveTextContent('Rest')
+    expect(wednesday).toHaveTextContent('5.0 km')
+    expect(links(wednesday)).toEqual(['/activities/rest'])
+    expect(links(await findDay('2026-11-19'))).toEqual(['/activities/am', '/activities/pm'])
   })
 
   it('a session the proposal changes is marked as changed', async () => {
-    atDesktopWidth()
     renderCalendar({ version: version(), changed: new Set(['w2-easy']) })
-
-    expect(await findDay('Tuesday 24 November')).toHaveTextContent('Changed in this proposal')
-    expect(await findDay('Tuesday 1 December')).not.toHaveTextContent('Changed in this proposal')
+    expect(await findBlock('w2-easy')).toHaveAccessibleName(/Changed in this proposal$/)
+    expect(await findBlock('w3-easy')).not.toHaveTextContent('Changed in this proposal')
   })
 
-  it('an outline week shows its phase and distance, not days', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version() })
+  it('says once, above the first outlined week, when sessions are written out', async () => {
+    const two = version()
+    const outline = two.weeks[3]
+    if (outline === undefined) throw new Error('the fixture has no outline week')
+    renderCalendar({ version: { ...two, weeks: [...two.weeks, { ...outline, start_date: '2026-12-14' }] } })
 
-    const header = await screen.findByRole('rowheader', { name: /Week 4/ })
-    const row = header.closest('tr')
-    if (row === null) throw new Error('the week header is not in a row')
-    const cells = within(row).getAllByRole('cell')
-    expect(cells).toHaveLength(1)
-    expect(cells[0]).toHaveAttribute('colspan', '7')
-    expect(row).toHaveTextContent('Sharpen')
-    expect(row).toHaveTextContent('Speed and a time trial')
-    expect(row).toHaveTextContent('30 km')
-    expect(cells[0]).toHaveTextContent('Sessions are written out when the week comes within three weeks.')
+    const note = await screen.findByText('Sessions are written out when the week comes within three weeks.')
+    const [first] = screen.getAllByText('Speed and a time trial')
+    if (first === undefined) throw new Error('no outline week is drawn')
+    expect(screen.getAllByText('Speed and a time trial')).toHaveLength(2)
+    expect(note.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // After the last detailed week, not at the top of the calendar.
+    const last = screen.getByRole('button', { name: /1 December/ })
+    expect(last.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("today's cell is marked", async () => {
-    atDesktopWidth()
+  it('marks today in words and on its day alone, and lists no empty day for it', async () => {
+    const { unmount } = renderCalendar({ version: version(), today: new Date(2026, 10, 17) })
+    const today = await findDay('2026-11-17')
+    expect(today).toHaveAttribute('aria-current', 'date')
+    expect(today).toHaveTextContent(/^Today/)
+    expect(today.querySelector('time')).toHaveTextContent('Tuesday 17 November')
+    expect(document.querySelectorAll('[aria-current]')).toHaveLength(1)
+    unmount()
+
     renderCalendar({ version: version(), today: new Date(2026, 10, 27) })
-
-    const friday = await findDay('Friday 27 November')
-    expect(friday).toHaveAttribute('aria-current', 'date')
-    expect(screen.getAllByRole('cell').filter((c) => c.getAttribute('aria-current') !== null)).toHaveLength(1)
+    await findWeek(2)
+    expect(document.querySelectorAll('[aria-current]')).toHaveLength(0)
   })
 
-  it('the weeks state their phase and planned distance', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version() })
-
-    const header = await screen.findByRole('rowheader', { name: /Week 1/ })
-    expect(header).toHaveTextContent('Build')
-    expect(header).toHaveTextContent('19 km')
-  })
-
-  it('a week heads with its dates, a dash per session and the sessions run and distance as counts', async () => {
-    atDesktopWidth()
+  it('a week states its distance, run against planned once it has begun', async () => {
     renderCalendar({
-      version: version([
-        { session_id: 'w1-int', verdict: 'done', activity_ids: ['run-1'], note: '' },
-        { session_id: 'w1-long', verdict: 'missed', activity_ids: [], note: '' },
-      ]),
+      version: version(),
       runs: [run('run-1', '2026-11-17T06:30:00Z', 8400)],
       today: new Date(2026, 10, 27),
     })
-
-    const week1 = await screen.findByRole('rowheader', { name: /Week 1/ })
-    expect(week1).toHaveTextContent('16-22 Nov')
-    // The rest day is no session to run, and a missed one is not run.
-    expect(within(week1).getByRole('img')).toHaveAccessibleName('Week 1: 1 of 2 sessions run')
-    expect(week1.querySelectorAll('[data-state="done"]')).toHaveLength(1)
-    expect(week1).toHaveTextContent('Sessions 1/2')
-    // Run against planned once the week has begun, as the weekly distance chart has it.
-    expect(week1).toHaveTextContent('Distance 8.4/19 km')
-    expect(screen.getByRole('rowheader', { name: /Week 2/ })).toHaveTextContent('Distance 0.0/7 km')
+    expect(await findWeek(1)).toHaveTextContent('Distance 8.4 of 19.2 km')
+    expect(await findWeek(2)).toHaveTextContent('Distance 0.0 of 7.0 km')
     // A week not begun states the plan's distance alone, and its dates across a month's end.
-    const week3 = screen.getByRole('rowheader', { name: /Week 3/ })
+    const week3 = await findWeek(3)
     expect(week3).toHaveTextContent('30 Nov - 6 Dec')
-    expect(week3).toHaveTextContent('Distance 0 km')
-    // An outline week has no sessions to count.
-    const week4 = screen.getByRole('rowheader', { name: /Week 4/ })
-    expect(within(week4).queryByRole('img')).toBeNull()
-    expect(week4).not.toHaveTextContent('Sessions')
-  })
-
-  it.each([
-    ['still loading', { runsLoading: true }],
-    ['unavailable', { runsError: 'HTTP 500' }],
-  ])('a begun week states the planned distance alone while the runs are %s', async (_, state) => {
-    atDesktopWidth()
-    // The runs have not arrived, so none are filed by day.
-    renderCalendar({ version: version(), today: new Date(2026, 10, 27), ...state })
-
-    const week1 = await screen.findByRole('rowheader', { name: /Week 1/ })
-    expect(week1).toHaveTextContent('Distance 19 km')
-    expect(week1).not.toHaveTextContent('/19 km')
-    expect(screen.getByRole('rowheader', { name: /Week 2/ })).toHaveTextContent('Distance 7 km')
-  })
-
-  it('on a phone each week has the same head, its number as the heading', async () => {
-    // The day before the plan begins, so no week has a distance run yet.
-    renderCalendar({ version: version(), today: new Date(2026, 10, 15) })
-
-    const week1 = await screen.findByRole('heading', { level: 3, name: /Week 1/ })
-    expect(week1).toHaveTextContent('Build')
-    const head = week1.closest('li')
-    if (head === null) throw new Error('the week heading is not in a list item')
-    // The plan has not begun, so the next session to run is week 1's first.
-    expect(within(head).getAllByRole('img')[0]).toHaveAccessibleName('Week 1: 0 of 2 sessions run, 6 × 800 m next')
-    expect(head).toHaveTextContent('Distance 19 km')
-  })
-
-  it("the next session to run is its week's current dash, and the mark moves on as sessions are judged", async () => {
-    atDesktopWidth()
-    const { unmount } = renderCalendar({ version: version(), today: new Date(2026, 10, 15) })
-    const before = await screen.findByRole('rowheader', { name: /Week 1/ })
-    expect(Array.from(before.querySelectorAll('[data-state]')).map((d) => d.getAttribute('data-state'))).toEqual([
-      'current',
-      'todo',
-    ])
-    // No other week has a current dash.
-    expect(screen.getAllByRole('table')[0]?.querySelectorAll('[data-state="current"]')).toHaveLength(1)
-    unmount()
-
-    // The intervals judged run, the long run is next.
-    renderCalendar({
-      version: version([{ session_id: 'w1-int', verdict: 'done', activity_ids: [], note: '' }]),
-      today: new Date(2026, 10, 18),
-    })
-    const after = await screen.findByRole('rowheader', { name: /Week 1/ })
-    expect(Array.from(after.querySelectorAll('[data-state]')).map((d) => d.getAttribute('data-state'))).toEqual([
-      'done',
-      'current',
-    ])
-    expect(within(after).getByRole('img')).toHaveAccessibleName('Week 1: 1 of 2 sessions run, Long run next')
+    expect(week3).toHaveTextContent('Distance 0.0 km')
   })
 
   it('a session states its planned distance, and the pace of its first paced work step beside it', async () => {
-    atDesktopWidth()
     const v = version()
     const week3 = v.weeks[2]
     if (week3 === undefined) throw new Error('no week 3')
@@ -533,96 +560,15 @@ describe('PlanCalendar', () => {
     ]
     renderCalendar({ version: v })
 
-    expect(await findDay('Tuesday 1 December')).toHaveTextContent('17 km · 5:10-5:20')
+    expect(await findDay('2026-12-01')).toHaveTextContent('17 km · 5:10-5:20')
     // With no paced step, the distance alone; a session with steps goes as far as they add up to.
-    expect(await findDay('Sunday 22 November')).toHaveTextContent(/Long run 12 km$/)
-    expect(await findDay('Tuesday 17 November')).toHaveTextContent(/6 × 800 m 7.2 km · 4:15-4:20$/)
-  })
-
-  it('gives the width to the weekdays that hold something and shrinks the rest to their dates, alike in every week', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version() })
-
-    const headers = await screen.findAllByRole('columnheader')
-    const byDay = new Map(headers.map((h) => [h.textContent, h.className]))
-    // Sessions fall on Tuesday, Wednesday and Sunday in some week.
-    const wide = ['Tue', 'Wed', 'Sun'].map((d) => byDay.get(d))
-    const narrow = ['Mon', 'Thu', 'Fri', 'Sat'].map((d) => byDay.get(d))
-    expect(new Set(wide).size).toBe(1)
-    expect(new Set(narrow).size).toBe(1)
-    expect(wide[0]).not.toBe(narrow[0])
-  })
-
-  it('on a phone the calendar is a list of the days with a session or a run, grouped by week', async () => {
-    renderCalendar({
-      version: version([{ session_id: 'w1-int', verdict: 'partial', activity_ids: ['run-1'], note: '' }]),
-      runs: [run('run-1', '2026-11-17T06:30:00Z', 8400), run('run-3', '2026-11-20T06:30:00Z', 4000)],
-      changed: new Set(['w2-easy']),
-    })
-
-    expect(screen.queryByRole('table')).toBeNull()
-    const week1 = await screen.findByRole('heading', { level: 3, name: /Week 1/ })
-    const list = week1.closest('li')
-    if (list === null) throw new Error('the week heading is not in a list item')
-    const days = within(list).getAllByRole('listitem')
-    // Tuesday's intervals, Wednesday's rest, Friday's unplanned run and Sunday's long run.
-    expect(days.map((d) => d.querySelector('time')?.textContent)).toEqual([
-      'Tuesday 17 November',
-      'Wednesday 18 November',
-      'Friday 20 November',
-      'Sunday 22 November',
-    ])
-    expect(days[0]).toHaveTextContent('Partial')
-    expect(within(days[2] as HTMLElement).getByRole('link')).toHaveAttribute('href', '/activities/run-3')
-    const week2 = screen.getByRole('heading', { level: 3, name: /Week 2/ }).closest('li')
-    if (week2 === null) throw new Error('the week heading is not in a list item')
-    expect(week2).toHaveTextContent('Changed in this proposal')
-    // The outline week is still there, as its phase and distance.
-    const week4 = screen.getByRole('heading', { level: 3, name: /Week 4/ })
-    expect(week4.closest('li')).toHaveTextContent('Speed and a time trial')
-  })
-
-  it('keeps the grid when a narrow page is printed', async () => {
-    whenPrinting()
-    renderCalendar({ version: version(), runs: [] })
-
-    expect(await screen.findByRole('table')).toBeInTheDocument()
-    // The phone list heads each week with an h3; the grid does not.
-    expect(screen.queryByRole('heading', { level: 3 })).toBeNull()
-  })
-
-  it('says the runs are still loading, and keeps the plan drawn meanwhile', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version(), runsLoading: true })
-
-    expect(await screen.findByText('Loading the runs done on these days.')).toBeInTheDocument()
-    expect(await findDay('Tuesday 17 November')).toHaveTextContent('6 × 800 m')
-  })
-
-  it('says nothing of loading once the runs are in', async () => {
-    atDesktopWidth()
-    renderCalendar({ version: version() })
-
-    await findDay('Tuesday 17 November')
-    expect(screen.queryByText('Loading the runs done on these days.')).toBeNull()
-  })
-
-  it("on a phone today's day says Today in words, not only with its disc", async () => {
-    renderCalendar({ version: version(), today: new Date(2026, 10, 17) })
-
-    const week1 = await screen.findByRole('heading', { level: 3, name: /Week 1/ })
-    const today = week1.closest('li')?.querySelector('[aria-current="date"]')
-    if (today === null || today === undefined) throw new Error("today's day is not marked")
-    expect(today.querySelector('time')).toHaveTextContent('Tuesday 17 November')
-    expect(today).toHaveTextContent(/^Today/)
-    // Only today's day says it.
-    expect(screen.getAllByText('Today')).toHaveLength(1)
+    expect(await findDay('2026-11-22')).toHaveTextContent('Long run 12 km')
+    expect(await findDay('2026-11-17')).toHaveTextContent('6 × 800 m 7.2 km · 4:15-4:20')
   })
 
   it('a session is a button named by its date and title, and a click opens it', async () => {
-    atDesktopWidth()
     const opened: string[] = []
-    renderCalendar({ version: version(), onOpenSession: (id) => opened.push(id) })
+    renderCalendar({ version: version(), openWeek: '2026-11-16', onOpenSession: (id) => opened.push(id) })
 
     const button = await screen.findByRole('button', { name: /^Tuesday 17 November, Intervals: 6 × 800 m/ })
     // A native button, so Enter and Space open it as a click does.
@@ -630,77 +576,23 @@ describe('PlanCalendar', () => {
     expect(button).toHaveAttribute('type', 'button')
     fireEvent.click(button)
     expect(opened).toEqual(['w1-int'])
-    // Every planned session is one, rest days included.
+    // Every planned session is one, rest days included, beside week 1's row.
     expect(screen.getByRole('button', { name: /^Wednesday 18 November, Rest: Rest/ })).toBeInTheDocument()
-    expect(screen.getAllByRole('button')).toHaveLength(5)
+    expect(screen.getAllByRole('button')).toHaveLength(6)
   })
 
-  it('on a phone a session is a button too', async () => {
-    const opened: string[] = []
-    renderCalendar({ version: version(), onOpenSession: (id) => opened.push(id) })
-
-    fireEvent.click(await screen.findByRole('button', { name: /^Sunday 22 November, Long run: Long run/ }))
-    expect(opened).toEqual(['w1-long'])
-  })
-
-  it("on a phone a done session drops the word Done and the note, and keeps its tick", async () => {
-    const opened: string[] = []
-    const note = 'All six on pace. The last two rose past the ceiling.'
-    renderCalendar({
-      version: version([{ session_id: 'w1-int', verdict: 'done', activity_ids: [], note }]),
-      onOpenSession: (id) => opened.push(id),
-    })
-
-    const button = await screen.findByRole('button', { name: /^Tuesday 17 November, Intervals: 6 × 800 m/ })
-    // Said to a screen reader and shown as the tick, never as a visible word or the note.
-    expect(button).toHaveAccessibleName(/Done$/)
-    const word = within(button).getByText('Done')
-    expect(word.className).toMatch(/hidden/)
-    expect(button.querySelector('[class*="glyph"]')).toHaveTextContent('✓')
-    expect(button).not.toHaveTextContent('All six on pace')
-    expect(document.querySelectorAll('details')).toHaveLength(0)
-    expect(screen.queryByText('Note')).toBeNull()
-    // The block opens the detail, where the note is.
-    fireEvent.click(button)
-    expect(opened).toEqual(['w1-int'])
-  })
-
-  it('on a phone a verdict that is not done keeps its word, and no verdict has a note box', async () => {
-    renderCalendar({
-      version: version([
-        { session_id: 'w1-int', verdict: 'partial', activity_ids: [], note: 'Cut short.' },
-        { session_id: 'w1-long', verdict: 'missed', activity_ids: [], note: '' },
-      ]),
-    })
-
-    const button = await screen.findByRole('button', { name: /^Tuesday 17 November, Intervals: 6 × 800 m/ })
-    expect(within(button).getByText('Partial').className).not.toMatch(/hidden/)
-    expect(button).not.toHaveTextContent('Cut short.')
-    expect(document.querySelectorAll('details')).toHaveLength(0)
-  })
-
-  it('in the grid a verdict carries its note as the tooltip and no disclosure', async () => {
-    atDesktopWidth()
+  it("keeps a verdict's note as the block's tooltip and its word in sight unless it is done", async () => {
     renderCalendar({
       version: version([
         { session_id: 'w1-int', verdict: 'done', activity_ids: [], note: 'All six on pace.' },
-        { session_id: 'w1-long', verdict: 'missed', activity_ids: [], note: '' },
+        { session_id: 'w1-long', verdict: 'partial', activity_ids: [], note: 'Cut short.' },
       ]),
     })
-    await screen.findByRole('button', { name: /^Tuesday 17 November/ })
-    expect(document.querySelectorAll('details')).toHaveLength(0)
-    expect(screen.getByTitle('All six on pace.')).toBeInTheDocument()
-  })
-
-  it("a session's button still carries its verdict and its change for a screen reader", async () => {
-    atDesktopWidth()
-    renderCalendar({
-      version: version([{ session_id: 'w1-int', verdict: 'done', activity_ids: [], note: '' }]),
-      changed: new Set(['w1-int']),
-    })
-
-    const button = await screen.findByRole('button', { name: /Tuesday 17 November/ })
-    expect(button).toHaveAccessibleName(/Done/)
-    expect(button).toHaveAccessibleName(/Changed in this proposal/)
+    const done = await findBlock('w1-int')
+    expect(done).toHaveAttribute('title', 'All six on pace.')
+    expect(done).not.toHaveTextContent('All six on pace.')
+    const partial = await findBlock('w1-long')
+    expect(within(partial).getByText('Partial').className).not.toMatch(/hidden/)
+    expect(partial).not.toHaveTextContent('Cut short.')
   })
 })

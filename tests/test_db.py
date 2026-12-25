@@ -248,6 +248,7 @@ def test_new_derived_views_exist(tmp_path: Path):
             "hr_histogram",
             "training_load",
             "training_load_weekly",
+            "ceiling_paces",
         ):
             row = con.execute(f"SELECT count(*) FROM {view}").fetchone()
             assert row is not None and row[0] == 0

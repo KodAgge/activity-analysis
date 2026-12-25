@@ -1,0 +1,18 @@
+/* On the page's colour, so the rules and lines behind it do not cross the
+   words, and out of the pointer's way, since the plot under it reads out.
+   At the left, where what was run or measured comes in, clear of the ladder's
+   labels at the right. */
+.loading {
+  position: absolute;
+  top: 50%;
+  left: var(--space-2);
+  width: max-content;
+  max-width: calc(100% - var(--space-2));
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  transform: translateY(-50%);
+  background: var(--surface);
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  pointer-events: none;
+}

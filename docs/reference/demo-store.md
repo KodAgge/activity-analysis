@@ -23,15 +23,15 @@ The default `--end` is today, so two builds on different days differ; pass `--en
 With `--end` today, the last synthetic run can be stamped later in the day than the build ran.
 
 Measured on 2026-12-09 with `--end 2026-10-16`: 159 s wall time and 1.4 GB peak memory, of which `recompute` took 138 s.
-Most of that is the project's own territory, best-effort and route passes, which scale with the number of runs and their total length: this store has 582 runs and 663 moving hours, where the real store of 2026-10-06 counts 335 runs.
+Most of that is the project's own territory, best-effort and route passes, which scale with the number of runs and their total length: this store has 582 runs and 670 moving hours, where the real store of 2026-10-06 counts 335 runs.
 `tests/test_demo_store.py` builds four weeks twice in about 9 s.
 
 ## The README screenshots
 
 `web/scripts/readme-screenshots.mjs` takes them from a running demo store into `docs/images/`; its header has the four commands.
 Build with a fixed `--end`, run `tiles` so the maps have a basemap (it sends only the box around the fixtures' area to Protomaps), and look at every image before committing it: they are public, and the privacy scan cannot read pixels.
-Build with `--end` the day the screenshots are taken: the Overview counts its weeks, its streak and its last twelve weeks up to the server's today, not the store's last run, so a store ending weeks earlier draws "This week 0.00 km" over twelve empty weeks.
-The images of 2026-12-09 were taken from `--end 2026-12-09`.
+Build with `--end` the day the screenshots are taken: the Overview counts its weeks, its streak and its last 16 weeks up to the server's today, not the store's last run, so a store ending weeks earlier draws "This week 0.00 km" over a line on zero.
+The images of 2026-12-25 were taken from `--end 2026-12-25`.
 
 ## How it is built
 
@@ -58,7 +58,7 @@ Time between two samples is the fixture's divided by a speed scale, and the spee
 | Channel | Change |
 | --- | --- |
 | Time and speed | Scaled by the session's speed factor times a slow wobble of 1.5% that changes every 10 minutes |
-| Heart rate | Shifted by 22 bpm per m/s of speed change, plus a fitness offset falling from 10 bpm to 0, plus 2 bpm of day noise and 1 bpm per sample; drifts 3 bpm per hour past the first, up to 12 bpm; above 188 bpm it rises at 0.4 of the modelled rate |
+| Heart rate | Shifted by 22 bpm per m/s of speed change, plus a fitness offset falling from 10 bpm to 0, plus 2 bpm of day noise and 1 bpm per sample; drifts 3 bpm per hour past the first, up to 12 bpm; above 188 bpm it rises at 0.4 of the modelled rate. Races and intervals add 9 to 25 bpm, `HARD_HR_BONUS_BPM`, since the slope alone leaves a hard effort too low |
 | Cadence | Shifted by 10 spm per m/s of speed change, plus a fitness offset rising from -4 spm to 0, on samples at or above 120 spm only |
 | Laps | Interval sessions keep the fixture's own laps, re-timed. Every other run gets 1 km auto laps. Lap speed, heart rate and cadence come from the rendered samples |
 | Stops | 30% of easy, medium and long runs get one stop of 30 to 90 s, at a sample whose distance advances under 8 m, so the gap rule classifies it as a stop |
@@ -68,6 +68,7 @@ A join adds the straight-line distance between one loop's last position and the 
 
 The speed factor follows a fitness trend over the 156 weeks before `--end`: a saturating rise from 0 to 1, a 3% seasonal swing peaking in summer, and a dip of 0.18 after the injury that recovers with a 50-day time constant.
 Easy-run speed is 90% of the fixture's at fitness 0 and 100% at fitness 1, and every ordinary run is kept at or above 2.15 m/s, so it stays a run under the 9:00/km reclassification and passes the efficiency fit's 8:00/km walk filter.
+Interval sessions run at 0.85 of that, `INTERVAL_SPEED_FACTOR`, so their repetitions predict about the times the races run.
 The constants are at the top of the script.
 
 ## The history
@@ -88,14 +89,15 @@ Counts are for `--end 2026-10-16`: 577 synthetic runs plus the five fixtures, 20
 Weeks hold 3, 4 or 5 runs, with a long run at the weekend and intervals on a Tuesday or Thursday in most weeks of four or more.
 Starts are mornings, lunches and evenings on weekdays and mornings or afternoons at weekends, with `utc_offset_s` from Europe/Stockholm, so it changes with daylight saving time.
 The gaps are three random rest weeks of 0 or 1 runs, one run in each Christmas week, and an injury: five weeks with no running 66 to 70 weeks before `--end`, followed by three weeks of 2 or 3 easy runs.
+The week holding `--end` has a run done by then when it has any: if all of them would fall later, as Christmas week's one run can, the first moves to that week's Tuesday, or to its Monday when `--end` is one.
 The two fixture weeks, starting 2026-08-17 and 2026-08-24, hold the fixtures and nothing else.
 
 The first 18 weeks of a history of a year or more record no heart rate and no profile messages, as on a watch bought partway through, so the Trends page's heart rate chart starts later than its cadence chart.
 The resting heart rate setting changes once, from 70 to 67 bpm, 50 weeks before `--end`, so `athlete_profile` has two intervals.
 
 Races fall 3, 30, 61, 96 and 132 weeks before `--end` for the 5 km, 13, 52 and 105 for the half marathon, and for the 10 km every five to thirteen weeks from 137 weeks before, the first week with heart rate, to 6, apart from the 18 between 74 and 56 across the injury, so each kind has an effort inside the 90-day prediction window.
-The 10 km races are that frequent because each takes 40 to 50 minutes all out and so gives a threshold reading, and the best-efforts band is scored only over the four weeks before such a run or a race marked in `data/corrections.json`, which the demo store does not write: on the 2026-10-16 build 20 runs give a reading, 18 of the 10 km races and two of the half marathons, and the band is stored.
-On that build both its edges lie above the series, by 1.05 and 3.68 VDOT units, so the band sits wholly on the faster side of the prediction.
+The 10 km races are that frequent because each takes 50 to 60 minutes all out and so gives a threshold reading, and the best-efforts band is scored only over the four weeks before such a run or a race marked in `data/corrections.json`, which the demo store does not write: on the 2026-10-16 build 21 runs give a reading, the 18 10 km races and the three half marathons, and the band is stored.
+On that build both its edges lie above the series, by 0.01 and 2.22 VDOT units, so the band sits wholly on the faster side of the prediction.
 With the four 10 km races the schedule had before, the history held five readings, far short of the year of scored days the band needs.
 A week holding a race has no long run, and the history holds 13 fewer long runs than it did with four 10 km races.
 Their heart rate swings 0.6 times the fixture's around its median, because a race sits near threshold from the first kilometre.
@@ -104,18 +106,22 @@ Their heart rate swings 0.6 times the fixture's around its median, because a rac
 
 `write_demo_plan` writes one goal, `demo-10k`: a 10 km road race on the last day of a ten-week plan, which starts on the Monday two weeks before the week holding `--end`.
 Neither version is written by Claude; both are scripted, and both go through `PlanStore.propose`, so every check `plan propose` runs passes on them.
+The weeks still to come keep every training rule: a lighter week with a 5 km time trial as the fourth, another as the eighth, and a race week about 70% below the biggest.
+The first weeks hold the runs the generator drew, which follow no rule, so each rule they break carries an entry in `rule_exceptions` with a reason from `PLAN_EXCEPTIONS`, and the verdict is the one the rules give.
 
 - **Version 1** is proposed and accepted the day before the plan starts, from the context as of that day.
 - **Version 2** is the revision at `--end`: the same sessions, an outcome of `done` for each session up to `--end`, and one change, the long runs still to come 2 km longer.
 
 The weeks up to `--end` hold one session per stored run, so every past session is done and the calendar shows each beside its run.
 A run tagged intervals becomes an interval session, one of 14 km or more a long run, and every other an easy run.
-The weeks after `--end` hold intervals on Tuesday, easy runs on Wednesday, Thursday and Saturday and a long run on Sunday, and the race week two easy runs and the race.
+The weeks after `--end` hold intervals on Tuesday, easy runs on Wednesday, Thursday and Saturday and a long run on Sunday, and the race week three easy runs and the race.
 The week holding `--end` keeps only as many of its later template sessions as the five runs a week the plan allows leave after the runs already done in it: the long run first, then the intervals, then the easy runs from the latest.
 Taking every later template day put six runs in that week for some end dates, which `plan propose` refuses.
 The first four weeks and the race week are detailed; the five between are outlines.
 
-The estimate is the best-efforts 10 km prediction, and the target 2.5% under it, rounded to 30 s.
+The target is 52:00, `DEMO_TARGET_TIME_S`, a made-up goal, and the estimate is the best-efforts 10 km prediction.
+`RACE_SPEED_MPS` is set so that the estimate lands near the target on a full history: 52:53 with `--end 2026-12-23` and 51:33 with `--end 2026-10-16`, whose 90 days still hold the 2026-08-25 fixture's intervals.
+A history of a few weeks holds no 10 km race, so its estimate is minutes slower.
 `expected_vdot` rises by 0.15 a week from the best-efforts series' value in the version's own context, where `plan propose` checks that the curve starts: version 1 from its first week, version 2 from its first week not yet ended.
 The prediction's VDOT is not that value: the context's predictions are the store's newest, which for version 1's context lie after its day, and on a short history they sat further from its series value than the check allows.
 Both versions take their paces and estimate from version 1's context, since a revision that changed a past session's paces would be refused.
@@ -126,7 +132,7 @@ So the easy ceiling is the top of zone 2, 170 bpm on that build, both versions c
 `EASY_CEILING_OF_MAX`, 78% of the profile's maximum, is the ceiling only on a history too short to hold three readings, such as `--weeks 4`.
 Moving the races changes every run after the first moved one, and with it every figure on this page.
 
-`web/scripts/readme-screenshots.mjs plan` fixes the browser's clock to version 2's `data_through`, since the Plan view reads today's date for its current week.
+`web/scripts/readme-screenshots.mjs plan` fixes the browser's clock to the day version 2 was written, `--end`, since the Plan view reads today's date for its current week.
 
 ## The athlete log
 
@@ -144,7 +150,7 @@ The project has no cap on grid size, and real runs longer than 12 hours are expe
 It falls on the Saturday 18 weeks before `--end`, starting between 05:00 and 05:30 local.
 It is eleven loops from the 08-21, 08-23 and 08-28 start, in the order 23, 21, 28 three times and then 23 and 21, slowing from 0.93 to 0.77 of the fixtures' speed, with stops of 5, 8, 12 and 6 minutes at four of the joins.
 
-With `--end 2026-10-16` it is activity `912f0a76789b42bb`, on 2026-06-13: 89.9 km, 42 643 s elapsed, 1934 s stopped, a moving pace of 7:33/km.
+With `--end 2026-10-16` it is activity `912f0a76789b42bb`, on 2026-06-13: 89.9 km, 42 643 s elapsed, 2159 s stopped, a moving pace of 7:30/km.
 Its 1 Hz grid has 42 644 rows, and `GET /api/activities/912f0a76789b42bb/streams` serves 5.8 MB of JSON in 0.1 to 0.2 s.
 Every budget `web/scripts/measure-moment.mjs` checks passes on it, recorded under "Replay" in `docs/reference/frontend.md`.
 It carries the store's only 35 km and marathon efforts, and is in no route, since nothing else follows its trace.
@@ -158,12 +164,12 @@ Measured on the 2026-10-16 build.
 | View | What it has |
 | --- | --- |
 | Overview | 156 weekly buckets; a current streak of 53 weeks; 52 of the last 52 weeks with a run |
-| Trends | 508 runs in the efficiency fit; heart rate at the median reference pace, smoothed, falls from a mean of 159.9 bpm in 2024-03 to 153.8 bpm in 2026-10, and cadence there rises from 159.8 to 163.5 spm; 57 of the 508 carry no heart rate |
-| Fitness | 582 points; Garmin's line on 514 days, from 51.0 to 53.1 |
-| Records | All 22 distances; 5 km in 21:31, 10 km in 43:41, half marathon in 1:39:51 |
-| Progression | 5 km: 529 efforts, 498 eligible, 8 records |
+| Trends | 508 runs in the efficiency fit; heart rate at the median reference pace, smoothed, falls from a mean of 164.2 bpm in 2024-03 to 153.2 bpm in 2026-10, and cadence there rises from 159.9 to 163.3 spm; 57 of the 508 carry no heart rate |
+| Fitness | 582 points; Garmin's line on 514 days, from 51.0 to 51.7 |
+| Records | All 22 distances; 5 km in 25:08, the 2026-08-25 fixture's, 10 km in 51:46, half marathon in 1:58:11 |
+| Records, 5 km open | 529 efforts, 501 eligible, 10 records |
 | Predictions | Both series at every distance from 1 km up, the best-efforts one with its band |
-| Routes | 12, from 3 to 131 runs each; the five 5 km races form their own route, and it and the three 30.7 km long runs' route have no record, since every run on them crosses the 2026-08-21 loop's jump |
+| Routes | 11, from 3 to 131 runs each; the five 5 km races form their own route, and the three 30.7 km long runs' route has no record, since every run on it crosses the 2026-08-21 loop's jump |
 | Territory | One region of 7 parts, 4.53 km², claimed by 559 runs |
 
 The figures above are a property of the script's constants and seed.

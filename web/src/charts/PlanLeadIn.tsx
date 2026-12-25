@@ -1,6 +1,6 @@
 import { kindSlotClass } from '../components/plan/sessionMarks'
 import { ChartReadout, ReadoutGuide, type ReadoutContent } from './ChartReadout'
-import { dayMonthLabel, distance, distanceKeyLabel, runCount, trimmedNumber } from '../format'
+import { dayMonthLabel, distance, distanceKeyLabel, runCount } from '../format'
 import {
   LABEL_CHAR_PX,
   LEAD_IN_TOP_PX,
@@ -12,9 +12,7 @@ import {
   roundedTopBar,
   thinLabels,
 } from './planChartMath'
-import { PlanChartStats } from './PlanChartStats'
-import type { PlanChartStat } from './PlanChartStats'
-import { LEAD_IN_WEEKS, barSlots, leadInSummary } from './planShapeMath'
+import { LEAD_IN_WEEKS, barSlots } from './planShapeMath'
 import type { LeadInWeek, RunCategory } from './planShapeMath'
 import { usePanelWidth } from './usePanelWidth'
 import { useSvgHover } from './useSvgHover'
@@ -24,12 +22,6 @@ import styles from './PlanLeadIn.module.css'
 export interface PlanLeadInProps {
   /** From `planShapeMath.leadInWeeks`, in date order. */
   weeks: LeadInWeek[]
-  /**
-   * Why the runs are not known yet, or null once they are. While it is
-   * set no bar and no summary is drawn: a week whose runs have not
-   * arrived would otherwise read as a week off.
-   */
-  note: string | null
 }
 
 /**
@@ -54,11 +46,6 @@ const RECORD_MARKER_DY = 7
 const RECORD_LABEL_DY = 9
 const RECORD_MARKER_PX = 4
 const LABEL_PAD_PX = 8
-
-/** Kilometres to one decimal without the unit, which the stat row sets apart. */
-function km(metres: number): string {
-  return (metres / 1000).toFixed(1)
-}
 
 /** A record run's label, `PR 5.0 km`: the run's own distance. */
 function recordLabel(week: LeadInWeek): string | null {
@@ -101,28 +88,28 @@ function leadInReadout(week: LeadInWeek): Omit<ReadoutContent, 'heading'> {
 /**
  * The athlete's running in the eight weeks before the plan, for the
  * context the plan starts from: one stacked bar per week of run distance
- * by the app's effort tags (`planShapeMath.runCategory`), a marker over
- * each week holding a record with the run's distance, and a stat row above
- * summing the weeks up. A week with no run keeps its slot, empty.
+ * by the app's effort tags (`planShapeMath.runCategory`) and a marker over
+ * each week holding a record with the run's distance. A week with no run
+ * keeps its slot, empty. The card's line sums the weeks up
+ * (`components/plan/LeadIn.tsx`).
  *
  * Plain SVG, its viewBox the panel's measured width, as `PlanVolume`, on
  * the same whole-kilometre ladder.
  */
-export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
+export function PlanLeadIn({ weeks }: PlanLeadInProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const hoverAt = useSvgHover()
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
   const height = PLAN_CHART_HEIGHT_PX
   const plot = { ...plotBox(width, height), top: LEAD_IN_TOP_PX }
-  const known = note === null
-  const ladder = distanceLadder(known ? Math.max(0, ...weeks.map((w) => w.totalM)) : 0)
+  const ladder = distanceLadder(Math.max(0, ...weeks.map((w) => w.totalM)))
   const y = linearScale(ladder.min, ladder.max, plot.bottom, plot.top)
   const slots = barSlots(weeks.length, plot.left, plot.right)
   const weekLabels = thinLabels(
     slots.map((s) => s.centre),
     'MM MMM'.length * LABEL_CHAR_PX + LABEL_PAD_PX,
   )
-  const records = weeks.map((w) => (known ? recordLabel(w) : null))
+  const records = weeks.map(recordLabel)
   // Thinned among the records alone, then put back on their weeks.
   const recorded = slots.flatMap((s, i) => (records[i] === null ? [] : [{ i, x: s.centre }]))
   const kept = thinLabels(
@@ -131,21 +118,6 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
   )
   const recordShown = new Set(recorded.filter((_, k) => kept[k] === true).map((r) => r.i))
   const used = new Set(weeks.flatMap((w) => CATEGORIES.filter((c) => w.byCategory[c.category] > 0).map((c) => c.category)))
-
-  const summary = leadInSummary(weeks)
-  // The four figures a coach asks first, as Runna's stat row over its bars.
-  const stats: PlanChartStat[] | null =
-    summary.runsPerWeek === 0
-      ? null
-      : [
-          { label: 'A week', value: km(summary.avgWeeklyM), unit: 'km' },
-          { label: 'Runs a week', value: trimmedNumber(summary.runsPerWeek) },
-          ...(summary.longestM === null ? [] : [{ label: 'Longest run', value: km(summary.longestM), unit: 'km' }]),
-          {
-            label: summary.qualityCount === 1 ? 'Quality session' : 'Quality sessions',
-            value: String(summary.qualityCount),
-          },
-        ]
 
   const described = weeks.map((w) => {
     const head = `week of ${dayMonthLabel(w.startDay)}`
@@ -158,31 +130,31 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
     )
     return `${head}: ${distance(w.totalM, 1)} in ${runCount(w.runCount)}, ${[...parts, ...recordParts].join(', ')}`
   })
-  // Weeks whose runs are not known yet have nothing to read out.
   const { hover, x: hoverX, panelProps } = hoverAt(
-    known ? slots.map((s) => s.centre) : [],
+    slots.map((s) => s.centre),
     plot.left,
     plot.right,
   )
   const hovered = hover === null ? undefined : weeks[hover.index]
 
-  const label = known
-    ? `Run distance per week in the ${String(LEAD_IN_WEEKS)} weeks before the plan, by effort: ${described.join('; ')}.`
-    : `Run distance per week in the ${String(LEAD_IN_WEEKS)} weeks before the plan. ${note}`
+  const label = `Run distance per week in the ${String(LEAD_IN_WEEKS)} weeks before the plan, by effort: ${described.join('; ')}.`
 
   return (
     <div className={styles.chart} data-chart="">
-      {known ? (
-        stats === null ? (
-          <p className={styles.summary} data-part="stats">No runs in these weeks.</p>
-        ) : (
-          <PlanChartStats stats={stats} />
-        )
-      ) : (
-        <p className={styles.note} role="status" data-part="stats">
-          {note}
-        </p>
-      )}
+      <ul className={styles.key} aria-hidden="true" data-part="key">
+        {CATEGORIES.filter((c) => c.category !== 'unclassified' || used.has('unclassified')).map((c) => (
+          <li key={c.category}>
+            <span className={`${styles.swatch} ${c.slot}`} />
+            {c.label}
+          </li>
+        ))}
+        {weeks.some((w) => w.records.length > 0) && (
+          <li>
+            <span className={styles.recordSwatch} />
+            Personal record
+          </li>
+        )}
+      </ul>
       <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
@@ -202,36 +174,35 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
             const top = y(w.totalM)
             return (
               <g key={w.startDay} data-slot={week}>
-                {known &&
-                  CATEGORIES.map((c) => {
-                    const metres = w.byCategory[c.category]
-                    if (metres <= 0) return null
-                    const segTop = y(base + metres)
-                    const segBottom = y(base)
-                    base += metres
-                    // Only the week's top segment takes the bar's rounded cap.
-                    const isTop = Math.abs(base - w.totalM) < 1
-                    return isTop ? (
-                      <path
-                        key={c.category}
-                        className={`${styles.segment} ${c.slot}`}
-                        data-week={week}
-                        data-segment={c.category}
-                        d={roundedTopBar(slot.x, segTop, slot.width, segBottom)}
-                      />
-                    ) : (
-                      <rect
-                        key={c.category}
-                        className={`${styles.segment} ${c.slot}`}
-                        data-week={week}
-                        data-segment={c.category}
-                        x={slot.x}
-                        y={segTop}
-                        width={slot.width}
-                        height={segBottom - segTop}
-                      />
-                    )
-                  })}
+                {CATEGORIES.map((c) => {
+                  const metres = w.byCategory[c.category]
+                  if (metres <= 0) return null
+                  const segTop = y(base + metres)
+                  const segBottom = y(base)
+                  base += metres
+                  // Only the week's top segment takes the bar's rounded cap.
+                  const isTop = Math.abs(base - w.totalM) < 1
+                  return isTop ? (
+                    <path
+                      key={c.category}
+                      className={`${styles.segment} ${c.slot}`}
+                      data-week={week}
+                      data-segment={c.category}
+                      d={roundedTopBar(slot.x, segTop, slot.width, segBottom)}
+                    />
+                  ) : (
+                    <rect
+                      key={c.category}
+                      className={`${styles.segment} ${c.slot}`}
+                      data-week={week}
+                      data-segment={c.category}
+                      x={slot.x}
+                      y={segTop}
+                      width={slot.width}
+                      height={segBottom - segTop}
+                    />
+                  )
+                })}
                 {record !== null && (
                   <g>
                     <path
@@ -272,22 +243,6 @@ export function PlanLeadIn({ weeks, note }: PlanLeadInProps) {
           />
         )}
       </div>
-      {known && (
-        <ul className={styles.key} aria-hidden="true" data-part="key">
-          {CATEGORIES.filter((c) => c.category !== 'unclassified' || used.has('unclassified')).map((c) => (
-            <li key={c.category}>
-              <span className={`${styles.swatch} ${c.slot}`} />
-              {c.label}
-            </li>
-          ))}
-          {weeks.some((w) => w.records.length > 0) && (
-            <li>
-              <span className={styles.recordSwatch} />
-              Personal record
-            </li>
-          )}
-        </ul>
-      )}
     </div>
   )
 }

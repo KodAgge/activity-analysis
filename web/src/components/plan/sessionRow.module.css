@@ -1,0 +1,88 @@
+/*
+ * A session as a row of a list, on This week and Key sessions: a bold title
+ * behind its kind's bar (`sessionMarks`' `KIND_MARK.bar`, which sets its
+ * width), the row under a hairline, and the whole row one press that opens
+ * the session, with a chevron at its end.
+ */
+.ruled {
+  border-top: var(--hairline);
+}
+
+.pad {
+  padding-block: var(--space-3);
+}
+
+/* What the ground and the chevron are placed in: the row. */
+.row {
+  position: relative;
+  isolation: isolate;
+}
+
+.name {
+  padding-left: var(--space-2);
+}
+
+.title {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+/* The row's button. The ground of a row pointed at, and its focus ring, are
+   a little wider than its texts. */
+.ground {
+  cursor: pointer;
+}
+
+.ground::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-sm);
+}
+
+@media (hover: hover) {
+  .ground:hover::before {
+    background: var(--panel);
+  }
+}
+
+.ground:focus-visible {
+  outline: none;
+}
+
+.ground:focus-visible::before {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+/* `PlanRow.module.css`'s chevron, on the title's first line. */
+.chevron {
+  padding-right: calc(0.5rem + var(--space-3));
+}
+
+.chevron::after {
+  content: '';
+  position: absolute;
+  top: calc(var(--space-3) + 0.375rem);
+  right: var(--space-1);
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid var(--ink-dim);
+  border-bottom: 2px solid var(--ink-dim);
+  transform: rotate(-45deg);
+  pointer-events: none;
+}
+
+/* Nothing opens on paper. */
+@media print {
+  .chevron {
+    padding-right: 0;
+  }
+
+  .ground::before,
+  .chevron::after {
+    display: none;
+  }
+}

@@ -1,0 +1,341 @@
+/*
+ * What stands inside the cards of the Trends page's three tabs. The space
+ * between a card's parts is `views/Trends.module.css`'s.
+ */
+
+/* ------------------------------------------------------------------
+   Two parts of one card
+   ------------------------------------------------------------------ */
+
+/* Side by side on a desktop and on paper, one under the other on a phone. */
+.pair,
+.beside {
+  display: grid;
+  /* One column that may be narrower than a chart drawn for a wider window. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+  align-items: start;
+  min-width: 0;
+}
+
+.pairPart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.partHeading,
+.foldedHeading {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+.foldedHeading {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+/* A figure and its line of text beside a chart twice as wide. */
+.besideText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+@media (min-width: 60rem), print {
+  .pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .beside {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+}
+
+/* Under the two charts they thin, the effort check boxes in a row. */
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+/* Two rows on a phone, what the check boxes take while loading, however few
+   efforts the history holds. */
+@media screen and (max-width: 59.99rem) {
+  .filter {
+    align-content: start;
+    min-height: calc(2 * var(--control-height) + var(--space-2));
+  }
+}
+
+/* ------------------------------------------------------------------
+   Prose
+   ------------------------------------------------------------------ */
+
+/*
+ * A line in the open about the data behind a card, such as the decay warning
+ * or why a prediction is missing: at the note's size and grey, with no box,
+ * so it does not outweigh the figures it qualifies.
+ */
+.caveat {
+  margin: 0;
+  max-width: 44rem;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+.caveat strong {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+/* A line's room while its text is on its way: laid out, neither seen nor read. */
+.room {
+  visibility: hidden;
+}
+
+/* A card waiting for the populations: `PopulationCurves`' panel and its key,
+   which has a row per population on a phone. The containing block of the
+   line over it. */
+.populationsLoading {
+  position: relative;
+  height: calc(var(--chart-tall) + 7.75rem);
+}
+
+@media (min-width: 60rem) {
+  .populationsLoading {
+    height: calc(var(--chart-hero) + 5rem);
+  }
+}
+
+/* The names behind a chart or a table, in its explanation: a term in the
+   page's ink over its definition in the dim one. */
+.models {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.models dt {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.models dd {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  line-height: var(--leading-body);
+}
+
+.link {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------
+   The predictions and the scorecard
+   ------------------------------------------------------------------
+   A name on the left and times read down on the right, rows separated by
+   whitespace, one hairline under the header. Fixed columns, so no figure
+   moves one when it arrives. */
+.tableBlock {
+  min-width: 0;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
+  text-align: right;
+  vertical-align: top;
+}
+
+.table th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.table thead th {
+  padding-top: 0;
+  border-bottom: var(--hairline);
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.table tbody th,
+.value,
+.secondaryValue {
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.value,
+.secondaryValue {
+  display: block;
+  font-family: var(--font-figures);
+}
+
+/* The second reading of a row: the headline's size, so the columns read
+   across, in the dim ink, so they do not compete. */
+.secondaryValue {
+  color: var(--ink-dim);
+  font-weight: var(--weight-medium);
+}
+
+.detail {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-tight);
+}
+
+.absent {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-tight);
+}
+
+.predictions th:first-child {
+  width: 38%;
+}
+
+.scores th:first-child {
+  width: 34%;
+}
+
+/* A row of the predictions presses its button wherever it is tapped: the
+   button's `::before` covers the row, which is its containing block. */
+.predictions tbody tr {
+  position: relative;
+}
+
+.rowButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowButton::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-sm);
+}
+
+.rowButton:disabled {
+  cursor: default;
+}
+
+.rowButton:focus-visible {
+  outline: none;
+}
+
+.rowButton:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The distance charted, marked as a chosen pill or tab is: accent ink, a
+   ring and a tint. The ring says it without colour. */
+.chosenRow .rowButton {
+  color: var(--accent);
+}
+
+.chosenRow .rowButton::before {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+/* What opens the rows out of sight: their names, or how many races, after
+   an arrow that turns down when they are open. */
+.more {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-align: left;
+  list-style: none;
+  cursor: pointer;
+}
+
+.more::-webkit-details-marker {
+  display: none;
+}
+
+.more::before {
+  content: '';
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 var(--space-1);
+  border: solid currentcolor;
+  border-width: 0 2px 2px 0;
+  rotate: -45deg;
+}
+
+.more[aria-expanded='true']::before,
+.older[open] > .more::before {
+  rotate: 45deg;
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

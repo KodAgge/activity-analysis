@@ -1,16 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { Component, Fragment, Suspense, lazy, useEffect, useRef, type ReactNode } from 'react'
+import { Component, Fragment, Suspense, lazy, type ReactNode } from 'react'
 import { describeApiError } from '../api/errors'
 import { queries } from '../api/queries'
 import type { components } from '../api/schema'
 import { validateTerritorySearch } from '../api/territorySearch'
 import { TerritoryGrowth } from '../charts/TerritoryGrowth'
+import { TerritoryOutline } from '../charts/TerritoryOutline'
 import { chosenRegion, regionClaimSpan } from '../charts/territoryMath'
 import { Absent } from '../components/Absent'
+import { Pills } from '../components/Pills'
 import { Section } from '../components/Section'
-import { TerritoryReadout, TerritoryRules } from '../components/TerritoryReadout'
-import { area, areaMeasure, metresLabel, runCount, shortLocalDate } from '../format'
+import { Status } from '../components/Status'
+import { TerritoryReadout } from '../components/TerritoryReadout'
+import { area, areaMeasure, metresLabel, runCount, shortLocalDate, wholeNumber } from '../format'
 import styles from './Territory.module.css'
 import { DESKTOP_LAYOUT_QUERY, useMediaQuery } from './useMediaQuery'
 
@@ -20,6 +23,9 @@ type TerritoryGrowthPoint = components['schemas']['TerritoryGrowthPoint']
 
 /** MapLibre is a lazy chunk here as on the route hero: it should arrive with the map, not with every view. */
 const TerritoryMap = lazy(() => import('../charts/TerritoryMap'))
+
+/** What a failed manifest lists: one array, since the map reads it by identity. */
+const NO_SPRITES: readonly string[] = []
 
 /** A chunk that fails to load throws during render, which `Suspense` alone does not catch. */
 class MapErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -48,8 +54,8 @@ class MapErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
  * how much of it there is, where it lies and when it was claimed are on
  * one screen. Choosing a place fits the map to it and marks its runs on
  * the growth chart; clicking a step on the chart chooses its place. On a
- * phone the map leads instead, as the activity view's route hero does,
- * and takes most of the screen; the total and the growth follow it.
+ * phone the title and the chosen place come first, then the map, which
+ * takes most of the screen; the total and the growth follow it.
  *
  * Nothing here is computed: the ground, its areas and its regions are
  * `analysis/territory.py`'s, read through `GET /api/territory`, and only
@@ -66,7 +72,7 @@ export function Territory() {
     return (
       <div className={styles.territory}>
         <h1>Territory</h1>
-        <p className={styles.status}>Loading the territory…</p>
+        <Status>Loading the territory…</Status>
       </div>
     )
   }
@@ -75,9 +81,9 @@ export function Territory() {
     return (
       <div className={styles.territory}>
         <h1>Territory</h1>
-        <p role="alert" className={styles.status}>
+        <Status failed>
           Could not load the territory: {describeApiError(territory.error)}
-        </p>
+        </Status>
       </div>
     )
   }
@@ -119,8 +125,8 @@ export function Territory() {
   const growth = (
     <TerritoryGrowth growth={data.growth} regions={data.regions} markedRegionId={region.region_id} onSelectRegion={choose} />
   )
-  // One title, note and key for the chart at both widths.
-  const growthNote = `The claimed ground after each of the ${runCount(data.counts.claiming_runs)} that enclosed some, since ${firstClaimDay(data)}.`
+  // One title, explanation and key for the chart at both widths.
+  const growthAbout = `The claimed ground after each of the ${runCount(data.counts.claiming_runs)} that enclosed some, since ${firstClaimDay(data)}.`
   const marks = data.regions.length > 1 ? <RunMarks region={region} /> : undefined
 
   if (wide) {
@@ -135,8 +141,8 @@ export function Territory() {
             {readout}
           </header>
           {data.regions.length > 1 ? (
-            <Section title="Places" note="Largest first, each with the ground it holds." divided>
-              <PlacePicker regions={data.regions} region={region} growth={data.growth} onChoose={choose} wide />
+            <Section title="Places" about="Largest first, each with the ground it holds." aboutName="About Places" divided>
+              <PlaceList regions={data.regions} region={region} growth={data.growth} onChoose={choose} />
             </Section>
           ) : (
             <Section title={placeTitle(region)} note={placeNote(data, region)} divided>
@@ -148,7 +154,7 @@ export function Territory() {
           <MapFrame data={data} region={region} onChoose={choose} />
           {/* Undivided: it sits in the map's column, under the map's card,
               not under a section of its own column. */}
-          <Section title="Growth" note={growthNote} aside={marks}>
+          <Section title="Growth" about={growthAbout} aboutName="About Growth" aside={marks}>
             {growth}
           </Section>
         </div>
@@ -156,35 +162,39 @@ export function Territory() {
     )
   }
 
-  // On a phone the map leads, as the activity view's route hero does, and
-  // the total and its stats follow it under a rule: what was claimed comes
-  // first and gets most of the screen, how much is a scroll below.
+  // On a phone the title and the place it shows stand over the map, which
+  // takes the rest of the first screen; the total and the growth follow.
   return (
     <div className={styles.territory}>
       <section className={styles.hero} aria-labelledby={PLACE_TITLE_ID}>
-        <div className={styles.place}>
-          {data.regions.length > 1 && (
-            <PlacePicker regions={data.regions} region={region} growth={data.growth} onChoose={choose} wide={false} />
-          )}
-          <MapFrame data={data} region={region} onChoose={choose} />
-        </div>
-        <div className={styles.heroHead}>
+        <header className={styles.heroHead}>
           <div className={styles.heroName}>
+            <h1>Territory</h1>
             <h2 id={PLACE_TITLE_ID} className={styles.heroTitle}>
               {placeTitle(region)}
             </h2>
             <p className={styles.heroNote}>{placeClaims(data, region)}</p>
           </div>
           <PlaceGround data={data} region={region} />
+        </header>
+        <div className={styles.place}>
+          {data.regions.length > 1 && (
+            <Pills
+              legend="Place"
+              legendHidden
+              floating
+              className={styles.pills}
+              options={data.regions.map((r) => ({ value: r.region_id, label: r.name }))}
+              value={region.region_id}
+              onChange={choose}
+            />
+          )}
+          <MapFrame data={data} region={region} onChoose={choose} />
         </div>
       </section>
-      <header className={`${styles.head} ${styles.headUnderHero}`}>
-        <h1>Territory</h1>
-        {readout}
-      </header>
-      <Section title="Growth" note={growthNote} aside={marks} divided>
+      <div className={styles.headUnderHero}>{readout}</div>
+      <Section title="Growth" about={growthAbout} aboutName="About Growth" aside={marks} divided>
         {growth}
-        <TerritoryRules closureMaxM={data.closure_max_m} sliverRadiusM={data.sliver_radius_m} />
       </Section>
     </div>
   )
@@ -236,7 +246,8 @@ function PlaceGround({ data, region }: { data: Territory; region: TerritoryRegio
     <p className={styles.heroFigure}>
       <span className={styles.heroValue}>
         {ground.value}
-        {ground.unit !== null && <span className={styles.heroUnit}> {ground.unit}</span>}
+        {ground.unit !== null && ' '}
+        {ground.unit !== null && <span className={styles.heroUnit}>{ground.unit}</span>}
       </span>
       {data.regions.length > 1 && <span className={styles.heroOf}>of {area(data.total_area_m2)}</span>}
     </p>
@@ -247,7 +258,7 @@ function PlaceGround({ data, region }: { data: Territory; region: TerritoryRegio
 function noClaimReason(data: Territory): string {
   const { outdoor_runs: outdoor, loop_runs: loops } = data.counts
   if (outdoor === 0) return 'This store has no outdoor run with a recorded position.'
-  if (loops === 0) return `None of the ${String(outdoor)} outdoor runs did.`
+  if (loops === 0) return `None of the ${wholeNumber(outdoor)} outdoor runs did.`
   return `${runCount(loops)} did, but each enclosed only strips too thin to count.`
 }
 
@@ -265,78 +276,60 @@ function RunMarks({ region }: { region: TerritoryRegion }) {
   )
 }
 
-interface PlacePickerProps {
+interface PlaceListProps {
   regions: readonly TerritoryRegion[]
   region: TerritoryRegion
   growth: readonly TerritoryGrowthPoint[]
   onChoose: (regionId: string) => void
-  wide: boolean
 }
 
 /**
- * A radio per place, largest first, composed from the Progression view's
- * distance picker so the two pickers stay one control.
+ * The desktop's places beside the map, a radio per place, largest first:
+ * one row each with a bar of its ground against the largest, the shape of
+ * the zone rows on the activity page, and its km², so where the ground lies
+ * is read at a glance. The chosen row, in the navigation rail's accent
+ * tint, adds its country, its runs and the days of its first and last
+ * claim. A phone picks a place from `Pills` over the map instead.
  *
- * On a phone it is a row of pills floating over the map's top edge. On a
- * desktop it is the list beside the map: one row per place with a bar of
- * its ground against the largest, the shape of the zone rows on the
- * Overview, and its km², so where the ground lies is read at a glance; the
- * chosen row, in the navigation rail's accent tint, adds its country, its
- * runs and the days of its first and last claim.
- *
- * The group's `Place` legend is spoken but not shown: on a desktop the
- * section title says it, and on a phone the place's name under the map.
+ * The group's `Place` legend is spoken but not shown: the section title
+ * says it.
  */
-function PlacePicker({ regions, region, growth, onChoose, wide }: PlacePickerProps) {
-  const chosenPillRef = useRef<HTMLLabelElement | null>(null)
+function PlaceList({ regions, region, growth, onChoose }: PlaceListProps) {
   const largest = Math.max(...regions.map((r) => r.area_m2))
-
-  // Bring the chosen place into view in a row that scrolls on a phone, as
-  // the Progression view does for its distance.
-  useEffect(() => {
-    const pill = chosenPillRef.current
-    if (pill === null || typeof pill.scrollIntoView !== 'function') return
-    pill.scrollIntoView({ block: 'nearest', inline: 'center' })
-  }, [region.region_id])
-
   return (
-    <fieldset className={styles.picker}>
+    <fieldset className={styles.list}>
       <legend className={styles.srOnly}>Place</legend>
-      <div className={styles.pills}>
-        {regions.map((r) => {
-          const chosen = r.region_id === region.region_id
-          return (
-            <label key={r.region_id} className={styles.pill} ref={chosen ? chosenPillRef : null}>
-              <input
-                className={styles.pillInput}
-                type="radio"
-                name="territory-region"
-                value={r.region_id}
-                checked={chosen}
-                onChange={() => onChoose(r.region_id)}
-              />
-              <span className={styles.pillBody}>
-                <span className={styles.pillName}>{r.name}</span>{' '}
-                {wide && (
-                  <span className={styles.pillBar} aria-hidden="true">
-                    <span
-                      className={styles.pillBarFill}
-                      style={{ width: `${String(largest > 0 ? (100 * r.area_m2) / largest : 0)}%` }}
-                    />
-                  </span>
-                )}
-                <span className={styles.pillArea}>{area(r.area_m2)}</span>
-                {wide && chosen && (
-                  <>
-                    {' '}
-                    <PlaceDetail region={r} growth={growth} />
-                  </>
-                )}
+      {regions.map((r) => {
+        const chosen = r.region_id === region.region_id
+        return (
+          <label key={r.region_id} className={styles.row}>
+            <input
+              className={styles.srOnly}
+              type="radio"
+              name="territory-region"
+              value={r.region_id}
+              checked={chosen}
+              onChange={() => onChoose(r.region_id)}
+            />
+            <span className={styles.rowBody}>
+              <span className={styles.rowName}>{r.name}</span>{' '}
+              <span className={styles.rowBar} aria-hidden="true">
+                <span
+                  className={styles.rowBarFill}
+                  style={{ width: `${String(largest > 0 ? (100 * r.area_m2) / largest : 0)}%` }}
+                />
               </span>
-            </label>
-          )
-        })}
-      </div>
+              <span className={styles.rowArea}>{area(r.area_m2)}</span>
+              {chosen && (
+                <>
+                  {' '}
+                  <PlaceDetail region={r} growth={growth} />
+                </>
+              )}
+            </span>
+          </label>
+        )
+      })}
     </fieldset>
   )
 }
@@ -352,7 +345,7 @@ function PlaceDetail({ region, growth }: { region: TerritoryRegion; growth: read
   // Flat siblings, so the spaces either side of each hidden dot are text
   // in the line itself, and what a screen reader hears between the parts.
   return (
-    <span className={styles.pillDetail}>
+    <span className={styles.rowDetail}>
       {parts.map((part, index) => (
         <Fragment key={part}>
           {index > 0 && (
@@ -387,10 +380,12 @@ function MapFrame({ data, region, onChoose }: { data: Territory; region: Territo
               // rather than no map at all.
               areas={basemap.data?.areas ?? []}
               attribution={basemap.data?.attribution ?? ''}
+              sprites={basemap.data?.sprites ?? NO_SPRITES}
             />
           </Suspense>
         </MapErrorBoundary>
       )}
+      <TerritoryOutline territory={data.territory} region={region} />
     </div>
   )
 }

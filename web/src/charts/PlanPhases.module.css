@@ -1,5 +1,5 @@
 /*
- * The phase strip inside the plan's header card, three lines: the phase
+ * The phase strip inside the plan card, three lines: the phase
  * names, Runna's week dashes in groups by phase with the marks on them,
  * and each mark's label under it.
  *
@@ -194,7 +194,7 @@
   width: var(--mark-size);
   height: var(--mark-size);
   border: 1.5px solid var(--ink);
-  background: var(--plan-surface, var(--page));
+  background: var(--surface);
   transform: translateX(-50%) rotate(45deg);
 }
 
@@ -226,7 +226,6 @@
   color: var(--ink);
   font-size: var(--text-label);
   line-height: var(--leading-body);
-  /* Proportional: tabular figures space out the colon, `13 : 05`. */
   font-variant-numeric: proportional-nums;
 }
 
@@ -259,13 +258,27 @@
 .label {
   position: absolute;
   top: 0;
-  left: calc(-1 * var(--inset));
+  left: calc(var(--nudge, 0px) - var(--inset));
   white-space: nowrap;
 }
 
 .anchor[data-anchor='end'] .label {
-  right: calc(-1 * var(--inset));
+  right: calc(-1 * (var(--inset) + var(--nudge, 0px)));
   left: auto;
+}
+
+/* Never wider than the strip: a name too long for it ends in an ellipsis,
+   and the date after it stays. */
+.checkpointLabel {
+  display: flex;
+  gap: 0.25em;
+  max-width: var(--room, none);
+}
+
+.checkpointName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .raceLabel {
@@ -280,22 +293,24 @@
    thicker and the names and labels a step larger, so the row is not a
    hairline across it. */
 @media (min-width: 60rem) {
-  .panel {
-    --strip-dash: var(--space-2);
-    --mark-size: 10px;
-    --finish-size: 16px;
-    --name-line: calc(var(--text-small) * var(--leading-tight));
-    --label-line: calc(var(--text-small) * var(--leading-body));
-  }
+  @container plan-cards (min-width: 40rem) {
+    .panel {
+      --strip-dash: var(--space-2);
+      --mark-size: 10px;
+      --finish-size: 16px;
+      --name-line: calc(var(--text-small) * var(--leading-tight));
+      --label-line: calc(var(--text-small) * var(--leading-body));
+    }
 
-  .phaseName,
-  .labels {
-    font-size: var(--text-small);
-  }
+    .phaseName,
+    .labels {
+      font-size: var(--text-small);
+    }
 
-  .today {
-    bottom: calc(var(--strip-dash) / 2 - 8px);
-    height: 16px;
+    .today {
+      bottom: calc(var(--strip-dash) / 2 - 8px);
+      height: 16px;
+    }
   }
 }
 

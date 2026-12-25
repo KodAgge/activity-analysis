@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from activity_analysis.analysis.hr_misreading import kept_mean, misread_seconds
 from activity_analysis.analysis.resample import IMPLAUSIBLE_SPEED_MPS
 
 _MILE_M = 1609.344
@@ -316,6 +317,7 @@ def best_efforts(grid: pd.DataFrame, *, speed_is_measured: bool = False) -> pd.D
         else None
     )
     hr = grid["hr_bpm"].to_numpy(dtype=np.float64)
+    left_out = misread_seconds(grid)
     paused = grid["paused"].to_numpy(dtype=bool)
     # The same shape as is_indoor and is_gpx_sourced: the consumer decides
     # what to exclude, but it cannot decide what it cannot see. An effort
@@ -340,7 +342,6 @@ def best_efforts(grid: pd.DataFrame, *, speed_is_measured: bool = False) -> pd.D
         if window is None:
             continue
         inside = (t_s >= window.start_t_s) & (t_s <= window.end_t_s)
-        hr_inside = hr[inside]
         jumped = bool(jump[inside].any())
         confirmed = (
             speed_channel_distance_m(t_s, speed, window.start_t_s, window.end_t_s)
@@ -361,9 +362,7 @@ def best_efforts(grid: pd.DataFrame, *, speed_is_measured: bool = False) -> pd.D
                 "elapsed_time_s": window.elapsed_time_s,
                 "start_t_s": window.start_t_s,
                 "end_t_s": window.end_t_s,
-                "avg_hr_bpm": (
-                    float(np.nanmean(hr_inside)) if not np.isnan(hr_inside).all() else np.nan
-                ),
+                "avg_hr_bpm": kept_mean(hr[inside], left_out[inside]),
                 "contains_pause": bool(paused[inside].any()),
                 "contains_outage": bool(outage[inside].any()),
                 "contains_jump": jumped,

@@ -15,7 +15,8 @@ $$z(h) = \#\{\, k : B_k \le h \,\},$$
 
 the number of boundaries at or below it.
 Zone 0 is everything below $B_1$, zone $n$ everything at or above $B_n$, and zone $k$ for $0 < k < n$ is the half-open interval $[B_k, B_{k+1})$.
-Time in zone $k$ is the count of grid seconds that carry a heart rate, are not inside a classified stop, and have $z(h) = k$.
+Time in zone $k$ is the count of grid seconds that carry a heart rate and have $z(h) = k$.
+The seconds before the watch found the pulse carry none on the grid, so they count in no zone ([hr-misreadings.md](hr-misreadings.md)).
 
 On the 1 Hz grid every row is one second, so counting rows is counting seconds, and the whole computation is one `searchsorted` and one `bincount`.
 
@@ -42,7 +43,7 @@ The device's boundaries are what the athlete has been looking at on the watch an
 And they are versioned: `athlete_profile` records when the configured maximum changed, so a run from 2024 is scored against the zones in force in 2024 rather than today's.
 
 They are a default rather than the law.
-Threshold-based or lactate-based zones are a different model, and so are boundaries the athlete sets by hand; neither is built, because an override needs a writable settings store and the HTTP API writes nothing but a run's perceived effort.
+Threshold-based or lactate-based zones are a different model, and so are boundaries the athlete sets by hand; neither is built, because an override needs a writable settings store and no HTTP route writes one.
 
 ## The boundary convention, derived
 
@@ -98,7 +99,7 @@ s = normalize(read_fit(f), source=SOURCE_STRAVA_FIT, source_file=f.name,
 g = resample_to_1hz(s)
 B = [104.0, 124.0, 145.0, 166.0, 186.0, 207.0]
 hr = g["hr_bpm"].to_numpy(float)
-ok = np.isfinite(hr) & ~g["paused"].to_numpy(bool)
+ok = np.isfinite(hr)
 device = np.array([24.457, 46.0, 331.0, 1997.533, 531.88, 0.0, 0.0])
 for side in ("right", "left"):
     ours = np.bincount(np.searchsorted(B, hr[ok], side=side), minlength=7)
@@ -108,17 +109,16 @@ print(int(np.isin(hr[ok], B).sum()))                     # 120 seconds exactly o
 
 ## What is excluded, and why
 
-**Seconds inside a classified stop.**
-Standing at a crossing with a heart rate of 110 is not training in zone 1.
-The `paused` flag from [resampling.md](resampling.md) marks those seconds and they are dropped.
-On the current grid heart rate is already null across a stop, so the flag removes nothing the null check did not, but the exclusion is the stated rule and stays explicit so that it holds if the grid ever interpolates a sensor channel across a stop.
-
 **Seconds with no heart rate.**
 An unrecorded second is not a measurement, and a measurement is what a zone is counting.
-This covers the seconds before a strap connected, the seconds inside a recording outage, and every second of the 84 oldest runs, which carry no heart rate at all.
+This covers the seconds before a strap connected, the seconds before the watch found the pulse, the seconds inside a recording gap, stop or outage, and every second of the 84 oldest runs, which carry no heart rate at all.
 
-Together these fix the relation between this table and moving time: `sum(seconds_s)` over a run is at most `moving_time_s`, and it is below it by exactly the length of every outage, because an outage counts as moving and carries no heart rate.
-That is by construction rather than by accident, and a consumer that expects the two to agree is wrong.
+**Seconds the athlete stood still with the watch recording are counted.**
+They leave moving time ([resampling.md](resampling.md)), but their heart rate was measured, and the watch counts them in its own totals.
+On the 152 real runs that have such seconds, the zones' sum differs from the watch's by a mean of 13 s with them and 83 s without, and is closer with them on 148.
+Leaving them out would also drop up to 27% of a run's training load, on a session with long standing rests, while the heart was still working.
+
+So `sum(seconds_s)` is not `moving_time_s`: it lacks the moving seconds without a heart rate and has the standing ones with one.
 
 ## The device as a test oracle
 
@@ -166,13 +166,15 @@ GROUP BY zone_index ORDER BY zone_index;
 
 which on a long table is a `GROUP BY` and on a wide one is an unnest first.
 The boundaries travel with each row so that a zone 3 second from 2024 and one from 2026 can be told apart if the profile changed between them.
+The query above adds seconds up by zone index alone, so over runs recorded under different settings it mixes the boundaries each run was recorded with.
+The Overview's zone history therefore groups the seconds of `hr_histogram`, counted per whole bpm, on the boundaries configured today instead.
 
 ## Rejected alternatives
 
 - **A maximum heart rate formula.** Rejected because its 10 bpm between-subject error would put the computed zones at odds with the ones the athlete already uses, and would destroy the oracle.
 - **Reading the device's totals instead of computing.** Rejected because they are absent from GPX, absent from the 84 oldest runs, and answer only "this activity" rather than "this window": a week's zone distribution, or the seconds of a single best effort, need a computation over the grid. The device's totals are kept as the test oracle instead.
 - **A boundary closing its zone.** Rejected by the device's own totals, above.
-- **Counting paused seconds.** Rejected because standing still is not time in a zone.
+- **Leaving out recorded standstill.** Rejected by the device's own totals, above.
 - **A wide table.** Rejected because the zone count is a setting.
 
 ## The error that survives

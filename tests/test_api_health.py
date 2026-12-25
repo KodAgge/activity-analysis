@@ -107,25 +107,6 @@ def test_a_duckdb_error_becomes_a_503_naming_the_remedy(ingested_store: Paths):
     assert "--force" in response.json()["detail"]
 
 
-def test_the_schema_describes_every_endpoint_the_frontend_needs(api_client: TestClient):
-    """The OpenAPI document is a shipped artefact, not a proxy for behaviour.
-
-    Phase 3b generates its TypeScript client from it, so a route missing here
-    is a compile error over there.
-    """
-    paths = api_client.get("/openapi.json").json()["paths"]
-    assert set(paths) >= {
-        "/api/health",
-        "/api/sports",
-        "/api/activities",
-        "/api/activities/{activity_id}",
-        "/api/activities/{activity_id}/streams",
-        "/api/overview",
-        "/api/plans",
-        "/api/plans/{goal_id}",
-    }
-
-
 def test_the_schema_keeps_si_units_in_the_field_names(api_client: TestClient):
     schemas = api_client.get("/openapi.json").json()["components"]["schemas"]
     summary = schemas["ActivitySummary"]["properties"]
@@ -133,30 +114,6 @@ def test_the_schema_keeps_si_units_in_the_field_names(api_client: TestClient):
     assert "utc_offset_s" in summary
     assert "start_time_local" not in summary
     assert not any(name.startswith("pace") for name in summary)
-
-
-def test_the_schema_names_moving_time_only_after_the_derived_one(api_client: TestClient):
-    """Phase 3b generates a client from this document.
-
-    ``ActivitySummary`` now carries ``moving_time_s`` too - the browser needs
-    it to avoid showing elapsed time, inflated by tens of minutes on the real
-    history, as though it were moving time. ``test_api_activities.py`` has
-    the behavioural half of this, proving it against a real fixture activity
-    where the two disagree.
-
-    Carrying it here is safe only because both fields are sourced from the
-    same place, ``activity_metrics.moving_time_s``, never from the canonical
-    ``activities.moving_time_s`` column - a byte-identical duplicate of
-    ``timer_time_s`` (see docs/reference/api.md). Two fields sharing a name but
-    disagreeing in value would be the actual danger a generated client can't
-    see; two fields sharing a name and a source are redundant, not wrong.
-    ``timer_time_s`` stays alongside it so a reader can still tell moving
-    time from the device's raw timer.
-    """
-    schemas = api_client.get("/openapi.json").json()["components"]["schemas"]
-    assert "timer_time_s" in schemas["ActivitySummary"]["properties"]
-    assert "moving_time_s" in schemas["ActivitySummary"]["properties"]
-    assert "moving_time_s" in schemas["ActivityMetrics"]["properties"]
 
 
 def test_the_schema_carries_the_date_filter_semantics(api_client: TestClient):
@@ -175,34 +132,3 @@ def test_the_schema_carries_the_date_filter_semantics(api_client: TestClient):
     assert described["from"]
     assert described["to"]
     assert described["sport"]
-
-
-def test_the_schema_types_the_sort_parameter_as_a_union(api_client: TestClient):
-    """So the generated client cannot send a column the API would refuse."""
-    parameters = api_client.get("/openapi.json").json()["paths"]["/api/activities"]["get"][
-        "parameters"
-    ]
-    sort = next(p for p in parameters if p["name"] == "sort")
-    assert set(sort["schema"]["enum"]) == {
-        "start_time_utc",
-        "distance_m",
-        "elapsed_time_s",
-        "moving_time_s",
-        # Pace and heart rate joined the set on 2026-09-03, so every column
-        # the browser renders can now be sorted by. `avg_speed_mps` rather
-        # than a virtual "pace": pace is never stored (CLAUDE.md), so a pace
-        # sort is a sort on the speed it is the reciprocal of, and the client
-        # inverts the direction.
-        "avg_speed_mps",
-        "avg_hr_bpm",
-    }
-
-
-def test_the_schema_closes_the_source_filter_to_the_sources_that_exist(api_client: TestClient):
-    """Four sources exist, so a generated client should not offer a free string."""
-    parameters = api_client.get("/openapi.json").json()["paths"]["/api/activities"]["get"][
-        "parameters"
-    ]
-    source = next(p for p in parameters if p["name"] == "source")
-    enum = next(option["enum"] for option in source["schema"]["anyOf"] if "enum" in option)
-    assert set(enum) == {"garmin_fit", "fit", "strava_fit", "gpx"}

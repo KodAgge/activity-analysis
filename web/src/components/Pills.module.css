@@ -1,0 +1,153 @@
+/*
+ * The pill row, `Pills.tsx`: one of a long list, in a row that scrolls
+ * sideways. `min-inline-size: 0` because a fieldset's default is
+ * `min-content`, and one holding nineteen pills would widen the document.
+ */
+.group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  margin: 0;
+  padding: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+/*
+ * Full bleed: the row escapes the gutter with `--bleed` and puts it back as
+ * padding, so the first pill starts on the gutter and the last can run off
+ * the edge, which is the cue that the row scrolls. The fade at each end, a
+ * gutter wide, is what keeps a pill the scroll has taken past the edge from
+ * reading as a rendering fault.
+ *
+ * `overflow-x` clips vertically too, so the block padding holds the pills'
+ * touch area and focus ring. No scrollbar: drawn under a 36px row it reads
+ * as a rule across the page, and touch, a trackpad and the arrow keys all
+ * scroll it.
+ */
+.row {
+  display: flex;
+  gap: var(--space-2);
+  margin-inline: var(--bleed);
+  padding-inline: var(--gutter);
+  padding-block: calc((var(--touch-target) - var(--control-height)) / 2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* The chosen pill, brought into view, keeps the gutter beside it. */
+  scroll-padding-inline: var(--gutter);
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--gutter),
+    #000 calc(100% - var(--gutter)),
+    transparent 100%
+  );
+}
+
+.row::-webkit-scrollbar {
+  display: none;
+}
+
+.pill {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* Clipped rather than `display: none`, which would take it out of the tab
+   order: the arrow keys move between radios in a group natively. */
+.input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.body {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The touch area, `--touch-target` tall. */
+.body::before {
+  content: '';
+  position: absolute;
+  inset: var(--touch-inset) -1px;
+}
+
+/* The chosen one, marked as `Segmented` marks its own: accent ink, a second
+   ring and a tint, none of which resizes the pill and shifts the row. */
+.input:checked + .body,
+.body[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+  color: var(--accent);
+}
+
+.input:focus-visible + .body,
+.body:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Over a map: the pills are raised and only they take the pointer, so the
+   map between them still pans. The row's padding is room for the shadow. */
+.floating {
+  pointer-events: none;
+}
+
+.floating .row {
+  padding-block: var(--space-3) var(--space-6);
+}
+
+.floating .pill {
+  pointer-events: auto;
+}
+
+.floating .body {
+  border-color: transparent;
+  box-shadow: var(--shadow-float);
+}
+
+.floating .input:checked + .body {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-float);
+}
+
+.legendHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}

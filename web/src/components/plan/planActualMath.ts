@@ -297,13 +297,23 @@ function blockCost(step: Step, laps: Lap[]): number {
  * next, and it fell between auto-laps.
  *
  * A session with no work or recovery rep to fix the laps lines nothing up,
- * since its blocks could split anywhere.
+ * since its blocks could split anywhere. Neither does an easy or a long run
+ * planned as one stretch when its laps do not add up to it: it has no reps,
+ * so nothing the runner could have lapped.
  */
 export function alignLaps(session: Session, laps: readonly Lap[]): Alignment {
   if (laps.length === 0) return { lined: false, reason: 'no-laps' }
   const ordered = [...laps].sort((a, b) => a.lap_index - b.lap_index)
   const slots = slotsOf(session)
   if (!slots.some((s) => s.kind === 'lap')) return { lined: false, reason: 'nothing-to-line-up' }
+  const found = alignSlots(session, slots, ordered)
+  // One stretch, with or without strides: an easy or a long run, which has no rep to lap.
+  const oneStretch = slots.filter((s) => s.kind !== 'optional').length === 1
+  return !found.lined && oneStretch ? { lined: false, reason: 'nothing-to-line-up' } : found
+}
+
+/** `alignLaps` for a session with a rep to fix the laps, given its slots and the laps in order. */
+function alignSlots(session: Session, slots: Slot[], ordered: Lap[]): Alignment {
 
   // Every alignment as the lap count each slot takes, by depth-first search.
   // Slots after `si` must still find room: each `lap` and `block` slot left
@@ -584,7 +594,7 @@ export type HeartRateVerdict = 'in' | 'above' | 'below'
 
 /** What a stretch of laps ran, and how it held to its step's targets. */
 export interface StepJudgement {
-  /** The laps' summed distance as the watch measured it, and their summed time. */
+  /** The laps' summed distance as the watch measured it, and their summed elapsed time, since a rest is planned by the clock. */
   distanceM: number | null
   elapsedS: number | null
   speedMps: number | null
@@ -630,9 +640,11 @@ function shownBpm(bpm: number): number {
 /**
  * How a stretch of laps held to its step.
  *
- * The pace is the laps' measured distance over their time: the watch's
+ * The pace is the laps' measured distance over their moving time, both
+ * without the stopped seconds, as the activity page gives it: the watch's
  * distance, which on a track's outer lanes is the distance run, 846 m for
  * 800 m in lane 4, where the planned distance would read every rep slow.
+ * A corrected run's laps carry the corrected distance instead.
  * It is held to the step's range as both are printed, in whole seconds per
  * kilometre, so `4:20` is never slow against `4:15-4:20`.
  *
@@ -645,7 +657,9 @@ function shownBpm(bpm: number): number {
 export function judgeStep(step: Step, laps: readonly Lap[]): StepJudgement {
   const distanceM = total(laps, (l) => l.distance_m)
   const elapsedS = total(laps, (l) => l.elapsed_time_s)
-  const speedMps = distanceM !== null && elapsedS !== null && elapsedS > 0 && distanceM > 0 ? distanceM / elapsedS : null
+  const movingS = total(laps, (l) => l.moving_time_s ?? l.elapsed_time_s)
+  const movingM = total(laps, (l) => l.moving_distance_m ?? l.distance_m)
+  const speedMps = movingM !== null && movingS !== null && movingS > 0 && movingM > 0 ? movingM / movingS : null
   const peaks = laps.map((l) => l.max_hr_bpm).filter((v): v is number => v !== null && Number.isFinite(v))
   const peakHr = peaks.length === 0 ? null : Math.max(...peaks)
 
@@ -673,12 +687,16 @@ export function judgeStep(step: Step, laps: readonly Lap[]): StepJudgement {
   return { distanceM, elapsedS, speedMps, peakHr, pace, hr }
 }
 
-/** The runs a session is compared with, as one: summed distance and moving time, their pace, and heart rate. */
+/**
+ * The runs a session is compared with, as one: summed distance and time, their
+ * pace, and heart rate. The time is `session_time_s`, which counts a rest stood
+ * with the watch recording, as the planned time and the pace it implies do.
+ */
 export interface SessionTotals {
   distanceM: number | null
-  movingS: number | null
+  timeS: number | null
   speedMps: number | null
-  /** The mean over the moving time, each run's weighted by its own. */
+  /** The mean over that time, each run's weighted by its own. */
   avgHr: number | null
   peakHr: number | null
 }
@@ -694,12 +712,12 @@ export function sessionTotals(runs: readonly ActivitySummary[]): SessionTotals {
     return runs.length === 0 ? null : s
   }
   const distanceM = sum((r) => r.distance_m)
-  const movingS = sum((r) => r.moving_time_s)
-  const speedMps = distanceM !== null && movingS !== null && movingS > 0 ? distanceM / movingS : null
-  const weighted = sum((r) => (r.avg_hr_bpm === null || r.moving_time_s === null ? null : r.avg_hr_bpm * r.moving_time_s))
-  const avgHr = weighted !== null && movingS !== null && movingS > 0 ? weighted / movingS : null
+  const timeS = sum((r) => r.session_time_s)
+  const speedMps = distanceM !== null && timeS !== null && timeS > 0 ? distanceM / timeS : null
+  const weighted = sum((r) => (r.avg_hr_bpm === null || r.session_time_s === null ? null : r.avg_hr_bpm * r.session_time_s))
+  const avgHr = weighted !== null && timeS !== null && timeS > 0 ? weighted / timeS : null
   const peaks = runs.map((r) => r.max_hr_bpm).filter((v): v is number => v !== null && Number.isFinite(v))
-  return { distanceM, movingS, speedMps, avgHr, peakHr: peaks.length === 0 ? null : Math.max(...peaks) }
+  return { distanceM, timeS, speedMps, avgHr, peakHr: peaks.length === 0 ? null : Math.max(...peaks) }
 }
 
 /**

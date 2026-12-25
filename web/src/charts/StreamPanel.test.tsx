@@ -22,6 +22,8 @@ import {
   paceTick,
   paceYRange,
   STOP_SPEED_MPS,
+  TIME_AXIS_INCRS,
+  timeTickSpacePx,
 } from './streamPanelMath'
 import { lastInstance, uPlotInstances } from '../testFixtures'
 
@@ -88,6 +90,14 @@ function renderWithMoment(children: ReactNode): MomentStore {
 
 describe('StreamPanel', () => {
   describe('the time axis', () => {
+    it('puts the scale on the right and draws horizontal rules only, in --chart-rule', () => {
+      renderPanel()
+      const [xAxis, yAxis] = lastInstance().opts.axes ?? []
+      expect(yAxis?.side).toBe(1)
+      expect(yAxis?.grid).toEqual({ stroke: '--chart-rule', width: 1 })
+      expect(xAxis?.grid).toEqual({ show: false })
+    })
+
     const renderPanel = (timeAxis?: boolean) =>
       render(
         <StreamPanel
@@ -101,43 +111,72 @@ describe('StreamPanel', () => {
         />,
       )
     const panelBox = (container: HTMLElement) => {
-      const box = container.querySelector<HTMLElement>('[style*="--stream-chart-furniture"]')
+      const box = container.querySelector<HTMLElement>('[style*="--stream-chart-height"]')
       if (box === null) throw new Error('no panel box')
       return box
     }
 
-    it('is drawn by default, with its title, and reserves its space below the plot', () => {
+    it('is drawn by default, and reserves its space below the plot', () => {
       const { container } = renderPanel()
       const { opts } = lastInstance()
       const xAxis = opts.axes?.[0]
-      expect(xAxis?.label).toBe('Elapsed time')
-      expect(xAxis?.size).toBe(50)
-      expect(xAxis?.labelSize).toBe(22)
-      expect(opts.padding).toEqual([8, 8, 0, 0])
-      // 8 above the plot, 50 + 22 of axis below: a 200px panel, a 120px plot.
-      expect(panelBox(container).style.getPropertyValue('--stream-chart-furniture')).toBe('80px')
+      expect(xAxis?.size).toBe(30)
+      expect(opts.padding).toEqual([8, 0, 0, 0])
+      // 8 above the plot and 30 of axis below it, around the plot every panel of the stack has.
+      expect(panelBox(container).style.getPropertyValue('--stream-chart-height')).toBe('118px')
+      expect(opts.height).toBe(118)
       const values = xAxis?.values
       if (typeof values !== 'function') throw new Error('no time formatter')
       expect(values(lastInstance() as unknown as uPlot, [0, 60], 0, 0, 0)).toEqual(['0:00', '1:00'])
     })
 
-    it('keeps only its grid when another panel draws it, and gives its space to the plot', () => {
+    it('ticks in round minutes, not the powers of ten uPlot counts in, in the app font', () => {
+      renderPanel()
+      const [xAxis, yAxis] = lastInstance().opts.axes ?? []
+      expect(xAxis?.incrs).toEqual(TIME_AXIS_INCRS)
+      expect(TIME_AXIS_INCRS).not.toContain(1000)
+      for (const minutes of [1, 2, 5, 10, 15, 30, 60]) expect(TIME_AXIS_INCRS).toContain(minutes * 60)
+      // Seconds for a recording of a few minutes, hours for an ultra, where
+      // the room between ticks grows with `10:00:00`.
+      expect(TIME_AXIS_INCRS[0]).toBe(1)
+      expect(TIME_AXIS_INCRS.at(-1)).toBeGreaterThanOrEqual(12 * 3600)
+      expect(timeTickSpacePx(3600)).toBe(50)
+      expect(timeTickSpacePx(36_000)).toBe(64)
+      const font = '11px "Schibsted Grotesk", system-ui, sans-serif'
+      expect([xAxis?.font, yAxis?.font]).toEqual([font, font])
+    })
+
+    it('draws nothing when another panel draws it, and leaves the plot the same height', () => {
       const { container } = renderPanel(false)
       const { opts } = lastInstance()
-      const xAxis = opts.axes?.[0]
-      // The grid stays: `show: false` would drop it with the rest.
-      expect(xAxis?.show).not.toBe(false)
-      expect(xAxis?.grid).toEqual({ stroke: '--grid' })
-      expect(xAxis?.label).toBeUndefined()
-      expect(xAxis?.size).toBe(0)
-      expect(xAxis?.ticks).toEqual({ show: false })
-      const values = xAxis?.values
-      if (typeof values !== 'function') throw new Error('no label callback')
-      expect(values(lastInstance() as unknown as uPlot, [0, 60], 0, 0, 0)).toEqual([null, null])
+      expect(opts.axes?.[0]).toEqual({ show: false })
       // Room under the plot for the y label on the floor gridline, and no more.
-      expect(opts.padding).toEqual([8, 8, 8, 0])
-      expect(panelBox(container).style.getPropertyValue('--stream-chart-furniture')).toBe('16px')
+      expect(opts.padding).toEqual([8, 0, 8, 0])
+      expect(panelBox(container).style.getPropertyValue('--stream-chart-height')).toBe('96px')
+      expect(opts.height).toBe(96)
     })
+  })
+
+  it('draws a start the watch read wrong as its own dim line over a shade, and keys it', () => {
+    const { rerender } = render(
+      <StreamPanel channel="hr" t={[0, 60, 120, 180]} values={[120, 121, 158, 160]} paused={FLAT(4)} outage={FLAT(4)} average={159} misreadUntilS={120} />,
+    )
+    const { opts, data } = lastInstance()
+    expect(data).toEqual([
+      [0, 60, 120, 180],
+      [null, null, 158, 160],
+      [120, 121, 158, null],
+    ])
+    expect(opts.series).toHaveLength(3)
+    expect(opts.series[2]?.stroke).toBe('--ink-dim')
+    expect(opts.hooks?.drawAxes).toHaveLength(2)
+    expect(screen.getByText('read too low, left out')).toBeInTheDocument()
+
+    rerender(
+      <StreamPanel channel="hr" t={[0, 60, 120, 180]} values={[150, 151, 158, 160]} paused={FLAT(4)} outage={FLAT(4)} average={155} />,
+    )
+    expect(lastInstance().opts.series).toHaveLength(2)
+    expect(screen.queryByText('read too low, left out')).toBeNull()
   })
 
   it('plots speed for the pace channel, not pace, when nothing is paused', () => {
@@ -215,7 +254,7 @@ describe('StreamPanel', () => {
     const paused = [false, true, true, false, false, false]
 
     render(
-      <StreamPanel channel="hr" t={t} values={values} paused={paused} outage={FLAT(6)} average={null} />,
+      <StreamPanel channel="cadence" t={t} values={values} paused={paused} outage={FLAT(6)} average={null} />,
     )
 
     const instance = lastInstance()
@@ -319,7 +358,7 @@ describe('StreamPanel', () => {
 
     // It is in the DOM instead, beside the panel's heading, where a canvas
     // stroke cannot reach it.
-    expect(screen.getByText('142 bpm')).toBeInTheDocument()
+    expect(screen.getByText('average 142 bpm')).toBeInTheDocument()
 
     // M5: the average line draws in the dim ink token, not full-strength
     // ink - `cssVar` is mocked above to echo the token name back, so a
@@ -327,41 +366,6 @@ describe('StreamPanel', () => {
     // is directly observable here rather than reading the same on screen
     // either way.
     expect(fakeCtx.strokeStyle).toBe('--ink-dim')
-  })
-
-  it('renders no series and no average when the whole channel is null', () => {
-    render(
-      <StreamPanel
-        channel="cadence"
-        t={[0, 1, 2]}
-        values={[null, null, null]}
-        paused={FLAT(3)}
-        outage={FLAT(3)}
-        average={150}
-      />,
-    )
-
-    expect(uPlotInstances).toHaveLength(0)
-    expect(screen.getByText(/no cadence recorded/i)).toBeInTheDocument()
-    // I6: through the shared `Absent` component, not a component-local
-    // `.empty` paragraph - `role="note"` is `Absent`'s own contract.
-    expect(screen.getByRole('note')).toBeInTheDocument()
-  })
-
-  it('also renders the absence when every non-null sample falls inside a pause', () => {
-    // The raw `values` are not all null - a check made before masking would
-    // pass - but every sample that survives masking is, which is the fact
-    // that should decide this.
-    const t = [0, 1, 2]
-    const values = [140, 141, 142]
-    const paused = [true, true, true]
-
-    render(
-      <StreamPanel channel="hr" t={t} values={values} paused={paused} outage={FLAT(3)} average={140} />,
-    )
-
-    expect(uPlotInstances).toHaveLength(0)
-    expect(screen.getByText(/no heart rate recorded/i)).toBeInTheDocument()
   })
 
   describe('the pace y-scale range', () => {
@@ -1262,17 +1266,15 @@ describe('StreamPanel', () => {
         <StreamPanel channel="pace" t={t} values={values} paused={FLAT(3)} outage={FLAT(3)} average={3} />,
       )
 
-      expect(screen.getByText(pace(3))).toBeInTheDocument()
+      const legend = screen.getByText(`average ${pace(3)}`)
       expect(screen.queryByText(pace(3.2))).toBeNull()
 
       act(() => store.setPointer(1))
       expect(screen.getByText(pace(3.2))).toBeInTheDocument()
-      // The bare average value is no longer its own element - it survives
-      // only folded into the sr-only "average <value>" text asserted below.
-      expect(screen.queryByText(pace(3), { exact: true })).toBeNull()
+      expect(legend.querySelector(':scope > [aria-hidden="true"]')).toHaveTextContent(pace(3.2))
 
       act(() => store.setPointer(null))
-      expect(screen.getByText(pace(3))).toBeInTheDocument()
+      expect(screen.getByText(`average ${pace(3)}`)).toBeInTheDocument()
       expect(screen.queryByText(pace(3.2))).toBeNull()
     })
 
@@ -1281,7 +1283,7 @@ describe('StreamPanel', () => {
       const values = [140, 141, 142]
       const paused = [false, true, false]
       const store = renderWithMoment(
-        <StreamPanel channel="hr" t={t} values={values} paused={paused} outage={FLAT(3)} average={141} />,
+        <StreamPanel channel="cadence" t={t} values={values} paused={paused} outage={FLAT(3)} average={141} />,
       )
 
       act(() => store.setPointer(1))

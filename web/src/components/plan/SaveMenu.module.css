@@ -1,0 +1,100 @@
+.menu {
+  position: relative;
+}
+
+.button {
+  position: relative;
+  min-height: 2.25rem;
+  /* No taller than the title's line beside it, so the card's title stays where every card's is. */
+  margin-block: calc(var(--space-2) * -1);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+/* A thumb's reach over the pill. */
+.button::before {
+  content: '';
+  position: absolute;
+  inset: calc((2.25rem - var(--touch-target)) / 2) 0;
+}
+
+.button[aria-expanded='true'] {
+  background: var(--panel);
+}
+
+/* Over the card, under its button, on its right edge: a phone's card has
+   room to the left of it. */
+.list {
+  position: absolute;
+  top: calc(100% + var(--space-3));
+  right: 0;
+  z-index: 4;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 14rem;
+  padding: var(--space-3) var(--space-2);
+  border: var(--hairline);
+  border-radius: var(--space-3);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+}
+
+.group {
+  display: grid;
+}
+
+.group + .group {
+  padding-top: var(--space-2);
+  border-top: var(--hairline);
+}
+
+.groupLabel {
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--touch-target);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: var(--panel);
+}
+
+.icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.button:focus-visible,
+.item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media print {
+  .menu {
+    display: none;
+  }
+}

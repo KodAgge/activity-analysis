@@ -5,7 +5,7 @@
 # so it needs the Python environment (uv, the project's venv) on PATH. That
 # also holds for `npm run check:api` and `npm run check`, which call this.
 #
-# CI runs `npm run check` on every pull request. Independently of web/,
+# CI runs `npm run check` on pull requests. Independently of web/,
 # tests/test_cli_openapi.py::test_generated_typescript_matches_the_live_schema
 # stands between a renamed backend field and a stale committed client under
 # `uv run pytest`.

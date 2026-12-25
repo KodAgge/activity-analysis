@@ -40,7 +40,7 @@
  * A session's description as instructions: each label bold in ink, in the
  * case Claude wrote it, over its list, its items a step smaller than prose
  * and close together with a dim marker, so a block reads as one unit.
- * Capitals are kept for stat names alone. Once the column is wide enough,
+ * Once the column is wide enough,
  * the blocks flow into two columns, none split between them.
  */
 .notes {

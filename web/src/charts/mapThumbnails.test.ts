@@ -11,8 +11,8 @@ function job(key: string, areaId = 'home'): ThumbJob {
     centerLon: 14.16,
     centerLat: 57.78,
     zoom: 13,
-    width: 88,
-    height: 88,
+    width: 60,
+    height: 60,
     pixelRatio: 2,
   }
 }

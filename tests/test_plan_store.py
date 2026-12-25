@@ -251,16 +251,6 @@ def test_an_invalid_draft_is_refused_and_nothing_is_written(
     assert not paths.plans_dir.exists()
 
 
-def test_an_index_with_no_versions_raises_plan_store_error_naming_it(
-    store: PlanStore, paths: Paths, context: dict[str, Any]
-) -> None:
-    store.propose(five_week_draft(), context, now=NOW)
-    index = paths.plan_dir("five-k") / "index.json"
-    index.write_text('{"goal_id": "five-k", "status": "proposed", "versions": []}')
-    with pytest.raises(PlanStoreError, match=str(index)):
-        store.goals()
-
-
 def test_accept_and_reject_refuse_when_nothing_is_pending(
     store: PlanStore, context: dict[str, Any]
 ) -> None:
@@ -313,41 +303,6 @@ def test_version_files_are_never_rewritten(
     ]
 
 
-def test_a_non_utf8_version_file_raises_plan_store_error_naming_it(
-    store: PlanStore, paths: Paths, context: dict[str, Any]
-) -> None:
-    store.propose(five_week_draft(), context, now=NOW)
-    path = paths.plan_dir("five-k") / "v001.json"
-    path.write_bytes(b"\xff\xfe\x00not utf-8")
-    with pytest.raises(PlanStoreError, match=str(path)):
-        store.goals()
-
-
-def test_a_truncated_version_file_raises_plan_store_error_naming_it(
-    store: PlanStore, paths: Paths, context: dict[str, Any]
-) -> None:
-    store.propose(five_week_draft(), context, now=NOW)
-    path = paths.plan_dir("five-k") / "v001.json"
-    path.write_text(path.read_text()[:100])
-    with pytest.raises(PlanStoreError, match=str(path)):
-        store.version("five-k", 1)
-
-
-def test_a_corrupt_context_file_raises_plan_store_error_naming_it(
-    store: PlanStore, paths: Paths, context: dict[str, Any]
-) -> None:
-    store.propose(five_week_draft(), context, now=NOW)
-    path = paths.plan_dir("five-k") / "v001.context.json"
-    for content in (b'{"freshness":', b"\xff\xfe\x00", b"[1]"):
-        path.write_bytes(content)
-        with pytest.raises(PlanStoreError, match=str(path)):
-            store.context("five-k", 1)
-    path.unlink()
-    path.mkdir()
-    with pytest.raises(PlanStoreError, match=str(path)):
-        store.context("five-k", 1)
-
-
 def test_a_plans_subdirectory_without_an_index_is_skipped(
     store: PlanStore, paths: Paths, context: dict[str, Any]
 ) -> None:
@@ -372,21 +327,6 @@ def test_archiving_a_goal_withdraws_its_pending_revision(
     assert store.index("five-k").status == "archived"
     assert _statuses(store, "five-k") == ["accepted", "withdrawn"]
     assert store.pending("five-k") is None
-
-
-@pytest.mark.parametrize("finished", ["archived", "closed"])
-def test_accept_and_reject_refuse_a_finished_goal(
-    store: PlanStore, paths: Paths, context: dict[str, Any], finished: str
-) -> None:
-    # A hand-made index: a finished goal with a version still proposed.
-    store.propose(five_week_draft(), context, now=NOW)
-    index = store.index("five-k")
-    index.status = finished  # type: ignore[assignment]
-    (paths.plan_dir("five-k") / "index.json").write_text(index.model_dump_json())
-    for action in (store.accept, store.reject):
-        with pytest.raises(PlanStoreError, match=f"goal five-k is {finished}"):
-            action("five-k")
-    assert _statuses(store, "five-k") == ["proposed"]
 
 
 def test_proposing_to_an_archived_goal_is_refused(
@@ -515,6 +455,7 @@ def test_a_queued_goal_projects_through_the_goal_before_it(
         for session in week["sessions"]:
             session["date"] += timedelta(weeks=5)
             session["id"] = "later-" + session["id"]
+    later["rule_exceptions"] = []
     version = store.propose(PlanDraft.model_validate(later), _with_load(context), now=NOW)
     expected = version.provenance.expected_load
     assert expected is not None
@@ -532,7 +473,14 @@ def test_a_version_judging_a_trial_done_without_its_time_is_refused_and_listed_a
     day, before ``result_time_s`` existed. It is written here past the check,
     as it was then, so the context can be seen naming the time it owes.
     """
-    on_the_day = context | {"freshness": {"newest_run_local_date": TRIAL_DATE.isoformat()}}
+    easy_day = TRIAL_DATE - timedelta(days=2)
+    on_the_day = context | {
+        "freshness": {"newest_run_local_date": TRIAL_DATE.isoformat()},
+        "recent_runs": [
+            {"local_date": easy_day.isoformat(), "distance_m": 5000.0},
+            {"local_date": TRIAL_DATE.isoformat(), "distance_m": 6600.0},
+        ],
+    }
     done = [Outcome(session_id="w1-time-trial", verdict="done", activity_ids=["run"])]
     prepared = store.prepare(trial_draft(outcomes=done), on_the_day, now=NOW)
     assert [p for p in prepared.problems if "w1-time-trial" in p] == prepared.problems

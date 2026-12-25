@@ -20,14 +20,20 @@
  *
  * `--kind-tint` is a card's fill in the kind, Runna's tinted workout card
  * on a white page: the kind at 12% over `--raised`. Text on it stays
- * `--ink`, 12.9:1 at worst (intervals). `--ink-dim` is not enough there,
- * 4.21:1 on the intervals tint, so secondary text on a tint is
- * `--kind-tint-dim`, `--ink-dim` with a fifth of `--ink`: 5.26:1 at worst.
+ * `--ink`, 12.9:1 at worst (intervals). Secondary text on a tint is
+ * `--kind-tint-dim`, `--ink-dim` with a fifth of `--ink`: 6.17:1 at worst.
  *
  * `--kind-ink` is the kind as text, for a kind's name set in its own
  * colour as Runna's activity tag is: the kind with 35% of `--ink`, since
  * the long-run slot itself is 3.38:1 on white. 4.98:1 at worst, the long
  * run on its own tint, and 5.70:1 on `--raised`.
+ *
+ * `--kind-done` is the fill of a done session, under `--done-text`. In the
+ * light theme it is `--kind-ink` itself, 5.70:1 at worst. In the dark one
+ * that ink is a light colour, and a block of it outshone the plan, so the
+ * fill is the kind at 38% over the card: 8.36:1 at worst, and 1.43:1 or
+ * more off a planned session's tint, which is why a done block also has a
+ * tick and a profile in the text's colour.
  *
  * `sessionMarks.test.ts` reads this file and the tokens and holds every
  * figure above to 4.5:1, so a change to a percentage that breaks one fails.
@@ -43,6 +49,7 @@
   --kind-tint: color-mix(in srgb, var(--kind) 12%, var(--raised));
   --kind-tint-dim: color-mix(in srgb, var(--ink-dim) 80%, var(--ink));
   --kind-ink: color-mix(in srgb, var(--kind) 65%, var(--ink));
+  --kind-done: color-mix(in srgb, var(--kind) var(--done-share), var(--done-ground));
 }
 
 /*

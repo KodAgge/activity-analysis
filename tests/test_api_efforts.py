@@ -146,8 +146,8 @@ def test_an_unreadable_log_is_503_on_every_route_and_is_left_alone(
     assert ingested_store.athlete_log.read_text() == "{"
 
 
-def test_the_effort_routes_are_the_only_ones_that_write(empty_api_client: TestClient):
-    """``docs/reference/api.md`` names exactly these two as the routes that write."""
+def test_the_effort_and_lane_routes_are_the_only_ones_that_write(empty_api_client: TestClient):
+    """``docs/reference/api.md`` names exactly these as the routes that write."""
     paths = empty_api_client.get("/openapi.json").json()["paths"]
     writing = {
         (method.upper(), path)
@@ -158,4 +158,6 @@ def test_the_effort_routes_are_the_only_ones_that_write(empty_api_client: TestCl
     assert writing == {
         ("PUT", "/api/activities/{activity_id}/effort"),
         ("DELETE", "/api/activities/{activity_id}/effort"),
+        ("PUT", "/api/activities/{activity_id}/track-lanes"),
+        ("DELETE", "/api/activities/{activity_id}/track-lanes"),
     }

@@ -26,23 +26,25 @@
 }
 
 @media (min-width: 60rem) {
-  .panel {
-    grid-template-areas: 'changes rail';
-    grid-template-columns: minmax(0, 1fr) 24rem;
-    column-gap: var(--space-8);
-  }
+  @container plan-cards (min-width: 40rem) {
+    .panel {
+      grid-template-areas: 'changes rail';
+      grid-template-columns: minmax(0, 1fr) 24rem;
+      column-gap: var(--space-8);
+    }
 
-  .rail {
-    position: sticky;
-    top: var(--space-6);
-    align-self: start;
-    padding-left: var(--space-8);
-    border-left: var(--hairline);
-  }
+    .rail {
+      position: sticky;
+      top: var(--space-6);
+      align-self: start;
+      padding-left: var(--space-8);
+      border-left: var(--hairline);
+    }
 
-  /* The decision leads the rail; the glance is its reference under it. */
-  .decide {
-    order: -1;
+    /* The decision leads the rail; the glance is its reference under it. */
+    .decide {
+      order: -1;
+    }
   }
 }
 
@@ -86,13 +88,15 @@
 }
 
 @media (min-width: 60rem) {
-  .glanceRow:first-child {
-    padding-top: var(--space-2);
-    border-top: var(--hairline);
-  }
+  @container plan-cards (min-width: 40rem) {
+    .glanceRow:first-child {
+      padding-top: var(--space-2);
+      border-top: var(--hairline);
+    }
 
-  .glanceTitle {
-    font-size: var(--text-small);
+    .glanceTitle {
+      font-size: var(--text-small);
+    }
   }
 }
 
@@ -123,7 +127,7 @@
   line-height: var(--leading-body);
 }
 
-/* The command, in the global `.mono` on the panel ground under the
+/* The command, in the global `code` face on the panel ground under the
    sentence that introduces it, as a terminal line reads. */
 .command {
   display: block;
@@ -132,7 +136,7 @@
   border-radius: var(--radius-sm);
   background: var(--panel);
   box-shadow: inset 0 0 0 1px var(--border);
-  font-size: 0.95em;
+  font-size: var(--text-small);
   line-height: var(--leading-body);
 }
 
@@ -144,17 +148,8 @@
   grid-area: changes;
   margin: 0;
   padding: 0;
+  border-top: var(--hairline);
   list-style: none;
-}
-
-@media (max-width: 59.99rem) {
-  .changes {
-    border-top: var(--hairline);
-  }
-
-  .change:first-child {
-    border-top: none;
-  }
 }
 
 /* A change: its number in the badge the history's rows carry, then the
@@ -167,18 +162,24 @@
   border-top: var(--hairline);
 }
 
+.change:first-child {
+  border-top: none;
+}
+
 .change:last-child {
   padding-bottom: 0;
 }
 
 @media (min-width: 60rem) {
-  .change:first-child {
-    padding-top: 0;
-    border-top: none;
-  }
+  @container plan-cards (min-width: 40rem) {
+    .change:first-child {
+      padding-top: 0;
+    }
 
-  .changes {
-    max-width: 46rem;
+    .changes {
+      max-width: 46rem;
+      border-top: none;
+    }
   }
 }
 
@@ -192,7 +193,7 @@
   box-shadow: inset 0 0 0 1px var(--border);
   font-size: var(--text-small);
   font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
 }
 
 .changeBody {
@@ -236,5 +237,59 @@
 @media print {
   .rail {
     position: static;
+  }
+}
+
+/* Accept and Reject, where the server takes the decision: the primary
+   action filled in ink, the other outlined, each a 44px target. */
+.buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.accept,
+.reject {
+  min-height: 2.75rem;
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.accept {
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--raised);
+}
+
+.reject {
+  border: 1px solid var(--border-strong);
+  background: none;
+  color: var(--ink);
+}
+
+.accept:disabled,
+.reject:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.accept:focus-visible,
+.reject:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.decideError {
+  margin: 0;
+  color: var(--accent);
+  font-size: var(--text-small);
+}
+
+@media print {
+  .buttons {
+    display: none;
   }
 }

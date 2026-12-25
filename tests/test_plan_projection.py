@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from activity_analysis.analysis.load import ATL_TAU_DAYS, CTL_TAU_DAYS
-from activity_analysis.plan.models import PlanDraft
+from activity_analysis.plan.models import ExpectedLoad, PlanDraft
 from activity_analysis.plan.projection import planned_days, project_load
 from tests.test_plan_models import FIRST_MONDAY, RACE_DATE, five_week_draft
 
@@ -132,6 +132,33 @@ def test_decayed_context_days_do_not_move_the_start() -> None:
     assert with_decay == plain
     assert with_decay.expected is not None
     assert with_decay.expected.start.local_date == SUNDAY_BEFORE - timedelta(days=3)
+
+
+def test_a_match_today_does_not_stand_in_for_todays_planned_run() -> None:
+    """Tennis measures today; its run is still to come and both count today."""
+    draft = _outline("steady", FIRST_MONDAY, 5, RACE_DATE)
+    yesterday = _load(SUNDAY_BEFORE, 30.0, 20.0)
+    today = _load(FIRST_MONDAY, 35.0, 40.0, trimp=50.0)
+
+    def projected(ran_through: date) -> ExpectedLoad:
+        result = project_load(
+            draft,
+            load=[yesterday, today],
+            per_minute=ONES,
+            today=FIRST_MONDAY,
+            ran_through=ran_through,
+        )
+        assert result.expected is not None
+        return result.expected
+
+    # 70 TRIMP a week is 10 a day: the match's 50 and today's 10.
+    before_the_run = projected(SUNDAY_BEFORE)
+    assert before_the_run.start.local_date == SUNDAY_BEFORE
+    assert before_the_run.weeks[0].trimp == pytest.approx(50.0 + 70.0)
+    # Once the run is in, today is measured and only the days after it are planned.
+    after_the_run = projected(FIRST_MONDAY)
+    assert after_the_run.start.local_date == FIRST_MONDAY
+    assert after_the_run.weeks[0].trimp == pytest.approx(50.0 + 60.0)
 
 
 def test_a_steady_daily_load_holds_fitness_and_fatigue_where_they_are() -> None:
@@ -261,16 +288,6 @@ def test_the_race_week_ends_on_race_morning() -> None:
     )
     assert result.expected is not None
     assert result.expected.weeks[-1].end == result.expected.race_morning
-
-
-def test_a_monday_race_week_starts_and_ends_on_race_morning() -> None:
-    monday = FIRST_MONDAY + timedelta(weeks=4)
-    draft = _outline("monday", FIRST_MONDAY, 5, monday)
-    result = project_load(draft, load=[_load(SUNDAY_BEFORE, 10.0, 10.0)], per_minute=ONES)
-    assert result.expected is not None
-    race_week = result.expected.weeks[-1]
-    assert race_week.week_start == monday
-    assert race_week.start == race_week.end == result.expected.race_morning
 
 
 def test_the_first_week_starts_from_its_measured_sunday() -> None:

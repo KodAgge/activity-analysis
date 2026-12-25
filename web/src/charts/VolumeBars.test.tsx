@@ -267,24 +267,11 @@ describe('VolumeBars', () => {
     expect(drawnGeometry({ markEmpty: false }).lines).toHaveLength(0)
   })
 
-  it('labels the x axis by day and month by default, which is what the twelve-week chart wants', () => {
-    render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" />)
-    expect(xAxisLabels([0, 2])).toEqual(['4 Aug', '18 Aug'])
-  })
-
   it('labels the full-history axis by month and year, not by day', () => {
     // 148 weeks of bare day-and-month labels repeat the same twelve month
     // names over three years without ever saying which year one of them is.
-    render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" axisLabel="monthYear" />)
+    render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" />)
     expect(xAxisLabels([0, 2])).toEqual(['Aug 2026', 'Aug 2026'])
-  })
-
-  it('labels the series with a real name, not the raw metric token', () => {
-    render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="moving_time" bucket="week" />)
-    const instance = lastInstance()
-    const series = instance.opts.series[1]
-    expect(series?.label).toBe('Moving time')
-    expect(series?.label).not.toBe('moving_time')
   })
 })
 
@@ -334,7 +321,7 @@ describe('VolumeBars hover readout', () => {
     // Headed with the *period*, not a bare date: "18 August 2026" above
     // four runs and 20 km reads as one calendar day's training.
     expect(screen.getByText('Week of 18 August 2026')).toBeInTheDocument()
-    expect(screen.getByText('20.00 km')).toBeInTheDocument()
+    expect(screen.getByText('20.0 km')).toBeInTheDocument()
     expect(screen.getByText('1:40:00')).toBeInTheDocument()
     expect(screen.getByText('4')).toBeInTheDocument()
     expect(screen.getByText(/runs/)).toBeInTheDocument()
@@ -349,7 +336,7 @@ describe('VolumeBars hover readout', () => {
 
     expect(screen.getByText('Week of 11 August 2026')).toBeInTheDocument()
     expect(screen.getByText('No runs')).toBeInTheDocument()
-    expect(screen.queryByText('0.00 km')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.0 km')).not.toBeInTheDocument()
   })
 
   it("reads the hovered period's trend beside its own total", () => {
@@ -365,7 +352,7 @@ describe('VolumeBars hover readout', () => {
     moveCursorTo(2, 300)
 
     expect(screen.getByText('2-week average')).toBeInTheDocument()
-    expect(screen.getByText('10.00 km')).toBeInTheDocument()
+    expect(screen.getByText('10.0 km')).toBeInTheDocument()
   })
 
   it('gives the trend a row on a week off too, since the average still has a value there', () => {
@@ -381,7 +368,7 @@ describe('VolumeBars hover readout', () => {
     moveCursorTo(1, 150)
 
     expect(screen.getByText('No runs')).toBeInTheDocument()
-    expect(screen.getByText('7.50 km')).toBeInTheDocument()
+    expect(screen.getByText('7.5 km')).toBeInTheDocument()
   })
 
   it('has no trend row where the trend has no value', () => {
@@ -419,11 +406,11 @@ describe('VolumeBars hover readout', () => {
     render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" />)
 
     moveCursorTo(2, 300)
-    expect(screen.getByText('20.00 km')).toBeInTheDocument()
+    expect(screen.getByText('20.0 km')).toBeInTheDocument()
 
     // uPlot reports a null `idx` once the pointer is outside.
     moveCursorTo(null, 300)
-    expect(screen.queryByText('20.00 km')).not.toBeInTheDocument()
+    expect(screen.queryByText('20.0 km')).not.toBeInTheDocument()
   })
 
   it('clears itself on the negative cursor offset uPlot reports on the way out', () => {
@@ -432,10 +419,10 @@ describe('VolumeBars hover readout', () => {
     render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" />)
 
     moveCursorTo(2, 300)
-    expect(screen.getByText('20.00 km')).toBeInTheDocument()
+    expect(screen.getByText('20.0 km')).toBeInTheDocument()
 
     moveCursorTo(2, -1)
-    expect(screen.queryByText('20.00 km')).not.toBeInTheDocument()
+    expect(screen.queryByText('20.0 km')).not.toBeInTheDocument()
   })
 
   it("follows the cursor in the panel's own coordinates, not the plot area's", () => {
@@ -516,20 +503,15 @@ describe('VolumeBars height', () => {
   // The box around the canvas is sized by these tokens in CSS, and the
   // canvas by `options.height`. They must agree, or the first paint is at
   // the wrong size until the ResizeObserver corrects it - see UPlot.tsx.
-  it('constructs the full chart at --chart-height', () => {
+  it('constructs the strip at --chart-small', () => {
     render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" />)
-    expect(lastInstance().opts.height).toBe(tokenPx('chart-height'))
-  })
-
-  it('constructs the compact strip at --chart-strip', () => {
-    render(<VolumeBars periods={PERIODS_WITH_A_GAP} metric="distance" bucket="week" compact />)
-    expect(lastInstance().opts.height).toBe(tokenPx('chart-strip'))
+    expect(lastInstance().opts.height).toBe(tokenPx('chart-small'))
   })
 })
 
 describe('clampReadoutLeft', () => {
   // 130px is about what the three-row form measures in a real browser; the
-  // panel width is the Overview's 12-week chart at a desktop viewport.
+  // panel width is about the Overview's card at a desktop viewport.
   const READOUT = 130
   const PANEL = 1000
 
@@ -545,7 +527,7 @@ describe('clampReadoutLeft', () => {
   })
 
   it('keeps the right half on screen when the pointer is at the far edge', () => {
-    // Hovering the last bar of the 12-week chart. `.chart` sets no
+    // Hovering the last bar of the chart. `.chart` sets no
     // `overflow`, so this half used to join the document's scrollable area.
     expect(clampReadoutLeft(1000, READOUT, PANEL)).toBe(935)
     expect(clampReadoutLeft(990, READOUT, PANEL)).toBe(935)

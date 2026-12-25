@@ -5,8 +5,8 @@
 // `vitest run` is given `--passWithNoTests` because there is a commit on
 // this branch where the suite legitimately does not exist yet. That flag
 // turns a total loss of coverage into a green run: `vite.config.ts`
-// narrows `include` to `src/**/*.test.{ts,tsx}`, so a directory move, a
-// change of naming convention, or an edit to `include` silently collects
+// narrows each project's `include` to test names under `src/`, so a
+// directory move, a change of naming convention, or an edit silently collects
 // zero tests and the gate still exits 0. A floor keeps the flag's one real
 // use while making "nothing ran" the failure it should be.
 //

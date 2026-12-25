@@ -18,18 +18,15 @@ export type VolumeBucket = 'week' | 'month'
  * How the hover readout heads one bucket.
  *
  * Naming the period is not decoration. Headed with `calendarDate` alone, a
- * week read as a single calendar day: the third bar of the Overview's
- * 12-week chart showed "18 August 2026" above "20.00 km", "1:40:00 moving"
- * and "4 runs", which is a plausible misreading of four runs and twenty
- * kilometres as one day's training. The x-axis ticks are the same bare
- * start date and stay that way - there is no room for more on a tick, and a
- * reader looking at an axis is reading a sequence rather than one value -
- * but a tooltip is the one place they look to disambiguate what a bar
- * covers.
+ * week read as a single calendar day: a bar headed "18 August 2026" above
+ * "20.00 km", "1:40:00 moving" and "4 runs" is plausibly misread as four
+ * runs and twenty kilometres in one day's training. An x-axis tick has no
+ * room to say which period it is, so the tooltip is the one place a reader
+ * looks to disambiguate what a bar covers.
  *
  * Which period it is comes from the caller rather than being assumed
- * here, because `VolumeBars` draws both series and the component cannot
- * tell them apart from the data.
+ * here, because `VolumeBars` takes either series and cannot tell them
+ * apart from the data.
  *
  * The two read differently because a week has no name and a month does.
  * "Week of 18 August 2026" is the best available for a week; a month gets
@@ -47,7 +44,7 @@ export function bucketHeading(bucket: VolumeBucket, periodStart: string): string
  *
  * The readout is centred on the pointer with `translateX(-50%)`, so half of
  * it hangs to either side and an unclamped offset takes that half outside
- * `.chart` at both ends of the chart: hovering the last bar of the 12-week
+ * `.chart` at both ends of the chart: hovering the last bar of a 12-week
  * series put `left` within a few pixels of the panel's right edge, and
  * `.chart` sets no `overflow`, so the overflow joined the document's own
  * scrollable area and could widen it sideways at a phone-width viewport.
@@ -95,10 +92,7 @@ export function clampReadoutLeft(
  * quarters of the top rule.
  *
  * The mantissas are the decimal ones. That is right for metres and for run
- * counts and approximate for seconds, which are base 60 - `moving_time` is
- * a supported metric with no current call site, and a 4 000-second rule is
- * still a readable rule, just not a round clock time. Said here rather
- * than discovered later.
+ * counts.
  *
  * A series that is entirely zero - a store whose every week is a week off -
  * has no scale to solve for, so it gets a single rule at zero above a top

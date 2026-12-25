@@ -2,6 +2,7 @@ import { useMemo, useState, type CSSProperties } from 'react'
 import type { components } from '../api/schema'
 import type { Placement } from '../components/vo2maxPopulationsMath'
 import { ageBandLabel, formatWholeVo2max, percentileLabel, sexGroupLabel } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import {
   PERCENTILE_TICKS,
   bandCurve,
@@ -12,6 +13,7 @@ import {
   type CurvePoint,
 } from './populationCurvesMath'
 import { usePanelWidth } from './usePanelWidth'
+import { DESKTOP_OR_PRINT_QUERY, useMediaQuery } from '../views/useMediaQuery'
 import styles from './PopulationCurves.module.css'
 
 type Vo2maxBand = components['schemas']['Vo2maxBand']
@@ -30,8 +32,6 @@ export interface PopulationCurvesProps {
   ariaLabel: string
 }
 
-/** The panel's height in CSS px; the width is the column's, measured. */
-const HEIGHT_PX = 260
 /** The width laid out at before the panel is measured, and in jsdom. */
 const FALLBACK_WIDTH_PX = 640
 
@@ -120,19 +120,21 @@ function pathOf(points: readonly CurvePoint[], x: (v: number) => number, y: (p: 
  *
  * Drawn in plain SVG at the measured width, one coordinate unit a CSS
  * pixel, for the reason `usePanelWidth` gives. The key above it names each
- * population with its test; hovering or focusing a key entry, or hovering
- * a curve, lifts that curve and shows who was tested and the band it was
- * compared within. The visually hidden table carries what the old list
+ * population; hovering or focusing a key entry, or hovering a curve, lifts
+ * that curve and shows who was tested, how, and the band it was compared
+ * within. The visually hidden table carries what the old list
  * said, for a reader who cannot see the picture.
  */
 export function PopulationCurves({ curves, reading, ariaLabel }: PopulationCurvesProps) {
   const [panelRef, measuredWidth] = usePanelWidth<HTMLDivElement>()
   const [active, setActive] = useState<string | null>(null)
   const width = measuredWidth > 0 ? measuredWidth : FALLBACK_WIDTH_PX
+  // Taller on a desktop, where the card stands beside the VO2max card.
+  const height = useMediaQuery(DESKTOP_OR_PRINT_QUERY) ? CHART_HEIGHT_PX.hero : CHART_HEIGHT_PX.tall
 
   const drawn = useMemo(() => curves.map((curve) => ({ ...curve, points: bandCurve(curve.band) })), [curves])
 
-  const plot = { left: 0, right: width - LADDER_PX, top: TOP_PX, bottom: HEIGHT_PX - X_TICKS_PX - X_UNIT_PX }
+  const plot = { left: 0, right: width - LADDER_PX, top: TOP_PX, bottom: height - X_TICKS_PX - X_UNIT_PX }
   const axis = vo2maxAxis(
     drawn.map((curve) => curve.points),
     reading.vo2max,
@@ -180,10 +182,7 @@ export function PopulationCurves({ curves, reading, ariaLabel }: PopulationCurve
                   className={styles.swatch}
                   style={{ borderTopColor: `var(--series-${String(curve.slot)})` }}
                 />
-                <span className={styles.legendText}>
-                  <span className={styles.legendName}>{curve.population.name}</span>
-                  <span className={styles.legendTest}>{curve.population.test}</span>
-                </span>
+                {curve.population.name}
               </button>
             </li>
           )
@@ -192,7 +191,7 @@ export function PopulationCurves({ curves, reading, ariaLabel }: PopulationCurve
       <div className={styles.panel} ref={panelRef}>
         <svg
           className={styles.svg}
-          viewBox={`0 0 ${String(width)} ${String(HEIGHT_PX)}`}
+          viewBox={`0 0 ${String(width)} ${String(height)}`}
           role="img"
           aria-label={ariaLabel}
           data-testid="population-curves"
@@ -221,7 +220,7 @@ export function PopulationCurves({ curves, reading, ariaLabel }: PopulationCurve
               </text>
             )
           })}
-          <text className={styles.axisUnit} x={plot.left} y={HEIGHT_PX - LABEL_DY_PX}>
+          <text className={styles.axisUnit} x={plot.left} y={height - LABEL_DY_PX}>
             VO2max, ml/kg/min
           </text>
           {drawn.map((curve) => {
@@ -282,8 +281,8 @@ export function PopulationCurves({ curves, reading, ariaLabel }: PopulationCurve
                   cx={lineX}
                   cy={dotY}
                   r={DOT_RADIUS_PX}
-                  fill={hollow ? 'var(--page)' : colour}
-                  stroke={hollow ? colour : 'var(--page)'}
+                  fill={hollow ? 'var(--surface)' : colour}
+                  stroke={hollow ? colour : 'var(--surface)'}
                 />
                 <text
                   className={styles.dotLabel}

@@ -1,7 +1,7 @@
 # Age grading
 
 `analysis/age_grade.py` grades each eligible best effort against the standard for the runner's sex and age on the day it was run.
-`recompute` writes the result into `age_grades`, the Records view puts it beside each record, and the Progression view puts it in each point's readout and draws the bands as reference lines.
+`recompute` writes the result into `age_grades`, and the Records view puts it beside each record and in the readout of each effort, and draws the bands as reference lines.
 
 ## The grade
 
@@ -92,7 +92,7 @@ The men's 5 km factor is 1 to 29, falls 0.01% to 30 and then by up to 0.6% a yea
 
 By the convention of masters athletics, 60% is called local class, 70% regional class, 80% national class and 90% world class, and nothing below 60% has a name.
 They are names for ranges of the grade, not rankings of any population, and the frontend's `format.ageGradeBand` is the one place they are defined.
-The Progression chart draws the time that grades each band, $T_\text{age} / g_\text{band}$, as a dashed line: every band the efforts cross, and the next band above the best grade, so the line a runner is working towards is always on the panel.
+The chart a distance opens on Records draws the time that grades each band, $T_\text{age} / g_\text{band}$, as a dashed line: every band the efforts cross, and the next band above the best grade, so the line a runner is working towards is always on the panel.
 The line steps where $T_\text{age}$ changes, at the first graded effort after a birthday (`progressionMath.ageGradeBandLines`).
 
 ## Where sex and age come from
@@ -110,14 +110,14 @@ With no sex or no birth date, nothing is graded and the pages say which is missi
 
 **The birth date itself is never served.**
 No DuckDB view exposes `athlete_details`, and the derived `athlete` table says only whether a birth date is known and where it came from.
-The dated grades imply the age, though: an effort's `standard_s`, or its grade times its time, is $T_\text{age}$ for one age in the public table, so on the local server the birthday can be narrowed to between the last run before the step and the first after it, as the Progression chart's band lines show.
+The dated grades imply the age, though: an effort's `standard_s`, or its grade times its time, is $T_\text{age}$ for one age in the public table, so on the local server the birthday can be narrowed to between the last run before the step and the first after it, as the band lines on Records' chart show.
 The plan snapshot, the one file the app writes into a folder that may sync off the machine, embeds no records and no progression, and the one age it carries is the latest Garmin VO2max reading's, which the populations were read at (`vo2max-percentiles.md`).
 
 ## What the grade does not account for
 
 - **Course and conditions.** The table is for road racing on certified courses; a training run's best 5 km inside a longer run, on hills or in heat, grades lower than the same fitness would on race day.
 - **Track.** The track standards for 5000 m and 10000 m are faster than the road's, so a track race graded here reads high; World Masters Athletics' track tables exist, and their licence was not checked.
-- **GPS distance.** The grade is proportional to $1/t$ at a fixed nominal distance, so a race the watch measured 3% short is graded about 3% low at the official distance it really was; until a race's official distance can be recorded, its grade carries the GPS error.
+- **GPS distance.** The grade is proportional to $1/t$ at a fixed nominal distance, so a race the watch measured 3% short is graded about 3% low at the official distance it really was, until the athlete gives that distance; see [best-efforts.md](best-efforts.md#correcting-a-run-to-its-official-distance).
 - **The records rule.** Only the effort's own time is graded, so a 5 km inside a 10 km race is graded as a 5 km.
 
 ## Rejected

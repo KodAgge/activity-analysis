@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react'
 import uPlot from 'uplot'
 import { Absent } from '../components/Absent'
 import { runCount } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { ChartReadout, ReadoutSwatch } from './ChartReadout'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
 import { UPlot } from './UPlot'
+import { estimateLabelWidthPx } from './histogramMath'
 import { barScaleRange, periodTickIndices } from './volumeBarsMath'
 import {
   periodHeading,
@@ -26,6 +27,7 @@ import {
   type ZonePeriod,
   type ZoneScale,
 } from './zoneAreaMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './ZoneArea.module.css'
 
 export interface ZoneAreaProps {
@@ -47,8 +49,8 @@ export interface ZoneAreaProps {
   today: string
 }
 
-/** `--chart-height` at the 16px root; the box is sized from outside, see `VolumeBars`' `VOLUME_BARS_HEIGHT_PX`. */
-const ZONE_AREA_HEIGHT_PX = 176
+/** The box is sized from outside, see `VolumeBars`' `VOLUME_BARS_HEIGHT_PX`. */
+const ZONE_AREA_HEIGHT_PX = CHART_HEIGHT_PX.tall
 
 /** The axis furniture every chart here shares - see `VolumeBars.tsx` for each figure. */
 const AXIS_FONT = '11px "Schibsted Grotesk", system-ui, sans-serif'
@@ -58,7 +60,10 @@ const X_AXIS_SIZE_PX = 22
 const RULE_WIDTH_PX = 1
 const X_TICKS = 5
 
-/** The page's hairline between two bands, as the heart-rate mix on Trends separates its stacks. */
+/** An estimate of one character's advance in an axis label. */
+const X_LABEL_CHAR_PX = 6
+
+/** The ground's hairline between two bands, as the heart-rate mix on Trends separates its stacks. */
 const BAND_EDGE_PX = 1
 
 /** A period with no other to draw a line to is a stacked bar this share of its slot wide, at most this wide. */
@@ -119,10 +124,10 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
     return [periods.map((_, i) => i), ...[...drawn].reverse()] as uPlot.AlignedData
   }, [periods, tops, scale])
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     const rule = cssVar('--chart-rule')
-    const page = cssVar('--page')
     const timeScale = zoneTimeScale(maxSeconds)
     const yMax = scale === 'share' ? 100 : timeScale.max
     const ySplits = scale === 'share' ? [...ZONE_SHARE_SPLITS] : timeScale.splits
@@ -142,7 +147,7 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
         {},
         ...[...layers].reverse().map((layer) => ({
           label: layer.name,
-          stroke: page,
+          stroke: (u: uPlot) => cssVar('--surface', u.root),
           width: BAND_EDGE_PX,
           fill: cssVar(layer.token),
           points: { show: false },
@@ -165,10 +170,14 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
           ticks: { show: false },
           border: { show: false },
           splits: () => tickIndices,
-          values: (_u, splits) =>
+          // A first label with less than half its width before the plot's
+          // edge, which is the canvas's, is left out rather than cut.
+          values: (u, splits) =>
             splits.map((s) => {
               const period = periods[Math.round(s)]
-              return period === undefined ? '' : periodTickLabel(grouping, period.period_start)
+              if (period === undefined) return ''
+              const label = periodTickLabel(grouping, period.period_start)
+              return u.valToPos(s, 'x') < estimateLabelWidthPx([label], X_LABEL_CHAR_PX) / 2 ? '' : label
             }),
         },
         {
@@ -213,7 +222,7 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
         ],
       },
     }
-  }, [periods, layers, grouping, maxSeconds, periodsWithTime, scale])
+  }, [cssVar, periods, layers, grouping, maxSeconds, periodsWithTime, scale])
 
   const hovered = hover === null ? undefined : periods[hover.index]
 
@@ -228,15 +237,6 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
 
   return (
     <figure className={styles.figure}>
-      <ul className={styles.legend} aria-label="Zones">
-        {layers.map((layer) => (
-          <li key={layer.zoneIndex} className={styles.legendItem}>
-            <span aria-hidden="true" className={styles.swatch} style={{ background: `var(${layer.token})` }} />
-            <span className={styles.legendName}>{layer.name}</span>
-            <span className={`${styles.legendEdges} mono`}>{layer.edges}</span>
-          </li>
-        ))}
-      </ul>
       <div
         className={styles.chart}
         role="img"
@@ -269,10 +269,15 @@ export function ZoneArea({ periods, grouping, scale, boundariesBpm, today }: Zon
           />
         )}
       </div>
-      <figcaption className={styles.caption}>
-        Boundaries as configured today, not necessarily what was in force when these seconds were recorded. Time
-        above the configured maximum is left out.
-      </figcaption>
+      <ul className={styles.legend} aria-label="Zones">
+        {layers.map((layer) => (
+          <li key={layer.zoneIndex} className={styles.legendItem}>
+            <span aria-hidden="true" className={styles.swatch} style={{ background: `var(${layer.token})` }} />
+            <span className={styles.legendName}>{layer.name}</span>
+            <span className={`${styles.legendEdges} figures`}>{layer.edges}</span>
+          </li>
+        ))}
+      </ul>
     </figure>
   )
 }

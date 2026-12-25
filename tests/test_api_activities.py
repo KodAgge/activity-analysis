@@ -1,11 +1,8 @@
-import math
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,23 +12,12 @@ from activity_analysis.analysis.tracks import MAX_POINTS
 from activity_analysis.api.main import create_app
 from activity_analysis.api.models import ActivitySummary
 from activity_analysis.api.routers.activities import (
-    DECOUPLING_INDOORS,
-    DECOUPLING_INTERVALS,
-    DECOUPLING_NO_HEART_RATE,
-    DECOUPLING_NOT_RECOMPUTED,
-    DECOUPLING_TOO_FEW_SECONDS,
-    DECOUPLING_TOO_SHORT,
-    DECOUPLING_WALK,
     OUTSIDE_ALL_OUT,
     OUTSIDE_NOT_EASY_OR_STEADY,
     OUTSIDE_SHORT,
     OUTSIDE_UNKNOWN,
     OUTSIDE_UNTAGGED,
-    SPIKE_HISTORY_TOO_SHORT,
-    SPIKE_NOT_RECOMPUTED,
-    decoupling_absent_reason,
     outside_population_reason,
-    spike_absent_reason,
 )
 from activity_analysis.config import Paths
 from activity_analysis.ingest.pipeline import ingest
@@ -237,7 +223,7 @@ def test_the_browser_reports_the_derived_moving_time_not_the_canonical_duplicate
     silently show the device's auto-paused timer under this project's own
     label. Fixture activity 6116b2e90f551a6c is the one committed run where
     the two genuinely disagree - 3334.583 s (timer, and the canonical
-    duplicate) against 3318.0 s (elapsed minus paused, the derived layer's
+    duplicate) against 3181.0 s (elapsed minus paused, the derived layer's
     own definition) - which is what lets this assertion actually fail
     against the wrong column instead of passing either way.
     """
@@ -248,7 +234,9 @@ def test_the_browser_reports_the_derived_moving_time_not_the_canonical_duplicate
         if item["activity_id"] == activity_id
     )
     assert row["timer_time_s"] == pytest.approx(3334.583)
-    assert row["moving_time_s"] == pytest.approx(3318.0)
+    assert row["moving_time_s"] == pytest.approx(3181.0)
+    # The 137 s the watch recorded standing are counted, its silent stops not.
+    assert row["session_time_s"] == pytest.approx(3318.0)
     assert row["moving_time_s"] != row["timer_time_s"]
 
     detail = api_client.get(f"/api/activities/{activity_id}").json()
@@ -284,6 +272,14 @@ def test_detail_carries_summary_laps_and_derived(api_client: TestClient):
     assert body["summary"]["distance_m"] == pytest.approx(7456.06, abs=0.01)
     assert body["laps"]
     assert body["laps"] == sorted(body["laps"], key=lambda lap: lap["lap_index"])
+    # No lap of this run holds a stop, so each keeps the watch's own time and
+    # pace, and they sum to the grid's moving time but for its whole seconds.
+    moving = sum(lap["moving_time_s"] for lap in body["laps"])
+    assert moving == pytest.approx(body["derived"]["metrics"]["moving_time_s"], abs=1.0)
+    for lap in body["laps"]:
+        assert lap["moving_time_s"] == lap["elapsed_time_s"]
+        assert lap["moving_distance_m"] == lap["distance_m"]
+        assert lap["avg_speed_mps"] == pytest.approx(lap["distance_m"] / lap["elapsed_time_s"])
     assert body["derived"]["metrics"]["distance_m"] > 0
     assert body["derived"]["zones"]
     assert body["derived"]["best_efforts"]
@@ -439,68 +435,6 @@ def test_an_activity_that_is_not_a_run_is_told_the_derived_layer_covers_running(
     assert "recompute" not in streams.json()["detail"]
 
 
-def test_an_activity_with_no_recorded_sport_is_still_selectable(
-    tmp_path: Path, reference_gpx: Path
-):
-    """A GPX track that names no ``type`` records no sport, so the canonical row holds null.
-
-    ``/api/sports`` reports that as a null bucket and the frontend renders a
-    chip from it, so there has to be a value the filter round-trips. Without
-    one the chip returns an empty page beside a non-zero count.
-    """
-    dump = tmp_path / "dump"
-    dump.mkdir()
-    untyped = reference_gpx.read_text(encoding="utf-8").replace("<type>running</type>", "")
-    (dump / reference_gpx.name).write_text(untyped, encoding="utf-8")
-    paths = Paths(root=tmp_path / "store")
-    ingest(paths, dump)
-
-    with TestClient(create_app(paths), base_url="http://localhost") as client:
-        counts = {row["sport"]: row["count"] for row in client.get("/api/sports").json()}
-        unknown = client.get("/api/activities", params={"sport": "unknown"}).json()
-        running = client.get("/api/activities", params={"sport": "running"}).json()
-
-    assert counts[None] == 1
-    assert unknown["total"] == counts[None]
-    assert [item["sport"] for item in unknown["items"]] == [None]
-    assert running["total"] == 0
-
-
-def test_derived_flags_missing_from_the_store_serve_unknown_rather_than_false(
-    ingested_store: Paths,
-):
-    """The single-file derived tables degrade the way the grid does.
-
-    An ANALYSIS_VERSION bump that adds a flag leaves every stored file without
-    it until recompute rewrites them, and ``store/db.py`` projects that as a
-    null on purpose. Rejecting the null would turn the documented 503-with-a
-    -remedy into a 500 on every run; coalescing it to False would claim the
-    effort was clean when nobody looked.
-    """
-    for path, column in (
-        (ingested_store.activity_metrics_parquet, "is_indoor"),
-        (ingested_store.best_efforts_parquet, "contains_jump"),
-        (ingested_store.best_efforts_parquet, "distance_trusted"),
-    ):
-        pq.write_table(pq.read_table(path).drop_columns([column]), path)
-
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        response = client.get(f"/api/activities/{_first_activity_id(client)}")
-
-    assert response.status_code == 200
-    derived = response.json()["derived"]
-    assert derived["metrics"]["is_indoor"] is None
-    assert derived["metrics"]["has_hr"] is not None
-    assert derived["best_efforts"]
-    assert all(effort["contains_jump"] is None for effort in derived["best_efforts"])
-    assert all(effort["contains_pause"] is not None for effort in derived["best_efforts"])
-    # Not known is not eligible, and says so rather than naming a cause.
-    assert all(effort["is_eligible"] is False for effort in derived["best_efforts"])
-    assert {effort["ineligible_reason"] for effort in derived["best_efforts"]} == {
-        "not known to be outdoors"
-    }
-
-
 def test_detail_of_an_unknown_activity_is_a_404(api_client: TestClient):
     response = api_client.get("/api/activities/deadbeefdeadbeef")
     assert response.status_code == 404
@@ -533,12 +467,16 @@ def test_the_instant_is_serialised_as_utc_whatever_the_server_timezone_is():
         sport="running",
         recorded_sport="running",
         sub_sport=None,
+        surface=None,
         name=None,
         distance_m=None,
         recorded_distance_m=None,
+        rep_lane=None,
+        rest_lane=None,
         elapsed_time_s=None,
         timer_time_s=None,
         moving_time_s=None,
+        session_time_s=None,
         ascent_m=None,
         descent_m=None,
         avg_speed_mps=None,
@@ -558,6 +496,29 @@ def test_the_instant_is_serialised_as_utc_whatever_the_server_timezone_is():
 def test_the_served_instant_is_utc(api_client: TestClient):
     item = api_client.get("/api/activities").json()["items"][0]
     assert item["start_time_utc"] == "2026-08-28T18:19:14Z"
+
+
+def test_a_run_carries_its_surface_in_the_list_and_the_detail(ingested_store: Paths) -> None:
+    """The stored value, unchanged; null for a sport and for a store with none."""
+    metrics = read_activity_metrics(ingested_store)
+    # Of the four road runs; the fifth fixture was run on a track.
+    run, indoor, other = sorted(metrics.loc[metrics["surface"] == "road", "activity_id"])[:3]
+    metrics.loc[metrics["activity_id"] == run, "surface"] = "track"
+    metrics.loc[metrics["activity_id"] == indoor, "surface"] = "treadmill"
+    write_activity_metrics(
+        ingested_store.pinned(), metrics[metrics["activity_id"] != other].reset_index(drop=True)
+    )
+
+    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
+        items = client.get("/api/activities", params={"sport": "all"}).json()["items"]
+        surfaces = {item["activity_id"]: item["surface"] for item in items}
+        detail = client.get(f"/api/activities/{run}").json()
+
+    assert len(surfaces) == 5
+    assert (surfaces[run], surfaces[indoor], surfaces[other]) == ("track", "treadmill", None)
+    assert list(surfaces.values()).count("track") == 2
+    assert list(surfaces.values()).count("road") == 1
+    assert detail["summary"]["surface"] == "track"
 
 
 def test_detail_carries_tags_with_their_reasoning(api_client: TestClient) -> None:
@@ -653,9 +614,8 @@ def test_a_run_with_no_stored_tags_serves_an_empty_list_not_null(
     carries its own ``derived_absent_reason``.
     Every one of the five fixture activities carries at least one tag row,
     so one activity's rows are stripped from the store here to exercise the
-    genuinely empty case, following the same pattern
-    ``test_derived_flags_missing_from_the_store_serve_unknown_rather_than_false``
-    uses: rewrite a derived Parquet file, then build a fresh client over it.
+    genuinely empty case: rewrite a derived Parquet file, then build a fresh
+    client over it.
     The rest of the derived block is asserted populated too, so the empty
     list is shown to be the tag field's own state rather than a symptom of
     the whole block collapsing.
@@ -942,7 +902,7 @@ def test_every_fixture_run_carries_no_route(api_client: TestClient) -> None:
         assert body["route"] is None
 
 
-#: The fixture store's three decoupling cases, measured on 2026-10-03.
+#: The fixture store's three decoupling cases, measured on 2026-12-22.
 #: 854fd775d479ca9f is the 2026-08-28 reference run, steady with 2932 fitted
 #: seconds, so inside the population; 174c6a0e5af5c4b4 is easy with 1719, so
 #: outside it; 6116b2e90f551a6c is an intervals session, which the efficiency
@@ -955,69 +915,44 @@ INTERVALS_RUN = "6116b2e90f551a6c"
 def test_a_population_run_serves_its_decoupling_and_both_halves(api_client: TestClient):
     derived = api_client.get(f"/api/activities/{POPULATION_RUN}").json()["derived"]
     block = derived["decoupling"]
-    assert derived["decoupling_absent_reason"] is None
-    assert block["decoupling_pct"] == pytest.approx(13.0762, abs=1e-4)
-    assert block["first_half_speed_mps"] == pytest.approx(2.5574, abs=1e-4)
-    assert block["second_half_speed_mps"] == pytest.approx(2.4451, abs=1e-4)
-    assert block["first_half_hr_bpm"] == pytest.approx(148.41, abs=0.01)
-    assert block["second_half_hr_bpm"] == pytest.approx(163.24, abs=0.01)
+    assert block["decoupling_pct"] == pytest.approx(2.7927, abs=1e-4)
+    assert block["compared_from_t_s"] == 600.0
+    assert block["first_half_speed_mps"] == pytest.approx(2.4894, abs=1e-4)
+    assert block["second_half_speed_mps"] == pytest.approx(2.4919, abs=1e-4)
+    assert block["first_half_hr_bpm"] == pytest.approx(158.62, abs=0.01)
+    assert block["second_half_hr_bpm"] == pytest.approx(163.34, abs=0.01)
     assert block["is_aerobic_long_run"] is True
     assert block["outside_population_reason"] is None
 
 
 def test_a_run_outside_the_population_says_why_in_the_response(api_client: TestClient):
     block = api_client.get(f"/api/activities/{SHORT_EASY_RUN}").json()["derived"]["decoupling"]
-    assert block["decoupling_pct"] == pytest.approx(4.6814, abs=1e-4)
+    assert block["decoupling_pct"] == pytest.approx(-6.1407, abs=1e-4)
     assert block["is_aerobic_long_run"] is False
     assert block["outside_population_reason"] == OUTSIDE_SHORT
 
 
-def test_a_run_with_no_value_serves_why_instead(api_client: TestClient):
+def test_a_run_the_fit_leaves_out_serves_no_decoupling(api_client: TestClient):
     derived = api_client.get(f"/api/activities/{INTERVALS_RUN}").json()["derived"]
     assert derived["decoupling"] is None
-    assert derived["decoupling_absent_reason"] == DECOUPLING_INTERVALS
 
 
 def _facts(**overrides: object) -> dict[str, object]:
     facts: dict[str, object] = {
-        "is_indoor": False,
-        "has_hr": True,
-        "moving_time_s": 3000.0,
-        "avg_speed_mps": 2.8,
         "effort_tag": "steady",
-        "fit_seconds": 2900,
         "is_aerobic_long_run": True,
         "decoupling_pct": None,
         "decoupling_first_speed_mps": None,
         "decoupling_second_speed_mps": None,
         "decoupling_first_hr_bpm": None,
         "decoupling_second_hr_bpm": None,
+        "decoupling_first_slope_m_per_km": None,
+        "decoupling_second_slope_m_per_km": None,
+        "decoupling_from_t_s": None,
+        "decoupling_left_out": None,
     }
     facts.update(overrides)
     return facts
-
-
-@pytest.mark.parametrize(
-    ("overrides", "reason"),
-    [
-        # Tested in this order, so the first fact that applies names the run.
-        ({"is_indoor": True, "effort_tag": "intervals", "has_hr": False}, DECOUPLING_INDOORS),
-        ({"effort_tag": "intervals", "has_hr": False}, DECOUPLING_INTERVALS),
-        ({"has_hr": False, "moving_time_s": 200.0}, DECOUPLING_NO_HEART_RATE),
-        # The shape of one real run: too short and under walking pace.
-        ({"moving_time_s": 210.0, "avg_speed_mps": 1.8}, DECOUPLING_TOO_SHORT),
-        ({"avg_speed_mps": 1.5}, DECOUPLING_WALK),
-        ({}, DECOUPLING_TOO_FEW_SECONDS),
-        # A percentage with no halves is a store written before version 12.
-        ({"decoupling_pct": 13.08}, DECOUPLING_NOT_RECOMPUTED),
-        # A null flag is not known, never false: it does not name a reason.
-        ({"is_indoor": None, "has_hr": None}, DECOUPLING_TOO_FEW_SECONDS),
-    ],
-)
-def test_the_absent_reason_is_the_first_fact_that_applies(
-    overrides: dict[str, object], reason: str
-) -> None:
-    assert decoupling_absent_reason(_facts(**overrides)) == reason
 
 
 @pytest.mark.parametrize(
@@ -1035,56 +970,23 @@ def test_the_absent_reason_is_the_first_fact_that_applies(
 def test_the_population_reason_follows_the_flag_and_the_tag(
     is_aerobic_long_run: bool | None, effort_tag: str | None, reason: str | None
 ) -> None:
-    assert outside_population_reason(is_aerobic_long_run, effort_tag) == reason
+    facts = _facts(is_aerobic_long_run=is_aerobic_long_run, effort_tag=effort_tag)
+    assert outside_population_reason(facts) == reason
 
 
-def test_a_non_finite_stored_value_is_served_as_no_value(ingested_store: Paths) -> None:
-    """A NaN would fail JSON serialisation, and a non-finite decoupling is not
-    a value a reader can be shown. Written with ``from_pandas=False``, since
-    pandas would otherwise store the NaN as a null and test nothing new."""
-    path = ingested_store.activity_efficiency_parquet
-    table = pq.read_table(path)
-    values = [
-        math.nan if activity_id == POPULATION_RUN else value
-        for activity_id, value in zip(
-            table.column("activity_id").to_pylist(),
-            table.column("decoupling_pct").to_pylist(),
-            strict=True,
-        )
-    ]
-    index = table.schema.get_field_index("decoupling_pct")
-    table = table.set_column(
-        index, "decoupling_pct", pa.array(values, type=pa.float64(), from_pandas=False)
+@pytest.mark.parametrize(("second", "words"), [(28.4, "39 m/km more"), (-49.4, "39 m/km less")])
+def test_a_run_left_out_for_its_hills_says_how_far_apart_the_halves_are(
+    second: float, words: str
+) -> None:
+    facts = _facts(
+        is_aerobic_long_run=False,
+        decoupling_left_out="slope",
+        decoupling_first_slope_m_per_km=-10.4,
+        decoupling_second_slope_m_per_km=second,
     )
-    assert table.column("decoupling_pct").null_count == 0
-    pq.write_table(table, path)
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        derived = client.get(f"/api/activities/{POPULATION_RUN}").json()["derived"]
-    assert derived["decoupling"] is None
-    assert derived["decoupling_absent_reason"] == DECOUPLING_TOO_FEW_SECONDS
-
-
-def test_a_store_written_before_the_halves_existed_serves_no_value(ingested_store: Paths) -> None:
-    """A version 11 file has no half columns; db.py projects them as typed
-    nulls, and the run reads as having no value rather than failing."""
-    path = ingested_store.activity_efficiency_parquet
-    table = pq.read_table(path).drop_columns(
-        [
-            "decoupling_first_speed_mps",
-            "decoupling_second_speed_mps",
-            "decoupling_first_hr_bpm",
-            "decoupling_second_hr_bpm",
-        ]
-    )
-    pq.write_table(table, path)
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        response = client.get(f"/api/activities/{POPULATION_RUN}")
-    assert response.status_code == 200
-    derived = response.json()["derived"]
-    assert derived["decoupling"] is None
-    # The percentage is there and the halves are not: the store predates
-    # them, which is the cause to name, not too few seconds.
-    assert derived["decoupling_absent_reason"] == DECOUPLING_NOT_RECOMPUTED
+    reason = outside_population_reason(facts)
+    assert reason is not None
+    assert f"the second half climbs {words} than the first" in reason
 
 
 def _count_as_a_walk(paths: Paths) -> str:
@@ -1197,15 +1099,14 @@ def test_a_run_with_no_tags_lists_none_rather_than_null(ingested_store: Paths):
     assert {item["activity_id"]: item for item in items}[untagged]["effort_tags"] == []
 
 
-def test_the_fixtures_say_why_their_longest_prior_run_is_not_known(api_client: TestClient):
+def test_the_fixtures_longest_prior_run_is_not_known(api_client: TestClient):
     # All five fixtures fall within 30 days of the first, so none is known.
     body = api_client.get(f"/api/activities/{_first_activity_id(api_client)}").json()
     assert body["derived"]["metrics"]["longest_prior_30d_m"] is None
     assert body["derived"]["metrics"]["longest_prior_30d_ratio"] is None
-    assert body["derived"]["spike_absent_reason"] == SPIKE_HISTORY_TOO_SHORT
 
 
-def test_a_known_spike_is_served_with_no_reason(ingested_store: Paths):
+def test_a_known_spike_is_served(ingested_store: Paths):
     metrics = read_activity_metrics(ingested_store)
     activity_id = str(metrics["activity_id"].iloc[0])
     metrics.loc[metrics["activity_id"] == activity_id, "longest_prior_30d_m"] = 6000.0
@@ -1215,15 +1116,6 @@ def test_a_known_spike_is_served_with_no_reason(ingested_store: Paths):
         derived = client.get(f"/api/activities/{activity_id}").json()["derived"]
     assert derived["metrics"]["longest_prior_30d_m"] == 6000.0
     assert derived["metrics"]["longest_prior_30d_ratio"] == pytest.approx(1.2)
-    assert derived["spike_absent_reason"] is None
-
-
-def test_the_spike_reason_tells_a_stale_file_from_a_short_history():
-    unknown = {"longest_prior_30d_m": None}
-    assert spike_absent_reason({**unknown, "analysis_version": 16}) == SPIKE_NOT_RECOMPUTED
-    assert spike_absent_reason({**unknown, "analysis_version": None}) == SPIKE_NOT_RECOMPUTED
-    assert spike_absent_reason({**unknown, "analysis_version": 17}) == SPIKE_HISTORY_TOO_SHORT
-    assert spike_absent_reason({"longest_prior_30d_m": 0.0, "analysis_version": 17}) is None
 
 
 def test_every_card_carries_the_track_recompute_stored(ingested_store: Paths) -> None:

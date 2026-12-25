@@ -2,18 +2,18 @@ import { expect, test } from '@playwright/test'
 
 /**
  * The activity feed's route thumbnails, end to end: the stored tracks
- * `/api/activities` serves, drawn on each card, and the basemap image the
+ * `/api/activities` serves, drawn on each row, and the basemap image the
  * one shared renderer draws under a covered one, read through the API's own
  * byte-range serving of the stand-in area `scripts/e2e-api-server.mjs`
  * installs.
  *
- * At a 360 px phone width, where the picture beside the head must not push
- * the card's own stats off the first screen.
+ * At a 360 px phone width, where the picture, the date and the figures share
+ * the least room.
  */
 
 test.use({ viewport: { width: 360, height: 740 } })
 
-test('each GPS card shows its route on a map, beside its date, with its stats still on screen', async ({ page }) => {
+test('each GPS row shows its route on a map, left of its date and figures', async ({ page }) => {
   // The MapLibre chunk is the largest thing the dev server transforms, and
   // the first test to ask for it pays for that: see `basemap.spec.ts`.
   test.setTimeout(90_000)
@@ -28,12 +28,12 @@ test('each GPS card shows its route on a map, beside its date, with its stats st
 
   await page.goto('/activities')
   const feed = page.getByRole('list', { name: 'Activities' })
-  const cards = feed.getByRole('listitem')
-  await expect(cards.first()).toBeVisible()
+  const rows = feed.getByRole('listitem')
+  await expect(rows.first()).toBeVisible()
 
-  // Every fixture run recorded its position, so every card has a trace, and
-  // the stand-in area covers them, so the first card gets its map.
-  const first = cards.first()
+  // Every fixture run recorded its position, so every row has a trace, and
+  // the stand-in area covers them, so the first row gets its map.
+  const first = rows.first()
   const thumb = first.getByTestId('track-thumb')
   await expect(thumb).toHaveAttribute('data-state', 'map', { timeout: 60_000 })
   const drawn = await thumb.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)
@@ -41,51 +41,55 @@ test('each GPS card shows its route on a map, beside its date, with its stats st
   expect(ranges.length).toBeGreaterThan(0)
   expect(ranges.every((s) => s === 206)).toBe(true)
 
-  // The picture sits beside the head, so the four stats are still inside
-  // the card on the first screen.
-  const viewport = page.viewportSize()
-  if (viewport === null) throw new Error('no viewport')
+  // The picture stands left of the date, and the four figures share one line
+  // beside it.
   const box = await first.boundingBox()
-  if (box === null) throw new Error('the first card has no box')
-  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height)
+  if (box === null) throw new Error('the first row has no box')
   const thumbBox = await thumb.boundingBox()
   const heading = await first.getByRole('heading', { level: 2 }).boundingBox()
   if (thumbBox === null || heading === null) throw new Error('no thumbnail or heading box')
-  expect(thumbBox.x).toBeGreaterThan(heading.x)
-  expect(thumbBox.x + thumbBox.width).toBeLessThanOrEqual(box.x + box.width)
+  expect(thumbBox.x).toBeGreaterThanOrEqual(box.x)
+  expect(thumbBox.x + thumbBox.width).toBeLessThanOrEqual(heading.x)
+  const figures = await first.locator('dd').evaluateAll((values) =>
+    values.map((value) => {
+      const { top, right } = value.getBoundingClientRect()
+      return { top: Math.round(top), right }
+    }),
+  )
+  expect(figures).toHaveLength(4)
+  expect(new Set(figures.map((figure) => figure.top)).size).toBe(1)
+  for (const { right } of figures) expect(right).toBeLessThanOrEqual(box.x + box.width + 1)
 
   await expect(page.getByRole('link', { name: '© OpenStreetMap' })).toBeVisible()
 
-  // A tap on the picture still opens the run: the card is one link, and the
+  // A tap on the picture still opens the run: the row is one link, and the
   // picture lets the tap through to it. By position, because what is under
   // the pointer there is the link's overlay, which is the point.
   await page.mouse.click(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2)
   await expect(page).toHaveURL(/\/activities\/[0-9a-f]{16}$/)
 })
 
-test('a badge too wide to sit beside the picture drops below it rather than under it', async ({ page }) => {
+test('a badge too wide to sit beside the date stays clear of the picture and inside the row', async ({ page }) => {
   // The fixture's 10 km run set twelve records, and its badge is wider at
-  // 360 px than what the picture leaves beside it. Laid out as a flex row
-  // the line was narrowed beside the picture and the badge, which never
-  // wraps, ran under it: `8k 5mi 10k` were hidden behind the map.
+  // 360 px than what the date leaves beside it.
   await page.goto('/activities')
-  const cards = page.getByRole('list', { name: 'Activities' }).getByRole('listitem')
-  await expect(cards.first()).toBeVisible()
-  const badged = cards.filter({ hasText: /PR .*10k/ })
+  const rows = page.getByRole('list', { name: 'Activities' }).getByRole('listitem')
+  await expect(rows.first()).toBeVisible()
+  const badged = rows.filter({ hasText: /PR .*10k/ })
   await expect(badged).toHaveCount(1)
   const badge = badged.getByText(/^PR /)
   const thumb = badged.getByTestId('track-thumb')
   const badgeBox = await badge.boundingBox()
   const thumbBox = await thumb.boundingBox()
-  const cardBox = await badged.boundingBox()
-  if (badgeBox === null || thumbBox === null || cardBox === null) throw new Error('no badge, thumbnail or card box')
+  const rowBox = await badged.boundingBox()
+  if (badgeBox === null || thumbBox === null || rowBox === null) throw new Error('no badge, thumbnail or row box')
   const overlaps =
     badgeBox.x < thumbBox.x + thumbBox.width &&
     thumbBox.x < badgeBox.x + badgeBox.width &&
     badgeBox.y < thumbBox.y + thumbBox.height &&
     thumbBox.y < badgeBox.y + badgeBox.height
   expect(overlaps, 'the PR badge overlaps the route thumbnail').toBe(false)
-  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width)
+  expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width)
 })
 
 test('a card with no stored track says No GPS', async ({ page }) => {

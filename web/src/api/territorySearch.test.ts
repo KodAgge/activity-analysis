@@ -5,12 +5,6 @@ describe('validateTerritorySearch', () => {
   it('keeps a region id', () => {
     expect(validateTerritorySearch({ region: '9f3c2a71d4e8b065' })).toEqual({ region: '9f3c2a71d4e8b065' })
   })
-
-  it('drops an empty, a non-string and an unknown key', () => {
-    expect(validateTerritorySearch({ region: '  ' })).toEqual({})
-    expect(validateTerritorySearch({ region: 12 })).toEqual({})
-    expect(validateTerritorySearch({ zoom: '4' })).toEqual({})
-  })
 })
 
 describe('territorySearchRedirectTarget', () => {

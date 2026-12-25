@@ -5,17 +5,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALL_SPORTS, UNKNOWN_SPORT } from '../api/activitySearch'
 import { api } from '../api/client'
 import type { components } from '../api/schema'
-import { NO_VALUE, duration, formatLocal, formatLocalShort } from '../format'
+import { NO_VALUE, duration, formatLocalShort, localDateLabel } from '../format'
 import { router } from '../router'
 import { activityListItemFixture, healthFixture, jsonResult } from '../testFixtures'
+import styles from './Activities.module.css'
 
 vi.mock('../api/client', () => ({
   api: { GET: vi.fn() },
 }))
 
-// The cards' map images come from one shared MapLibre renderer, which jsdom
+// The rows' map images come from one shared MapLibre renderer, which jsdom
 // cannot run; `TrackThumb.test.tsx` covers the image arriving. Here a map
-// is asked for and never answered, so a card shows its trace.
+// is asked for and never answered, so a row shows its trace.
 const thumbRequests = vi.hoisted(() => [] as string[])
 vi.mock('../charts/mapThumbnails', async (importOriginal) => {
   const original = await importOriginal<typeof import('../charts/mapThumbnails')>()
@@ -110,21 +111,13 @@ function activitiesRequestCount(): number {
   return requestedPaths.filter((path) => path === '/api/activities').length
 }
 
-/**
- * The feed, and the cards in it.
- *
- * The list was an HTML table until the Strava-look rebuild and these
- * helpers were `findTable`/`findDataRows`; every assertion in this file
- * that used to reach for a `<td>` now reaches for a card's own heading or
- * one of its four stats. The assertions themselves are unchanged - what a
- * card must say, and must never say, is the same list it was.
- */
+/** The feed, whose items are the activities' rows. */
 async function findFeed(): Promise<HTMLElement> {
   return screen.findByRole('list', { name: 'Activities' })
 }
 
 /**
- * The cards, waited for as *cards* rather than as a list that may not hold
+ * The rows, waited for as rows rather than as a list that may not hold
  * any yet.
  *
  * This used to await the feed and then reach for its items synchronously,
@@ -134,24 +127,24 @@ async function findFeed(): Promise<HTMLElement> {
  * five under parallel load - the gap widens when the machine is busy. A
  * retrying query removes the race rather than widening the tolerance.
  */
-async function findCards(): Promise<HTMLElement[]> {
+async function findRows(): Promise<HTMLElement[]> {
   const feed = await findFeed()
   return within(feed).findAllByRole('listitem')
 }
 
-async function findFirstCard(): Promise<HTMLElement> {
-  const [card] = await findCards()
-  if (card === undefined) throw new Error('no activity card rendered')
-  return card
+async function findFirstRow(): Promise<HTMLElement> {
+  const [row] = await findRows()
+  if (row === undefined) throw new Error('no activity row rendered')
+  return row
 }
 
-/** A card's date headline: the one thing on it that is a link into the detail view. */
-function headlineOf(card: HTMLElement): HTMLElement {
-  return within(card).getByRole('heading', { level: 2 })
+/** A row's date headline: the one thing on it that is a link into the detail view. */
+function headlineOf(row: HTMLElement): HTMLElement {
+  return within(row).getByRole('heading', { level: 2 })
 }
 
 /**
- * One card's stat, by the name above it.
+ * One row's stat, by the name above it.
  *
  * By label, not by position, for the reason the old `cellUnder` gave: the
  * fields changed once already (cadence and ascent left the list on
@@ -159,8 +152,8 @@ function headlineOf(card: HTMLElement): HTMLElement {
  * field off, which is the drift the single `FIELDS` list exists to
  * prevent.
  */
-function statOf(card: HTMLElement, label: string): HTMLElement {
-  const terms = Array.from(card.querySelectorAll('dt'))
+function statOf(row: HTMLElement, label: string): HTMLElement {
+  const terms = Array.from(row.querySelectorAll('dt'))
   const term = terms.find((element) => element.textContent?.trim() === label)
   if (term === undefined) throw new Error(`no stat labelled "${label}"`)
   const value = term.nextElementSibling
@@ -209,17 +202,74 @@ beforeEach(() => {
 })
 
 describe('Activities', () => {
-  it('leads each card with the local date, never the activity name', async () => {
+  it('shows the last day included in To, and stores the exclusive end the API takes', async () => {
+    mockApi({ activities: pageFixture([activityListItemFixture()]) })
+    const testRouter = renderActivitiesAt('/activities?to=2026-08-01')
+    await openFilters()
+    const to = await screen.findByLabelText('To')
+    expect(to).toHaveValue('2026-07-31')
+
+    fireEvent.change(to, { target: { value: '2026-12-31' } })
+    await waitFor(() => expect(testRouter.state.location.search).toMatchObject({ to: '2027-01-01' }))
+    await waitFor(() => expect(screen.getByLabelText('To')).toHaveValue('2026-12-31'))
+
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '' } })
+    await waitFor(() => expect(testRouter.state.location.search).not.toHaveProperty('to', '2027-01-01'))
+    expect(screen.getByLabelText('To')).toHaveValue('')
+  })
+
+  // What a date input reports after each digit: every step is a complete
+  // date, and some of them are past the other bound.
+  it.each([
+    { field: 'To', part: 'month', typed: ['2026-01-30', '2026-12-30'], expected: { from: '2026-10-05', to: '2026-12-31' } },
+    { field: 'To', part: 'day', typed: ['2026-11-01', '2026-11-15'], expected: { from: '2026-10-05', to: '2026-11-16' } },
+    {
+      field: 'To',
+      part: 'year',
+      typed: ['0002-11-30', '0020-11-30', '0202-11-30', '2027-11-30'],
+      expected: { from: '2026-10-05', to: '2027-12-01' },
+    },
+    { field: 'From', part: 'month', typed: ['2026-01-05', '2026-12-05', '2026-11-05'], expected: { from: '2026-11-05', to: '2026-12-01' } },
+    { field: 'From', part: 'day', typed: ['2026-10-01', '2026-10-15'], expected: { from: '2026-10-15', to: '2026-12-01' } },
+    {
+      field: 'From',
+      part: 'year',
+      typed: ['0002-10-05', '0020-10-05', '0202-10-05', '2025-10-05'],
+      expected: { from: '2025-10-05', to: '2026-12-01' },
+    },
+  ])('changes only $field while its $part is typed', async ({ field, typed, expected }) => {
+    mockApi({ activities: pageFixture([activityListItemFixture()]) })
+    const testRouter = renderActivitiesAt('/activities?from=2026-10-05&to=2026-12-01')
+    await openFilters()
+    const [other, otherValue] = field === 'To' ? ['From', '2026-10-05'] : ['To', '2026-11-30']
+    for (const value of typed) {
+      fireEvent.change(await screen.findByLabelText(field), { target: { value } })
+      await waitFor(() => expect(screen.getByLabelText(field)).toHaveValue(value))
+      expect(screen.getByLabelText(other as string)).toHaveValue(otherValue)
+    }
+    expect(testRouter.state.location.search).toMatchObject(expected)
+  })
+
+  it('says no activity matched when From is after To, and keeps both dates', async () => {
+    mockApi({ activities: pageFixture([]) })
+    renderActivitiesAt('/activities?from=2027-02-03&to=2026-12-01')
+    expect(await screen.findByText(/^No activities matched these filters\. Try widening .*the date range/)).toBeInTheDocument()
+    await openFilters()
+    expect(await screen.findByLabelText('From')).toHaveValue('2027-02-03')
+    expect(screen.getByLabelText('To')).toHaveValue('2026-11-30')
+  })
+
+  it('leads each row with the local date, never the activity name', async () => {
     const run = activityListItemFixture({ name: 'Run' })
     mockApi({ activities: pageFixture([run]) })
 
     renderActivitiesAt('/activities')
 
-    const headline = headlineOf(await findFirstCard())
+    const headline = headlineOf(await findFirstRow())
 
     // The headline is the local wall clock this run's own utc_offset_s
-    // produces - built through the same `formatLocalShort` the card itself
-    // must call, so a mutation to the card's date arithmetic (not just to
+    // produces - built through the same `formatLocalShort` the row itself
+    // must call, so a mutation to the row's date arithmetic (not just to
     // whether a date renders at all) fails this.
     expect(headline).toHaveTextContent(formatLocalShort(run.start_time_utc, run.utc_offset_s))
 
@@ -227,23 +277,31 @@ describe('Activities', () => {
     // swing between "Sunday 3 May" and "Wednesday 26 August", so nothing
     // lined up down the page - the maintainer's item 5. Asserting the long form is
     // absent is what stops it drifting back.
-    expect(headline).not.toHaveTextContent(formatLocal(run.start_time_utc, run.utc_offset_s))
+    expect(headline).not.toHaveTextContent(localDateLabel(run.start_time_utc, run.utc_offset_s))
     expect(headline.textContent).toMatch(/^[A-Z][a-z]{2} \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}/)
 
     // "Run" is the name of 172 of the 307 real runs and must never appear
-    // as a card's identity: the browser is date-led, not name-led. The card's own quiet line carries the
-    // *sport* ("Running"), which is a different string and a different
-    // fact, and is the thing that distinguishes a run from a walk once the
-    // sport filter is widened.
+    // as a row's identity: the browser is date-led, not name-led. The sport,
+    // which every row holds for a screen reader, is a different string.
     expect(screen.queryByText('Run', { exact: true })).not.toBeInTheDocument()
   })
 
-  it('links a card to its own detail view, and clicking it actually navigates there', async () => {
+  it('writes the sport out for every sport but running, whose icon says it', async () => {
+    const run = activityListItemFixture({ activity_id: 'run', sport: 'running' })
+    const ride = activityListItemFixture({ activity_id: 'ride', sport: 'cycling' })
+    mockApi({ activities: pageFixture([run, ride]) })
+    renderActivitiesAt(`/activities?sport=${ALL_SPORTS}`)
+    await findFirstRow()
+    expect(screen.getByText('Running')).toHaveClass(styles.srOnly!)
+    expect(screen.getByText('Cycling')).not.toHaveClass(styles.srOnly!)
+  })
+
+  it('links a row to its own detail view, and clicking it actually navigates there', async () => {
     // C1: this is the one route into the deepest view in the application.
-    // A card rendered with no `<Link>` at all, or one whose href points at
+    // A row rendered with no `<Link>` at all, or one whose href points at
     // the wrong activity, or one that gets swallowed by a JS-only
     // `onClick` a keyboard user cannot reach, all fail this the same way -
-    // no link with the right href is found. The card is clickable across
+    // no link with the right href is found. The row is clickable across
     // its whole face now, but that is a stretched `::after` on this very
     // anchor rather than a synthetic handler, which is what keeps the
     // browser's "open in new tab" and a screen reader's link list working.
@@ -252,8 +310,8 @@ describe('Activities', () => {
 
     const testRouter = renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
-    const link = within(card).getByRole('link')
+    const row = await findFirstRow()
+    const link = within(row).getByRole('link')
     expect(link).toHaveAttribute('href', '/activities/a1b2c3d4e5f6a7b8')
 
     fireEvent.click(link)
@@ -339,6 +397,18 @@ describe('Activities', () => {
     expect(await screen.findByText('Treadmill')).toBeInTheDocument()
   })
 
+  it('marks a track run, and no road run or run of unknown surface', async () => {
+    const track = activityListItemFixture({ activity_id: 'track', surface: 'track' })
+    const road = activityListItemFixture({ activity_id: 'road' })
+    const unknown = activityListItemFixture({ activity_id: 'unknown', surface: null })
+    mockApi({ activities: pageFixture([track, road, unknown]) })
+
+    renderActivitiesAt('/activities')
+
+    const rows = within(await findFeed()).getAllByRole('listitem')
+    expect(rows.map((row) => within(row).queryByText('Track') !== null)).toEqual([true, false, false])
+  })
+
   it("marks a run corrected to its course's official distance, and no other", async () => {
     const race = activityListItemFixture({ activity_id: 'race', distance_m: 10000, recorded_distance_m: 9680 })
     const easy = activityListItemFixture({ activity_id: 'easy' })
@@ -352,7 +422,19 @@ describe('Activities', () => {
     expect(screen.getAllByText('Official distance')).toHaveLength(1)
   })
 
-  it("draws each card's route beside its date, and says so in words for a run with no GPS", async () => {
+  it('marks a track run corrected from its lanes as corrected, not as an official distance', async () => {
+    const session = activityListItemFixture({ recorded_distance_m: 9000, rep_lane: 1, rest_lane: 7.5 })
+    mockApi({ activities: pageFixture([session]) })
+
+    renderActivitiesAt('/activities')
+
+    await findFeed()
+    const badge = await screen.findByText('Corrected distance')
+    expect(badge).toHaveAttribute('title', 'Corrected from the lanes run in; the watch recorded 9.00 km')
+    expect(screen.queryByText('Official distance')).toBeNull()
+  })
+
+  it("draws each row's route beside its date, and says so in words for a run with no GPS", async () => {
     const outdoor = activityListItemFixture({
       activity_id: 'outdoor',
       track: { lat_deg: [57.78, 57.79, 57.78], lon_deg: [14.15, 14.16, 14.17] },
@@ -362,17 +444,17 @@ describe('Activities', () => {
 
     renderActivitiesAt('/activities')
 
-    const [first, second] = await findCards()
-    if (first === undefined || second === undefined) throw new Error('two cards expected')
+    const [first, second] = await findRows()
+    if (first === undefined || second === undefined) throw new Error('two rows expected')
     const drawn = within(first).getByTestId('track-thumb')
     expect(drawn).toHaveAttribute('data-state', 'trace')
     expect(drawn.querySelector('path')).not.toBeNull()
     expect(within(second).getByTestId('track-thumb')).toHaveTextContent('No GPS')
-    // The stats are still the card's, under the head and its picture.
+    // The stats are still the row's, under the head and its picture.
     expect(statOf(first, 'Distance')).toBeInTheDocument()
   })
 
-  it('asks for a map only for a card a fetched area covers, and credits the basemap once under the feed', async () => {
+  it('asks for a map only for a row a fetched area covers, and credits the basemap once under the feed', async () => {
     thumbRequests.length = 0
     const home = activityListItemFixture({
       activity_id: 'home',
@@ -386,7 +468,7 @@ describe('Activities', () => {
       activities: pageFixture([home, abroad]),
       basemap: {
         areas: [{ id: 'home-area', west: 14.0, south: 57.7, east: 14.3, north: 57.9 }],
-        attribution: '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>',
+        attribution: '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>', sprites: ['light', 'grayscale', 'dark', 'black'],
       },
     })
 
@@ -399,20 +481,20 @@ describe('Activities', () => {
     expect(thumbRequests).toEqual(['home-area'])
   })
 
-  it('credits no basemap on a page none of whose cards can have a map', async () => {
+  it('credits no basemap on a page none of whose rows can have a map', async () => {
     mockApi({
       activities: pageFixture([
         activityListItemFixture({ track: { lat_deg: [40.41, 40.42], lon_deg: [-3.7, -3.69] } }),
       ]),
       basemap: {
         areas: [{ id: 'home-area', west: 14.0, south: 57.7, east: 14.3, north: 57.9 }],
-        attribution: '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>',
+        attribution: '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap</a>', sprites: ['light', 'grayscale', 'dark', 'black'],
       },
     })
 
     renderActivitiesAt('/activities')
 
-    await findCards()
+    await findRows()
     await waitFor(() => {
       expect(requestedPaths).toContain('/api/basemap')
     })
@@ -439,16 +521,16 @@ describe('Activities', () => {
 
     renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
-    expect(statOf(card, 'Pace')).toHaveTextContent(NO_VALUE)
-    expect(statOf(card, 'Heart rate')).toHaveTextContent(NO_VALUE)
-    // The card's own recorded values must not be swallowed by whatever
+    const row = await findFirstRow()
+    expect(statOf(row, 'Pace')).toHaveTextContent(NO_VALUE)
+    expect(statOf(row, 'Heart rate')).toHaveTextContent(NO_VALUE)
+    // The row's own recorded values must not be swallowed by whatever
     // renders the nulls beside them.
-    expect(statOf(card, 'Distance')).not.toHaveTextContent(NO_VALUE)
-    expect(statOf(card, 'Moving time')).not.toHaveTextContent(NO_VALUE)
+    expect(statOf(row, 'Distance')).not.toHaveTextContent(NO_VALUE)
+    expect(statOf(row, 'Moving time')).not.toHaveTextContent(NO_VALUE)
   })
 
-  it('carries no cadence or ascent field at all, on the card or in the sort', async () => {
+  it('carries no cadence or ascent field at all, on the row or in the sort', async () => {
     // The maintainer's instruction of 2026-09-02: both are on the activity itself,
     // and a list entry is for the few numbers you scan a list by. Asserted
     // rather than merely deleted, because the pair drifting back in is
@@ -458,11 +540,11 @@ describe('Activities', () => {
     mockApi({ activities: pageFixture([activityListItemFixture({})]) })
     renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
-    const statLabels = Array.from(card.querySelectorAll('dt')).map((dt) => dt.textContent?.trim() ?? '')
+    const row = await findFirstRow()
+    const statLabels = Array.from(row.querySelectorAll('dt')).map((dt) => dt.textContent?.trim() ?? '')
     expect(statLabels).not.toContain('Cadence')
     expect(statLabels).not.toContain('Ascent')
-    // The date is the headline rather than a stat, so the card's four
+    // The date is the headline rather than a stat, so the row's four
     // stats are the other four fields, in `FIELDS` order.
     expect(statLabels).toEqual(['Distance', 'Moving time', 'Pace', 'Heart rate'])
 
@@ -482,8 +564,8 @@ describe('Activities', () => {
 
     renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
-    expect(statOf(card, 'Distance').textContent).toBe(NO_VALUE)
+    const row = await findFirstRow()
+    expect(statOf(row, 'Distance').textContent).toBe(NO_VALUE)
   })
 
   it('renders the no-value glyph for a null moving time, never a fabricated zero', async () => {
@@ -517,51 +599,9 @@ describe('Activities', () => {
 
     renderActivitiesAt('/activities?sport=all')
 
-    const movingTime = statOf(await findFirstCard(), 'Moving time')
+    const movingTime = statOf(await findFirstRow(), 'Moving time')
     expect(movingTime).toHaveTextContent(NO_VALUE)
     expect(movingTime).not.toHaveTextContent('0:00')
-  })
-
-  it('renders the no-value glyph for a null cadence reading, on the same non-running activity', async () => {
-    // Grounded in the same real cause as the moving-time test above, not a
-    // separate coincidence: avg_cadence_spm is null on every one of the 439
-    // real "training" activities (and every cycling, golf and
-    // alpine_skiing one too) - the sensor this project's cadence column
-    // reads is a running footpod/accelerometer metric, never populated for
-    // a sport that does not use one.
-    const strengthTraining = activityListItemFixture({
-      activity_id: 'b0b0b0b0b0b0b0b0',
-      sport: 'training',
-      sub_sport: 'strength_training',
-      name: 'Strength',
-      distance_m: 0.0,
-      elapsed_time_s: 3600.0,
-      timer_time_s: 3600.0,
-      moving_time_s: null,
-      ascent_m: null,
-      descent_m: null,
-      avg_speed_mps: 0.0,
-      max_speed_mps: null,
-      avg_hr_bpm: 100.0,
-      max_hr_bpm: 140.0,
-      avg_cadence_spm: null,
-      calories: 350.0,
-    })
-    mockApi({ activities: pageFixture([strengthTraining]) })
-
-    renderActivitiesAt('/activities?sport=all')
-
-    const card = await findFirstCard()
-    // Retargeted from the cadence column, which this list no longer
-    // carries, to the pace stat on the same fixture - the rule under test
-    // is "a null renders as the glyph, never a fabricated zero with a unit
-    // stapled on", and it is the same rule either way. The null cadence
-    // and ascent renderings moved to `ActivityDetail.test.tsx`, which is
-    // where those two are now shown.
-    expect(statOf(card, 'Pace')).toHaveTextContent(NO_VALUE)
-    expect(statOf(card, 'Pace')).not.toHaveTextContent('0:00')
-    expect(statOf(card, 'Moving time')).toHaveTextContent(NO_VALUE)
-    expect(statOf(card, 'Moving time')).not.toHaveTextContent('0:00')
   })
 
   it('marks a GPX-sourced row with a null utc_offset_s as UTC, never guessing the local hour', async () => {
@@ -570,7 +610,7 @@ describe('Activities', () => {
 
     renderActivitiesAt('/activities')
 
-    const headline = headlineOf(await findFirstCard())
+    const headline = headlineOf(await findFirstRow())
     expect(headline).toHaveTextContent('UTC')
     expect(headline).toHaveTextContent(formatLocalShort(gpxRun.start_time_utc, null))
   })
@@ -588,13 +628,13 @@ describe('Activities', () => {
 
     renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
+    const row = await findFirstRow()
     // The chip and the stat are named from one `label`, so the field the
     // chip sorts by is by construction the field the stat shows - and
-    // `statOf` throws rather than passing if the card stops showing a
+    // `statOf` throws rather than passing if the row stops showing a
     // field the sort still offers.
     expect(sortChipLabels()).toContain('Moving time')
-    const stat = statOf(card, 'Moving time')
+    const stat = statOf(row, 'Moving time')
 
     expect(stat).toHaveTextContent(duration(3318.0))
     expect(stat).not.toHaveTextContent(duration(3711.567))
@@ -638,7 +678,7 @@ describe('Activities', () => {
 
     const testRouter = renderActivitiesAt('/activities')
     const beforeHeadline = formatLocalShort(before.start_time_utc, before.utc_offset_s)
-    expect(headlineOf(await findFirstCard())).toHaveTextContent(beforeHeadline)
+    expect(headlineOf(await findFirstRow())).toHaveTextContent(beforeHeadline)
     expect(await findFeed()).toHaveAttribute('aria-busy', 'false')
 
     fireEvent.click(screen.getByRole('button', { name: /^Distance/ }))
@@ -646,7 +686,7 @@ describe('Activities', () => {
 
     const feed = await findFeed()
     await waitFor(() => expect(feed).toHaveAttribute('aria-busy', 'true'))
-    expect(headlineOf(await findFirstCard())).toHaveTextContent(beforeHeadline)
+    expect(headlineOf(await findFirstRow())).toHaveTextContent(beforeHeadline)
     expect(screen.queryByText('Loading activities…')).not.toBeInTheDocument()
 
     answerSorted(pageFixture([after]))
@@ -677,7 +717,7 @@ describe('Activities', () => {
     // regardless of its options. Waiting for a specific option that can only
     // exist once `/api/sports` has resolved is what actually waits for it.
     // The option is title-cased through `format.sportLabel`, which is the
-    // same spelling a card's own quiet line uses: one name per sport
+    // same spelling a row's own quiet line uses: one name per sport
     // across the product, rather than `running` here and `Running` there.
     await screen.findByRole('option', { name: /Running \(307\)/ })
     const select = screen.getByRole('combobox', { name: 'Sport' })
@@ -710,7 +750,7 @@ describe('Activities', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('sports endpoint down')
 
     // The activity page loaded and rendered despite the sports failure.
-    expect(await findCards()).toHaveLength(1)
+    expect(await findRows()).toHaveLength(1)
   })
 
   it('writes a changed filter to the URL without discarding the filters already there', async () => {
@@ -791,6 +831,12 @@ describe('Activities', () => {
       expect(testRouter.state.location.search).toMatchObject({ offset: 0 })
     })
   })
+  it('marks the thousands of the pager', async () => {
+    mockApi({ activities: pageFixture([activityListItemFixture({})], { total: 2903, offset: 1000, limit: 50 }) })
+    renderActivitiesAt('/activities?sport=all&offset=1000')
+    expect(await screen.findByText('1,001-1,050 of 2,903')).toBeInTheDocument()
+  })
+
   it('sorts pace by the speed it is the reciprocal of, fastest run first', async () => {
     // No pace is stored anywhere (CLAUDE.md, "Never store pace"), so the
     // Pace header sorts by `avg_speed_mps`. Descending speed is ascending
@@ -1017,8 +1063,8 @@ describe('Activities', () => {
     })
     renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
-    const badge = within(card).getByText(/^PR 1k 1mi 3k$/)
+    const row = await findFirstRow()
+    const badge = within(row).getByText(/^PR 1k 1mi 3k$/)
     expect(badge).toBeInTheDocument()
     // Titled with the distances as well, which is what a reader gets on
     // hover and what the browser suite locates the badge by.
@@ -1029,8 +1075,8 @@ describe('Activities', () => {
     mockApi({ activities: pageFixture([activityListItemFixture({ pr_distance_keys: [] })]) })
     renderActivitiesAt('/activities')
 
-    const card = await findFirstCard()
-    expect(within(card).queryByText(/^PR/)).toBeNull()
+    const row = await findFirstRow()
+    expect(within(row).queryByText(/^PR/)).toBeNull()
   })
 
   it('lands the reader on activities, with every filter behind one disclosure', async () => {

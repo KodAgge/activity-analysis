@@ -10,11 +10,16 @@
     "runs_per_week": 3
   },
   "assessment": {
-    "summary": "Verdict:\n- 25:00 is possible\n- About 40 s faster than the current estimate\n\nWhere you stand:\n- The target sits a little under the current estimate\n- Within reach with steady training",
+    "summary": "Verdict:\n- 25:00 is unlikely by race day\n- About 40 s faster than the current estimate\n\nWhere you stand:\n- The plan's expected fitness stays below what 25:00 needs\n- A time close to the current estimate is within reach",
     "estimate_s": 1540.0,
     "estimate_reasoning": "A synthetic estimate for the end-to-end store.",
-    "verdict": "possible",
-    "citations": []
+    "verdict": "unlikely",
+    "citations": [],
+    "rules": [
+      "verdict",
+      "improvement",
+      "easy-share"
+    ]
   },
   "weeks": [
     {
@@ -54,7 +59,7 @@
           "date": "2026-08-25",
           "kind": "intervals",
           "title": "Intervals",
-          "description": "Warm-up:\n- 2 km easy jog\n- 4 strides: 15-20 s accelerations to about 90% of top speed, never a sprint\n\nMain set:\n- Six repeats of one kilometre\n- 90 s easy jog between\n\nFeel:\n- 7-8/10, hard but controlled\n\nIf the track is closed:\n- Treadmill at 1% incline\n- Reps at 13.0-13.7 km/h\n\nCool-down:\n- 1.5 km very easy",
+          "description": "Warm-up:\n- 2 km easy jog\n- 4 strides: 15-20 s, quick and relaxed, never a sprint\n\nMain set:\n- Six repeats of one kilometre\n- 90 s easy jog between\n\nFeel:\n- 7-8/10, hard but controlled\n\nIf the track is closed:\n- Treadmill at 1% incline\n- Reps at 13.0-13.7 km/h\n\nCool-down:\n- 1.5 km very easy",
           "steps": [
             {
               "role": "warmup",
@@ -97,7 +102,11 @@
           "description": "Run:\n- 11 km steady and relaxed\n\nFeel:\n- 3-4/10, easy all the way",
           "steps": [],
           "planned_distance_m": 10000.0,
-          "planned_duration_s": 3600.0
+          "planned_duration_s": 3600.0,
+          "rules": [
+            "single-run",
+            "long-run-share"
+          ]
         }
       ],
       "planned_zone_minutes": [
@@ -109,7 +118,11 @@
       ],
       "expected_vdot": 32.4,
       "expected_garmin_vo2max": 45,
-      "load_note": "Fatigue sits above fitness after last week's runs: keep Tuesday and Thursday easy so Saturday's long run starts fresh."
+      "load_note": "Fatigue sits above fitness after last week's runs: keep Tuesday and Thursday easy so Saturday's long run starts fresh.",
+      "rules": [
+        "week-distance",
+        "hard-sessions"
+      ]
     },
     {
       "start_date": "2026-08-31",
@@ -154,7 +167,11 @@
               "distance_m": 2000.0
             }
           ],
-          "planned_duration_s": 2940.0
+          "planned_duration_s": 2940.0,
+          "rules": [
+            "test-noise",
+            "hard-sessions"
+          ]
         },
         {
           "id": "2026-09-06-long",
@@ -164,7 +181,11 @@
           "description": "Run:\n- 12 km steady and relaxed\n\nFeel:\n- 3-4/10, easy all the way",
           "steps": [],
           "planned_distance_m": 12000.0,
-          "planned_duration_s": 4320.0
+          "planned_duration_s": 4320.0,
+          "rules": [
+            "single-run",
+            "long-run-share"
+          ]
         }
       ],
       "planned_zone_minutes": [
@@ -176,7 +197,11 @@
       ],
       "expected_vdot": 32.7,
       "expected_garmin_vo2max": 45,
-      "load_note": "The time trial is the week's one hard effort: run the days before it under the ceiling and arrive rested."
+      "load_note": "The time trial is the week's one hard effort: run the days before it under the ceiling and arrive rested.",
+      "rules": [
+        "test-noise",
+        "single-run"
+      ]
     },
     {
       "start_date": "2026-09-07",
@@ -193,7 +218,13 @@
         5
       ],
       "expected_vdot": 33.0,
-      "expected_garmin_vo2max": 46
+      "expected_garmin_vo2max": 46,
+      "rules": [
+        "week-distance",
+        "easy-share"
+      ],
+      "long_run_m": 12000.0,
+      "hard_sessions": 1
     },
     {
       "start_date": "2026-09-14",
@@ -230,7 +261,7 @@
               "role": "strides",
               "repeat": 4,
               "duration_s": 20.0,
-              "note": "Near top speed, never a sprint"
+              "note": "Quick and relaxed, about 5-minute race effort"
             }
           ],
           "planned_duration_s": 1800.0
@@ -255,7 +286,11 @@
       ],
       "expected_vdot": 33.3,
       "expected_garmin_vo2max": 46,
-      "load_note": "Race week: fatigue falls below fitness as the volume drops, so keep the strides short and the easy runs easy."
+      "load_note": "Race week: fatigue falls below fitness as the volume drops, so keep the strides short and the easy runs easy.",
+      "rules": [
+        "week-load",
+        "easy-share"
+      ]
     }
   ],
   "checkpoints": [
@@ -263,6 +298,33 @@
       "session_id": "2026-09-03-time-trial",
       "description": "A five kilometre time trial to check the estimate.",
       "target_time_s": 1520.0
+    }
+  ],
+  "rule_exceptions": [
+    {
+      "rule": "week-distance",
+      "week_start": "2026-08-24",
+      "reason": "The weeks before were cut short by travel, and this distance was routine before that."
+    },
+    {
+      "rule": "easy-share",
+      "week_start": "2026-08-24",
+      "reason": "Two hard runs were already done this week, so the rest of it is easy."
+    },
+    {
+      "rule": "hard-sessions",
+      "week_start": "2026-08-24",
+      "reason": "Both hard runs were done before the plan began."
+    },
+    {
+      "rule": "single-run",
+      "week_start": "2026-08-31",
+      "reason": "The long run is 1.6 km longer than the last one, on a flat course at an easy effort."
+    },
+    {
+      "rule": "recovery-week",
+      "week_start": "2026-09-07",
+      "reason": "The taper starts the week after, so the lighter week comes then."
     }
   ]
 }

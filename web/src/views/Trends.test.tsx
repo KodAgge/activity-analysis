@@ -6,7 +6,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
 import type { TrainingLoadChartProps } from '../charts/TrainingLoadChart'
@@ -15,7 +15,8 @@ import type { TrendChartProps } from '../charts/TrendChart'
 import { linearTrend } from '../charts/trendsFindings'
 import { NO_VALUE, localCalendarTime, trimmedNumber } from '../format'
 import { Trends } from './Trends'
-import { errorResult, jsonResult } from '../testFixtures'
+import { errorResult, jsonResult, raceDayFixture } from '../testFixtures'
+import { explanationOf } from '../testAbout'
 
 type TrendPoint = components['schemas']['TrendPoint']
 type TrendsResponse = components['schemas']['Trends']
@@ -25,7 +26,8 @@ type DeviceVo2maxPercentiles = components['schemas']['DeviceVo2maxPercentiles']
 type Vo2maxPopulation = components['schemas']['Vo2maxPopulation']
 type DeviceVo2maxPopulations = components['schemas']['DeviceVo2maxPopulations']
 type Athlete = components['schemas']['Athlete']
-type Predictions = components['schemas']['Predictions']
+type Predictions = components['schemas']['CurrentPredictions']
+type RaceScore = components['schemas']['RaceScore']
 type PredictionHistoryPoint = components['schemas']['PredictionHistoryPoint']
 type ReferencePaces = components['schemas']['ReferencePacesOut']
 type TrainingLoad = components['schemas']['TrainingLoad']
@@ -44,10 +46,12 @@ vi.mock('../api/client', () => ({ api: { GET: getMock } }))
  * `TrendChart` needs a real layout engine jsdom does not have, and this
  * file's job is to check what *Trends* hands each chart, not how the chart
  * draws it - that is `TrendChart.test.tsx`'s job. The stub renders the
- * legend labels as text so a test can find a chart by what it says.
+ * legend labels as text so a test can find a chart by what it says. A chart
+ * still waiting is its waiting line alone, so a chart found is one drawn.
  */
 vi.mock('../charts/TrendChart', () => ({
   TrendChart: (props: TrendChartProps) => {
+    if (props.loading !== undefined) return <p role="status">{props.loading}</p>
     trendChartCalls.push(props)
     return (
       <div data-testid="trend-chart" role="img" aria-label={props.ariaLabel}>
@@ -62,6 +66,7 @@ vi.mock('../charts/TrendChart', () => ({
 /** Same reason as `TrendChart`'s stub: what the view hands the chart is this file's to check, not how it draws. */
 vi.mock('../charts/TrainingLoadChart', () => ({
   TrainingLoadChart: (props: TrainingLoadChartProps) => {
+    if (props.loading !== undefined) return <p role="status">{props.loading}</p>
     loadChartCalls.push(props)
     return <div data-testid="load-chart" role="img" aria-label={props.ariaLabel} />
   },
@@ -69,6 +74,7 @@ vi.mock('../charts/TrainingLoadChart', () => ({
 
 vi.mock('../charts/ZoneMixChart', () => ({
   ZoneMixChart: (props: ZoneMixChartProps) => {
+    if (props.loading !== undefined) return <p role="status">{props.loading}</p>
     zoneMixCalls.push(props)
     return <div data-testid="zone-mix-chart" role="img" aria-label={props.ariaLabel} />
   },
@@ -111,6 +117,7 @@ function trendPoint(overrides: Partial<TrendPoint> = {}): TrendPoint {
     // A steady run of 40 fitted minutes is in the population decoupling is
     // interpretable over, so it carries a smoothed value.
     is_aerobic_long_run: true,
+    decoupling_left_out: null,
     decoupling_smoothed_pct: 4.2,
     fit_seconds: 2400,
     ...overrides,
@@ -145,11 +152,13 @@ function loadWeek(weekStart: string, overrides: Partial<LoadWeek> = {}): LoadWee
     week_start: weekStart,
     days: 7,
     trimp: 300,
+    trimp_running: null,
     ctl_mean: 40,
     atl_mean: 50,
     form_mean: -10,
     distance_m: 30000,
     decayed_days: 0,
+    trimp_estimated: 0,
     zone_minutes: null,
     ...overrides,
   }
@@ -160,7 +169,7 @@ const TRAINING_LOAD: TrainingLoad = {
   measured_through: '2025-10-12',
   decay_warning: null,
   days: [
-    { local_date: '2025-10-12', trimp: 120, ctl: 44, atl: 58, form: -14, distance_m: 10000, distance_7d_m: 31000, decayed: false },
+    { local_date: '2025-10-12', trimp: 120, trimp_running: 120, ctl: 44, atl: 58, form: -14, distance_m: 10000, decayed: false },
   ],
   weeks: [
     loadWeek('2025-09-29', { trimp: 410, ctl_mean: 42, atl_mean: 55, form_mean: -13, zone_minutes: [120, 60, 30, 20, 10] }),
@@ -177,6 +186,7 @@ const NO_PREDICTIONS: Predictions = {
   items: [],
   insufficient_data: true,
   reason: 'Fewer than two eligible efforts at any distance.',
+  race_day: raceDayFixture(0, { run: null, times: [] }),
 }
 
 function mockApi({
@@ -185,11 +195,12 @@ function mockApi({
   device = [],
   latestDevicePercentiles = null,
   populations = [],
-  populationHistory = { bands: [], days: [] },
+  populationHistory = { bands: [] },
   athlete = NO_ATHLETE,
   predictions = NO_PREDICTIONS,
   trainingLoad = TRAINING_LOAD,
   history = [],
+  races = [],
   athleteLog = { entries: [] },
 }: {
   trends?: TrendsResponse
@@ -202,6 +213,7 @@ function mockApi({
   predictions?: Predictions
   trainingLoad?: TrainingLoad
   history?: PredictionHistoryPoint[]
+  races?: RaceScore[]
   athleteLog?: AthleteLog
 } = {}): void {
   getMock.mockImplementation((path: string, options?: { params?: { query?: { distance_m?: number } } }) => {
@@ -209,6 +221,7 @@ function mockApi({
       const distanceM = options?.params?.query?.distance_m ?? 0
       return Promise.resolve(jsonResult({ distance_m: distanceM, points: history }))
     }
+    if (path === '/api/predictions/races') return Promise.resolve(jsonResult({ races }))
     if (path === '/api/training-load') return Promise.resolve(jsonResult(trainingLoad))
     if (path === '/api/athlete-log') return Promise.resolve(jsonResult(athleteLog))
     if (path === '/api/trends') return Promise.resolve(jsonResult(trends))
@@ -230,6 +243,9 @@ function mockApi({
  * suite runs, so a test that relied on it would start failing a year after
  * its dates. The default is tested on its own, against a pinned clock.
  */
+const RACE_TIMES = '/?period=all&tab=race-times'
+const LOAD = '/?period=all&tab=load'
+
 function renderTrends(initialPath = '/?period=all') {
   const rootRoute = createRootRoute()
   const trendsRoute = createRoute({
@@ -255,6 +271,19 @@ function renderTrends(initialPath = '/?period=all') {
   return { ...utils, router }
 }
 
+/** The card with this title. */
+function cardNamed(title: string): HTMLElement {
+  const section = screen.getByRole('heading', { level: 2, name: title }).closest('section')
+  if (section === null) throw new Error(`the heading "${title}" is not in a card`)
+  return section
+}
+
+/** What stands behind a card's mark, hidden as it opens. */
+async function explanation(title: string, control = 'What this measures'): Promise<HTMLElement> {
+  await screen.findByRole('heading', { level: 2, name: title })
+  return explanationOf(control, cardNamed(title))
+}
+
 function chartCalled(ariaLabel: string): TrendChartProps {
   const call = trendChartCalls.filter((c) => c.ariaLabel === ariaLabel).at(-1)
   if (call === undefined) throw new Error(`no TrendChart rendered with aria label "${ariaLabel}"`)
@@ -275,28 +304,91 @@ describe('Trends', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Trends' })).toBeInTheDocument()
   })
 
-  it('orders the page by what is most interesting', async () => {
-    // The order is a decision, not a consequence of which guard each section
-    // sat inside. VO2max, race predictions and heart rate are the
-    // maintainer's stated order; cadence follows heart rate because they are the same
-    // chart of the same fit and read as a pair, decoupling follows as the
-    // other aerobic signal, and the slope closes as a stated non-finding
-    // rather than opening with one. This supersedes an earlier order, which
-    // put VO2max between the two reference-pace charts.
+  it('shows one tab at a time, each with its own cards, keeping the period and the reader’s choices', async () => {
+    mockApi({ predictions: TWO_DISTANCES, history: [historyPoint()] })
+    const { router } = renderTrends('/?period=all#decoupling')
+    await screen.findByRole('img', { name: 'VO2max' })
+    const cards = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    const tabs = screen.getByRole('navigation', { name: 'Trends pages' })
+    const current = () => within(tabs).getAllByRole('link', { current: 'page' }).map((link) => link.textContent)
+    // The maintainer's order of 2026-12-23: the same pace first.
+    expect(cards()).toEqual(['At the same pace, 6:15/km', 'VO2max', 'Aerobic decoupling'])
+    expect(current()).toEqual(['Fitness'])
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Steady' }))
+
+    fireEvent.click(within(tabs).getByRole('link', { name: 'Race times' }))
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
+    expect(cards()).toEqual(['Race predictions', 'Prediction scorecard'])
+    expect(current()).toEqual(['Race times'])
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Trends, Race times')
+    // The hash names a card of the tab that was left.
+    expect(router.state.location.href).toBe('/?period=all&tab=race-times')
+    fireEvent.click(screen.getByRole('button', { name: '10 km' }))
+
+    fireEvent.click(within(tabs).getByRole('link', { name: 'Load' }))
+    await screen.findByTestId('load-chart')
+    expect(cards()).toEqual(['Training load', 'Heart-rate mix'])
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), { target: { value: 'year_2025' } })
+    await waitFor(() => expect(router.state.location.search).toEqual({ period: 'year_2025', tab: 'load' }))
+
+    fireEvent.click(within(tabs).getByRole('link', { name: 'Race times' }))
+    expect(await screen.findByRole('button', { name: '10 km' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(tabs).getByRole('link', { name: 'Fitness' }))
+    await waitFor(() => expect(router.state.location.search).toEqual({ period: 'year_2025' }))
+    expect(await screen.findByRole('checkbox', { name: 'Steady' })).not.toBeChecked()
+  })
+
+  it('holds the cards while they load, their figures dashes, and names what is on its way', async () => {
+    getMock.mockReturnValue(new Promise(() => {}))
+    const { router } = renderTrends()
+    const cards = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    const waiting = () => screen.getAllByRole('status').map((line) => line.textContent)
+    await screen.findByRole('heading', { level: 2, name: 'VO2max' })
+    expect(cards()).toEqual([
+      'At the same pace',
+      'VO2max',
+      `Garmin's ${NO_VALUE} against others your age`,
+      'Aerobic decoupling',
+    ])
+    expect(waiting()).toEqual([
+      'Loading the trends…',
+      'Loading the trends…',
+      'Loading the VO2max series…',
+      'Loading the populations…',
+      'Loading the trends…',
+    ])
+    expect(screen.getByText('Heart rate based').closest('div')).toHaveTextContent(NO_VALUE)
+
+    await act(() => router.navigate({ to: '/', search: { tab: 'race-times' } as never }))
+    expect(cards()).toEqual(['Race predictions', 'Prediction scorecard'])
+    expect(waiting()).toEqual(['Loading the predicted times…', 'Loading the races…'])
+    expect(screen.getAllByRole('table')).toHaveLength(2)
+
+    await act(() => router.navigate({ to: '/', search: { tab: 'load' } as never }))
+    expect(cards()).toEqual(['Training load', 'Heart-rate mix'])
+    expect(waiting()).toEqual(['Loading the training load…', 'Loading the heart-rate mix…'])
+    expect(screen.getByText('Fitness (CTL)').closest('div')).toHaveTextContent(NO_VALUE)
+  })
+
+  it('compares the heart rate mean with the one 12 weeks before, from the figures as shown', async () => {
+    mockApi({
+      trends: trendsFixture([
+        trendPoint({ activity_id: 'before', start_time_utc: '2025-07-20T16:30:00Z', hr_at_median_smoothed_bpm: 146.4 }),
+        trendPoint({ hr_at_median_smoothed_bpm: 142.5 }),
+      ]),
+    })
+    renderTrends()
+    // 143 against 146 as shown, not the 3.9 between the stored values.
+    expect(await screen.findByText('-3 bpm')).toBeInTheDocument()
+    expect(screen.getByText(/vs 12 weeks before, lower is fitter/)).toBeInTheDocument()
+  })
+
+  it('compares the heart rate mean with nothing when the history is shorter', async () => {
     mockApi()
     renderTrends()
-    await screen.findByRole('img', { name: 'VO2max' })
-
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
-    expect(headings).toEqual([
-      'VO2max',
-      'Race predictions',
-      'Training load',
-      'Heart rate at the reference paces',
-      'Cadence at the reference paces',
-      'Aerobic decoupling',
-      'Cadence slope',
-    ])
+    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    expect(screen.queryByText(/12 weeks before/)).not.toBeInTheDocument()
   })
 
   it('gives the decoupling section the anchor the activity page links to', async () => {
@@ -346,17 +438,6 @@ describe('Trends', () => {
     }
   })
 
-  it('draws the VO2max chart taller than the others, so a trend is separable', async () => {
-    // Two smoothed series that can sit far apart, with raw points beneath,
-    // need the vertical room to read as a trend rather than as a band.
-    mockApi()
-    renderTrends()
-    await screen.findByRole('img', { name: 'VO2max' })
-
-    expect(chartCalled('VO2max').height).toBe('tall')
-    expect(chartCalled('Heart rate at the reference paces').height).not.toBe('tall')
-  })
-
   it('says the effort filter removes per-run points without changing a smoothed value', async () => {
     // Unticking a tag removes points from two charts and changes no plotted
     // value anywhere. Without this the reader watches points vanish under a
@@ -378,14 +459,11 @@ describe('Trends', () => {
     // reader makes.
     mockApi()
     renderTrends()
-    const filter = (await screen.findByRole('group', { name: 'Effort' }))
-    expect(filter).toHaveTextContent(/per-run points on the heart rate and cadence charts/i)
-    expect(filter).toHaveTextContent(/trailing means over the whole history, so their values do not change/i)
-    expect(filter).toHaveTextContent(/axis rescales as points come and go/i)
-    expect(filter).toHaveTextContent(/aerobic decoupling and VO2max charts are outside the filter entirely/i)
-    // And not by calling them means: the VO2max chart's own scatter is raw
-    // per-run `hr_vo2max`, which its lede two sections down advertises.
-    expect(filter).not.toHaveTextContent(/VO2max series are (all )?trailing means/i)
+    const about = await explanation('At the same pace, 6:15/km', 'What this measures, and the cadence slope')
+    expect(about).toHaveTextContent('change which runs are drawn as dots, never the lines: those are means over the whole history')
+    expect(about).toHaveTextContent('The axis rescales as dots come and go')
+    expect(about).toHaveTextContent('VO2max and aerobic decoupling are outside the check boxes')
+    expect(about).not.toBeVisible()
   })
 
   it('names the three reference paces from the payload, as paces', async () => {
@@ -395,6 +473,9 @@ describe('Trends', () => {
     expect(within(chart).getByText('6:40/km')).toBeInTheDocument()
     expect(within(chart).getByText('6:15/km')).toBeInTheDocument()
     expect(within(chart).getByText('5:20/km')).toBeInTheDocument()
+    // The band's two edges are keyed once, by the fast and slow paces.
+    const hr = trendChartCalls.findLast((call) => call.ariaLabel === 'Heart rate at the reference paces')
+    expect(hr?.series.flatMap((s) => (s.band === undefined ? [] : [s.band]))).toEqual([{ label: 'At 5:20 to 6:40/km' }])
   })
 
   it('takes the labels from the payload rather than from constants: other references, other labels', async () => {
@@ -520,7 +601,8 @@ describe('Trends', () => {
       ]),
     })
     renderTrends()
-    const filter = await screen.findByRole('group', { name: 'Effort' })
+    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    const filter = screen.getByRole('group', { name: 'Efforts drawn as dots' })
     // One box per tag the payload holds, in the classifier's order, plus
     // one for the runs it could not tag; not a box per possible tag.
     expect(within(filter).getAllByRole('checkbox').map((box) => box.getAttribute('name'))).toEqual([
@@ -554,7 +636,8 @@ describe('Trends', () => {
       ]),
     })
     renderTrends()
-    const filter = await screen.findByRole('group', { name: 'Effort' })
+    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    const filter = screen.getByRole('group', { name: 'Efforts drawn as dots' })
     const hrLinesBefore = linesOf('Heart rate at the reference paces')
     const cadenceLinesBefore = linesOf('Cadence at the reference paces')
     expect(hrLinesBefore).toHaveLength(3)
@@ -594,7 +677,8 @@ describe('Trends', () => {
       ]),
     })
     renderTrends()
-    const filter = await screen.findByRole('group', { name: 'Effort' })
+    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    const filter = screen.getByRole('group', { name: 'Efforts drawn as dots' })
     const before = chartCalled('Aerobic decoupling').series[0]?.points
 
     fireEvent.click(within(filter).getByRole('checkbox', { name: 'Steady' }))
@@ -631,22 +715,46 @@ describe('Trends', () => {
     expect(chart.referenceLine?.value).toBe(5)
 
     const section = screen.getByRole('heading', { name: 'Aerobic decoupling' }).closest('section')
-    expect(section).toHaveTextContent(/easy or steady runs of 40 minutes or more/i)
+    expect(section).toHaveTextContent('Easy and steady runs of 40 minutes or more, after the first 10.')
+    // One decimal against the line, and the day it is through.
+    expect(section).toHaveTextContent('+4.2%under the 5% line, through 12 October 2025')
   })
 
-  it('states the absence for decoupling against its own population, not the effort filter', async () => {
-    // A store whose every run is outside the population is not the same
-    // fact as a reader unticking every effort tag, and the two must not
-    // share a sentence.
+  it('says in sight how many long runs the decoupling mean leaves out, and why behind the explanation', async () => {
+    const out = (id: string) =>
+      trendPoint({ activity_id: id, is_aerobic_long_run: false, decoupling_left_out: 'slope', decoupling_smoothed_pct: null })
+    mockApi({ trends: trendsFixture([trendPoint({ activity_id: 'in' }), out('a'), out('b')]) })
+    renderTrends()
+    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    const section = screen.getByRole('heading', { name: 'Aerobic decoupling' }).closest('section')
+    expect(section).toHaveTextContent('after the first 10. 2 hilly runs are left out.')
+    expect(await explanation('Aerobic decoupling')).toHaveTextContent('halves differ by more than 15 m/km in slope')
+  })
+
+  it('leaves out the decoupling card when no run is in its population, and the channel no run has a fit in', async () => {
     mockApi({
       trends: trendsFixture([
-        trendPoint({ activity_id: 'a', is_aerobic_long_run: false, decoupling_smoothed_pct: null }),
+        trendPoint({
+          is_aerobic_long_run: false,
+          decoupling_smoothed_pct: null,
+          hr_at_slow_smoothed_bpm: null,
+          hr_at_median_smoothed_bpm: null,
+          hr_at_fast_smoothed_bpm: null,
+        }),
       ]),
     })
     renderTrends()
-    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    await screen.findByRole('img', { name: 'Cadence at the reference paces' })
+    await screen.findByRole('img', { name: 'VO2max' })
 
-    expect(chartCalled('Aerobic decoupling').emptyReason).toMatch(/easy or steady/i)
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'At the same pace, 6:15/km',
+      'VO2max',
+    ])
+    const samePace = cardNamed('At the same pace, 6:15/km')
+    expect(within(samePace).queryByRole('img', { name: 'Heart rate at the reference paces' })).toBeNull()
+    expect(within(samePace).queryAllByText('Heart rate')).toEqual([])
+    expect(samePace).not.toHaveTextContent(NO_VALUE)
   })
 
   it('empties the per-run points but not the charts when every effort is unticked', async () => {
@@ -659,7 +767,8 @@ describe('Trends', () => {
       trends: trendsFixture([trendPoint({ activity_id: 'a', effort_tag: 'easy' })]),
     })
     renderTrends()
-    const filter = await screen.findByRole('group', { name: 'Effort' })
+    await screen.findByRole('img', { name: 'Heart rate at the reference paces' })
+    const filter = screen.getByRole('group', { name: 'Efforts drawn as dots' })
 
     fireEvent.click(within(filter).getByRole('checkbox', { name: 'Easy' }))
 
@@ -703,13 +812,13 @@ describe('Trends', () => {
     expect(chartCalled('Aerobic decoupling').yLabel).toBe('%')
   })
 
-  it('states the cadence slope section without calling it an improvement, and draws no chart', async () => {
+  it('states the cadence slope behind the explanation without calling it an improvement', async () => {
     // One run is too few to say whether the slope trends, so the finding
     // says so rather than quoting a figure from somebody else's history.
     mockApi()
     renderTrends()
-    const section = (await screen.findByRole('heading', { name: 'Cadence slope' })).closest('section')
-    if (section === null) throw new Error('the slope readout has no section')
+    const section = await explanation('At the same pace, 6:15/km', 'What this measures, and the cadence slope')
+    expect(within(section).getByText('Cadence slope').tagName).toBe('H3')
     expect(section).toHaveTextContent(
       'Whether this slope trends needs at least 20 runs with a fitted slope, and 1 run carries one so far.',
     )
@@ -729,18 +838,14 @@ describe('Trends', () => {
     )
     mockApi({ trends: trendsFixture(items) })
     renderTrends()
-    const section = (await screen.findByRole('heading', { name: 'Cadence slope' })).closest('section')
-    if (section === null) throw new Error('the slope readout has no section')
+    const section = await explanation('At the same pace, 6:15/km', 'What this measures, and the cadence slope')
+    expect(within(section).getByText('Cadence slope').tagName).toBe('H3')
     expect(section).toHaveTextContent(
       'Whether this slope trends needs at least 20 runs with a fitted slope, and 12 runs carry one so far.',
     )
     // The shared slope from the payload, formatted, not a constant.
     expect(section).toHaveTextContent('+12.5 spm per m/s')
-    // And no chart. A quantity that does not trend, in a unit as abstract
-    // as steps per minute per metre per second, is what the maintainer read
-    // as not making sense; the sentence carrying the figure does the job the chart
-    // did not. The readout stays.
-    expect(within(section).queryByRole('img')).toBeNull()
+    expect(section).toHaveTextContent('+20.5 bpm per m/s')
   })
 
   it('draws both VO2max estimates smoothed with the raw heart-rate points faintly beneath, and says the level is a model output', async () => {
@@ -750,15 +855,17 @@ describe('Trends', () => {
     const chart = chartCalled('VO2max')
     expect(chart.series.map((s) => [s.label, s.scatter === true, s.points[0]?.v])).toEqual([
       ['Heart rate based, 42-day mean', false, 49.0],
-      ['Performance based (VDOT), 42-day mean', false, 39.0],
+      ['Average run (VDOT), 42-day mean', false, 39.0],
       ['Heart rate based, per run', true, 50.0],
     ])
     // The raw points share their smoothed line's hue rather than taking a
     // third palette entry.
     expect(chart.series[2]?.paletteSlot).toBe(1)
     const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
-    expect(section).toHaveTextContent(/level is a model output/i)
-    expect(section).toHaveTextContent(/only the trend/i)
+    // First behind the mark: how to read the level, then what the VDOT line is not.
+    expect(await explanation('VO2max')).toHaveTextContent(
+      /^Read the slope, not the number: the level is a model output\.\s*The average run counts easy runs too, so it is not what you could race\./,
+    )
     // One run is too few for the offset to VDOT, so the paragraph keeps
     // only the sentence that holds on any history. The offset in units an
     // earlier measurement quoted must not reappear either.
@@ -784,7 +891,7 @@ describe('Trends', () => {
     // means hold too and read as of that instant; the raw points do not.
     expect(chartCalled('VO2max').series.map((s) => [s.label, s.holdsLastForReadout === true])).toEqual([
       ['Heart rate based, 42-day mean', true],
-      ['Performance based (VDOT), 42-day mean', true],
+      ['Average run (VDOT), 42-day mean', true],
       ['Heart rate based, per run', false],
       ['Garmin (watch)', true],
     ])
@@ -797,7 +904,6 @@ describe('Trends', () => {
     expect(within(section).getByText('Garmin')).toBeInTheDocument()
     expect(within(section).getByText('46')).toBeInTheDocument()
     expect(within(section).getByText('as the watch shows it')).toBeInTheDocument()
-    expect(section).toHaveTextContent("Two estimates, and the watch's own")
   })
 
   /** Garmin's latest reading placed in four synthetic populations, a day after a birthday moved two bands. */
@@ -871,18 +977,6 @@ describe('Trends', () => {
           anchored('astrand'),
           nhanes,
         ],
-        days: [
-          {
-            calendar_date: '2025-09-30',
-            items: [
-              { ...placed('astrand', 70), band_from_age: 20, band_to_age: 24 },
-              { ...placed('eb', 50), band_from_age: 20, band_to_age: 24 },
-              placed('hunt', 36.9),
-              { ...placed('nhanes', 97.5, 'above'), band_from_age: 20 },
-            ],
-          },
-          { calendar_date: '2025-10-01', items: latest },
-        ],
       },
       athlete: { sex: 'male', sex_source: 'fit', has_birth_date: true, birth_date_source: 'setting' },
     })
@@ -912,40 +1006,20 @@ describe('Trends', () => {
       }),
     ).toBeInTheDocument()
     expect(screen.getAllByTestId('population-curve')).toHaveLength(4)
-    const key = screen.getByRole('list', { name: 'Populations' })
-    expect(key).toHaveTextContent('Estimated from a submaximal cycle test (Ekblom-Bak)')
-    const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
-    expect(section).toHaveTextContent("Garmin's latest, 52 on 1 October 2025, among men aged 29.")
-    expect(section).toHaveTextContent('They tested different people in different ways.')
+    const title = "Garmin's 52 against other men your age"
+    const section = screen.getByRole('heading', { level: 2, name: title }).closest('section')
     // No tier and no badge: nothing names the reading as a class or a rank.
     expect(section).not.toHaveTextContent(/Excellent|Superior|class/)
+    const about = await explanation(title)
+    expect(about).toHaveTextContent(
+      "Garmin's latest, 52 on 1 October 2025, among men aged 29. Each curve is a population: the share of its people below each VO2max.",
+    )
+    expect(about).toHaveTextContent('Estimated from a submaximal cycle test (Ekblom-Bak)')
+    expect(about).toHaveTextContent('they tested different people in different ways.')
+    expect(about).not.toBeVisible()
   })
 
-  it("draws every reading's percentile over time in the populations' colours, and names a birthday's step", async () => {
-    placedApi()
-    renderTrends()
-    await screen.findByRole('table', { name: 'VO2max against published populations' })
-    const overTime = chartCalled('VO2max percentile over time')
-    expect(overTime.series.map((s) => [s.label, s.paletteSlot])).toEqual([
-      ['HUNT 3, Norway', 1],
-      ['Swedish workers, Ekblom-Bak test', 2],
-      ['Swedish workers, Åstrand test', 3],
-      ['NHANES, United States', 4],
-    ])
-    expect(overTime.series[0]?.points.map((p) => p.v)).toEqual([36.9, 36.9])
-    expect(overTime.series[0]?.points[1]?.note).toMatch(/^New age band 25-29: a birthday, not fitness/)
-    // NHANES stops at the 2.5th and the 97.5th: the readout names a reading past it at that bound, as its note does.
-    const nhanesPoint = overTime.series[3]?.points[0]
-    expect(nhanesPoint?.note).toContain('NHANES, United States: above the 97.5th percentile')
-    expect(nhanesPoint?.readout).toBe('97.5th')
-    expect(overTime.series[0]?.points[0]?.readout).toBeUndefined()
-    expect(overTime.formatValue(97.5)).toBe('98th')
-    expect(overTime.formatValue(36.9)).toBe('37th')
-    expect(overTime.yScale?.(40, 60)).toEqual({ min: 0, max: 100, splits: [0, 25, 50, 75, 100] })
-    expect(screen.getByText(/A step with no change in Garmin's number is a birthday/)).toBeInTheDocument()
-  })
-
-  it('says so when the populations cannot be loaded, and keeps the sex and age it read them at', async () => {
+  it('says so when the populations cannot be loaded, under the reading and the group they are for', async () => {
     placedApi()
     const placedMock = getMock.getMockImplementation()
     getMock.mockImplementation((path: string, options?: unknown) =>
@@ -956,8 +1030,7 @@ describe('Trends', () => {
     renderTrends()
     expect(await screen.findByText(/Could not load the populations/)).toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'VO2max against published populations' })).toBeNull()
-    const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
-    expect(section).toHaveTextContent('among men aged 29')
+    expect(screen.getByRole('heading', { level: 2, name: "Garmin's 52 against other men your age" })).toBeInTheDocument()
   })
 
   it("says Garmin's VO2max needs a sex and birth date to be placed, and how to give them", async () => {
@@ -970,14 +1043,39 @@ describe('Trends', () => {
     expect(screen.queryByRole('table', { name: 'VO2max against published populations' })).toBeNull()
   })
 
+  it('says so when the athlete cannot be loaded, rather than asking for a sex and birth date', async () => {
+    mockApi({ device: [{ calendar_date: '2025-10-01', vo2max: 51.6, vo2max_reported: 52 }] })
+    const served = getMock.getMockImplementation()
+    getMock.mockImplementation((path: string, options?: unknown) =>
+      path === '/api/athlete' ? Promise.resolve(errorResult('athlete.json does not validate')) : served?.(path, options),
+    )
+    renderTrends()
+    const card = (await screen.findByRole('heading', { level: 2, name: "Garmin's 52 against others your age" })).closest('section')
+    if (card === null) throw new Error('no populations card')
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/athlete.json does not validate/)
+    expect(card).not.toHaveTextContent(/once both are known/)
+  })
+
+  it('leaves out the populations card at an age none of them covers', async () => {
+    mockApi({
+      device: [{ calendar_date: '2025-10-01', vo2max: 51.6, vo2max_reported: 52 }],
+      athlete: { sex: 'male', sex_source: 'fit', has_birth_date: true, birth_date_source: 'setting' },
+    })
+    renderTrends()
+    await screen.findByRole('img', { name: 'VO2max' })
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 2, name: /^Garmin's/ })).toBeNull())
+  })
+
   it('draws no Garmin line, readout or note without Garmin data, exactly as before', async () => {
     mockApi()
     renderTrends()
     await screen.findByRole('img', { name: 'VO2max' })
     expect(chartCalled('VO2max').series.map((s) => s.label)).not.toContain('Garmin (watch)')
     const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
-    expect(section).toHaveTextContent('Two estimates, from different evidence')
     expect(section).not.toHaveTextContent('as the watch shows it')
+    expect(section).not.toHaveTextContent('is a model too')
+    // And no card of its own.
+    expect(screen.queryByRole('heading', { level: 2, name: /^Garmin's/ })).toBeNull()
   })
 
   it("keeps Garmin's days that start before every estimate, widening the axis rather than dropping them", async () => {
@@ -988,15 +1086,11 @@ describe('Trends', () => {
     expect(garmin?.points).toHaveLength(1)
   })
 
-  it("shows the absent state when there is no estimate, even with Garmin's data", async () => {
+  it("leaves out the VO2max card when there is no estimate, even with Garmin's data", async () => {
     mockApi({ fitness: [], device: [{ calendar_date: '2025-10-01', vo2max: 44.62, vo2max_reported: 45 }] })
     renderTrends()
-    expect(await screen.findByText('No VO2max yet')).toBeInTheDocument()
-    expect(trendChartCalls.some((c) => c.ariaLabel === 'VO2max')).toBe(false)
-    const section = screen.getByRole('heading', { name: 'VO2max' }).closest('section')
-    expect(section).toHaveTextContent('Two estimates, from different evidence')
-    expect(section).not.toHaveTextContent("the watch's own")
-    expect(section).not.toHaveTextContent('the third line')
+    expect(await screen.findByRole('heading', { level: 2, name: "Garmin's 45 against others your age" })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'VO2max' })).toBeNull()
   })
 
   it('dates a VO2max point by its own activity\'s offset, so it lands on the same day as its trend point', async () => {
@@ -1037,9 +1131,9 @@ describe('Trends', () => {
   it('states the absence in words on a store with no efficiency rows, and draws no chart', async () => {
     mockApi({ trends: trendsFixture([], { slow_mps: null, median_mps: null, fast_mps: null }), fitness: [] })
     renderTrends()
-    const notes = await screen.findAllByRole('note')
-    expect(notes.map((n) => n.textContent).join(' ')).toMatch(/No efficiency fit/)
-    expect(notes.map((n) => n.textContent).join(' ')).toMatch(/No VO2max/)
+    expect(await screen.findByText(/No efficiency fit/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([]))
+    expect(screen.getAllByRole('note')).toHaveLength(1)
     expect(screen.queryByTestId('trend-chart')).toBeNull()
   })
 
@@ -1071,6 +1165,12 @@ function historyPoint(overrides: Partial<PredictionHistoryPoint> = {}): Predicti
 const TWO_DISTANCES: Predictions = {
   insufficient_data: false,
   reason: null,
+  race_day: raceDayFixture(1440, {
+    times: [
+      { distance_m: 5000, predicted_time_s: 1440, low_s: null, high_s: null, from_best_run: true },
+      { distance_m: 10000, predicted_time_s: 2990, low_s: 2880, high_s: 3060, from_best_run: true },
+    ],
+  }),
   items: [
     {
       distance_key: '5k',
@@ -1098,28 +1198,30 @@ function historyRequests(): number[] {
 }
 
 describe('Trends race predictions', () => {
-  it('shows one best-efforts time per distance beside the ordinary-runs time and band', async () => {
+  it('shows the race-day time per distance with its pace and range, beside the ordinary-runs time and range', async () => {
     mockApi({ predictions: TWO_DISTANCES })
-    renderTrends()
-    const row = await screen.findByRole('row', { name: /10 km/ })
-
-    expect(within(row).getByText('51:40')).toBeInTheDocument()
-    expect(within(row).queryByText(/Riegel|Cameron/)).toBeNull()
+    renderTrends(RACE_TIMES)
+    await screen.findByText('49:50')
+    const row = screen.getByRole('row', { name: /10 km/ })
+    expect(within(row).getByText('49:50')).toBeInTheDocument()
+    expect(within(row).getByText('48:00 to 51:00')).toBeInTheDocument()
     expect(within(row).getByText('53:00')).toBeInTheDocument()
-    expect(within(row).getByText('5:18/km')).toBeInTheDocument()
+    // The race-day pace, named for a reader who does not see it under the distance.
+    expect(within(row).getByRole('rowheader')).toHaveTextContent('10 kmRace-day pace 4:59/km')
     expect(within(row).getByText('49:00 to 55:00')).toBeInTheDocument()
+    expect(screen.getByRole('row', { name: /5 km/ })).toHaveTextContent('no range yet')
   })
 
-  it('draws the 5 km history by default and the 10 km one after its pill is chosen', async () => {
+  it('draws the 5 km history by default and the 10 km one after its row is pressed', async () => {
     mockApi({ predictions: TWO_DISTANCES, history: [historyPoint()] })
-    renderTrends()
-    await screen.findByRole('img', { name: 'Predicted time over time' })
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
     expect(historyRequests()).toEqual([5000])
-    expect(screen.getByRole('radio', { name: '5 km' })).toBeChecked()
+    expect(screen.getByRole('button', { name: '5 km' })).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(screen.getByRole('radio', { name: '10 km' }))
+    fireEvent.click(screen.getByRole('button', { name: '10 km' }))
     await waitFor(() => expect(historyRequests()).toContain(10000))
-    expect(screen.getByRole('radio', { name: '10 km' })).toBeChecked()
+    expect(screen.getByRole('button', { name: '10 km' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('falls back to the first listed distance when the default 5 km is not among them', async () => {
@@ -1127,10 +1229,91 @@ describe('Trends race predictions', () => {
       predictions: { ...TWO_DISTANCES, items: TWO_DISTANCES.items.slice(1) },
       history: [historyPoint()],
     })
-    renderTrends()
-    await screen.findByRole('img', { name: 'Predicted time over time' })
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 10 km time' })
     expect(historyRequests()).toEqual([10000])
-    expect(screen.getByRole('radio', { name: '10 km' })).toBeChecked()
+    expect(screen.getByRole('button', { name: '10 km' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('puts the less raced distances behind a button that names them on a phone, and all in one table on a desktop', async () => {
+    const at = (distance_key: string, distance_m: number) => ({ distance_key, distance_m, models: [] })
+    const predictions = {
+      ...TWO_DISTANCES,
+      items: [at('1k', 1000), at('3k', 3000), ...TWO_DISTANCES.items, at('15k', 15000), at('half', 21097.5)],
+    }
+    mockApi({ predictions, history: [historyPoint()] })
+    const { unmount } = renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
+    // jsdom matches no media query, which is the phone.
+    const shown = () => screen.getAllByRole('button', { pressed: false }).map((b) => b.textContent)
+    expect(shown()).toEqual(['10 km', 'Half marathon'])
+    const more = screen.getByRole('button', { name: '1 km, 3 km and 15 km' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(more)
+    expect(more).toHaveAttribute('aria-expanded', 'true')
+    expect(shown()).toEqual(['10 km', 'Half marathon', '1 km', '3 km', '15 km'])
+    unmount()
+
+    const matchMedia = window.matchMedia
+    window.matchMedia = (query) => ({ ...matchMedia(query), matches: true })
+    try {
+      renderTrends(RACE_TIMES)
+      await screen.findByRole('img', { name: 'Predicted 5 km time' })
+      expect(shown()).toEqual(['1 km', '3 km', '10 km', '15 km', 'Half marathon'])
+      expect(screen.queryByRole('button', { name: /1 km,/ })).toBeNull()
+    } finally {
+      window.matchMedia = matchMedia
+    }
+  })
+
+  it('says behind the mark how race day is chosen, and in the open what is missing for it', async () => {
+    const said = async (race_day: Predictions['race_day']) => {
+      mockApi({ predictions: { ...TWO_DISTANCES, race_day } })
+      const { unmount } = renderTrends(RACE_TIMES)
+      await screen.findByText('49:50')
+      const card = cardNamed('Race predictions')
+      const about = explanationOf('What this measures', card)
+      const result = {
+        about: about.querySelector('p')?.textContent,
+        link: about.querySelector('a')?.getAttribute('href'),
+        open: within(card).queryAllByRole('note').map((note) => note.textContent),
+      }
+      unmount()
+      return result
+    }
+    const raceDay = TWO_DISTANCES.race_day
+    const run = raceDay.run
+    if (run === null) throw new Error('the fixture has no run')
+    expect(await said({ ...raceDay, races: 12, races_needed: 10 })).toEqual({
+      about: expect.stringMatching(
+        /^Up to 10 km, race day is your best run of the last 90 days: .+ on .+\. Above that it is the best-efforts trend\. Two in three of 12 past races fell within the range\.$/,
+      ),
+      link: `/activities/${run.activity_id}`,
+      open: [],
+    })
+    expect(await said({ ...raceDay, races: 6, races_needed: 10 })).toEqual({
+      about: expect.stringMatching(/ A range up to 10 km takes 10 past races, and you have 6\.$/),
+      link: `/activities/${run.activity_id}`,
+      open: [],
+    })
+    expect(await said({ ...raceDay, run: null })).toEqual({
+      about: 'Up to 10 km, race day is your best run of the last 90 days. Above that it is the best-efforts trend.',
+      link: undefined,
+      open: ['Up to 10 km, race day is your best run of the last 90 days, and there is none.'],
+    })
+  })
+
+  it('puts the track run that may be too fast behind the mark, and the reason a column is missing in the open', async () => {
+    const raceDay = TWO_DISTANCES.race_day
+    if (raceDay.run === null) throw new Error('the fixture has no run')
+    const race_day = { ...raceDay, run: { ...raceDay.run, is_uncorrected_track: true }, races: 12, races_needed: 10 }
+    const reason = 'no heart-rate VO2max estimate in the window'
+    mockApi({ predictions: { ...TWO_DISTANCES, race_day, insufficient_data: true, reason } })
+    renderTrends(RACE_TIMES)
+    expect(await screen.findByRole('note')).toHaveTextContent(reason)
+    expect(await explanation('Race predictions')).toHaveTextContent(
+      /on a track at the watch’s own distance, which usually reads long/,
+    )
   })
 
   it('hands the chart best efforts as the subject, ordinary runs as a line and each band as edges, fastest at the top', async () => {
@@ -1138,9 +1321,9 @@ describe('Trends race predictions', () => {
       predictions: TWO_DISTANCES,
       history: [historyPoint()],
     })
-    renderTrends()
-    await screen.findByRole('img', { name: 'Predicted time over time' })
-    const call = chartCalled('Predicted time over time')
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
+    const call = chartCalled('Predicted 5 km time')
     expect(call.invertY).toBe(true)
     expect(call.series.map((s) => [s.label, s.edge === true])).toEqual([
       ['Best efforts', false],
@@ -1172,9 +1355,9 @@ describe('Trends race predictions', () => {
       predictions: TWO_DISTANCES,
       history: [historyPoint({ best_efforts_low_s: null, best_efforts_high_s: null })],
     })
-    renderTrends()
-    await screen.findByRole('img', { name: 'Predicted time over time' })
-    const call = chartCalled('Predicted time over time')
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
+    const call = chartCalled('Predicted 5 km time')
     expect(call.series.map((s) => s.label)).toEqual([
       'Best efforts',
       'Ordinary runs',
@@ -1196,10 +1379,10 @@ describe('Trends race predictions', () => {
         historyPoint({ activity_id: 'c', start_time_utc: '2025-06-10T10:00:00Z' }),
       ],
     })
-    renderTrends('/?period=all')
-    await screen.findByRole('img', { name: 'Predicted time over time' })
-    await waitFor(() => expect(chartCalled('Predicted time over time').series[0]?.points).toHaveLength(4))
-    for (const s of chartCalled('Predicted time over time').series) {
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
+    await waitFor(() => expect(chartCalled('Predicted 5 km time').series[0]?.points).toHaveLength(4))
+    for (const s of chartCalled('Predicted 5 km time').series) {
       expect(s.points.map((p) => p.v === null)).toEqual([false, false, true, false])
     }
   })
@@ -1212,10 +1395,10 @@ describe('Trends race predictions', () => {
         historyPoint({ activity_id: 'new', start_time_utc: '2025-10-12T16:30:00Z', best_efforts_s: 1500 }),
       ],
     })
-    renderTrends('/?period=custom&from=2025-09-01&to=2025-11-01')
-    await screen.findByRole('img', { name: 'Predicted time over time' })
-    await waitFor(() => expect(chartCalled('Predicted time over time').series[0]?.points).toHaveLength(1))
-    expect(chartCalled('Predicted time over time').series[0]?.points[0]?.v).toBe(1500)
+    renderTrends('/?period=custom&from=2025-09-01&to=2025-11-01&tab=race-times')
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
+    await waitFor(() => expect(chartCalled('Predicted 5 km time').series[0]?.points).toHaveLength(1))
+    expect(chartCalled('Predicted 5 km time').series[0]?.points[0]?.v).toBe(1500)
   })
 
   it('dates each history point by its own offset, not the trends payload', async () => {
@@ -1225,10 +1408,10 @@ describe('Trends race predictions', () => {
       predictions: TWO_DISTANCES,
       history: [historyPoint({ activity_id: 'not-in-trends', start_time_utc: '2025-10-12T22:30:00Z', utc_offset_s: 7200 })],
     })
-    renderTrends()
-    await screen.findByRole('img', { name: 'Predicted time over time' })
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
     await waitFor(() =>
-      expect(chartCalled('Predicted time over time').series[0]?.points.map((p) => p.t)).toEqual([
+      expect(chartCalled('Predicted 5 km time').series[0]?.points.map((p) => p.t)).toEqual([
         localCalendarTime('2025-10-12T22:30:00Z', 7200),
       ]),
     )
@@ -1236,10 +1419,10 @@ describe('Trends race predictions', () => {
 
   it('states an absence when the history has no points', async () => {
     mockApi({ predictions: TWO_DISTANCES, history: [] })
-    renderTrends()
-    await screen.findByRole('img', { name: 'Predicted time over time' })
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('img', { name: 'Predicted 5 km time' })
     // The chart states the absence itself, from the reason it is handed.
-    const call = chartCalled('Predicted time over time')
+    const call = chartCalled('Predicted 5 km time')
     expect(call.series.every((s) => s.points.length === 0)).toBe(true)
     expect(call.emptyReason).toMatch(/No run has a predicted time/)
   })
@@ -1248,14 +1431,12 @@ describe('Trends race predictions', () => {
     // `docs/reference/math/predictions.md`: the calibration was fitted
     // against the best 5 km of ordinary training, so after a breakthrough
     // effort it sits slower than the best efforts by design.
-    mockApi()
-    renderTrends()
-    const section = (await screen.findByRole('heading', { name: 'Race predictions' })).closest('section')
-    if (section === null) throw new Error('no predictions section')
-    expect(section).toHaveTextContent(/typical training/i)
-    expect(section).toHaveTextContent(/breakthrough/i)
-    expect(section).not.toHaveTextContent(/Critical speed/)
-    expect(section).toHaveTextContent(/predictions\.md/)
+    mockApi({ predictions: TWO_DISTANCES })
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('row', { name: /10 km/ })
+    expect(await explanation('Race predictions')).toHaveTextContent(
+      'Ordinary runs read typical training, so they sit slower after a breakthrough run.',
+    )
   })
 
   it('explains each model where it is shown', async () => {
@@ -1263,22 +1444,21 @@ describe('Trends race predictions', () => {
     // why they disagree, is what the maintainer read as unexplained. Every sentence
     // here is sourced from `docs/reference/math/predictions.md`, which owns
     // the claims.
-    mockApi()
-    renderTrends()
-    const section = (await screen.findByRole('heading', { name: 'Race predictions' })).closest('section')
-    if (section === null) throw new Error('no predictions section')
-
-    const terms = within(section).getAllByRole('term')
-    expect(terms.map((t) => t.textContent)).toEqual(['Best efforts', 'Ordinary runs'])
+    mockApi({ predictions: TWO_DISTANCES })
+    renderTrends(RACE_TIMES)
+    await screen.findByRole('row', { name: /10 km/ })
+    const section = await explanation('Race predictions')
+    const terms = within(section).getAllByRole('term', { hidden: true })
+    expect(terms.map((t) => t.textContent)).toEqual(['Race day', 'Best efforts', 'Ordinary runs'])
 
     // Each term's own definition, so a claim cannot satisfy this by
     // appearing somewhere else in the section.
     const definitions = within(section)
-      .getAllByRole('definition')
+      .getAllByRole('definition', { hidden: true })
       .map((d) => d.textContent ?? '')
     expect(definitions[0]).toMatch(/VDOT/)
-    expect(definitions[1]).toMatch(/calibrat/i)
-    expect(definitions[1]).toMatch(/typical training/i)
+    expect(definitions[2]).toMatch(/calibrat/i)
+    expect(definitions[2]).toMatch(/typical training/i)
   })
 
   it('keeps every computed distance when only some models dropped out, and states the reason beside the table', async () => {
@@ -1290,6 +1470,12 @@ describe('Trends race predictions', () => {
       predictions: {
         insufficient_data: true,
         reason: 'no heart-rate VO2max estimate in the window, so there is no prediction from ordinary runs',
+        race_day: raceDayFixture(0, {
+          times: [
+            { distance_m: 1000, predicted_time_s: 250, low_s: null, high_s: null, from_best_run: true },
+            { distance_m: 10000, predicted_time_s: 3000, low_s: null, high_s: null, from_best_run: true },
+          ],
+        }),
         items: [
           {
             distance_key: '1k',
@@ -1309,33 +1495,92 @@ describe('Trends race predictions', () => {
         ],
       },
     })
-    renderTrends()
+    renderTrends(RACE_TIMES)
     const section = (await screen.findByRole('heading', { name: 'Race predictions' })).closest('section')
     if (section === null) throw new Error('no predictions section')
-    const table = await within(section).findByRole('table')
-    const rows = within(table)
-      .getAllByRole('row')
+    await within(section).findByText('50:00')
+    const rows = within(section)
+      .getAllByRole('row', { hidden: true })
       .filter((row) => row.hasAttribute('data-distance-key'))
-    expect(rows.map((row) => row.getAttribute('data-distance-key'))).toEqual(['1k', '5k', '10k'])
-    // The distance with no ordinary-runs prediction still shows its best-efforts time.
-    expect(within(rows[0]!).getByText('4:10')).toBeInTheDocument()
+    const shown = (key: string) => {
+      const row = rows.find((r) => r.getAttribute('data-distance-key') === key)
+      if (row === undefined) throw new Error(`no row for ${key}`)
+      return row
+    }
+    expect(rows).toHaveLength(3)
+    // The distance with no ordinary-runs prediction still shows its race-day time.
+    expect(within(shown('1k')).getByText('4:10')).toBeInTheDocument()
     // A distance that lost every model renders the no-value glyph in both
     // cells rather than a blank row.
-    expect(within(rows[1]!).getAllByText(NO_VALUE)).toHaveLength(2)
-    expect(within(rows[2]!).getByText('50:00')).toBeInTheDocument()
+    for (const cell of within(shown('5k')).getAllByRole('cell')) expect(cell).toHaveTextContent(NO_VALUE)
+    expect(within(shown('10k')).getByText('50:00')).toBeInTheDocument()
     // The API's own prose, beside the table rather than in place of it.
-    expect(within(section).getByRole('note')).toHaveTextContent('no prediction from ordinary runs')
-    expect(within(section).queryByText('No predictions yet')).toBeNull()
+    expect(within(section).getAllByRole('note').at(-1)).toHaveTextContent('no prediction from ordinary runs')
   })
 
-  it('states the reason in words when there is not enough data, rather than an empty table', async () => {
+  it('leaves the card out when nothing is predicted', async () => {
     mockApi()
-    renderTrends()
-    const section = (await screen.findByRole('heading', { name: 'Race predictions' })).closest('section')
-    if (section === null) throw new Error('no predictions section')
-    await within(section).findByRole('note')
-    expect(within(section).getByRole('note')).toHaveTextContent('Fewer than two eligible efforts at any distance.')
-    expect(within(section).queryByRole('table')).toBeNull()
+    renderTrends(RACE_TIMES)
+    await screen.findByText(/activity-analysis correct race/)
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Race predictions' })).toBeNull())
+  })
+})
+
+describe('Trends prediction scorecard', () => {
+  it('sets each race against the prediction before it, and says when there was none', async () => {
+    const race = (overrides: Partial<RaceScore>): RaceScore => ({
+      activity_id: 'race',
+      start_time_utc: '2026-05-02T08:00:00Z',
+      utc_offset_s: 7200,
+      distance_m: 5000,
+      result_s: 1450.4,
+      predicted_time_s: 1500.4,
+      from_best_run: true,
+      has_much_faster_part: false,
+      ...overrides,
+    })
+    mockApi({
+      races: [
+        race({ activity_id: 'treadmill', distance_m: null, result_s: null, predicted_time_s: null, from_best_run: null }),
+        race({}),
+        race({ activity_id: 'half', distance_m: 21097.5, result_s: 7000, predicted_time_s: 6800, from_best_run: false }),
+        race({ activity_id: 'first', predicted_time_s: null }),
+        race({
+          activity_id: 'warmed-up',
+          distance_m: null,
+          result_s: null,
+          predicted_time_s: null,
+          from_best_run: null,
+          has_much_faster_part: true,
+        }),
+      ],
+    })
+    renderTrends(RACE_TIMES)
+    const section = (await screen.findByRole('heading', { name: 'Prediction scorecard' })).closest('section')
+    if (section === null) throw new Error('no scorecard')
+    await within(section).findAllByRole('link')
+    // Four in sight on a phone and the older one folded, each table under its own header.
+    expect(within(section).getAllByRole('table').map((t) => t.getAttribute('aria-label'))).toEqual(['Newest races', 'Older races'])
+    expect(within(section).getByText('1 older race').closest('details')).not.toHaveAttribute('open')
+    const rows = within(section)
+      .getAllByRole('row', { hidden: true })
+      .filter((row) => within(row).queryByRole('rowheader', { hidden: true }) !== null)
+    expect(rows.map((row) => within(row).getAllByRole('cell', { hidden: true }).map((cell) => cell.textContent))).toEqual([
+      ['No trusted distance and time. Give an outdoor race its official distance to score it.'],
+      ['25:00', '24:10', '3.3%faster'],
+      ['1:53:20from the trend', '1:56:40', '2.9%slower'],
+      ['No prediction', '24:10', NO_VALUE],
+      [
+        'A part of this run is much faster than the whole. If the whole run was the race, give it its official distance to score it.',
+      ],
+    ])
+    expect(rows[1]).toHaveTextContent('5 km2 May 2026')
+  })
+
+  it('says how to mark a race when none is', async () => {
+    mockApi()
+    renderTrends(RACE_TIMES)
+    expect(await screen.findByText(/activity-analysis correct race/)).toBeInTheDocument()
   })
 })
 
@@ -1345,19 +1590,18 @@ describe('Trends copy, computed from the viewer’s own history', () => {
     return new Date(Date.UTC(2025, 0, 1 + i, 12)).toISOString().replace('.000Z', 'Z')
   }
 
+  const SAME_PACE = 'At the same pace, 6:15/km'
+
+  /** One card of the Fitness tab, once every chart on it has its data. */
   async function sectionNamed(name: string): Promise<HTMLElement> {
-    // Every chart has its data once the VO2max chart and the cadence slope
-    // section are both drawn; before then a section's copy is not final.
     await screen.findByRole('img', { name: 'VO2max' })
-    await screen.findByRole('heading', { name: 'Cadence slope' })
-    const section = (await screen.findByRole('heading', { name })).closest('section')
-    if (section === null) throw new Error(`no section headed "${name}"`)
-    return section
+    await screen.findByRole('img', { name: 'Aerobic decoupling' })
+    return cardNamed(name)
   }
 
   const NO_HEART_RATE = { hr_at_slow_bpm: null, hr_at_median_bpm: null, hr_at_fast_bpm: null } as const
 
-  it('says the heart rate record starts later, with the viewer’s counts, when the oldest runs carry none', async () => {
+  it('says the heart rate chart starts later, with the viewer’s counts, when the oldest runs have no fit', async () => {
     mockApi({
       trends: trendsFixture([
         ...[0, 1, 2].map((i) => trendPoint({ activity_id: `old-${String(i)}`, start_time_utc: day(i), ...NO_HEART_RATE })),
@@ -1365,13 +1609,29 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ]),
     })
     renderTrends()
-    const section = await sectionNamed('Heart rate at the reference paces')
+    const section = await sectionNamed(SAME_PACE)
     expect(section).toHaveTextContent(
-      'The heart rate record starts later than the history does: 3 of the 7 runs the fit covers carry no heart rate at all, and they are the oldest 3, so this chart begins where the recording does rather than where the training does. The cadence chart below it covers all 7 and so runs the full span.',
+      'The heart rate chart starts later than the history does: 3 of the 7 runs the fit covers have too little heart rate that read right to fit, and they are the oldest 3. The cadence chart covers all 7 and so runs the full span.',
     )
   })
 
-  it('names how many come first when a run without heart rate also falls later', async () => {
+  it('does not say that a single oldest run without a fit recorded no heart rate', async () => {
+    // Its watch may have read most of it wrong, which leaves the same nulls.
+    mockApi({
+      trends: trendsFixture([
+        trendPoint({ activity_id: 'a', start_time_utc: day(0), ...NO_HEART_RATE }),
+        trendPoint({ activity_id: 'b', start_time_utc: day(1) }),
+      ]),
+    })
+    renderTrends()
+    const section = await sectionNamed(SAME_PACE)
+    expect(section).toHaveTextContent(
+      '1 of the 2 runs the fit covers has too little heart rate that read right to fit, and it is the oldest.',
+    )
+    expect(section).not.toHaveTextContent(/recorded no heart rate/)
+  })
+
+  it('names how many come first when a run without a heart rate fit also falls later', async () => {
     mockApi({
       trends: trendsFixture([
         trendPoint({ activity_id: 'a', start_time_utc: day(0), ...NO_HEART_RATE }),
@@ -1381,15 +1641,15 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ]),
     })
     renderTrends()
-    const section = await sectionNamed('Heart rate at the reference paces')
+    const section = await sectionNamed(SAME_PACE)
     expect(section).toHaveTextContent(
-      '3 of the 4 runs the fit covers carry no heart rate at all, and the oldest 2 of them come before the first that does',
+      '3 of the 4 runs the fit covers have too little heart rate that read right to fit, and the oldest 2 of them come before the first with enough',
     )
     // One run carries no cadence, so the cadence chart does not cover all four.
     expect(section).not.toHaveTextContent(/covers all/)
   })
 
-  it('says nothing about a late start when the first run carries heart rate', async () => {
+  it('says nothing about a late start when the first run has a heart rate fit', async () => {
     mockApi({
       trends: trendsFixture([
         trendPoint({ activity_id: 'a', start_time_utc: day(0) }),
@@ -1397,8 +1657,8 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ]),
     })
     renderTrends()
-    const section = await sectionNamed('Heart rate at the reference paces')
-    expect(section).not.toHaveTextContent(/record starts later/)
+    const section = await sectionNamed(SAME_PACE)
+    expect(section).not.toHaveTextContent(/starts later than the history/)
   })
 
   it('states the raw step against the gap between the paces, or leaves the clause out', async () => {
@@ -1418,15 +1678,15 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ),
     })
     const { unmount } = renderTrends()
-    expect(await sectionNamed('Heart rate at the reference paces')).toHaveTextContent(
-      'faintly beneath them: run to run the quantity moves about 5 times further than the three paces are apart, so the raw lines would cross each other and say nothing.',
+    expect(await sectionNamed(SAME_PACE)).toHaveTextContent(
+      'the dots are each run at the middle pace: run to run the heart rate moves about 5 times further than the three paces are apart, so the raw lines would cross each other and say nothing.',
     )
     unmount()
 
     mockApi()
     renderTrends()
-    const section = await sectionNamed('Heart rate at the reference paces')
-    expect(section).toHaveTextContent("the median reference's own per-run values faintly beneath them. Lower over time")
+    const section = await sectionNamed(SAME_PACE)
+    expect(section).toHaveTextContent('the dots are each run at the middle pace. The three paces are')
     expect(section).not.toHaveTextContent(/times further/)
   })
 
@@ -1443,8 +1703,6 @@ describe('Trends copy, computed from the viewer’s own history', () => {
     expect(section).toHaveTextContent(
       `Over the 10 runs that carry both, the heart rate based estimate sits 50% above VDOT at the median, with a standard deviation of ${trimmedNumber(100 * Math.sqrt(0.1 / 9))} percentage points in that offset. The level also scales directly with the configured maximum heart rate`,
     )
-    // The 5 km comparison needs the backend's VDOT tables, so it is not stated.
-    expect(section).not.toHaveTextContent(/5 km/)
   })
 
   it('compares both estimates with Garmin’s own over the runs that pair, and states no seasonal swing', async () => {
@@ -1519,7 +1777,7 @@ describe('Trends copy, computed from the viewer’s own history', () => {
     expect(section).not.toHaveTextContent(/in the population the median/)
     expect(section).not.toHaveTextContent(/percentage points apart/)
     // The population itself still stays in the open.
-    expect(section).toHaveTextContent(/easy or steady runs of 40 minutes or more/i)
+    expect(section).toHaveTextContent('Easy and steady runs of 40 minutes or more')
   })
 
   it('states how far apart the all-out and easy medians are on the viewer’s history', async () => {
@@ -1535,7 +1793,7 @@ describe('Trends copy, computed from the viewer’s own history', () => {
     })
     renderTrends()
     expect(await sectionNamed('Aerobic decoupling')).toHaveTextContent(
-      'it measures the session rather than the athlete, and on this history the median all-out session and the median easy one are 1.5 percentage points apart.',
+      'it measures the session rather than the athlete: on this history the median all-out session and the median easy one are 1.5 percentage points apart.',
     )
   })
 
@@ -1559,7 +1817,7 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ),
     })
     renderTrends()
-    const section = await sectionNamed('Cadence slope')
+    const section = await sectionNamed(SAME_PACE)
     // The day number is a shift of the run index, so a trend on the index has the same t.
     const slopeT = Math.abs(linearTrend(twenty, twenty.map(slopeAt))?.t ?? Number.NaN)
     const levelT = Math.abs(linearTrend(twenty, twenty.map(levelAt))?.t ?? Number.NaN)
@@ -1588,7 +1846,7 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ),
     })
     renderTrends()
-    const section = await sectionNamed('Cadence slope')
+    const section = await sectionNamed(SAME_PACE)
     expect(section).toHaveTextContent(
       'Every one of the 20 runs that carry it takes the shared slope exactly, because their own slopes spread no further than their errors explain: it does not trend on this history.',
     )
@@ -1609,7 +1867,7 @@ describe('Trends copy, computed from the viewer’s own history', () => {
       ),
     })
     renderTrends()
-    const section = await sectionNamed('Cadence slope')
+    const section = await sectionNamed(SAME_PACE)
     expect(section).toHaveTextContent(/times its own standard error: it falls over this history\./)
     expect(section).not.toHaveTextContent(/not distinguishable/)
     expect(section).not.toHaveTextContent(/improvement/i)
@@ -1617,124 +1875,112 @@ describe('Trends copy, computed from the viewer’s own history', () => {
 })
 
 describe('Trends training load', () => {
-  function loadSection(): HTMLElement {
-    const heading = screen.getByRole('heading', { level: 2, name: 'Training load' })
-    const section = heading.closest('section')
-    if (section === null) throw new Error('the training load heading is not in a section')
-    return section
-  }
-
-  it('Trends shows the training load section', async () => {
-    mockApi()
-    renderTrends()
+  // The view asks for `runs=false`, so `runs` is empty and the weeks carry it.
+  it.each([
+    [[82, 20, 0], '10% of this load is estimated, where the watch read heart rate too low.'],
+    [[2, 0, 0], 'Under 1% of this load is estimated, where the watch read heart rate too low.'],
+    [[0, 0, 0], null],
+  ])('says behind the mark how much of the load is estimated, weeks holding %j', async (estimated, words) => {
+    const weeks = TRAINING_LOAD.weeks.map((week, i) => ({ ...week, trimp_estimated: estimated[i] ?? null }))
+    mockApi({ trainingLoad: { ...TRAINING_LOAD, weeks, runs: [] } })
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
-    const section = loadSection()
-    expect(within(section).getByText('Heart-rate TRIMP per week, with fitness and fatigue as weekly means')).toBeInTheDocument()
+    const about = await explanation('Training load')
+    if (words === null) expect(about).not.toHaveTextContent(/of this load is estimated/)
+    else expect(about.firstElementChild).toHaveTextContent(words)
+  })
+
+  const loadSection = () => cardNamed('Training load')
+
+  it('hands the chart the payload’s own series, and explains the load behind the control', async () => {
+    mockApi()
+    renderTrends(LOAD)
+    await screen.findByTestId('load-chart')
     // The chart is handed the payload's own series, untouched.
     const call = loadChartCalls.at(-1)
     expect(call?.weeks).toEqual(TRAINING_LOAD.weeks)
     expect(call?.days).toEqual(TRAINING_LOAD.days)
     // The collapsed note names the Swedish words and the two quantities.
-    const about = within(section).getByText('What this measures').closest('details')
-    expect(about).not.toBeNull()
-    expect(about?.textContent).toMatch(/kondition/)
-    expect(about?.textContent).toMatch(/trötthet/)
-    expect(about?.textContent).toMatch(/three runs a week/)
-    expect(about?.textContent).toMatch(/TRIMP measures the heart/)
+    const about = await explanation('Training load')
+    expect(about).toHaveTextContent(/kondition/)
+    expect(about).toHaveTextContent(/trötthet/)
+    expect(about).toHaveTextContent(/three runs a week/)
+    expect(about).toHaveTextContent(/It measures the heart, and distance measures the legs/)
+    // The mix is its own card, and explains itself there.
+    expect(about).not.toHaveTextContent(/zones 1-2/)
+    expect(await explanation('Heart-rate mix')).toHaveTextContent(/does not judge it/)
   })
 
-  it('draws the heart-rate mix of the same weeks under the load chart, with no advice', async () => {
+  it('draws the heart-rate mix of the same weeks beside the load, with no advice', async () => {
     mockApi()
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('zone-mix-chart')
-    const section = loadSection()
-    const mix = within(section).getByTestId('zone-mix')
-    expect(within(mix).getByRole('heading', { level: 3, name: 'Heart-rate mix' })).toBeInTheDocument()
-    expect(mix).toHaveTextContent('Minutes of runs and HIIT sessions per week in the estimated zones 1-2, 3 and 4-5')
+    const mix = cardNamed('Heart-rate mix')
+    expect(await explanation('Heart-rate mix')).toHaveTextContent(/^Minutes of runs and other cardio per week, in estimated zones\./)
     // The payload's own weeks and days, untouched, so it shares the load chart's axis.
     expect(zoneMixCalls.at(-1)?.weeks).toEqual(TRAINING_LOAD.weeks)
     expect(zoneMixCalls.at(-1)?.days).toEqual(TRAINING_LOAD.days)
-    // It follows the load chart in the section.
-    const load = within(section).getByTestId('load-chart')
-    expect(load.compareDocumentPosition(mix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(mix).not.toHaveTextContent(/too|should|target|more easy/i)
   })
 
-  it('says so when no week has estimated zones, rather than drawing an empty mix', async () => {
+  it('leaves out the mix when no week has estimated zones', async () => {
     mockApi({
       trainingLoad: { ...TRAINING_LOAD, weeks: TRAINING_LOAD.weeks.map((w) => ({ ...w, zone_minutes: null })) },
     })
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
-    const mix = within(loadSection()).getByTestId('zone-mix')
-    expect(mix).toHaveTextContent('No run has estimated heart-rate zones yet: they need a threshold estimate.')
-    expect(within(mix).queryByTestId('zone-mix-chart')).toBeNull()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Heart-rate mix' })).toBeNull()
   })
 
-  it('the figures use the latest complete week, not the current one', async () => {
-    mockApi()
-    renderTrends()
+  it('reads the figures from the last loaded day of the period, dated, per day', async () => {
+    mockApi({
+      trainingLoad: {
+        ...TRAINING_LOAD,
+        days: [
+          { ...TRAINING_LOAD.days[0]!, local_date: '2025-10-11', ctl: 41 },
+          ...TRAINING_LOAD.days,
+          { local_date: '2025-10-13', trimp: 0, trimp_running: 0, ctl: 43, atl: 51, form: -8, distance_m: 0, decayed: true },
+        ],
+      },
+    })
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
-    const section = loadSection()
-    // The week of 6 October, the latest with seven days; the week of 13
-    // October is three days in and is not read.
-    const figure = (label: string) => within(section).getByText(label).closest('div')
-    expect(figure('Fitness (CTL)')).toHaveTextContent('44')
-    expect(figure('Fatigue (ATL)')).toHaveTextContent('62')
-    expect(figure('Form')).toHaveTextContent('-17')
-    expect(section).toHaveTextContent(/week of 6 October 2025/)
-    expect(section).not.toHaveTextContent(/\b70\b/)
+    const figure = (label: string) => within(loadSection()).getByText(label).closest('div')
+    // Not the decayed day after it, nor any week's mean.
+    expect(figure('Fitness (CTL)')).toHaveTextContent('44.0per day, 12 October')
+    expect(figure('Fatigue (ATL)')).toHaveTextContent('58.0per day, 12 October')
+    expect(figure('Form')).toHaveTextContent('-14.0fitness less fatigue')
   })
 
-  it('says the figures are per day, while the lines are times seven', async () => {
-    mockApi()
-    renderTrends()
-    await screen.findByTestId('load-chart')
-    const section = loadSection()
-    for (const label of ['Fitness (CTL)', 'Fatigue (ATL)', 'Form']) {
-      expect(within(section).getByText(label).closest('div')).toHaveTextContent(/per day/)
-    }
-    expect(within(section).getByText('What this measures').closest('details')?.textContent).toMatch(/per-day means/)
-  })
-
-  it('does not read a week that runs past the end of the period', async () => {
-    // A custom period through Wednesday 8 October 2025: the week of 6
-    // October is stored with seven days, but four of them are after it.
-    mockApi()
-    renderTrends('/?period=custom&from=2025-09-01&to=2025-10-09')
-    await screen.findByTestId('load-chart')
-    expect(loadSection()).toHaveTextContent(/week of 29 September 2025/)
-  })
-
-  it('warns in the open that the days after the last loaded run assume no training', async () => {
+  it('warns in the open that the days after the last loaded session assume no training', async () => {
     mockApi({
       trainingLoad: {
         ...TRAINING_LOAD,
         decay_warning: 'The days after 2025-10-12 assume no training.',
         days: [
           ...TRAINING_LOAD.days,
-          { local_date: '2025-10-13', trimp: 0, ctl: 43, atl: 51, form: -8, distance_m: 0, distance_7d_m: 31000, decayed: true },
+          { local_date: '2025-10-13', trimp: 0, trimp_running: 0, ctl: 43, atl: 51, form: -8, distance_m: 0, decayed: true },
         ],
       },
     })
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
     const note = within(loadSection()).getByTestId('load-decay-warning')
-    expect(note).toHaveTextContent('No run loaded since 12 October 2025')
-    expect(note).toHaveTextContent('assume no training')
-    expect(note).toHaveTextContent('fatigue is understated if a run since then has not been loaded')
+    expect(note).toHaveTextContent(
+      'No run or other cardio loaded since 12 October 2025. The shaded days assume no training, so fatigue is too low if a session is missing.',
+    )
   })
 
   it('says nothing about decay when every day served is measured', async () => {
     mockApi()
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
     expect(within(loadSection()).queryByTestId('load-decay-warning')).toBeNull()
   })
 
   it('draws a period shorter than a week when its days carry TRIMP', async () => {
     mockApi({ trainingLoad: { ...TRAINING_LOAD, weeks: [] } })
-    renderTrends('/?period=custom&from=2025-10-10&to=2025-10-13')
+    renderTrends('/?period=custom&from=2025-10-10&to=2025-10-13&tab=load')
     expect(await screen.findByTestId('load-chart')).toBeInTheDocument()
   })
 
@@ -1749,16 +1995,17 @@ describe('Trends training load', () => {
         runs: [],
       },
     })
-    renderTrends()
-    await screen.findByRole('heading', { level: 2, name: 'Training load' })
-    const section = loadSection()
-    expect(await within(section).findByText('No run has a heart rate and a resting and maximum heart rate to weigh it by yet.')).toBeInTheDocument()
-    expect(within(section).queryByTestId('load-chart')).toBeNull()
+    renderTrends(LOAD)
+    await screen.findByText('No run or other cardio has a heart rate and a resting and maximum heart rate to weigh it by yet.')
+    expect(screen.queryByTestId('load-chart')).toBeNull()
+    // One notice for the tab, and no card.
+    expect(screen.getAllByRole('note')).toHaveLength(1)
+    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
   })
 
   it('asks for the period, through its last day, since the endpoint takes both dates inclusive', async () => {
     mockApi()
-    renderTrends('/?period=year_2025')
+    renderTrends('/?period=year_2025&tab=load')
     await screen.findByTestId('load-chart')
     const call = getMock.mock.calls.find(([path]) => path === '/api/training-load')
     expect(call?.[1]).toEqual({ params: { query: { from: '2025-01-01', to: '2025-12-31', runs: false } } })
@@ -1766,7 +2013,7 @@ describe('Trends training load', () => {
 
   it('asks for the whole history on all time, without the runs it never reads', async () => {
     mockApi()
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
     const call = getMock.mock.calls.find(([path]) => path === '/api/training-load')
     expect(call?.[1]).toEqual({ params: { query: { runs: false } } })
@@ -1783,13 +2030,12 @@ describe('Trends training load', () => {
       recorded_at: '2025-10-09T19:00:00Z',
     }
     mockApi({ athleteLog: { entries: [entry] } })
-    renderTrends('/?period=year_2025')
+    renderTrends('/?period=year_2025&tab=load')
     await screen.findByTestId('load-chart')
     const call = getMock.mock.calls.find(([path]) => path === '/api/athlete-log')
     expect(call?.[1]).toEqual({ params: { query: { from: '2025-01-01', to: '2025-12-31' } } })
-    expect(await within(loadSection()).findByTestId('load-log-caveat')).toHaveTextContent(
-      'A pattern across a handful of episodes is an anecdote, not a finding.',
-    )
+    const about = await explanation('Training load')
+    await waitFor(() => expect(about).toHaveTextContent('A few logged niggles are an anecdote, not a finding.'))
     expect(loadChartCalls.at(-1)?.entries).toEqual([entry])
   })
 
@@ -1807,17 +2053,16 @@ describe('Trends training load', () => {
     }
     const inside = { ...before, id: '2025-10-08-1', date: '2025-10-08', status: 'niggle' as const, severity: 3 }
     mockApi({ athleteLog: { entries: [before, inside] } })
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
-    expect(await within(loadSection()).findByTestId('load-log-caveat')).toBeInTheDocument()
-    expect(loadChartCalls.at(-1)?.entries).toEqual([inside])
+    await waitFor(() => expect(loadChartCalls.at(-1)?.entries).toEqual([inside]))
   })
 
   it('says nothing about marks when the period holds no entry', async () => {
     mockApi()
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
-    expect(within(loadSection()).queryByTestId('load-log-caveat')).toBeNull()
+    expect(await explanation('Training load')).not.toHaveTextContent(/anecdote/)
     expect(loadChartCalls.at(-1)?.entries).toEqual([])
   })
 
@@ -1827,17 +2072,16 @@ describe('Trends training load', () => {
     getMock.mockImplementation((path: string) =>
       path === '/api/athlete-log' ? Promise.resolve(errorResult('athlete_log.json does not validate', 503)) : served?.(path),
     )
-    renderTrends()
+    renderTrends(LOAD)
     await screen.findByTestId('load-chart')
     expect(await within(loadSection()).findByRole('alert')).toHaveTextContent(/athlete_log.json does not validate/)
   })
 
   it('names the period when the period has no TRIMP', async () => {
     mockApi({ trainingLoad: { measured_through: null, decay_warning: null, days: [], weeks: [], runs: [] } })
-    renderTrends('/?period=year_2025')
-    await screen.findByRole('heading', { level: 2, name: 'Training load' })
-    const reason = 'No run in this period has a heart rate and a resting and maximum heart rate to weigh it by.'
-    expect(await within(loadSection()).findByText(reason)).toBeInTheDocument()
+    renderTrends('/?period=year_2025&tab=load')
+    const reason = 'No run or other cardio in this period has a heart rate and a resting and maximum heart rate to weigh it by.'
+    expect(await screen.findByText(reason)).toBeInTheDocument()
   })
 
   it('renders a failed request as an alert inside the section', async () => {
@@ -1848,9 +2092,10 @@ describe('Trends training load', () => {
         ? Promise.resolve(errorResult('no training load table', 503))
         : served?.(path),
     )
-    renderTrends()
-    await screen.findByRole('heading', { level: 2, name: 'Training load' })
-    expect(await within(loadSection()).findByRole('alert')).toHaveTextContent(/no training load table/)
+    renderTrends(LOAD)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/no training load table/)
+    expect(loadSection()).toContainElement(alert)
   })
 })
 

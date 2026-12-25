@@ -1,25 +1,102 @@
-.none {
-  margin: 0;
-  color: var(--ink-dim);
+.session {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
 
-/* The description's disclosure: `PlanAssessment`'s row, hairline and chevron. */
+/* The kind's bar down the left of the day, the title and the figures, as
+   the session's dialog and the calendar's blocks draw it. */
+.hero {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-left: var(--space-3);
+}
+
+.when {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+.kind {
+  margin: 0;
+  color: var(--kind-ink);
+  font-size: var(--text-small);
+  font-weight: var(--weight-bold);
+}
+
+/* The last column is the target's, the widest value, `up to 167 bpm (Z2)`,
+   which takes what it needs before the other two share the rest. */
+.stats {
+  --stat-columns: minmax(min-content, 1fr) minmax(min-content, 1fr) auto;
+  --stat-column-gap: var(--space-3);
+
+  margin-top: var(--space-2);
+}
+
+/* With an estimated pace the figures are four: two by two on a phone, the
+   ceiling beside the pace it is likely to be run at, and one row where the
+   card holds them. */
+.stats[data-estimate] {
+  --stat-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Where `about 10:00/km` takes two lines, the row is two lines from the
+   start, so the figure arriving moves nothing under it. */
+@container (max-width: 18.5rem) {
+  .stats[data-estimate] dd[data-room] {
+    min-height: 2lh;
+  }
+}
+
+@container (min-width: 27rem) {
+  .stats[data-estimate] {
+    --stat-columns: minmax(min-content, 1fr) minmax(min-content, 1fr) auto auto;
+  }
+}
+
 .fold {
-  composes: why from './PlanAssessment.module.css';
+  composes: ruled last from './Fold.module.css';
 }
 
 .summary {
-  composes: summary from './PlanAssessment.module.css';
+  composes: summary from './Fold.module.css';
 }
 
 .body {
+  display: grid;
+  gap: var(--space-4);
   padding-top: var(--space-4);
+}
+
+.why {
+  display: grid;
+  gap: var(--space-3);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.whyTitle {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-body);
 }
 
 /*
  * A card is printed whole, so the description prints although it is
  * closed on screen: Chromium hides a closed `<details>`'s body through its
  * `::details-content` slot, which is made visible, and the chevron goes.
+ * The training rules print as the screen has them, except in the long PDF,
+ * which prints every explanation.
  */
 @media print {
   .fold::details-content {
@@ -28,6 +105,10 @@
   }
 
   .summary::after {
+    display: none;
+  }
+
+  :global(:root:not([data-plan-print='full'])) .fold:not([open]) .why {
     display: none;
   }
 }

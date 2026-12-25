@@ -17,7 +17,6 @@ const PROPS: PlanFitnessProps = {
     { day: day('2027-02-18'), ctl: 56, atl: 69, form: -13 },
     { day: day('2027-03-11'), ctl: 57, atl: 52, form: 5 },
   ],
-  start: { local_date: '2027-02-13', ctl: 44.0, atl: 61.5, form: -17.5 },
   raceMorning: { local_date: '2027-03-12', ctl: 43.1, atl: 37.0, form: 6.1 },
   bridgedFrom: [],
   planStartDay: day('2027-02-15'),
@@ -26,25 +25,41 @@ const PROPS: PlanFitnessProps = {
 }
 
 describe('PlanFitness', () => {
-  it('leads with race-morning form and fitness against the fitness it started from', () => {
-    const { container } = render(<PlanFitness {...PROPS} />)
-    const figures = Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
-    expect(figures).toEqual(['Form on race morning+6.1', 'Fitness on race morning43.1', 'Fitness on 13 Feb44.0'])
+  it('leads with the newest measured day, and what race morning is expected to bring under each', () => {
+    const latest = { local_date: '2027-02-13', ctl: 44, atl: 61.5, form: -17.5 }
+    const { container, rerender } = render(<PlanFitness {...PROPS} latest={latest} />)
+    const figures = () => Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
+    expect(figures()).toEqual([
+      'Fitness, 13 Feb44.043.1 expected on race morning',
+      'Fatigue, 13 Feb61.537.0 expected on race morning',
+      'Form, 13 Feb-17.5+6.1 expected on race morning',
+    ])
+    // With no day measured there is race morning alone.
+    rerender(<PlanFitness {...PROPS} />)
+    expect(figures()).toEqual([
+      'Fitness on race morning43.1expected',
+      'Fatigue on race morning37.0expected',
+      'Form on race morning+6.1expected',
+    ])
   })
 
-  it('leads with the latest whole measured week, before the race-morning figures', () => {
+  it('while the load is on its way holds its figures and its frame, though the version expects nothing', () => {
     const { container } = render(
-      <PlanFitness {...PROPS} latest={{ weekStart: '2027-02-08', ctl: 57.2, atl: 80.4, form: -23.2 }} />,
+      <PlanFitness
+        {...PROPS}
+        expected={[]}
+        measured={[]}
+        raceMorning={null}
+        measuredNote={{ text: 'Loading the fitness and fatigue.', loading: true }}
+      />,
     )
-    const figures = Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
-    expect(figures).toEqual([
-      'Fitness57.2week of 8 Feb',
-      "Fatigue80.4that week's mean",
-      'Form-23.2fitness less fatigue',
-      'Form on race morning+6.1',
-      'Fitness on race morning43.1',
-      'Fitness on 13 Feb44.0',
+    expect(Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)).toEqual([
+      'Fitness–',
+      'Fatigue–',
+      'Form–',
     ])
+    expect(screen.getByRole('img')).toBeInTheDocument()
+    expect(screen.getByText('Loading the fitness and fatigue.')).toHaveAttribute('role', 'status')
   })
 
   it('draws fitness and fatigue above form, measured and expected, and the race', () => {
@@ -74,7 +89,7 @@ describe('PlanFitness', () => {
   })
 
   it('draws the measured series alone for a version without the stamp, and says why', () => {
-    const { container } = render(<PlanFitness {...PROPS} expected={[]} start={null} raceMorning={null} />)
+    const { container } = render(<PlanFitness {...PROPS} expected={[]} raceMorning={null} />)
     expect(screen.getByRole('status')).toHaveTextContent(NO_EXPECTED_LOAD)
     expect(container.querySelectorAll('[data-mark="expected"]')).toHaveLength(0)
     expect(container.querySelectorAll('dl')).toHaveLength(0)
@@ -104,8 +119,8 @@ describe('PlanFitness', () => {
   })
 
   it('stands absent with neither series', () => {
-    render(<PlanFitness {...PROPS} expected={[]} measured={[]} start={null} raceMorning={null} measuredNote="Loading." />)
-    expect(screen.getByRole('note')).toHaveTextContent('No measured or expected fitness and fatigue over this plan. Loading.')
+    render(<PlanFitness {...PROPS} expected={[]} measured={[]} raceMorning={null} measuredNote={{ text: 'The load could not be loaded.', loading: false }} />)
+    expect(screen.getByRole('note')).toHaveTextContent('No measured or expected fitness and fatigue over this plan. The load could not be loaded.')
   })
 
   describe('the hover readout', () => {

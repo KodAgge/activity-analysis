@@ -1,13 +1,23 @@
 import { defineConfig, devices } from '@playwright/test'
-import { API_ORIGIN, API_PORT, STORE_ROOT, WEB_ORIGIN, WEB_PORT } from './tests/e2eServers'
+import {
+  API_ORIGIN,
+  API_PORT,
+  BUILT_DIR,
+  BUILT_ORIGIN,
+  BUILT_PORT,
+  STORE_ROOT,
+  WEB_ORIGIN,
+  WEB_PORT,
+} from './tests/e2eServers'
 
 /**
  * The end-to-end suite runs against the real thing: the real API server and
  * the real Vite dev server in front of it, over a store ingested from the
- * committed fixtures, `data/examples`. `webServer` below builds that store
- * and starts both servers, so `npm run test:e2e` from `web/` is the entire
- * command; nothing has to be running first, and every contributor's run
- * asserts the same five runs (see `docs/reference/test-fixtures.md`).
+ * committed fixtures, `data/examples`, and the built app for the one test
+ * that needs it. `webServer` below builds that store and starts them all,
+ * so `npm run test:e2e` from `web/` is the entire command; nothing has to be
+ * running first, and every contributor's run asserts the same five runs (see
+ * `docs/reference/test-fixtures.md`).
  *
  * The few things those five runs cannot show - a recurring route, which
  * takes several runs of one loop - are answered with `page.route` from
@@ -82,6 +92,16 @@ export default defineConfig({
       env: { ACTIVITY_ANALYSIS_API_URL: API_ORIGIN },
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
+    },
+    {
+      // The production build, for what only its bundled stylesheets show: a
+      // lazy chunk's CSS loads in another order there than in development
+      // (`territory.spec.ts`). Built afresh on every run, so never reused.
+      command: `npx vite build --outDir "${BUILT_DIR}" --emptyOutDir && npx vite preview --outDir "${BUILT_DIR}" --port ${String(BUILT_PORT)} --strictPort`,
+      url: BUILT_ORIGIN,
+      env: { ACTIVITY_ANALYSIS_API_URL: API_ORIGIN },
+      reuseExistingServer: false,
+      timeout: 120_000,
     },
   ],
 })

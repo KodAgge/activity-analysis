@@ -6,7 +6,9 @@ import { dataOrThrow, queries } from './queries'
 import type { components } from './schema'
 
 /**
- * Setting and removing how hard a run felt, the app's only writes.
+ * Setting and removing how hard a run felt: with a track run's lanes
+ * (`trackLanes.ts`), the app's only writes outside the planner
+ * (`planner/plannerApi.ts`).
  *
  * `PUT` and `DELETE /api/activities/{id}/effort` store the effort in the
  * athlete log through the same function `activity-analysis log effort`

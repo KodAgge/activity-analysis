@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from activity_analysis.plan.models import (
     EXPECTED_VDOT_START_TOLERANCE,
+    MAX_STOP_RULE_LENGTH,
     ChangeEntry,
     Checkpoint,
     HeartRateRange,
@@ -38,15 +39,18 @@ FIRST_MONDAY = date(2027, 2, 8)
 RACE_DATE = date(2027, 3, 13)
 
 
-def _session(week: int, offset: int, kind: str, name: str) -> dict[str, Any]:
+def _session(
+    week: int, offset: int, kind: str, name: str, distance_m: float = 5000.0
+) -> dict[str, Any]:
     return {
         "id": f"w{week}-{name}",
         "date": FIRST_MONDAY + timedelta(days=7 * (week - 1) + offset),
         "kind": kind,
         "title": name.title(),
         "description": "A synthetic session.",
-        "planned_distance_m": 5000.0,
+        "planned_distance_m": distance_m,
         "planned_duration_s": 1800.0,
+        "rules": ["single-run"] if kind == "long" else ["hard-sessions"] * (kind == "intervals"),
     }
 
 
@@ -54,6 +58,9 @@ def five_week_draft(**overrides: Any) -> PlanDraft:
     """A synthetic 5 km plan: weeks 1-3 and 5 detailed, week 4 an outline.
 
     Three 30 minute runs a detailed week, planned as 90 minutes of zone time.
+    It keeps every training rule: 15 km a week, 12 km in week 4, and 6 km
+    before the race. The fixture runs end months before it starts, so its first
+    week gives the reasons a return from a month off needs.
     """
     weeks: list[dict[str, Any]] = []
     for n in range(1, 6):
@@ -62,8 +69,8 @@ def five_week_draft(**overrides: Any) -> PlanDraft:
             last = "race" if n == 5 else "long"
             middle = "strides" if n == 5 else "intervals"
             sessions = [
-                _session(n, 1, "easy", "easy"),
-                _session(n, 3, middle, middle.replace("_", "-")),
+                _session(n, 1, "easy", "easy", 3000.0 if n == 5 else 5000.0),
+                _session(n, 3, middle, middle, 3000.0 if n == 5 else 5000.0),
                 _session(n, 5, last, last),
             ]
         weeks.append(
@@ -72,11 +79,14 @@ def five_week_draft(**overrides: Any) -> PlanDraft:
                 "phase": "base",
                 "focus": "Build easy volume",
                 # A detailed week goes as far as its sessions; an outline states it.
-                "planned_distance_m": None if n != 4 else 15000.0,
+                "planned_distance_m": None if n != 4 else 12000.0,
+                "long_run_m": None if n != 4 else 5000.0,
+                "hard_sessions": None if n != 4 else 1,
+                "rules": ["easy-share"],
                 "detailed": n != 4,
                 "sessions": sessions,
                 "planned_zone_minutes": [60.0, 20.0, 8.0, 2.0, 0.0],
-                "expected_vdot": 48.0,
+                "expected_vdot": 37.0,
                 "expected_garmin_vo2max": 50.0,
                 "load_note": "Keep the easy runs easy so the quality lands." if n != 4 else None,
             }
@@ -94,10 +104,19 @@ def five_week_draft(**overrides: Any) -> PlanDraft:
             "summary": "Close to the goal.",
             "estimate_s": 1540.0,
             "estimate_reasoning": "Recent efforts.",
-            "verdict": "possible",
+            "verdict": "unlikely",
             "citations": [{"label": "Prediction", "pointer": "/predictions/items/0"}],
+            "rules": ["verdict"],
         },
         "weeks": weeks,
+        "rule_exceptions": [
+            {
+                "rule": rule,
+                "week_start": FIRST_MONDAY,
+                "reason": "The first week back after months without a run",
+            }
+            for rule in ("single-run", "week-distance")
+        ],
     }
     data.update(overrides)
     return PlanDraft.model_validate(data)
@@ -447,7 +466,7 @@ def test_a_checkpoint_that_is_the_race_takes_its_time_from_the_result() -> None:
 
 
 def test_a_revision_must_time_a_trial_its_accepted_version_judged_done_without_one() -> None:
-    """The case behind "Run, no time" on the Plan view's Checkpoints card.
+    """The case behind "run, no time" on the Plan view's Key sessions card.
 
     The accepted version was written on the trial's own day, before
     ``result_time_s`` existed: it judged the trial done, with the time only
@@ -601,19 +620,6 @@ def test_an_estimate_may_be_omitted_from_the_model() -> None:
         PlanDraft.model_validate(data)
 
 
-def test_resolve_pointer_refuses_a_non_ascii_digit_as_an_index() -> None:
-    # "²".isdigit() is true and int("²") raises ValueError.
-    with pytest.raises(KeyError):
-        resolve_pointer({"a": [1, 2, 3]}, "/a/²")
-
-
-def test_check_reports_a_pointer_with_a_non_ascii_digit_as_unresolved() -> None:
-    data = five_week_draft().model_dump()
-    data["assessment"]["citations"][0]["pointer"] = "/predictions/items/²"
-    problems = _check(PlanDraft.model_validate(data))
-    assert any("/predictions/items/², which does not resolve" in p for p in problems)
-
-
 def test_check_refuses_a_checkpoint_naming_no_session() -> None:
     draft = five_week_draft(checkpoints=[{"session_id": "w9-trial", "description": "Time trial."}])
     assert "checkpoint names session w9-trial, which is not in the plan" in _check(draft)
@@ -725,6 +731,30 @@ def test_render_prints_a_strides_step_as_its_repeats_of_its_duration() -> None:
     assert "      strides: 4 x 0:20" in text.splitlines()
 
 
+def _with_stop_rule(draft: PlanDraft, rule: str | None, *weeks: int) -> PlanDraft:
+    """The draft with one stop rule on every session of the weeks given."""
+    data = draft.model_dump()
+    for n in weeks:
+        for session in data["weeks"][n]["sessions"]:
+            session["stop_rule"] = rule
+    return PlanDraft.model_validate(data)
+
+
+STOP_RULE = "Left calf: stop and walk home if it tightens."
+
+
+@pytest.mark.parametrize("rule", ["", "  \n", "x" * (MAX_STOP_RULE_LENGTH + 1)])
+def test_a_stop_rule_is_written_and_short(rule: str) -> None:
+    with pytest.raises(ValidationError):
+        _with_stop_rule(five_week_draft(), rule, 0)
+
+
+def test_render_prints_a_stop_rule_under_its_session_only() -> None:
+    draft = _with_stop_rule(five_week_draft(), STOP_RULE, 1)
+    text = render_version(_version(draft), "proposed")
+    assert text.splitlines().count(f"      Stop rule: {STOP_RULE}") == 3
+
+
 # The load and VO2max fields, their checks and their rendering.
 
 
@@ -734,6 +764,8 @@ def _stored_v4_json() -> dict[str, Any]:
     for week in data["weeks"]:
         for field in ("planned_zone_minutes", "expected_vdot", "expected_garmin_vo2max"):
             del week[field]
+        for session in week["sessions"]:
+            del session["stop_rule"]
     data["weeks"][0]["sessions"][0]["steps"] = [
         {"role": "work", "distance_m": 5000.0, "heart_rate": {"low_bpm": 140, "high_bpm": 150}}
     ]
@@ -750,6 +782,7 @@ def _stored_v4_json() -> dict[str, Any]:
 def test_a_version_without_the_new_fields_still_validates() -> None:
     version = PlanVersion.model_validate(_stored_v4_json())
     assert version.weeks[0].planned_zone_minutes is None
+    assert version.weeks[0].sessions[0].stop_rule is None
     assert version.provenance.lthr_bpm is None
     assert version.provenance.target_vdot is None
 
@@ -1240,3 +1273,40 @@ def test_a_revision_keeps_a_frozen_session_and_week_that_state_their_distance() 
     )
     through = date(2027, 2, 14)  # week 1 has ended
     assert _check(stored, _version(stored), through) == []
+
+
+@pytest.mark.parametrize("goal_id", ["rules", "method"])
+def test_check_refuses_a_goal_id_another_route_answers(goal_id: str) -> None:
+    data = five_week_draft().model_dump()
+    data["goal"]["goal_id"] = goal_id
+    problems = _check(PlanDraft.model_validate(data))
+    assert problems == [f"goal id {goal_id} is taken by the app; choose another"]
+
+
+def test_render_prints_exceptions_and_outlines_and_nothing_for_an_older_version() -> None:
+    reasons = [
+        {"rule": "checkpoint-5k", "week_start": None, "reason": "No free weekend"},
+        {"rule": "week-distance", "week_start": FIRST_MONDAY, "reason": "Back from a trip"},
+    ]
+    provenance = Provenance(
+        number=1,
+        revises=None,
+        created_at=datetime(2027, 2, 6, tzinfo=UTC),
+        data_through=None,
+        snapshot=[],
+    )
+
+    def rendered(draft: PlanDraft) -> list[str]:
+        version = PlanVersion(**draft.model_dump(), provenance=provenance)
+        return render_version(version, "proposed").splitlines()
+
+    lines = rendered(five_week_draft(rule_exceptions=reasons))
+    assert "Exception to checkpoint-5k: No free weekend" in lines
+    week = next(i for i, line in enumerate(lines) if line.startswith("Week 2027-02-08"))
+    assert "  Exception to week-distance: Back from a trip" in lines[week : week + 4]
+    assert "  Outline: long run 5 km, 1 hard session" in lines
+
+    data = five_week_draft(rule_exceptions=[]).model_dump()
+    data["weeks"][3] |= {"long_run_m": None, "hard_sessions": None}
+    older = rendered(PlanDraft.model_validate(data))
+    assert not any("Outline:" in line or "Exception" in line for line in older)

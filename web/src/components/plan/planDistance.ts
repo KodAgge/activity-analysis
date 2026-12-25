@@ -75,6 +75,19 @@ export function sessionDistance(session: Session): number | null {
 }
 
 /**
+ * A session's planned distance and duration, each its only step's own where
+ * the session states none, as a cross-training session of one step may not.
+ */
+export function sessionLength(session: Session): { distanceM: number | null; durationS: number | null } {
+  const [step, ...more] = session.steps
+  const only = more.length === 0 && step?.repeat === 1 ? step : undefined
+  return {
+    distanceM: sessionDistance(session) ?? only?.distance_m ?? null,
+    durationS: session.planned_duration_s ?? only?.duration_s ?? null,
+  }
+}
+
+/**
  * A week's planned running distance: a detailed week's running sessions'
  * summed, an outline week's the `planned_distance_m` it states, else null.
  */

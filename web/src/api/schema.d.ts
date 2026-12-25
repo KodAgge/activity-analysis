@@ -122,6 +122,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activities/{activity_id}/heart-rate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Heart Rate
+         * @description The heart rate the device recorded, for any sport, as ``streams`` serves a run's grid.
+         *
+         *     Canonical readings rather than the grid, which only runs have. That is
+         *     refused to ``streams`` because pauses and distance need the grid; one
+         *     sensor channel read against the clock does not. A run's wrong start, which
+         *     ``streams`` leaves out of ``hr_bpm``, is in here. Empty lists when the
+         *     activity recorded no heart rate.
+         */
+        get: operations["heart_rate_api_activities__activity_id__heart_rate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/activities/{activity_id}/streams": {
         parameters: {
             query?: never;
@@ -319,7 +345,7 @@ export interface paths {
         };
         /**
          * Fitness Populations
-         * @description Every Garmin reading's percentile in each population, and the latest one's bands.
+         * @description The band of each population Garmin's latest reading was placed in.
          *
          *     The bands are the bundled tables themselves, looked up at the sex and
          *     age the stored latest placement was read at, so a curve drawn from them
@@ -354,6 +380,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ceiling-paces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ceiling Paces
+         * @description The pace likely to keep heart rate under each ceiling the recent runs cover.
+         */
+        get: operations["ceiling_paces_api_ceiling_paces_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/training-load": {
         parameters: {
             query?: never;
@@ -363,7 +409,12 @@ export interface paths {
         };
         /**
          * Training Load
-         * @description Daily load and per-run load within inclusive local dates, both optional.
+         * @description Daily load and each session's load within inclusive local dates, both optional.
+         *
+         *     The load counts runs, and tennis and the other racket sports, cycling,
+         *     rowing, swimming, cross-country skiing, HIIT, the cardio machines and
+         *     Garmin's Cardio mode. Any other sport adds nothing. `trimp_running` is the
+         *     runs' part of it.
          */
         get: operations["training_load_api_training_load_get"];
         put?: never;
@@ -386,6 +437,26 @@ export interface paths {
          * @description Every model's prediction at each distance, or why there are none.
          */
         get: operations["predictions_api_predictions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/predictions/races": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prediction Scorecard
+         * @description What the race-day number was the day before each race, against the result.
+         */
+        get: operations["prediction_scorecard_api_predictions_races_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -532,7 +603,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/plans/{goal_id}": {
+    "/api/plans/rules": {
         parameters: {
             query?: never;
             header?: never;
@@ -540,10 +611,50 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Plan
-         * @description 404 for an id that is not a goal id, before any path is built from it.
+         * Plan Rules
+         * @description The training rules every plan is checked against, and their sources.
+         *
+         *     Declared before the goal route, which would otherwise read ``rules`` as a
+         *     goal id. A plan names rules by id only, so a client joins the two.
          */
+        get: operations["plan_rules_api_plans_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{goal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plan */
         get: operations["plan_api_plans__goal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{goal_id}/odds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Plan Odds
+         * @description The odds of reaching the target on each day up to ``version``'s last.
+         */
+        get: operations["plan_odds_api_plans__goal_id__odds_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -622,6 +733,216 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activities/{activity_id}/track-lanes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Track Lanes
+         * @description A track run's lanes and what they do. 404 for any other activity, 503 naming an
+         *     unreadable corrections file.
+         */
+        get: operations["track_lanes_api_activities__activity_id__track_lanes_get"];
+        /**
+         * Set Track Lanes
+         * @description Sets the average lane of a track run's reps, and of the rest between them.
+         *
+         *     404 for an activity that is not a track run, 422 for a lane outside 1 to 8
+         *     in halves or one the run cannot be corrected by, 503 naming an unreadable
+         *     corrections file.
+         */
+        put: operations["set_track_lanes_api_activities__activity_id__track_lanes_put"];
+        post?: never;
+        /**
+         * Clear Track Lanes
+         * @description Removes a run's lanes, so the next ``recompute`` restores the watch's distance.
+         *
+         *     404 when it has none, 503 naming an unreadable corrections file. Like
+         *     ``correct lanes --clear``, it takes the id of a run no longer in the store.
+         */
+        delete: operations["clear_track_lanes_api_activities__activity_id__track_lanes_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activities/{activity_id}/track-lanes/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Track Lane Records
+         * @description The records that saving these lanes, or removing the lanes, would touch.
+         *
+         *     Read before a save, so the app can warn. Judged from the stored records
+         *     and the sums ``recompute`` stored in ``track_runs``: the exact new times
+         *     are the next ``recompute``'s. 404 for an activity that is not a track run,
+         *     422 for lanes ``PUT`` would refuse, 503 naming an unreadable corrections
+         *     file.
+         */
+        get: operations["track_lane_records_api_activities__activity_id__track_lanes_records_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Planner Status
+         * @description Whether a key is set up; read on every request, so a key added later needs no restart.
+         */
+        get: operations["planner_status_api_planner_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planner/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Session
+         * @description A new, empty conversation. 503 without a key, saying where one goes.
+         *
+         *     The body is ``{}``: a JSON body makes a browser ask before another site
+         *     sends the request, so a page elsewhere cannot crowd out the athlete's
+         *     conversation by opening new ones.
+         */
+        post: operations["create_session_api_planner_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planner/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_api_planner_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planner/sessions/{session_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Message
+         * @description Send the athlete's message and stream the turn's events until ``turn_end``.
+         *
+         *     The turn runs on whether or not the response is read to its end, so a
+         *     closed tab loses nothing: ``GET /events`` picks it up again. 409 while
+         *     the last turn still runs, or once the session reached its round cap.
+         */
+        post: operations["send_message_api_planner_sessions__session_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/planner/sessions/{session_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow Events
+         * @description The session's events from ``after`` on, following a running turn to its end.
+         */
+        get: operations["follow_events_api_planner_sessions__session_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{goal_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Plan
+         * @description Accept the version the button was on, as ``plan accept``, and rewrite the phone snapshot.
+         *
+         *     404 for an unknown goal; 409 when that version is not the pending one any
+         *     longer, when nothing is pending, or when the goal is finished.
+         */
+        post: operations["accept_plan_api_plans__goal_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/plans/{goal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Plan
+         * @description Reject the version the button was on, as ``plan reject``. 404 and 409 as accept.
+         */
+        post: operations["reject_plan_api_plans__goal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -636,6 +957,8 @@ export interface components {
             derived_absent_reason: string | null;
             reclassification: components["schemas"]["Reclassification"] | null;
             route: components["schemas"]["ActivityRoute"] | null;
+            /** Trimp */
+            trimp: number | null;
         };
         /**
          * ActivityLaps
@@ -671,18 +994,26 @@ export interface components {
             recorded_sport: string | null;
             /** Sub Sport */
             sub_sport: string | null;
+            /** Surface */
+            surface: ("road" | "track" | "treadmill") | null;
             /** Name */
             name: string | null;
             /** Distance M */
             distance_m: number | null;
             /** Recorded Distance M */
             recorded_distance_m: number | null;
+            /** Rep Lane */
+            rep_lane: number | null;
+            /** Rest Lane */
+            rest_lane: number | null;
             /** Elapsed Time S */
             elapsed_time_s: number | null;
             /** Timer Time S */
             timer_time_s: number | null;
             /** Moving Time S */
             moving_time_s: number | null;
+            /** Session Time S */
+            session_time_s: number | null;
             /** Ascent M */
             ascent_m: number | null;
             /** Descent M */
@@ -756,8 +1087,8 @@ export interface components {
          * @description The route one activity belongs to, seen from the activity's own side.
          *
          *     Null on ``ActivityDetail`` for a run in no route and for a non-running
-         *     activity: ``analysis.routes`` only ever considers outdoor GPS runs, so
-         *     neither case has a row to project.
+         *     activity: ``analysis.routes`` only ever considers outdoor GPS runs off
+         *     the track, so neither case has a row to project.
          */
         ActivityRoute: {
             /** Route Id */
@@ -794,18 +1125,26 @@ export interface components {
             recorded_sport: string | null;
             /** Sub Sport */
             sub_sport: string | null;
+            /** Surface */
+            surface: ("road" | "track" | "treadmill") | null;
             /** Name */
             name: string | null;
             /** Distance M */
             distance_m: number | null;
             /** Recorded Distance M */
             recorded_distance_m: number | null;
+            /** Rep Lane */
+            rep_lane: number | null;
+            /** Rest Lane */
+            rest_lane: number | null;
             /** Elapsed Time S */
             elapsed_time_s: number | null;
             /** Timer Time S */
             timer_time_s: number | null;
             /** Moving Time S */
             moving_time_s: number | null;
+            /** Session Time S */
+            session_time_s: number | null;
             /** Ascent M */
             ascent_m: number | null;
             /** Descent M */
@@ -877,7 +1216,7 @@ export interface components {
          *     The stored ``activity_tracks`` row, as ``recompute`` wrote it: at most
          *     200 positions in recorded order, within the row's ``tolerance_m`` of every
          *     recorded fix, which is 0.5% of the track's own extent, at least 1 m,
-         *     unless the 200-point cap coarsened it. For drawing a card's route, never
+         *     unless the 200-point cap coarsened it. For drawing a row's route, never
          *     for measuring one.
          *     See docs/reference/math/tracks.md.
          */
@@ -923,6 +1262,26 @@ export interface components {
              * @default []
              */
             citations: components["schemas"]["Citation"][];
+            /**
+             * Rules
+             * @default []
+             */
+            rules: string[];
+        };
+        /**
+         * AssistantEvent
+         * @description Claude's text of one reply, whole.
+         */
+        AssistantEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "assistant";
+            /** Text */
+            text: string;
         };
         /**
          * Athlete
@@ -962,6 +1321,8 @@ export interface components {
             areas: components["schemas"]["BasemapArea"][];
             /** Attribution */
             attribution: string;
+            /** Sprites */
+            sprites: string[];
         };
         /**
          * BasemapArea
@@ -1045,6 +1406,36 @@ export interface components {
              */
             recorded_at: string;
         };
+        /**
+         * CeilingPace
+         * @description The speed likely to keep heart rate at or under one whole bpm.
+         */
+        CeilingPace: {
+            /** Ceiling Bpm */
+            ceiling_bpm: number;
+            /** Speed Mps */
+            speed_mps: number;
+            /** Long Speed Mps */
+            long_speed_mps: number | null;
+        };
+        /**
+         * CeilingPaces
+         * @description What a plan's heart rate ceiling is likely to be run at, for each bpm the runs cover.
+         *
+         *     An estimate from the athlete's own easy and steady outdoor runs, never a
+         *     target. ``items`` is empty, ``newest_run_date`` null and the counts 0 with
+         *     too few of them.
+         */
+        CeilingPaces: {
+            /** Newest Run Date */
+            newest_run_date: string | null;
+            /** Runs */
+            runs: number;
+            /** Long Runs */
+            long_runs: number;
+            /** Items */
+            items: components["schemas"]["CeilingPace"][];
+        };
         /** ChangeEntry */
         ChangeEntry: {
             /** Title */
@@ -1105,15 +1496,51 @@ export interface components {
             notes?: string | null;
         };
         /**
+         * CostEvent
+         * @description The session's running cost in US dollars at list prices, after each request.
+         */
+        CostEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "cost";
+            /** Cost Usd */
+            cost_usd: number;
+            /** Rounds */
+            rounds: number;
+        };
+        /**
+         * CurrentPredictions
+         * @description ``Predictions`` with the race-day number.
+         *
+         *     Apart from it because the training plan's context validates against
+         *     ``Predictions``: a plan is written and judged on the smoothed series.
+         */
+        CurrentPredictions: {
+            /** Items */
+            items: components["schemas"]["Prediction"][];
+            /** Insufficient Data */
+            insufficient_data: boolean;
+            /** Reason */
+            reason: string | null;
+            race_day: components["schemas"]["RaceDay"];
+        };
+        /**
          * DecouplingOut
          * @description One run's aerobic decoupling and the two halves it compares.
          *
-         *     The halves are halves of the seconds carrying both speed and heart rate,
-         *     not of elapsed time; see docs/reference/math/efficiency.md.
+         *     The halves are halves of the seconds carrying both speed and heart rate
+         *     after the first ten minutes of moving time, not of elapsed time; see
+         *     docs/reference/math/efficiency.md.
          */
         DecouplingOut: {
             /** Decoupling Pct */
             decoupling_pct: number;
+            /** Compared From T S */
+            compared_from_t_s: number | null;
             /** First Half Speed Mps */
             first_half_speed_mps: number;
             /** Second Half Speed Mps */
@@ -1137,10 +1564,7 @@ export interface components {
             /** Tags */
             tags: components["schemas"]["ActivityTag"][];
             decoupling: components["schemas"]["DecouplingOut"] | null;
-            /** Decoupling Absent Reason */
-            decoupling_absent_reason: string | null;
-            /** Spike Absent Reason */
-            spike_absent_reason: string | null;
+            hr_misreading: components["schemas"]["HrMisreading"] | null;
         };
         /**
          * DeviceVo2maxPercentile
@@ -1157,19 +1581,6 @@ export interface components {
             percentile: number;
             /** Beyond */
             beyond: string | null;
-        };
-        /**
-         * DeviceVo2maxPercentileDay
-         * @description One Garmin reading's day and where it sits in each population covering the athlete then.
-         */
-        DeviceVo2maxPercentileDay: {
-            /**
-             * Calendar Date
-             * Format: date
-             */
-            calendar_date: string;
-            /** Items */
-            items: components["schemas"]["DeviceVo2maxPercentile"][];
         };
         /**
          * DeviceVo2maxPercentiles
@@ -1213,16 +1624,11 @@ export interface components {
         };
         /**
          * DeviceVo2maxPopulations
-         * @description Garmin's readings in the bundled populations over time, and the latest reading's bands.
-         *
-         *     Served apart from ``Fitness`` because the plan snapshot embeds that
-         *     response, and a dated band shows the day it steps, which is a birthday.
+         * @description The bundled bands Garmin's latest reading was placed in, which the curves are drawn from.
          */
         DeviceVo2maxPopulations: {
             /** Bands */
             bands: components["schemas"]["Vo2maxBand"][];
-            /** Days */
-            days: components["schemas"]["DeviceVo2maxPercentileDay"][];
         };
         /**
          * DistributionReferences
@@ -1260,6 +1666,8 @@ export interface components {
             utc_offset_s: number | null;
             /** Is Indoor */
             is_indoor: boolean | null;
+            /** Surface */
+            surface: ("road" | "track" | "treadmill") | null;
             /** Distance M */
             distance_m: number | null;
             /** Moving Time S */
@@ -1326,6 +1734,18 @@ export interface components {
             /** Items */
             items: components["schemas"]["RunEffort"][];
         };
+        /** ErrorEvent */
+        ErrorEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "error";
+            /** Message */
+            message: string;
+        };
         /**
          * ExpectedLoad
          * @description Fitness, fatigue and form carried from the last measured day through the planned load.
@@ -1379,6 +1799,33 @@ export interface components {
             local_date: string;
             /** Time S */
             time_s: number;
+        };
+        /**
+         * ExpectedRaceTime
+         * @description A straight line from the version's estimate to race day, or why there is none.
+         */
+        ExpectedRaceTime: {
+            /** Points */
+            points: components["schemas"]["ExpectedRaceTimePoint"][];
+            /** Missing */
+            missing: ("written_after_race" | "newcomer" | "no_estimate") | null;
+        };
+        /**
+         * ExpectedRaceTimePoint
+         * @description What the athlete could race the goal distance in on a day, and the range around it.
+         */
+        ExpectedRaceTimePoint: {
+            /**
+             * Local Date
+             * Format: date
+             */
+            local_date: string;
+            /** Time S */
+            time_s: number;
+            /** Low S */
+            low_s: number;
+            /** High S */
+            high_s: number;
         };
         /**
          * Fitness
@@ -1443,6 +1890,39 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /**
+         * GoalOdds
+         * @description The odds of reaching a goal's target, per day from the goal's first version.
+         */
+        GoalOdds: {
+            /** Points */
+            points: components["schemas"]["GoalOddsPoint"][];
+            /** Reason */
+            reason: string | null;
+            races: components["schemas"]["RacesAgainstTrend"] | null;
+        };
+        /**
+         * GoalOddsPoint
+         * @description The odds of the goal on one day, from what was known that day.
+         */
+        GoalOddsPoint: {
+            /**
+             * Local Date
+             * Format: date
+             */
+            local_date: string;
+            /** Version */
+            version: number;
+            /** Target Time S */
+            target_time_s: number;
+            /**
+             * Race Date
+             * Format: date
+             */
+            race_date: string;
+            /** Probability */
+            probability: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1481,6 +1961,66 @@ export interface components {
             /** High Bpm */
             high_bpm: number;
         };
+        /**
+         * HeartRateTrace
+         * @description An activity's heart rate as the device recorded it, column-major.
+         *
+         *     The canonical readings, irregularly spaced and in recorded order, for the
+         *     sports that have no 1 Hz grid.
+         */
+        HeartRateTrace: {
+            /** Activity Id */
+            activity_id: string;
+            /** T S */
+            t_s: number[];
+            /** Hr Bpm */
+            hr_bpm: (number | null)[];
+        };
+        /**
+         * HrMisreading
+         * @description The wrong heart rate a run starts with, and the step that shows it.
+         *
+         *     From the run's first second to ``end_t_s``. Every served figure but the
+         *     training load leaves those seconds out; see
+         *     docs/reference/math/hr-misreadings.md.
+         */
+        HrMisreading: {
+            /** End T S */
+            end_t_s: number;
+            /** Step T S */
+            step_t_s: number;
+            /** Rise S */
+            rise_s: number;
+            /** Hr Before Bpm */
+            hr_before_bpm: number;
+            /** Hr After Bpm */
+            hr_after_bpm: number;
+            /** Speed Before Mps */
+            speed_before_mps: number | null;
+            /** Speed After Mps */
+            speed_after_mps: number | null;
+            /** Cadence Before Spm */
+            cadence_before_spm: number | null;
+            /** Cadence After Spm */
+            cadence_after_spm: number | null;
+            /** Trimp */
+            trimp: number | null;
+            /** Trimp Estimated */
+            trimp_estimated: number | null;
+        };
+        /**
+         * Lanes
+         * @description The average lane a track run's reps were run in, and the one its rest was.
+         */
+        Lanes: {
+            /** Rep Lane */
+            rep_lane: number;
+            /**
+             * Rest Lane
+             * @default 7.5
+             */
+            rest_lane: number;
+        };
         /** Lap */
         Lap: {
             /** Lap Index */
@@ -1494,8 +2034,12 @@ export interface components {
             trigger: string | null;
             /** Elapsed Time S */
             elapsed_time_s: number | null;
+            /** Moving Time S */
+            moving_time_s: number | null;
             /** Distance M */
             distance_m: number | null;
+            /** Moving Distance M */
+            moving_distance_m: number | null;
             /** Avg Speed Mps */
             avg_speed_mps: number | null;
             /** Avg Hr Bpm */
@@ -1515,8 +2059,8 @@ export interface components {
          * LoadDay
          * @description One local day of training load, zero on a rest day.
          *
-         *     A day after the last loaded run's day is ``decayed``: it assumes no
-         *     training, so fatigue is understated on it if a run since then has not
+         *     A day after the last loaded session's day is ``decayed``: it assumes no
+         *     training, so fatigue is understated on it if a session since then has not
          *     been loaded.
          */
         LoadDay: {
@@ -1527,6 +2071,8 @@ export interface components {
             local_date: string;
             /** Trimp */
             trimp: number;
+            /** Trimp Running */
+            trimp_running: number | null;
             /** Ctl */
             ctl: number;
             /** Atl */
@@ -1535,8 +2081,6 @@ export interface components {
             form: number;
             /** Distance M */
             distance_m: number;
-            /** Distance 7D M */
-            distance_7d_m: number;
             /** Decayed */
             decayed: boolean;
         };
@@ -1571,6 +2115,10 @@ export interface components {
             days: number;
             /** Trimp */
             trimp: number;
+            /** Trimp Running */
+            trimp_running: number | null;
+            /** Trimp Estimated */
+            trimp_estimated: number | null;
             /** Ctl Mean */
             ctl_mean: number;
             /** Atl Mean */
@@ -1583,6 +2131,23 @@ export interface components {
             decayed_days: number;
             /** Zone Minutes */
             zone_minutes: number[] | null;
+        };
+        /**
+         * LongestRun
+         * @description The longest run of the current week, against the 30 days before it.
+         *
+         *     See ``queries.longest_run_between`` for the choice and
+         *     docs/reference/math/single-run-spike.md for the ratio.
+         */
+        LongestRun: {
+            /** Activity Id */
+            activity_id: string;
+            /** Distance M */
+            distance_m: number | null;
+            /** Longest Prior 30D M */
+            longest_prior_30d_m: number | null;
+            /** Longest Prior 30D Ratio */
+            longest_prior_30d_ratio: number | null;
         };
         /** Outcome */
         Outcome: {
@@ -1615,13 +2180,14 @@ export interface components {
             zone_boundaries_bpm: number[];
             streak: components["schemas"]["Streak"];
             consistency: components["schemas"]["Consistency"];
+            last_four_weeks: components["schemas"]["RecentVolume"];
             /** First Run Local Date */
             first_run_local_date: string | null;
             /** Last Run Local Date */
             last_run_local_date: string | null;
             /** Last Activity Local Date */
             last_activity_local_date: string | null;
-            this_week_spike: components["schemas"]["WeekSpike"] | null;
+            this_week_longest_run: components["schemas"]["LongestRun"] | null;
         };
         /**
          * PeriodBucket
@@ -1639,6 +2205,26 @@ export interface components {
             distance_m: number;
             /** Moving Time S */
             moving_time_s: number;
+        };
+        /**
+         * PlanDecision
+         * @description What an Accept or Reject button did: the version and the status it now has.
+         *
+         *     ``snapshot`` is the line ``plan accept`` prints about the phone snapshot,
+         *     or null when no snapshot folder is set and nothing was written.
+         */
+        PlanDecision: {
+            /** Goal Id */
+            goal_id: string;
+            /** Number */
+            number: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "proposed" | "accepted" | "superseded" | "rejected" | "withdrawn";
+            /** Snapshot */
+            snapshot: string | null;
         };
         /**
          * PlanDetail
@@ -1686,6 +2272,19 @@ export interface components {
             pending_version: number | null;
         };
         /**
+         * PlanVerdict
+         * @description The version an Accept or Reject button was pressed on.
+         *
+         *     The decision applies only while that version is still the goal's pending
+         *     one, so a proposal written after the page was drawn is never decided
+         *     unseen. A JSON body also makes a browser ask before sending the request
+         *     from another site, which a bodiless POST would not.
+         */
+        PlanVerdict: {
+            /** Version */
+            version: number;
+        };
+        /**
          * PlanVersion
          * @description The stored version: a draft plus what the CLI stamped on it.
          */
@@ -1710,6 +2309,11 @@ export interface components {
              * @default []
              */
             checkpoints: components["schemas"]["Checkpoint"][];
+            /**
+             * Rule Exceptions
+             * @default []
+             */
+            rule_exceptions: components["schemas"]["RuleException"][];
             result?: components["schemas"]["RaceResult"] | null;
             provenance: components["schemas"]["Provenance"];
         };
@@ -1725,6 +2329,63 @@ export interface components {
             plan: components["schemas"]["PlanVersion"];
             /** Expected Prediction */
             expected_prediction: components["schemas"]["ExpectedPredictionPoint"][];
+            expected_race_time: components["schemas"]["ExpectedRaceTime"];
+        };
+        /**
+         * PlannerMessage
+         * @description What the athlete wrote.
+         */
+        PlannerMessage: {
+            /** Text */
+            text: string;
+        };
+        /**
+         * PlannerSession
+         * @description A conversation as the panel restores it: every event but the text deltas.
+         *
+         *     ``next_seq`` is where ``GET .../events?after=`` picks up a turn still
+         *     running. ``cost_usd`` is at list prices, so an estimate of what the key
+         *     is billed.
+         */
+        PlannerSession: {
+            /** Session Id */
+            session_id: string;
+            /** Events */
+            events: (components["schemas"]["UserEvent"] | components["schemas"]["ThinkingEvent"] | components["schemas"]["TextDeltaEvent"] | components["schemas"]["AssistantEvent"] | components["schemas"]["ToolStartEvent"] | components["schemas"]["ToolEvent"] | components["schemas"]["ProposalEvent"] | components["schemas"]["CostEvent"] | components["schemas"]["ErrorEvent"] | components["schemas"]["TurnEndEvent"])[];
+            /** Next Seq */
+            next_seq: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Rounds */
+            rounds: number;
+            /** Round Cap */
+            round_cap: number;
+            /** Busy */
+            busy: boolean;
+            /** Closed */
+            closed: boolean;
+        };
+        /**
+         * PlannerStart
+         * @description A new conversation's request body: empty, and JSON for the reason ``PlanVerdict`` is.
+         */
+        PlannerStart: Record<string, never>;
+        /**
+         * PlannerStatus
+         * @description Whether the planning chat can run, and why not.
+         *
+         *     ``available`` is false without a usable API key; ``reason`` then says
+         *     where one goes. The key itself is never served.
+         */
+        PlannerStatus: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Model */
+            model: string;
+            /** Round Cap */
+            round_cap: number;
         };
         /**
          * Plans
@@ -1755,6 +2416,7 @@ export interface components {
             distance_m: number;
             /** Points */
             points: components["schemas"]["PredictionHistoryPoint"][];
+            race_day: components["schemas"]["RaceDay"];
         };
         /**
          * PredictionHistoryPoint
@@ -1789,22 +2451,6 @@ export interface components {
             ordinary_runs_low_s: number | null;
             /** Ordinary Runs High S */
             ordinary_runs_high_s: number | null;
-        };
-        /**
-         * Predictions
-         * @description Race predictions, or an explicit statement that there are none.
-         *
-         *     ``insufficient_data`` with a ``reason`` is a real state rather than an
-         *     empty list, because the alternative is extrapolating from a single effort
-         *     and presenting the result as a prediction.
-         */
-        Predictions: {
-            /** Items */
-            items: components["schemas"]["Prediction"][];
-            /** Insufficient Data */
-            insufficient_data: boolean;
-            /** Reason */
-            reason: string | null;
         };
         /**
          * Progression
@@ -1856,6 +2502,23 @@ export interface components {
             contains_jump: boolean | null;
             age_grade: components["schemas"]["AgeGrade"] | null;
         };
+        /**
+         * ProposalEvent
+         * @description ``propose_draft`` stored a version, which the Plan view shows with its buttons.
+         */
+        ProposalEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "proposal";
+            /** Goal Id */
+            goal_id: string;
+            /** Number */
+            number: number;
+        };
         /** Provenance */
         Provenance: {
             /** Number */
@@ -1882,6 +2545,60 @@ export interface components {
             /** Estimate Vdot */
             estimate_vdot?: number | null;
             expected_load?: components["schemas"]["ExpectedLoad"] | null;
+            /** Rules Version */
+            rules_version?: number | null;
+        };
+        /**
+         * RaceDay
+         * @description What the athlete could race today, and what that rests on.
+         */
+        RaceDay: {
+            run: components["schemas"]["RaceDayRun"] | null;
+            /** Max Distance M */
+            max_distance_m: number;
+            /** Races */
+            races: number;
+            /** Races Needed */
+            races_needed: number;
+            /** Times */
+            times: components["schemas"]["RaceDayTime"][];
+        };
+        /**
+         * RaceDayRun
+         * @description The run the race-day number is: the best of the last 90 days by VDOT.
+         */
+        RaceDayRun: {
+            /** Activity Id */
+            activity_id: string;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /** Utc Offset S */
+            utc_offset_s: number | null;
+            /** Distance M */
+            distance_m: number;
+            /** Elapsed Time S */
+            elapsed_time_s: number;
+            /** Is Uncorrected Track */
+            is_uncorrected_track: boolean;
+        };
+        /**
+         * RaceDayTime
+         * @description What a race would take today at one distance.
+         */
+        RaceDayTime: {
+            /** Distance M */
+            distance_m: number;
+            /** Predicted Time S */
+            predicted_time_s: number;
+            /** Low S */
+            low_s: number | null;
+            /** High S */
+            high_s: number | null;
+            /** From Best Run */
+            from_best_run: boolean;
         };
         /**
          * RaceModel
@@ -1910,6 +2627,61 @@ export interface components {
              * @default
              */
             note: string;
+        };
+        /**
+         * RaceScore
+         * @description One race: the race-day number the day before it, and the result.
+         */
+        RaceScore: {
+            /** Activity Id */
+            activity_id: string;
+            /**
+             * Start Time Utc
+             * Format: date-time
+             */
+            start_time_utc: string;
+            /** Utc Offset S */
+            utc_offset_s: number | null;
+            /** Distance M */
+            distance_m: number | null;
+            /** Result S */
+            result_s: number | null;
+            /** Predicted Time S */
+            predicted_time_s: number | null;
+            /** From Best Run */
+            from_best_run: boolean | null;
+            /** Has Much Faster Part */
+            has_much_faster_part: boolean;
+        };
+        /**
+         * RaceScorecard
+         * @description Every run marked as a race, newest first.
+         */
+        RaceScorecard: {
+            /** Races */
+            races: components["schemas"]["RaceScore"][];
+        };
+        /**
+         * RacesAgainstTrend
+         * @description How past races went against the best-efforts series the day before.
+         */
+        RacesAgainstTrend: {
+            /** Races */
+            races: number;
+            /** Ahead */
+            ahead: number;
+        };
+        /**
+         * RecentVolume
+         * @description The current week and the three before it.
+         *
+         *     See ``analysis.volume_change`` for the two spans and
+         *     docs/reference/math/volume-change.md for where they end.
+         */
+        RecentVolume: {
+            /** Distance M */
+            distance_m: number;
+            change: components["schemas"]["VolumeChange"] | null;
         };
         /**
          * Reclassification
@@ -1941,8 +2713,6 @@ export interface components {
             elapsed_time_s: number;
             /** Avg Hr Bpm */
             avg_hr_bpm: number | null;
-            /** Effort Count */
-            effort_count: number;
             /** Activity Id */
             activity_id: string;
             /**
@@ -1954,6 +2724,8 @@ export interface components {
             utc_offset_s: number | null;
             /** Name */
             name: string | null;
+            /** Is Uncorrected Track */
+            is_uncorrected_track: boolean;
             age_grade: components["schemas"]["AgeGrade"] | null;
         };
         /**
@@ -1979,6 +2751,16 @@ export interface components {
             median_mps: number | null;
             /** Fast Mps */
             fast_mps: number | null;
+        };
+        /**
+         * Rounding
+         * @description How far past a limit a check lets a plan go, since plans are written in round figures.
+         */
+        Rounding: {
+            /** Distance Km */
+            distance_km: number;
+            /** Percentage Points */
+            percentage_points: number;
         };
         /**
          * RouteDetail
@@ -2071,6 +2853,60 @@ export interface components {
             /** Record Utc Offset S */
             record_utc_offset_s: number | null;
         };
+        /** Rule */
+        Rule: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Text */
+            text: string;
+            /**
+             * Grade
+             * @enum {string}
+             */
+            grade: "strong" | "moderate" | "weak" | "conflicting" | "expert-practice" | "judgement";
+            /** Distances */
+            distances: ("5k" | "10k" | "half" | "marathon")[];
+            /**
+             * Enforcement
+             * @enum {string}
+             */
+            enforcement: "refuse" | "reason" | "guidance";
+            /** Sources */
+            sources: string[];
+            /** Limits */
+            limits: string | null;
+            /** Values */
+            values: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * RuleException
+         * @description A training rule the plan breaks on purpose, with the reason the athlete reads.
+         */
+        RuleException: {
+            /** Rule */
+            rule: string;
+            /** Week Start */
+            week_start?: string | null;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * RuleRegistry
+         * @description Every rule and source, at a version each plan is stamped with.
+         */
+        RuleRegistry: {
+            /** Version */
+            version: number;
+            rounding: components["schemas"]["Rounding"];
+            /** Rules */
+            rules: components["schemas"]["Rule"][];
+            /** Sources */
+            sources: components["schemas"]["Source"][];
+        };
         /**
          * RunEffort
          * @description How hard one run felt, RPE 1 to 10.
@@ -2090,7 +2926,7 @@ export interface components {
         };
         /**
          * RunLoad
-         * @description One run's or HIIT session's load, estimated zone time and heart rate histogram.
+         * @description One run's or other cardio session's load, estimated zone time and heart rate histogram.
          */
         RunLoad: {
             /** Activity Id */
@@ -2100,10 +2936,16 @@ export interface components {
              * Format: date
              */
             local_date: string;
+            /** Sport */
+            sport: string;
             /** Lthr Bpm */
             lthr_bpm: number | null;
             /** Trimp */
             trimp: number | null;
+            /** Trimp Estimated */
+            trimp_estimated: number | null;
+            /** Hr Left Out S */
+            hr_left_out_s: number | null;
             /** Rest Bpm */
             rest_bpm: number | null;
             /** Max Bpm */
@@ -2134,8 +2976,6 @@ export interface components {
             elapsed_time_s: number;
             /** Avg Hr Bpm */
             avg_hr_bpm: number | null;
-            /** Effort Count */
-            effort_count: number;
             /** Is Record */
             is_record: boolean;
             /** Activity Id */
@@ -2149,6 +2989,8 @@ export interface components {
             utc_offset_s: number | null;
             /** Name */
             name: string | null;
+            /** Is Uncorrected Track */
+            is_uncorrected_track: boolean;
             age_grade: components["schemas"]["AgeGrade"] | null;
         };
         /**
@@ -2188,6 +3030,13 @@ export interface components {
              * @default []
              */
             steps: components["schemas"]["Step"][];
+            /**
+             * Rules
+             * @default []
+             */
+            rules: string[];
+            /** Stop Rule */
+            stop_rule?: string | null;
         };
         /** SnapshotPrediction */
         SnapshotPrediction: {
@@ -2203,6 +3052,35 @@ export interface components {
             low_s: number | null;
             /** High S */
             high_s: number | null;
+        };
+        /** Source */
+        Source: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "study" | "coaching";
+            /** Authors */
+            authors: string;
+            /** Year */
+            year: number | null;
+            /** Title */
+            title: string;
+            /** Published In */
+            published_in: string;
+            /** Url */
+            url: string;
+            /**
+             * Read
+             * @enum {string}
+             */
+            read: "full" | "parts" | "abstract" | "listing";
+            /** Studied */
+            studied: string | null;
+            /** Note */
+            note: string | null;
         };
         /** SpeedRange */
         SpeedRange: {
@@ -2267,8 +3145,8 @@ export interface components {
          *     a field per channel and a typo in the frontend is a compile error.
          *
          *     ``paused`` and ``outage`` travel with the samples so the frontend can show
-         *     where recording stopped instead of drawing a straight line through it as
-         *     though the athlete had run it.
+         *     where the athlete stood still or the recording stopped instead of drawing
+         *     a straight line through it as though the athlete had run it.
          */
         Streams: {
             /** Activity Id */
@@ -2283,6 +3161,8 @@ export interface components {
             speed_mps: (number | null)[];
             /** Hr Bpm */
             hr_bpm: (number | null)[];
+            /** Hr Recorded Bpm */
+            hr_recorded_bpm: (number | null)[];
             /** Cadence Spm */
             cadence_spm: (number | null)[];
             /** Altitude M */
@@ -2465,6 +3345,34 @@ export interface components {
             north: number;
         };
         /**
+         * TextDeltaEvent
+         * @description A piece of Claude's reply as it streams; the ``assistant`` event after it is whole.
+         */
+        TextDeltaEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "text_delta";
+            /** Text */
+            text: string;
+        };
+        /**
+         * ThinkingEvent
+         * @description Claude is working on a reply: one per request to the API.
+         */
+        ThinkingEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "thinking";
+        };
+        /**
          * Threshold
          * @description The estimated lactate threshold heart rate in force at the newest run.
          *
@@ -2484,8 +3392,110 @@ export interface components {
             boundaries_bpm: number[];
         };
         /**
+         * ToolEvent
+         * @description A tool call that finished: one line for its chip, and its output, shortened.
+         */
+        ToolEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** Output */
+            output: string;
+            /** Is Error */
+            is_error: boolean;
+            /** Wrote */
+            wrote: boolean;
+        };
+        /** ToolStartEvent */
+        ToolStartEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_start";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * TrackLaneEffect
+         * @description What a run's stored lanes make of its distance, before or after a ``recompute``.
+         */
+        TrackLaneEffect: {
+            /** On Track Recorded M */
+            on_track_recorded_m: number;
+            /** On Track Corrected M */
+            on_track_corrected_m: number;
+            /** Run Recorded M */
+            run_recorded_m: number;
+            /** Run Corrected M */
+            run_corrected_m: number;
+            /** Rep Warning */
+            rep_warning: string | null;
+        };
+        /**
+         * TrackLaneRecords
+         * @description The personal records a change to a track run's lanes would touch, as distance keys.
+         *
+         *     Both empty when the change leaves the run's numbers as they are.
+         */
+        TrackLaneRecords: {
+            /** Held */
+            held: string[];
+            /** May Set */
+            may_set: string[];
+        };
+        /**
+         * TrackLanes
+         * @description The lanes as stored, with when the athlete gave them.
+         */
+        TrackLanes: {
+            /** Rep Lane */
+            rep_lane: number;
+            /**
+             * Rest Lane
+             * @default 7.5
+             */
+            rest_lane: number;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+        };
+        /**
+         * TrackLanesOut
+         * @description The lanes the athlete gave a track run, and whether the stored numbers use them yet.
+         */
+        TrackLanesOut: {
+            lanes: components["schemas"]["TrackLanes"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "none" | "pending" | "applied" | "not_applied" | "overridden";
+            effect: components["schemas"]["TrackLaneEffect"] | null;
+            /** Official Distance M */
+            official_distance_m: number | null;
+            /** Reason */
+            reason: string | null;
+        };
+        /**
          * TrainingLoad
-         * @description Daily and weekly load and the runs and HIIT sessions behind it, within local dates.
+         * @description Daily and weekly load and the runs and other cardio behind it, within local dates.
          */
         TrainingLoad: {
             /** Measured Through */
@@ -2553,6 +3563,8 @@ export interface components {
             decoupling_pct: number | null;
             /** Is Aerobic Long Run */
             is_aerobic_long_run: boolean | null;
+            /** Decoupling Left Out */
+            decoupling_left_out: string | null;
             /** Decoupling Smoothed Pct */
             decoupling_smoothed_pct: number | null;
             /** Fit Seconds */
@@ -2570,6 +3582,37 @@ export interface components {
             cadence_slope_shared_spm_per_mps: number | null;
             /** Items */
             items: components["schemas"]["TrendPoint"][];
+        };
+        /**
+         * TurnEndEvent
+         * @description The turn is over: the session takes the next message.
+         */
+        TurnEndEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "turn_end";
+            /** Cost Usd */
+            cost_usd: number;
+            /** Rounds */
+            rounds: number;
+            /** Closed */
+            closed: boolean;
+        };
+        /** UserEvent */
+        UserEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "user";
+            /** Text */
+            text: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -2647,6 +3690,18 @@ export interface components {
             /** Url */
             url: string;
         };
+        /**
+         * VolumeChange
+         * @description The last four weeks' distance against the same days four weeks earlier.
+         */
+        VolumeChange: {
+            /** Earlier Distance M */
+            earlier_distance_m: number;
+            /** Change M */
+            change_m: number;
+            /** Change Ratio */
+            change_ratio: number | null;
+        };
         /** Week */
         Week: {
             /**
@@ -2675,30 +3730,15 @@ export interface components {
             expected_garmin_vo2max?: number | null;
             /** Load Note */
             load_note?: string | null;
-        };
-        /**
-         * WeekSpike
-         * @description The run of the current week that stepped furthest past its 30 days.
-         *
-         *     See ``queries.week_spike`` for the order and
-         *     docs/reference/math/single-run-spike.md for the quantity.
-         */
-        WeekSpike: {
-            /** Activity Id */
-            activity_id: string;
+            /** Long Run M */
+            long_run_m?: number | null;
+            /** Hard Sessions */
+            hard_sessions?: number | null;
             /**
-             * Start Time Utc
-             * Format: date-time
+             * Rules
+             * @default []
              */
-            start_time_utc: string;
-            /** Utc Offset S */
-            utc_offset_s: number | null;
-            /** Distance M */
-            distance_m: number | null;
-            /** Longest Prior 30D M */
-            longest_prior_30d_m: number | null;
-            /** Longest Prior 30D Ratio */
-            longest_prior_30d_ratio: number | null;
+            rules: string[];
         };
         /**
          * ZoneBucket
@@ -2720,7 +3760,7 @@ export interface components {
         };
         /**
          * ZonePeriod
-         * @description Seconds in each heart rate zone over one calendar period's runs.
+         * @description Seconds in each heart rate zone over one calendar period's runs, on today's boundaries.
          *
          *     See ``queries.zone_time_by_period``: the band above the last configured
          *     boundary is not served, and every period carries the same zone indices,
@@ -2924,6 +3964,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityLaps"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    heart_rate_api_activities__activity_id__heart_rate_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeartRateTrace"];
                 };
             };
             /** @description Validation Error */
@@ -3148,6 +4219,26 @@ export interface operations {
             };
         };
     };
+    ceiling_paces_api_ceiling_paces_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CeilingPaces"];
+                };
+            };
+        };
+    };
     training_load_api_training_load_get: {
         parameters: {
             query?: {
@@ -3155,9 +4246,9 @@ export interface operations {
                 from?: string | null;
                 /** @description Inclusive upper bound, a local calendar date. */
                 to?: string | null;
-                /** @description False leaves `runs` empty, for a client that reads only the daily and weekly series: the runs' heart rate histograms are most of the body. */
+                /** @description False leaves `runs` empty, for a client that reads only the daily and weekly series: the sessions' heart rate histograms are most of the body. */
                 runs?: boolean;
-                /** @description False ends the series at the last loaded run's day, as stored. True, the default, appends the days after it through today, each flagged `decayed`: they assume no training, so fatigue is understated if a run since then has not been loaded. */
+                /** @description False ends the series at the day of the last loaded run or other cardio, as stored. True, the default, appends the days after it through today, each flagged `decayed`: they assume no training, so fatigue is understated if a session since then has not been loaded. */
                 decay?: boolean;
             };
             header?: never;
@@ -3201,7 +4292,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Predictions"];
+                    "application/json": components["schemas"]["CurrentPredictions"];
+                };
+            };
+        };
+    };
+    prediction_scorecard_api_predictions_races_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RaceScorecard"];
                 };
             };
         };
@@ -3380,6 +4491,26 @@ export interface operations {
             };
         };
     };
+    plan_rules_api_plans_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleRegistry"];
+                };
+            };
+        };
+    };
     plan_api_plans__goal_id__get: {
         parameters: {
             query?: never;
@@ -3398,6 +4529,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_odds_api_plans__goal_id__odds_get: {
+        parameters: {
+            query: {
+                /** @description The version whose odds the last day has. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                goal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalOdds"];
                 };
             };
             /** @description Validation Error */
@@ -3517,6 +4682,359 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_lanes_api_activities__activity_id__track_lanes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackLanesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_track_lanes_api_activities__activity_id__track_lanes_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Lanes"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackLanesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_track_lanes_api_activities__activity_id__track_lanes_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_lane_records_api_activities__activity_id__track_lanes_records_get: {
+        parameters: {
+            query?: {
+                /** @description The reps' lane to try; absent for removing the lanes. */
+                rep_lane?: number | null;
+                rest_lane?: number;
+            };
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackLaneRecords"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    planner_status_api_planner_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlannerStatus"];
+                };
+            };
+        };
+    };
+    create_session_api_planner_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlannerStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlannerSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_api_planner_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlannerSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message_api_planner_sessions__session_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlannerMessage"];
+            };
+        };
+        responses: {
+            /** @description The turn's events, one per line. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_events_api_planner_sessions__session_id__events_get: {
+        parameters: {
+            query?: {
+                /** @description The first event index to send. */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Events from `after` on. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_plan_api_plans__goal_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanVerdict"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDecision"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_plan_api_plans__goal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanVerdict"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDecision"];
+                };
             };
             /** @description Validation Error */
             422: {

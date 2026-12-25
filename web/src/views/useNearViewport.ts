@@ -3,8 +3,8 @@ import type { RefObject } from 'react'
 
 /**
  * How far past the viewport's edges an element counts as near: one screen's
- * worth above and below, so a card reading at a normal pace has its picture
- * before it scrolls in, while a card a flick carries past is never drawn.
+ * worth above and below, so a row reading at a normal pace has its picture
+ * before it scrolls in, while a row a flick carries past is never drawn.
  */
 export const NEAR_MARGIN = '100% 0px'
 
@@ -15,7 +15,7 @@ const callbacks = new Map<Element, Callback>()
 
 /**
  * One observer for every element on the page rather than one each: a page
- * of 50 cards is 50 targets on one observer, which is what the API is built
+ * of 50 rows is 50 targets on one observer, which is what the API is built
  * for.
  */
 function shared(): IntersectionObserver {

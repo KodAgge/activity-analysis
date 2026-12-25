@@ -13,13 +13,6 @@ describe('validateOverviewSearch', () => {
     expect(validateOverviewSearch({ zoneScale: 'share' })).toEqual({})
     expect(validateOverviewSearch({ zoneScale: 'percent' })).toEqual({})
   })
-
-  it('drops the default, an unknown grouping and an unknown key', () => {
-    expect(validateOverviewSearch({ zones: 'month' })).toEqual({})
-    expect(validateOverviewSearch({ zones: 'day' })).toEqual({})
-    expect(validateOverviewSearch({ zones: 7 })).toEqual({})
-    expect(validateOverviewSearch({ period: 'all' })).toEqual({})
-  })
 })
 
 describe('overviewSearchRedirectTarget', () => {

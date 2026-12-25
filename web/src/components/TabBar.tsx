@@ -1,15 +1,15 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { DEFAULT_DISTANCE_KEY } from '../api/progressionSearch'
 import { DEFAULT_VARIABLE } from '../charts/distributionVariables'
+import { ThemeControl } from './ThemeControl'
 import styles from './TabBar.module.css'
 
 /**
  * The application's one navigation control: a bottom tab bar on a phone, a
  * left rail on a desktop.
  *
- * Eight destinations in the router's own order, which is also the order
+ * Seven destinations in the router's own order, which is also the order
  * they are read in - what training has looked like lately, then the runs
  * behind it, then the bests those runs produced, then whether any of it is
  * improving, then how the runs spread over one variable at a time, then
@@ -21,11 +21,11 @@ import styles from './TabBar.module.css'
  * phone, with the two longest columns widened past their share (see
  * `TabBar.module.css`); a seventh has no room left at any size a label can
  * still be read at. The platforms' own answer past five destinations is
- * an overflow - iOS's More tab - so the last four, the analysis views,
+ * an overflow - iOS's More tab - so the last three, Distributions,
  * Territory and Plan, sit behind one, in the same order. The rail on a
- * desktop has room for all eight and shows them all, with no More.
+ * desktop has room for all seven and shows them all, with no More.
  *
- * The four are one set of links either way, not a copy per layout: on a
+ * The three are one set of links either way, not a copy per layout: on a
  * phone their container is a sheet over the bar, shown while More is open
  * and `display: none` otherwise, and on a desktop it is `display:
  * contents`, so its links are the rail's own rows. The DOM order, and so
@@ -33,7 +33,7 @@ import styles from './TabBar.module.css'
  *
  * Icons are hand-written 24px SVG rather than a package: `docs/reference/
  * frontend.md` and CLAUDE.md both make any dependency addition the user's
- * decision, and eight glyphs do not justify asking.
+ * decision, and seven glyphs do not justify asking.
  */
 
 /**
@@ -94,21 +94,10 @@ function TrendsIcon() {
   )
 }
 
-/** Bars over the same axes: Progression is one value per race distance. */
-function ProgressionIcon() {
-  return (
-    <svg {...iconProps()}>
-      <path d="M4 3.6v15.1a1.3 1.3 0 0 0 1.3 1.3H20.4" />
-      <path d="M8.6 16.8v-3.4M13 16.8v-7M17.4 16.8v-10.4" strokeWidth={2.4} />
-    </svg>
-  )
-}
-
 /**
  * A histogram: bars of different heights on a shared baseline, no axes -
  * Distributions buckets one variable across every run rather than plotting
- * one value per distance or per date, which is what sets it apart from the
- * two bar-and-axis glyphs above.
+ * one value per date, which is what sets it apart from the glyph above.
  */
 function DistributionsIcon() {
   return (
@@ -157,7 +146,7 @@ function MoreIcon() {
 }
 
 /** The paths the More tab holds on a phone, so it can be marked current on any of them. */
-const OVERFLOW_PATHS = ['/progression', '/distributions', '/territory', '/plan']
+const OVERFLOW_PATHS = ['/distributions', '/territory', '/plan']
 
 interface TabProps {
   icon: ReactNode
@@ -249,24 +238,11 @@ export function TabBar() {
         }}
       >
         <Link
-          to="/progression"
-          search={{ distance: DEFAULT_DISTANCE_KEY }}
-          // The path alone names the view: the search is the reader's
-          // distance choice, and the tab must stay marked current at 10 km as
-          // well as at the default it happens to point at.
-          activeOptions={{ includeSearch: false }}
-          className={styles.tab}
-          activeProps={{ className: styles.tabActive }}
-        >
-          <TabContent icon={<ProgressionIcon />} label="Progression" />
-        </Link>
-        <Link
           to="/distributions"
           search={{ variable: DEFAULT_VARIABLE }}
-          // As with Progression above: the path names the view, and every
-          // other search key (period, compare, the filters, the selected
-          // bucket) is the reader's own choice, not part of what makes this
-          // tab current.
+          // The path names the view, and every other search key (period,
+          // compare, the filters, the selected bucket) is the reader's own
+          // choice, not part of what makes this tab current.
           activeOptions={{ includeSearch: false }}
           className={styles.tab}
           activeProps={{ className: styles.tabActive }}
@@ -275,7 +251,7 @@ export function TabBar() {
         </Link>
         <Link
           to="/territory"
-          // The region is the reader's choice, as the distance is above.
+          // The region is the reader's choice, as the variable is above.
           activeOptions={{ includeSearch: false }}
           className={styles.tab}
           activeProps={{ className: styles.tabActive }}
@@ -287,6 +263,11 @@ export function TabBar() {
         <Link to="/plan" className={styles.tab} activeProps={{ className: styles.tabActive }}>
           <TabContent icon={<PlanIcon />} label="Plan" />
         </Link>
+        {/* In the phone's sheet with the links, so one tap on More reaches
+            it, and at the foot of the desktop rail. */}
+        <div className={styles.theme}>
+          <ThemeControl />
+        </div>
       </div>
       <button
         ref={moreRef}

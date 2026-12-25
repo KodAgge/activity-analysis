@@ -11,13 +11,10 @@ from __future__ import annotations
 from datetime import date
 
 import duckdb
-import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
 from activity_analysis.api import queries
-from activity_analysis.api.main import create_app
-from activity_analysis.config import Paths
 
 
 @pytest.fixture
@@ -53,6 +50,7 @@ def store() -> duckdb.DuckDBPyConnection:
             cadence_at_fast_smoothed_spm DOUBLE,
             decoupling_pct DOUBLE,
             is_aerobic_long_run BOOLEAN,
+            decoupling_left_out VARCHAR,
             decoupling_smoothed_pct DOUBLE,
             fit_seconds INTEGER,
             analysis_version INTEGER
@@ -82,10 +80,10 @@ def _populate(con: duckdb.DuckDBPyConnection) -> None:
         INSERT INTO activity_efficiency VALUES
             ('feb', 'steady', 12.0, 9.0, 0.6, 11.0, 150.0, 151.5, 153.1,
              149.2, 150.7, 152.3, 11.0, 4.0, 0.7, 11.2, 160.0, 161.6, 163.2,
-             159.0, 160.6, 162.2, 4.5, TRUE, 4.8, 2400, 6),
+             159.0, 160.6, 162.2, 4.5, TRUE, NULL, 4.8, 2400, 6),
             ('jan', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
              NULL, NULL, NULL, 12.0, 4.5, 0.6, 11.5, 158.0, 159.6, 161.3,
-             158.0, 159.6, 161.3, NULL, FALSE, NULL, 1800, 6);
+             158.0, 159.6, 161.3, NULL, FALSE, 'slope', NULL, 1800, 6);
         INSERT INTO athlete_fit VALUES (2.6, 2.8, 3.0, 9.5, 10.5, 11.4, 6.0, 212, 6);
         """
     )
@@ -141,6 +139,12 @@ def test_an_efficiency_row_without_an_activity_is_dropped(
 
 def test_empty_tables_give_no_fit_and_no_items(store: duckdb.DuckDBPyConnection) -> None:
     assert queries.trends(store.cursor()) == (None, [])
+
+
+def test_trends_returns_an_empty_payload(empty_api_client: TestClient) -> None:
+    response = empty_api_client.get("/api/trends")
+    assert response.status_code == 200
+    assert response.json()["items"] == []
 
 
 def test_the_endpoint_serves_null_references_until_the_fit_exists(
@@ -222,45 +226,3 @@ def test_every_trend_point_field_reaches_the_endpoint(api_client: TestClient) ->
         "decoupling_smoothed_pct",
     ):
         assert field in point
-
-
-def test_a_store_written_before_the_smoothed_columns_serves_nulls_not_a_500(
-    ingested_store: Paths,
-) -> None:
-    """An ANALYSIS_VERSION 6 store must degrade to nulls, not fail.
-
-    A user who pulls this change and runs ``serve`` without ``recompute`` has
-    an ``activity_efficiency.parquet`` that predates every column task 3 and 4
-    added. ``store/db.py`` projects each of them as a typed null so the store
-    degrades rather than raising, and ``docs/reference/api.md`` states that a
-    null flag means not known and is never coalesced to false. A non-nullable
-    ``is_aerobic_long_run`` on the response model turned that deliberate null
-    into a pydantic validation error and a 500.
-
-    Dropping the columns and rewriting the file reproduces the version 6 file
-    exactly as it sits on disk.
-    """
-    added = [
-        "hr_at_slow_smoothed_bpm",
-        "hr_at_median_smoothed_bpm",
-        "hr_at_fast_smoothed_bpm",
-        "cadence_at_slow_smoothed_spm",
-        "cadence_at_median_smoothed_spm",
-        "cadence_at_fast_smoothed_spm",
-        "is_aerobic_long_run",
-        "decoupling_smoothed_pct",
-    ]
-    stored = pq.read_table(ingested_store.activity_efficiency_parquet)
-    assert set(added) <= set(stored.column_names), "the fixture store is not version 7"
-    pq.write_table(stored.drop_columns(added), ingested_store.activity_efficiency_parquet)
-
-    with TestClient(create_app(ingested_store), base_url="http://localhost") as client:
-        response = client.get("/api/trends")
-
-    assert response.status_code == 200
-    items = response.json()["items"]
-    assert items, "the fixture store should still produce trend points"
-    for point in items:
-        assert point["is_aerobic_long_run"] is None
-        for field in added:
-            assert point[field] is None

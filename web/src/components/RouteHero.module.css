@@ -58,15 +58,12 @@
 
 /* Holds the hero's space while the 1 Hz grid is still in flight, so the
    page does not reflow under the reader when the trace arrives. Square,
-   which is `Route`'s own clamp floor and so the commonest hero shape, and
-   narrowed inside a height cap as the pictures are - see
-   `charts/RouteMap.module.css`'s `.wrap`. */
+   which is `Route`'s own clamp floor and so the commonest hero shape. */
 .pending {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: min(100%, var(--hero-max-height));
-  margin: 0 auto;
+  margin: 0;
   aspect-ratio: 1;
   color: var(--ink-dim);
 }
@@ -188,4 +185,28 @@
 .momentLabelBelowTop {
   top: calc(var(--hero-inset) + 4.5rem);
   left: 50%;
+}
+
+/*
+ * On paper the hero is the route's trace and its pace key under it, on the
+ * page itself: no controls over it, and nothing at all while there is no
+ * trace to draw.
+ */
+@media print {
+  .hero {
+    background: transparent;
+    break-inside: avoid;
+  }
+
+  .hero > :not(.picture, .legendSlot),
+  .hero:has(.pending) {
+    display: none;
+  }
+
+  .legendSlot {
+    position: static;
+    display: flex;
+    justify-content: center;
+    margin-top: var(--space-2);
+  }
 }

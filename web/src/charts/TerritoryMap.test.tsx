@@ -159,6 +159,7 @@ function region(id: string, name: string, box: { west: number; south: number; ea
 // A region whose box lies across two areas, and a small one with an area of its own.
 const jonkoping = region('jkp', 'Jönköping', { west: 13.75, south: 57.65, east: 14.35, north: 57.8 })
 const lakeside = region('lks', 'Lakeside', { west: 14.6, south: 57.0, east: 14.68, north: 57.04 })
+const sprites = ['light', 'grayscale', 'dark', 'black']
 const areas = [
   { id: 'west', west: 13.7, south: 57.7, east: 14.0, north: 57.85 },
   { id: 'east', west: 14.1, south: 57.62, east: 14.4, north: 57.76 },
@@ -216,7 +217,7 @@ function sourceUrls(style: unknown): string[] {
 
 describe('TerritoryMap', () => {
   it("opens fitted to the region's core, over every basemap area the region's whole box meets", () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     // The one part's box, not the region's: `claimCore`.
     expect(map.options.bounds).toEqual([
@@ -230,7 +231,7 @@ describe('TerritoryMap', () => {
   it('keeps the fitted ground below the band the view lays over the top', () => {
     render(
       <div style={{ '--map-overlay-top': '60px' } as CSSProperties}>
-        <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />
+        <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />
       </div>,
     )
     expect(onlyMap().options.fitBoundsOptions).toEqual({ padding: { top: 95, bottom: 35, left: 35, right: 79 } })
@@ -241,7 +242,7 @@ describe('TerritoryMap', () => {
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(716)
     render(
       <div style={{ '--map-overlay-top': '60px' } as CSSProperties}>
-        <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />
+        <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />
       </div>,
     )
     // 3.5% of 430 a side; the pills' 60 and the switch's 44 above, the buttons' 148 below.
@@ -250,10 +251,10 @@ describe('TerritoryMap', () => {
 
   it('refits a newly chosen region to its own core, or its box when it has no ground drawn', () => {
     const { rerender } = render(
-      <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />,
+      <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />,
     )
     const map = onlyMap()
-    rerender(<TerritoryMap territory={territory} region={lakeside} areas={areas} attribution="attr" />)
+    rerender(<TerritoryMap territory={territory} region={lakeside} areas={areas} attribution="attr" sprites={sprites} />)
     expect(map.fitCalls.at(-1)?.[0]).toEqual([
       [14.6, 57.0],
       [14.68, 57.04],
@@ -261,7 +262,7 @@ describe('TerritoryMap', () => {
   })
 
   it('lets the reader move the map, cooperatively, with zoom buttons and no rotation', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     expect(map.options.interactive).toBeUndefined()
     expect(map.options.cooperativeGestures).toBe(true)
@@ -270,7 +271,7 @@ describe('TerritoryMap', () => {
   })
 
   it('keeps the knockout and the tint under the water in Light, and the veil and edge under the labels', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     act(() => map.fire('style.load'))
     expect(map.sources.get('territory')?.data).toBe(territory)
@@ -287,7 +288,7 @@ describe('TerritoryMap', () => {
   })
 
   it('draws the knockout and the tint over the water in Grey, and adds the territory again to the new style', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     act(() => map.fire('style.load'))
     act(() => map.fire('load'))
@@ -306,7 +307,7 @@ describe('TerritoryMap', () => {
   })
 
   it('reads the coarse underlay under the detailed basemap, so the frame past the areas is still map', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const style = onlyMap().styles[0] as { sources: Record<string, { maxzoom?: number }> }
     expect(Object.keys(style.sources).filter((id) => id.startsWith('underlay-'))).toEqual([
       'underlay-z0-west',
@@ -319,7 +320,7 @@ describe('TerritoryMap', () => {
 
   it('fits the chosen region again from the button under the zoom, and renames it with the region', () => {
     const { rerender } = render(
-      <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />,
+      <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />,
     )
     const map = onlyMap()
     expect(map.controls).toHaveLength(1)
@@ -335,7 +336,7 @@ describe('TerritoryMap', () => {
       [13.75, 57.65],
       [14.35, 57.8],
     ])
-    rerender(<TerritoryMap territory={territory} region={lakeside} areas={areas} attribution="attr" />)
+    rerender(<TerritoryMap territory={territory} region={lakeside} areas={areas} attribution="attr" sprites={sprites} />)
     expect(button).toHaveAccessibleName('Show all of Lakeside')
   })
 
@@ -348,7 +349,7 @@ describe('TerritoryMap', () => {
         regions={[jonkoping, lakeside]}
         onSelectRegion={onSelect}
         areas={areas}
-        attribution="attr"
+        attribution="attr" sprites={sprites}
       />,
     )
     const map = onlyMap()
@@ -371,7 +372,7 @@ describe('TerritoryMap', () => {
   })
 
   it('shows the style switch and names the map only once it has loaded', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     expect(screen.getByText('Loading the map…')).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Map style' })).toBeNull()
     act(() => onlyMap().fire('load'))
@@ -381,10 +382,10 @@ describe('TerritoryMap', () => {
 
   it('refits to a new region, and swaps the style only because its areas differ', () => {
     const { rerender } = render(
-      <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />,
+      <TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />,
     )
     const map = onlyMap()
-    rerender(<TerritoryMap territory={territory} region={lakeside} areas={areas} attribution="attr" />)
+    rerender(<TerritoryMap territory={territory} region={lakeside} areas={areas} attribution="attr" sprites={sprites} />)
     expect(MockMap.instances).toHaveLength(1)
     expect(map.fitCalls.at(-1)?.[0]).toEqual([
       [14.6, 57.0],
@@ -396,7 +397,7 @@ describe('TerritoryMap', () => {
 
   it('opens in Light whatever the route map was last set to', () => {
     localStorage.setItem('activity-analysis:map-flavour', 'grayscale')
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     act(() => map.fire('load'))
     expect((map.styles[0] as { sprite: string }).sprite).toMatch(/\/light$/)
@@ -405,7 +406,7 @@ describe('TerritoryMap', () => {
 
   it('opens in the flavour it remembers', () => {
     localStorage.setItem('activity-analysis:territory-map-flavour', 'grayscale')
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     act(() => map.fire('load'))
     expect((map.styles[0] as { sprite: string }).sprite).toMatch(/\/grayscale$/)
@@ -413,7 +414,7 @@ describe('TerritoryMap', () => {
   })
 
   it('switches flavour with a full style rebuild and remembers it apart from the route map', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     act(() => map.fire('load'))
     fireEvent.click(screen.getByRole('radio', { name: 'Grey' }))
@@ -424,18 +425,18 @@ describe('TerritoryMap', () => {
   })
 
   it('draws the ground on plain background when no area is fetched', () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={[]} attribution="" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={[]} attribution="" sprites={sprites} />)
     expect((onlyMap().styles[0] as { sources: object }).sources).toEqual({})
   })
 
   it('states the absence when the map cannot be built at all', () => {
     MockMap.throwOnConstruct = true
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     expect(screen.getByRole('note')).toHaveTextContent('The map could not be drawn')
   })
 
   it('gives up on a style failure before the first load, but not on a failed tile', async () => {
-    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" />)
+    render(<TerritoryMap territory={territory} region={jonkoping} areas={areas} attribution="attr" sprites={sprites} />)
     const map = onlyMap()
     act(() => map.fire('error', { tile: {}, sourceId: 'protomaps-west' }))
     expect(screen.queryByRole('note')).toBeNull()

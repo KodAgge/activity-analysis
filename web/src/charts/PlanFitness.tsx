@@ -1,7 +1,7 @@
 import { Absent } from '../components/Absent'
-import type { FitnessWeek, LatestLoad } from '../components/plan/planLoadMath'
+import type { FitnessWeek } from '../components/plan/planLoadMath'
 import type { components } from '../api/schema'
-import { calendarDayOfDate, dayMonthLabel, formatLoadFigure as figure } from '../format'
+import { NO_VALUE, calendarDayOfDate, dayMonthLabel, formatLoadFigure as figure } from '../format'
 import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
@@ -16,6 +16,9 @@ import {
 import type { Ladder, Plot } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
+import { settledText } from './chartStatus'
+import type { ChartStatus } from './chartStatus'
+import { PlotLoading } from './PlotLoading'
 import { usePanelWidth } from './usePanelWidth'
 import { useSvgHover } from './useSvgHover'
 import styles from './PlanFitness.module.css'
@@ -27,8 +30,6 @@ export interface PlanFitnessProps {
   expected: FitnessWeek[]
   /** From `fitnessSeries`: the measured weekly means inside the span. */
   measured: FitnessWeek[]
-  /** The last measured day the expected series starts from, or null without one. */
-  start: LoadPoint | null
   /** The end of the day before the race, or null without an expected series. */
   raceMorning: LoadPoint | null
   /** Goals whose plans the expected series runs before this plan's first week. */
@@ -37,8 +38,8 @@ export interface PlanFitnessProps {
   planStartDay: number
   firstDay: number
   raceDay: number
-  /** Why the measured series is not drawn yet, or null once it is. */
-  measuredNote?: string | null
+  /** Why the measured series is not drawn, or null once it is. */
+  measuredNote?: ChartStatus | null
   /**
    * A week to shade, from its Monday to the day after its Sunday (or the
    * race day), with the values it starts from and is expected to end on
@@ -47,12 +48,8 @@ export interface PlanFitnessProps {
   week?: PlanFitnessWeek | null
   /** Shorter panels and no stat row, for the week PDF, whose table gives the figures. */
   compact?: boolean
-  /**
-   * `planLoadMath.latestLoad`: the newest whole measured week's means, which
-   * lead the stat row so the page says where the load stands now, as
-   * Trends' training load figures do. Null when no whole week was measured.
-   */
-  latest?: LatestLoad | null
+  /** `planLoadMath.newestLoadDay`: where the load stands, which the stat row states; null when no day was measured. */
+  latest?: LoadPoint | null
 }
 
 export interface PlanFitnessWeek {
@@ -66,10 +63,11 @@ export const NO_EXPECTED_LOAD =
   'This version carries no expected fitness and fatigue: it was proposed before they were projected, or without the planned load to project.'
 const NOTHING_TO_DRAW = 'No measured or expected fitness and fatigue over this plan.'
 
-const LOAD_PLOT_PX = 120
-const FORM_PLOT_PX = 64
-const COMPACT_LOAD_PLOT_PX = 84
-const COMPACT_FORM_PLOT_PX = 44
+/** The two panels' plot heights: a tall chart, and a normal one where it is compact. */
+const LOAD_PLOT_PX = 92
+const FORM_PLOT_PX = 50
+const COMPACT_LOAD_PLOT_PX = 60
+const COMPACT_FORM_PLOT_PX = 34
 /** Above each plot: its caption and the top rule's label. */
 const PANEL_TOP_PX = 22
 const PANEL_GAP_PX = 14
@@ -91,6 +89,36 @@ function points(weeks: FitnessWeek[], x: (d: number) => number, y: (v: number) =
 }
 
 /**
+ * The three figures over the plot, each named with the day it is for:
+ * where the load stands, with what race morning is expected to bring under
+ * each, or race morning alone when no day was measured.
+ */
+function loadFigures(latest: LoadPoint | null, raceMorning: LoadPoint | null, loading: boolean): PlanChartStat[] {
+  const room = { detail: '00.0 expected on race morning' }
+  const on = latest === null ? '' : `, ${dayMonthLabel(calendarDayOfDate(latest.local_date))}`
+  if (latest === null && !loading) {
+    return raceMorning === null
+      ? []
+      : [
+          { label: 'Fitness on race morning', value: figure(raceMorning.ctl), detail: 'expected' },
+          { label: 'Fatigue on race morning', value: figure(raceMorning.atl), detail: 'expected' },
+          { label: 'Form on race morning', value: figure(raceMorning.form, true), detail: 'expected' },
+        ]
+  }
+  const stat = (name: string, value: number | undefined, expected: number | undefined, signed: boolean): PlanChartStat => ({
+    label: `${name}${on}`,
+    value: value === undefined ? NO_VALUE : figure(value, signed),
+    detail: expected === undefined ? [] : `${figure(expected, signed)} expected on race morning`,
+    room: { label: `${name}, 00 MMM`, ...(raceMorning === null ? {} : room) },
+  })
+  return [
+    stat('Fitness', latest?.ctl, raceMorning?.ctl, false),
+    stat('Fatigue', latest?.atl, raceMorning?.atl, false),
+    stat('Form', latest?.form, raceMorning?.form, true),
+  ]
+}
+
+/**
  * Fitness, fatigue and form over the plan: the weekly means measured, as
  * the Trends view draws them, and the weekly means `plan propose` expected
  * from the planned load, on one date axis from six weeks before the plan to
@@ -99,16 +127,17 @@ function points(weeks: FitnessWeek[], x: (d: number) => number, y: (v: number) =
  * The upper panel holds fitness (CTL) and fatigue (ATL), each in the
  * colour the Trends view gives it, solid where measured and dashed where
  * expected; the lower holds form, their difference, around a zero rule.
- * A rule marks the race. The stat row leads with what a taper is for: the
- * form and fitness expected on race morning, from the stamp's daily
- * values rather than a weekly mean, against the fitness it started from.
+ * A rule marks the race. The stat row gives the three as they stood at the
+ * end of the newest measured day, and under each what the plan expects of
+ * it on race morning: daily values, where the lines are weekly
+ * means. While the load is on its way the row holds `–` and `PlotLoading`
+ * says so over the plot.
  *
- * Plain SVG, its viewBox the panel's measured width, as `PlanOutlook`.
+ * Plain SVG, its viewBox the panel's measured width, as `PlanVolume`.
  */
 export function PlanFitness({
   expected,
   measured,
-  start,
   raceMorning,
   bridgedFrom,
   planStartDay,
@@ -126,9 +155,10 @@ export function PlanFitness({
     bridgedFrom.length === 0
       ? null
       : `Until ${dayMonthLabel(planStartDay)} the expected line runs the plan of ${bridgedFrom.join(' and ')}.`,
-    measuredNote,
+    settledText(measuredNote),
   ].filter((n) => n !== null)
-  if (expected.length === 0 && measured.length === 0) {
+  const loading = measuredNote?.loading === true
+  if (expected.length === 0 && measured.length === 0 && !loading) {
     return <Absent reason={[NOTHING_TO_DRAW, ...notes.filter((n) => n !== NO_EXPECTED_LOAD)].join(' ')} />
   }
 
@@ -157,26 +187,7 @@ export function PlanFitness({
   const formLadder = signedLadder([...all.map((w) => w.form), ...weekPoints.map((p) => p.point.form)])
   const yForm = linearScale(formLadder.min, formLadder.max, formPlot.bottom, formPlot.top)
 
-  const stats: PlanChartStat[] = compact ? [] : [
-    ...(latest === null
-      ? []
-      : [
-          {
-            label: 'Fitness',
-            value: figure(latest.ctl),
-            detail: `week of ${dayMonthLabel(calendarDayOfDate(latest.weekStart))}`,
-          },
-          { label: 'Fatigue', value: figure(latest.atl), detail: "that week's mean" },
-          { label: 'Form', value: figure(latest.form, true), detail: 'fitness less fatigue' },
-        ]),
-    ...(raceMorning === null
-      ? []
-      : [
-          { label: 'Form on race morning', value: figure(raceMorning.form, true) },
-          { label: 'Fitness on race morning', value: figure(raceMorning.ctl) },
-        ]),
-    ...(start === null ? [] : [{ label: `Fitness on ${dayMonthLabel(calendarDayOfDate(start.local_date))}`, value: figure(start.ctl) }]),
-  ]
+  const stats = compact ? [] : loadFigures(latest, raceMorning, loading)
 
   const describe = (name: string, weeks: FitnessWeek[]) =>
     weeks.length === 0
@@ -252,6 +263,22 @@ export function PlanFitness({
   return (
     <div className={styles.chart} data-chart="">
       <PlanChartStats stats={stats} />
+      <ul className={styles.key} aria-hidden="true" data-part="key">
+        <li>
+          <Swatch className={styles.fitness} />
+          Fitness
+        </li>
+        <li>
+          <Swatch className={styles.fatigue} />
+          Fatigue
+        </li>
+        {expected.length > 0 && (
+          <li>
+            <Swatch className={classes(styles.neutral, styles.expected)} />
+            Expected
+          </li>
+        )}
+      </ul>
       <div className={styles.body} data-part="panel">
         {notes.length > 0 && (
           <p className={styles.note} role="status">
@@ -261,7 +288,7 @@ export function PlanFitness({
         <div className={styles.panel} ref={panelRef} {...panelProps}>
           <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
             <g data-panel="load">
-              <PanelLadder plot={loadPlot} ladder={loadLadder} y={yLoad} caption="Fitness and fatigue, weekly means" />
+              <PanelLadder plot={loadPlot} ladder={loadLadder} y={yLoad} caption="Weekly means" />
               {band(loadPlot)}
               {series(measured, 'measured')}
               {series(expected, 'expected')}
@@ -287,7 +314,7 @@ export function PlanFitness({
             <g data-panel="form">
               <PanelLadder plot={formPlot} ladder={formLadder} y={yForm} caption="Form" />
               {band(formPlot)}
-              <line className={styles.zero} x1={formPlot.left} x2={formPlot.right} y1={yForm(0)} y2={yForm(0)} />
+              <line className={styles.zero} data-mark="zero" x1={formPlot.left} x2={formPlot.right} y1={yForm(0)} y2={yForm(0)} />
               {formSeries(measured, 'measured')}
               {formSeries(expected, 'expected')}
               {weekPoints.map((p) => (
@@ -320,6 +347,7 @@ export function PlanFitness({
             </text>
             {hoverX !== null && <ReadoutGuide x={hoverX} top={loadPlot.top} bottom={formPlot.bottom} />}
           </svg>
+          <PlotLoading statuses={[measuredNote]} />
           {hover !== null && hoveredDay !== undefined && (
             <ChartReadout
               heading={`Week of ${dayMonthLabel(mondayOf(hoveredDay))}`}
@@ -332,32 +360,6 @@ export function PlanFitness({
           )}
         </div>
       </div>
-      <ul className={styles.key} aria-hidden="true" data-part="key">
-        <li>
-          <Swatch className={styles.fitness} />
-          Fitness (CTL)
-        </li>
-        <li>
-          <Swatch className={styles.fatigue} />
-          Fatigue (ATL)
-        </li>
-        <li>
-          <Swatch className={styles.form} />
-          Form
-        </li>
-        {measured.length > 0 && (
-          <li>
-            <Swatch className={classes(styles.neutral, styles.measured)} />
-            Measured
-          </li>
-        )}
-        {expected.length > 0 && (
-          <li>
-            <Swatch className={classes(styles.neutral, styles.expected)} />
-            Expected from the plan
-          </li>
-        )}
-      </ul>
     </div>
   )
 }

@@ -27,8 +27,10 @@ def zone_time(grid: pd.DataFrame, boundaries: Sequence[float]) -> pd.DataFrame:
     belongs to the zone that boundary opens.
 
     Every row of the grid is one second, so counting rows is counting seconds.
-    Paused seconds and seconds with no heart rate are excluded: standing still
-    is not time in zone 1, and an unrecorded second is not a measurement.
+    Seconds with no heart rate are excluded, since an unrecorded second is not
+    a measurement: a recording gap and an outage among them. A second the
+    athlete stood still with the watch recording is counted, as the watch's
+    own totals count it.
     """
     edges = [float(v) for v in boundaries]
     if not edges:
@@ -39,7 +41,7 @@ def zone_time(grid: pd.DataFrame, boundaries: Sequence[float]) -> pd.DataFrame:
 
     if not grid.empty:
         hr = grid["hr_bpm"].to_numpy(dtype=np.float64)
-        usable = ~np.isnan(hr) & ~grid["paused"].to_numpy(dtype=bool)
+        usable = ~np.isnan(hr)
         if usable.any():
             indices = np.searchsorted(edges, hr[usable], side="right")
             seconds = np.bincount(indices, minlength=zone_count).astype(np.float64)

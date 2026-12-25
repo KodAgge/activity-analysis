@@ -103,15 +103,22 @@ def project_load(
     load: Sequence[dict[str, Any]],
     per_minute: Sequence[float | None] | None,
     others: Sequence[PlanDraft] = (),
+    today: date | None = None,
+    ran_through: date | None = None,
 ) -> Projection:
     """The expected series from the context's last measured ``load`` day through the race.
+
+    ``today`` is the day the context was built for and ``ran_through`` the
+    newest run's. When the last measured day is today and holds other cardio
+    but no run, its planned run is still ahead: the projection then starts
+    from the day before and counts today's TRIMP beside the plan's.
 
     ``others`` are the other goals' plans still to be run. A day before the
     draft's first week takes the planned TRIMP of the one among them whose span,
     its first week's Monday through its race, holds the day, the soonest race
     first; a day no plan holds is a rest day.
 
-    The context's ``decayed`` days, after the last loaded run through the day
+    The context's ``decayed`` days, after the last loaded session through the day
     it was built for, are left out: they are the last measured day decayed
     with no training, which this projection does for itself, except where
     another plan supplies the planned load.
@@ -121,6 +128,15 @@ def project_load(
     load = [row for row in load if not row.get("decayed")]
     if not load:
         return Projection(None, "the context has no measured load to start from")
+    done_today = 0.0
+    if (
+        len(load) > 1
+        and today is not None
+        and str(load[-1]["local_date"]) == today.isoformat()
+        and (ran_through is None or ran_through < today)
+    ):
+        done_today = float(load[-1]["trimp"])
+        load = load[:-1]
     last = load[-1]
     anchor = date.fromisoformat(str(last["local_date"]))
     race = draft.goal.race_date
@@ -155,6 +171,7 @@ def project_load(
                     bridged.append(other.goal.goal_id)
                 break
 
+    trimp[0] += done_today
     ctl, atl = carry_on(float(last["ctl"]), float(last["atl"]), trimp)
     measured = LoadPoint(local_date=anchor, ctl=last["ctl"], atl=last["atl"], form=last["form"])
     morning = (
@@ -208,11 +225,13 @@ def _weeks(
         [r for r in rows if r[0] >= first_week], columns=["local_date", "trimp", "ctl", "atl"]
     )
     daily["form"] = daily["ctl"] - daily["atl"]
-    daily["distance_m"] = 0.0
+    # Columns ``weekly_series`` sums and the stamp does not keep.
+    unkept = ["trimp_running", "distance_m"]
+    daily[unkept] = 0.0
     weekly = weekly_series(daily)
     morning = days[-1] - timedelta(days=1)
     out: list[ExpectedLoadWeek] = []
-    for row in weekly.drop(columns="distance_m").to_dict("records"):
+    for row in weekly.drop(columns=unkept).to_dict("records"):
         monday = row["week_start"]
         end = min(monday + timedelta(days=6), morning)
         start = points.get(monday - timedelta(days=1))

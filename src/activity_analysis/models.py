@@ -143,8 +143,9 @@ STREAM_SCHEMA = pa.schema(
 
 #: The 1 Hz derived grid. One row per second of elapsed time, including
 #: seconds spent standing still: the clock never stops, so best-effort
-#: windows can span a pause. Across a gap `distance_m` interpolates and the
-#: measured channels are null; `paused` and `outage` say which kind of gap.
+#: windows can span a stop. Across a gap `distance_m` interpolates and the
+#: measured channels are null. `paused` marks the stops, gaps and recorded
+#: standstill alike, and `outage` the gaps the athlete moved across.
 GRID_SCHEMA = pa.schema(
     [
         ("activity_id", pa.string()),
@@ -155,7 +156,11 @@ GRID_SCHEMA = pa.schema(
         ("altitude_m", pa.float64()),
         ("distance_m", pa.float64()),
         ("speed_mps", pa.float64()),
+        #: Null where the watch had not found the pulse, so every reader leaves
+        #: those seconds out.
         ("hr_bpm", pa.float64()),
+        #: What the watch wrote there too, for the heart rate chart.
+        ("hr_recorded_bpm", pa.float64()),
         ("cadence_spm", pa.float64()),
         ("paused", pa.bool_()),
         ("outage", pa.bool_()),
@@ -230,6 +235,11 @@ ACTIVITY_METRICS_SCHEMA = pa.schema(
         ("elapsed_time_s", pa.float64()),
         ("moving_time_s", pa.float64()),
         ("paused_time_s", pa.float64()),
+        #: Elapsed time less only the stops the watch fell silent through:
+        #: ``moving_time_s`` with recorded standstill counted. A planned
+        #: session's duration includes its standing rests, so this is what it
+        #: is compared with, and what the interval rule's average pace is over.
+        ("session_time_s", pa.float64()),
         ("distance_m", pa.float64()),
         #: The canonical ``activities.distance_m`` over the
         #: ``moving_time_s`` above, null rather than zero unless both are
@@ -250,6 +260,11 @@ ACTIVITY_METRICS_SCHEMA = pa.schema(
         ("avg_speed_mps", pa.float64()),
         ("ascent_per_km_m", pa.float64()),
         ("is_indoor", pa.bool_()),
+        #: What the run was run on: "treadmill" where ``is_indoor``, "track"
+        #: on a 400 m track, "road" for every other outdoor run. Null when the
+        #: track pass failed, so an outdoor run is never called road unchecked.
+        #: See ``analysis.track_runs``.
+        ("surface", pa.string()),
         ("has_hr", pa.bool_()),
         ("has_gps", pa.bool_()),
         ("is_gpx_sourced", pa.bool_()),
@@ -436,9 +451,21 @@ ACTIVITY_EFFICIENCY_SCHEMA = pa.schema(
         ("decoupling_second_speed_mps", pa.float64()),
         ("decoupling_first_hr_bpm", pa.float64()),
         ("decoupling_second_hr_bpm", pa.float64()),
+        #: The net climb of each half over its distance, null without altitude.
+        ("decoupling_first_slope_m_per_km", pa.float64()),
+        ("decoupling_second_slope_m_per_km", pa.float64()),
+        #: When the first compared second was, in elapsed seconds from the
+        #: run's start: after ten minutes of moving time, or later when the
+        #: watch had not found the pulse by then. Null with decoupling_pct.
+        ("decoupling_from_t_s", pa.float64()),
         #: Whether this run is in the population decoupling is interpretable
-        #: over: an easy or steady run of at least 40 fitted minutes.
+        #: over: an easy or steady run of at least 40 fitted minutes that
+        #: ``decoupling_left_out`` does not take out of it.
         ("is_aerobic_long_run", pa.bool_()),
+        #: Why a run that is long and easy or steady is still outside it:
+        #: ``slope`` when its halves differ too much in slope. Null on every
+        #: other run.
+        ("decoupling_left_out", pa.string()),
         #: Trailing 90-day mean of decoupling over that population only, so
         #: null on every run outside it.
         ("decoupling_smoothed_pct", pa.float64()),
@@ -508,9 +535,65 @@ FITNESS_SERIES_SCHEMA = pa.schema(
         ("best_efforts_low_vdot", pa.float64()),
         ("best_efforts_high_vdot", pa.float64()),
         ("ordinary_runs_vdot", pa.float64()),
+        #: The race-day number: this run's own VDOT and the effort it is, and
+        #: the first and last local day on which it is the best run of the 90
+        #: days ending that day. It predicts up to 10 km. No two runs share a
+        #: day, and the days run on past the newest run. Null on a run that is
+        #: never the best.
+        ("race_day_vdot", pa.float64()),
+        ("race_day_distance_key", pa.string()),
+        ("race_day_from", pa.date32()),
+        ("race_day_until", pa.date32()),
+        #: ``race_day_vdot`` plus the 16th and 84th percentiles of where past
+        #: races of up to 10 km fell against it. Null where it is, and on
+        #: every row below 10 such races.
+        ("race_day_low_vdot", pa.float64()),
+        ("race_day_high_vdot", pa.float64()),
         #: Qualifying 30 s segments behind hr_vo2max, so a consumer can tell
         #: an estimate from 10 minutes of data from one from an hour.
         ("qualifying_segments", pa.int32()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per run marked a race or given an official distance: what
+#: the race-day number was the day before, against the result. Both as VDOTs,
+#: inverted to times on read; the result's own time is measured, so stored.
+RACE_SCORECARD_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("start_time_utc", _TS),
+        #: The race's distance and time, ``fitness.race_result``. Null when no
+        #: trusted effort of 1 km or more says what they were, and then so is
+        #: every column to ``from_best_run``.
+        ("distance_m", pa.float64()),
+        ("elapsed_time_s", pa.float64()),
+        ("result_vdot", pa.float64()),
+        #: Null when nothing predicted the race the day before.
+        ("predicted_vdot", pa.float64()),
+        #: True up to 10 km, where the best run predicts; false above it,
+        #: where the smoothed series does.
+        ("from_best_run", pa.bool_()),
+        #: The best-efforts series the day before, at every distance: what a
+        #: plan's ``expected_vdot`` forecasts. Null before its first value.
+        ("trend_vdot", pa.float64()),
+        #: True when the run is as long as a standard distance and a shorter
+        #: effort in it is much faster than the whole: a warm-up recorded with
+        #: a shorter race, or a fade. No result until an official distance.
+        ("has_much_faster_part", pa.bool_()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. How far the best-efforts series was from the best run of the 28 days
+#: after each day it is scored on, ``fitness.best_efforts_errors``. The band is
+#: two quantiles of these, and a goal's odds are the share of them that reach
+#: the gap to its target. The error of a day is not known until those 28 days
+#: are over.
+PREDICTION_ERROR_SCHEMA = pa.schema(
+    [
+        ("local_date", pa.date32()),
+        ("error_vdot", pa.float64()),
         ("analysis_version", pa.int32()),
     ]
 )
@@ -650,22 +733,100 @@ ACTIVITY_TRACK_SCHEMA = pa.schema(
 )
 
 
-#: One row per run whose distance ``recompute`` corrected to the official
-#: distance the athlete gave; see ``analysis.official_distance``. Every
-#: distance and speed stored for the run is the corrected one, and this row
-#: keeps what the device recorded.
+#: Derived. One row per 400 m track found by ``analysis.track_runs`` from the
+#: runs that circled it.
+TRACK_SCHEMA = pa.schema(
+    [
+        #: The activity_id of the earliest run that found it, so the id holds
+        #: as later runs join.
+        ("track_id", pa.string()),
+        #: The middle of the infield, in degrees.
+        ("centre_lat_deg", pa.float64()),
+        ("centre_lon_deg", pa.float64()),
+        #: The long axis, in degrees clockwise from north, in [0, 180).
+        ("bearing_deg", pa.float64()),
+        #: The median ``TRACK_RUN_SCHEMA.ring_radius_m`` over the laps it was found by.
+        ("ring_radius_m", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per run with at least a lap's distance on a found track.
+#: Describes; corrects nothing. The distances are the device's own, before
+#: any official distance or lane the athlete gave.
+TRACK_RUN_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("start_time_utc", _TS),
+        ("track_id", pa.string()),
+        #: Whole laps of the track's size. The first turn of each unbroken
+        #: stretch at the track is not one of them, nor is any part lap.
+        ("oval_laps", pa.int32()),
+        #: Moving distance the device recorded while on the track.
+        ("on_track_recorded_m", pa.float64()),
+        #: The same over the run's whole moving distance, 0 to 1.
+        ("on_track_share", pa.float64()),
+        #: Bend radius of the ring the median lap enclosed; 36.8 m is lane 1's
+        #: running line. Null, with the next, on a run with no whole lap.
+        ("ring_radius_m", pa.float64()),
+        #: Recorded lap distance over that lap's own ring, the median lap:
+        #: 1.02 is a watch reading 2% long.
+        ("watch_over_ring", pa.float64()),
+        #: ``on_track_recorded_m`` split into reps and the rest between them,
+        #: and what each covered of the oval: metres of straight, and radians
+        #: of bend. The straight plus a lane's bend radius times the turn is
+        #: its distance in that lane; see ``analysis.track_lanes.LaneTotals``.
+        #: A turn of 0 means the trace could not measure it.
+        ("rep_recorded_m", pa.float64()),
+        ("rep_straight_m", pa.float64()),
+        ("rep_turned_rad", pa.float64()),
+        ("rest_recorded_m", pa.float64()),
+        ("rest_straight_m", pa.float64()),
+        ("rest_turned_rad", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+
+#: One row per run whose distance ``recompute`` corrected, to the official
+#: distance the athlete gave (``analysis.official_distance``) or on a track
+#: from the lanes they gave (``analysis.track_lanes``). Every distance and
+#: speed stored for the run is the corrected one, and this row keeps what the
+#: device recorded.
 DISTANCE_CORRECTION_SCHEMA = pa.schema(
     [
         ("activity_id", pa.string()),
-        #: The athlete's official distance, which the run now measures.
+        #: The athlete's official distance, which the run now measures. Null
+        #: on a run corrected from its lanes.
         ("official_distance_m", pa.float64()),
+        #: The run's distance with its time on the track measured along the
+        #: lanes given. Null on a run with an official distance, as are the
+        #: lanes.
+        ("lane_distance_m", pa.float64()),
+        ("rep_lane", pa.float64()),
+        ("rest_lane", pa.float64()),
         #: The canonical session distance, what the device reported.
         ("recorded_distance_m", pa.float64()),
         #: The distance the 1 Hz grid's odometer covers, its end less its
         #: start, before the correction.
         ("grid_distance_m", pa.float64()),
-        #: ``official_distance_m / grid_distance_m``: every distance and speed
-        #: of the run is multiplied by it.
+        #: The corrected distance over ``grid_distance_m``. An official
+        #: distance multiplies every distance and speed of the run by it;
+        #: lanes multiply each second by its own factor, and this is what they
+        #: come to over the run.
+        ("scale", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per lap of a run corrected from its lanes. A lap can be
+#: a rep, a rest, or partly on the road, so no single factor of the run's
+#: describes it.
+LAP_CORRECTION_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("lap_index", pa.int32()),
+        #: The lap's distance and speed are multiplied by it; 1 off the track.
         ("scale", pa.float64()),
         ("analysis_version", pa.int32()),
     ]
@@ -687,6 +848,65 @@ SPORT_RECLASSIFICATION_SCHEMA = pa.schema(
         ("avg_speed_mps", pa.float64()),
         #: The threshold it was judged against, so a row says what rule made it.
         ("threshold_mps", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per run that starts with wrong heart rate, from its first
+#: second to ``end_t_s``, with the step that shows it; see
+#: ``analysis.hr_misreading``. Every figure but the training load leaves those
+#: seconds out.
+HR_MISREADING_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("end_t_s", pa.float64()),
+        #: The whole rise the rule judged: it starts at ``step_t_s``, takes
+        #: ``rise_s`` and goes from ``hr_before_bpm`` to ``hr_after_bpm``.
+        #: ``end_t_s`` is where nine tenths of it was done.
+        ("step_t_s", pa.float64()),
+        ("rise_s", pa.float64()),
+        ("hr_before_bpm", pa.float64()),
+        ("hr_after_bpm", pa.float64()),
+        #: Means over the minute before the step and the minute after it.
+        #: Cadence is null on a run without one.
+        ("speed_before_mps", pa.float64()),
+        ("speed_after_mps", pa.float64()),
+        ("cadence_before_spm", pa.float64()),
+        ("cadence_after_spm", pa.float64()),
+        #: The mean heart rate between ``level_from_t_s`` and
+        #: ``level_to_t_s``, which the load of the stretch is estimated from.
+        ("level_bpm", pa.float64()),
+        ("level_from_t_s", pa.float64()),
+        ("level_to_t_s", pa.float64()),
+        #: The run's average heart rate without the stretch, null when under
+        #: half of the recorded seconds are left. The ``activities`` view serves it.
+        ("avg_hr_bpm", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per lap that holds wrong heart rate, with its figures over
+#: the seconds that are left. The ``laps`` view serves them.
+LAP_HEART_RATE_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("lap_index", pa.int32()),
+        ("avg_hr_bpm", pa.float64()),
+        ("max_hr_bpm", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. One row per lap of a run: its elapsed time less its stopped
+#: seconds, and its distance less what the odometer advanced in them, both as
+#: the watch recorded the lap. The ``laps`` view serves them, the distance
+#: corrected as the lap's own is, and the pace they give.
+LAP_MOVING_TIME_SCHEMA = pa.schema(
+    [
+        ("activity_id", pa.string()),
+        ("lap_index", pa.int32()),
+        ("moving_time_s", pa.float64()),
+        ("moving_distance_m", pa.float64()),
         ("analysis_version", pa.int32()),
     ]
 )
@@ -717,6 +937,9 @@ RUN_LOAD_SCHEMA = pa.schema(
         #: Null for a run with no heart rate, or with no rest and max to weigh
         #: it by, or a rest at or above the max.
         ("trimp", pa.float64()),
+        #: The part of ``trimp`` estimated for the seconds the watch had not
+        #: found the pulse, 0 when it had throughout.
+        ("trimp_estimated", pa.float64()),
         #: The run's highest 10 s mean heart rate, null without heart rate.
         ("peak_hr_10s_bpm", pa.float64()),
         ("rest_bpm", pa.float64()),
@@ -753,14 +976,16 @@ ZONE_TIME_ESTIMATED_SCHEMA = pa.schema(
     ]
 )
 
-#: One row per local calendar day from the first run to the last: the day's
-#: TRIMP, its 42 day (``ctl``) and 7 day (``atl``) averages, ``form`` as
+#: One row per local calendar day from the first run or other cardio session
+#: to the last: the day's TRIMP, the runs' part of it (``trimp_running``), its
+#: 42 day (``ctl``) and 7 day (``atl``) averages, ``form`` as
 #: ``ctl - atl``, and the running distance on the day and over the 7 days
 #: ending it. Distances are metres.
 TRAINING_SERIES_SCHEMA = pa.schema(
     [
         ("local_date", pa.date32()),
         ("trimp", pa.float64()),
+        ("trimp_running", pa.float64()),
         ("ctl", pa.float64()),
         ("atl", pa.float64()),
         ("form", pa.float64()),
@@ -772,16 +997,37 @@ TRAINING_SERIES_SCHEMA = pa.schema(
 
 #: One row per Monday-started week of the daily series: how many of its days
 #: the series holds, the TRIMP and distance summed and the daily averages
-#: meaned over them.
+#: meaned over them. ``trimp_running`` is the runs' part of the week's TRIMP
+#: and ``trimp_estimated`` the part ``run_load`` says was estimated.
 TRAINING_LOAD_WEEKLY_SCHEMA = pa.schema(
     [
         ("week_start", pa.date32()),
         ("days", pa.int32()),
         ("trimp", pa.float64()),
+        ("trimp_running", pa.float64()),
+        ("trimp_estimated", pa.float64()),
         ("ctl_mean", pa.float64()),
         ("atl_mean", pa.float64()),
         ("form_mean", pa.float64()),
         ("distance_m", pa.float64()),
+        ("analysis_version", pa.int32()),
+    ]
+)
+
+#: Derived. The speed likely to keep heart rate under each whole bpm the
+#: recent easy and steady outdoor runs cover, and the slower one for a run of
+#: over an hour, null where too few such runs cover it. ``runs``,
+#: ``long_runs`` and ``newest_run_date`` are the same on every row: how many
+#: runs each speed was read from, and the newest of them. No rows with too few
+#: runs. See ``analysis.ceiling_pace``.
+CEILING_PACE_SCHEMA = pa.schema(
+    [
+        ("ceiling_bpm", pa.int32()),
+        ("speed_mps", pa.float64()),
+        ("long_speed_mps", pa.float64()),
+        ("runs", pa.int32()),
+        ("long_runs", pa.int32()),
+        ("newest_run_date", pa.date32()),
         ("analysis_version", pa.int32()),
     ]
 )

@@ -5,7 +5,7 @@ import type { ThumbJob, ThumbRenderer } from './mapThumbnails'
 
 /**
  * How long one image may take before it is given up on, in ms. A tile that
- * never answers would otherwise hold the queue, and every card behind it,
+ * never answers would otherwise hold the queue, and every row behind it,
  * forever.
  */
 const RENDER_TIMEOUT_MS = 10_000
@@ -16,14 +16,14 @@ function isTileError(event: object): boolean {
 }
 
 /**
- * The one map every card's basemap image is drawn by: hidden, off screen,
+ * The one map every row's basemap image is drawn by: hidden, off screen,
  * fixed, and never handed to the reader.
  *
  * `preserveDrawingBuffer`, so the canvas can still be read once the frame
  * is drawn; `fadeDuration` 0, so a tile is drawn at full strength the
  * moment it arrives rather than mid-fade when `idle` fires. The constructor
  * throws in a browser with no WebGL, which rejects this promise and with it
- * every card's map: the cards keep their traces.
+ * every row's map: the rows keep their traces.
  */
 export function createThumbRenderer(): ThumbRenderer {
   ensureMapGlobals()
@@ -33,8 +33,8 @@ export function createThumbRenderer(): ThumbRenderer {
     position: 'fixed',
     left: '-10000px',
     top: '0',
-    width: '88px',
-    height: '88px',
+    width: '60px',
+    height: '60px',
     pointerEvents: 'none',
   })
   document.body.append(container)
@@ -55,7 +55,7 @@ export function createThumbRenderer(): ThumbRenderer {
   }
 
   let styleKey: string | null = null
-  let size = { width: 88, height: 88, pixelRatio: 0 }
+  let size = { width: 60, height: 60, pixelRatio: 0 }
 
   /** Resolves on the map's next `name` event, rejects on a non-tile error first. */
   function next(name: 'idle' | 'style.load'): Promise<void> {

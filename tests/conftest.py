@@ -64,24 +64,39 @@ def garmin_monitoring_fit() -> Path:
     return GARMIN_MONITORING_FIT
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def all_fit_fixtures() -> list[Path]:
     files = sorted(EXAMPLES.glob("*.fit"))
     assert len(files) == 5, f"expected 5 FIT fixtures, found {len(files)}"
     return files
 
 
-@pytest.fixture
-def ingested_store(tmp_path: Path, all_fit_fixtures: list[Path]) -> Paths:
-    """A real store, built the way a user builds one: ingest then recompute."""
-    dump = tmp_path / "dump"
+@pytest.fixture(scope="session")
+def _built_store(tmp_path_factory: pytest.TempPathFactory, all_fit_fixtures: list[Path]) -> Path:
+    """The dump and the store ``ingested_store`` copies, built once per worker.
+
+    Only ``ingested_store`` may ask for this: a test that wrote to it would
+    change the store of every test after it.
+    """
+    root = tmp_path_factory.mktemp("built-store")
+    dump = root / "dump"
     dump.mkdir()
     for fixture in all_fit_fixtures:
         shutil.copy(fixture, dump / fixture.name)
-    paths = Paths(root=tmp_path / "store")
+    paths = Paths(root=root / "store")
     ingest(paths, dump)
     recompute(paths)
-    return paths
+    return root
+
+
+@pytest.fixture
+def ingested_store(tmp_path: Path, _built_store: Path) -> Paths:
+    """A real store, built the way a user builds one: ingest then recompute.
+
+    The test's own copy, so it may change it.
+    """
+    shutil.copytree(_built_store, tmp_path, dirs_exist_ok=True)
+    return Paths(root=tmp_path / "store")
 
 
 @pytest.fixture

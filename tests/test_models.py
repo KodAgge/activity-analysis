@@ -2,10 +2,8 @@ import pandas as pd
 import pyarrow as pa
 
 from activity_analysis.models import (
-    ACTIVITY_METRICS_SCHEMA,
     ACTIVITY_SCHEMA,
     ATHLETE_PROFILE_SCHEMA,
-    BEST_EFFORT_SCHEMA,
     GRID_SCHEMA,
     LAP_SCHEMA,
     LEDGER_SCHEMA,
@@ -16,24 +14,15 @@ from activity_analysis.models import (
     SOURCE_PRIORITY,
     SOURCE_STRAVA_FIT,
     STREAM_SCHEMA,
-    ZONE_TIME_SCHEMA,
     Activity,
     empty_frame,
 )
-
-
-def test_fit_outranks_gpx():
-    assert SOURCE_PRIORITY[SOURCE_STRAVA_FIT] > SOURCE_PRIORITY[SOURCE_GPX]
 
 
 def test_a_fit_of_unknown_origin_ranks_between_the_two_exports_fit_files():
     """At worst Strava's copy and at best Garmin's; identity.md has every arrival order."""
     ranked = sorted(SOURCE_PRIORITY, key=SOURCE_PRIORITY.__getitem__, reverse=True)
     assert ranked == [SOURCE_GARMIN_FIT, SOURCE_FIT, SOURCE_STRAVA_FIT, SOURCE_GPX]
-
-
-def test_garmin_fit_is_the_highest_priority_source():
-    assert max(SOURCE_PRIORITY, key=lambda k: SOURCE_PRIORITY[k]) == "garmin_fit"
 
 
 def test_activity_dataclass_fields_match_the_arrow_schema():
@@ -74,6 +63,7 @@ def test_grid_schema_carries_the_gap_flags_and_no_derived_speed_columns():
         "distance_m",
         "speed_mps",
         "hr_bpm",
+        "hr_recorded_bpm",
         "cadence_spm",
         "paused",
         "outage",
@@ -85,15 +75,3 @@ def test_grid_schema_carries_the_gap_flags_and_no_derived_speed_columns():
 def test_zone_boundaries_are_a_list_because_zone_count_is_device_defined():
     assert PROFILE_OBSERVATION_SCHEMA.field("hr_zone_boundaries").type == pa.list_(pa.float64())
     assert ATHLETE_PROFILE_SCHEMA.field("hr_zone_boundaries").type == pa.list_(pa.float64())
-
-
-def test_every_new_schema_makes_an_empty_frame():
-    for schema in (
-        GRID_SCHEMA,
-        BEST_EFFORT_SCHEMA,
-        ZONE_TIME_SCHEMA,
-        ACTIVITY_METRICS_SCHEMA,
-        ATHLETE_PROFILE_SCHEMA,
-        PROFILE_OBSERVATION_SCHEMA,
-    ):
-        assert list(empty_frame(schema).columns) == schema.names

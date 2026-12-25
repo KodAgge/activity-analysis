@@ -1,7 +1,7 @@
 import { layers, namedFlavor } from '@protomaps/basemaps'
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl'
 import type { components } from '../api/schema'
-import type { MapFlavour } from './basemapStyle'
+import type { BasemapFlavour } from './basemapStyle'
 import type { Box } from './territoryMath'
 
 type TerritoryFeatureCollection = components['schemas']['TerritoryFeatureCollection']
@@ -80,7 +80,7 @@ function isUnderlayLayer(layer: LayerSpecification): boolean {
 export function withCoarseUnderlay(
   style: StyleSpecification,
   areas: readonly (Box & { id: string })[],
-  flavour: MapFlavour,
+  flavour: BasemapFlavour,
   origin: string,
 ): StyleSpecification {
   if (areas.length === 0) return style
@@ -115,11 +115,11 @@ export function withCoarseUnderlay(
 /** Where the territory's layers go in a basemap's layer list. */
 export interface TerritoryAnchors {
   /**
-   * The layer the claimed ground's fill is inserted under in the Light
-   * flavour: the detailed basemap's first water. Over the land and its land cover, so the ground
+   * The layer the claimed ground's fill is inserted under in the coloured
+   * flavours: the detailed basemap's first water. Over the land and its land cover, so the ground
    * is one colour whatever grows on it, and under the water, the
    * buildings, the roads and the names, so a lake in claimed ground is
-   * still a lake and its streets stay white and sharp.
+   * still a lake and its streets stay sharp.
    */
   groundBefore: string | undefined
   /**

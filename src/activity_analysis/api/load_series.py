@@ -1,4 +1,4 @@
-"""The stored training load, decayed from the last loaded run's day to today.
+"""The stored training load, decayed from the last loaded session's day to today.
 
 ``training_load`` ends on the last loaded day, so that two recomputes of one
 canonical store write one table. A reader asking for today's fitness and
@@ -9,7 +9,7 @@ an exception to the API computing nothing on read, and
 ``docs/reference/api.md`` states its limit.
 
 Every decayed day is flagged, and every consumer passes on ``decay_warning``:
-the days assume no training, so a run since then that has not been loaded
+the days assume no training, so a session since then that has not been loaded
 leaves fatigue understated.
 """
 
@@ -56,10 +56,11 @@ def _with_zone_minutes(
 ) -> list[dict[str, Any]]:
     """Each week with its minutes in the five estimated zones, ``weekly_load``'s.
 
-    Five values, zone 1 first, summed over the runs dated in the week; zeros
-    for a week without runs and None for a week whose runs all lack estimated
-    zones. A decayed week holds no run after the last loaded one, so its
-    minutes are its stored runs' as much as a stored week's are.
+    Five values, zone 1 first, summed over the runs and other cardio dated in
+    the week; zeros for a week without any and None for a week whose sessions
+    all lack estimated zones. A decayed week holds no session after the last
+    loaded one, so its minutes are its stored sessions' as much as a stored
+    week's are.
     """
     if not weeks:
         return weeks
@@ -108,6 +109,11 @@ def load_series(
     ]
     extra_weeks = [
         row for row in _records(decayed.weeks) if _within(row["week_start"], since, through)
+    ]
+    # A decayed day adds no run, so the last loaded week keeps its stored part.
+    estimated = {w["week_start"]: w["trimp_estimated"] for w in weeks}
+    extra_weeks = [
+        {**row, "trimp_estimated": estimated.get(row["week_start"], 0.0)} for row in extra_weeks
     ]
     replaced = {row["week_start"] for row in extra_weeks}
     weeks = [w for w in weeks if w["week_start"] not in replaced] + extra_weeks

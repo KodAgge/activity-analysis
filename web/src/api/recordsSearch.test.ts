@@ -7,12 +7,11 @@ describe('validateRecordsSearch', () => {
     expect(validateRecordsSearch({ year: '2025' })).toEqual({ year: 2025 })
   })
 
-  it('drops what is not a year, and an unknown key', () => {
-    expect(validateRecordsSearch({ year: 2025.5 })).toEqual({})
-    expect(validateRecordsSearch({ year: -2025 })).toEqual({})
-    expect(validateRecordsSearch({ year: 'last' })).toEqual({})
-    expect(validateRecordsSearch({ year: '' })).toEqual({})
-    expect(validateRecordsSearch({ distance: '5k' })).toEqual({})
+  it('keeps a named distance, the default one included, and that none is open', () => {
+    expect(validateRecordsSearch({ year: 2025, distance: ' 10k ' })).toEqual({ year: 2025, distance: '10k' })
+    expect(validateRecordsSearch({ distance: 'none' })).toEqual({ distance: 'none' })
+    expect(validateRecordsSearch({ distance: '5k' })).toEqual({ distance: '5k' })
+    for (const distance of ['', 5000, null]) expect(validateRecordsSearch({ distance })).toEqual({})
   })
 })
 
@@ -20,6 +19,7 @@ describe('recordsSearchRedirectTarget', () => {
   it('is null for a URL that already says what the view shows', () => {
     expect(recordsSearchRedirectTarget({})).toBeNull()
     expect(recordsSearchRedirectTarget({ year: 2025 })).toBeNull()
+    expect(recordsSearchRedirectTarget({ distance: '5k' })).toBeNull()
   })
 
   it('names the clean search for one that does not', () => {

@@ -72,16 +72,17 @@ describe('ZoneArea', () => {
     expect(typeof values === 'function' ? values({} as uPlot, splits, 1, 1, 1) : []).toEqual(['0 h', '6 h', '12 h'])
   })
 
-  it('labels the x axis with each tick period\'s month', () => {
+  it('labels the x axis with each tick period\'s month, and leaves out a first one the edge would cut', () => {
     renderMonths()
     const xAxis = lastInstance().opts.axes?.[0]
     const splits = typeof xAxis?.splits === 'function' ? xAxis.splits({} as uPlot, 0, 0, 2, 1, 1) : []
     const values = xAxis?.values
-    expect(typeof values === 'function' ? values({} as uPlot, splits, 0, 1, 1) : []).toEqual([
-      'Oct 2026',
-      'Nov 2026',
-      'Dec 2026',
-    ])
+    const labels = (firstPx: number) => {
+      const chart = { valToPos: (index: number) => firstPx + index * 100 } as unknown as uPlot
+      return typeof values === 'function' ? values(chart, splits, 0, 1, 1) : []
+    }
+    expect(labels(50)).toEqual(['Oct 2026', 'Nov 2026', 'Dec 2026'])
+    expect(labels(12)).toEqual(['', 'Nov 2026', 'Dec 2026'])
   })
 
   it('keys each zone with its colour and its range under today\'s boundaries, and never Z6', () => {
@@ -97,7 +98,6 @@ describe('ZoneArea', () => {
       'Z5186-207',
     ])
     expect(screen.queryByText('Z6')).toBeNull()
-    expect(screen.getByText(/as configured today/)).toBeInTheDocument()
   })
 
   it('reads out a hovered period: each zone top first with its share, the total and its runs', () => {

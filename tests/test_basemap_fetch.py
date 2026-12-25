@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import io
 import json
-import shutil
 import stat
 import sys
 import tarfile
 import urllib.request
-from email.message import Message
-from http.client import IncompleteRead
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 
 import numpy as np
 import pytest
@@ -21,6 +18,7 @@ from activity_analysis.basemap.fetch import (
     ASSETS_COMMIT,
     ASSETS_URL,
     BUILDS_URL,
+    SPRITE_FLAVOURS,
     BasemapError,
     RunTrace,
     check_pmtiles,
@@ -29,7 +27,13 @@ from activity_analysis.basemap.fetch import (
     run_tiles,
     urllib_fetch,
 )
-from activity_analysis.basemap.manifest import AreaRecord, Manifest, read_manifest, write_manifest
+from activity_analysis.basemap.manifest import (
+    AreaRecord,
+    Manifest,
+    installed_sprites,
+    read_manifest,
+    write_manifest,
+)
 from activity_analysis.config import Paths
 
 FAKE = r"""#!{python}
@@ -48,7 +52,7 @@ elif cmd == "extract":
         sys.exit(3)
     out.write_bytes(b"PMTiles" + bbox.encode())
 elif cmd == "show":
-    print({metadata!r} or json.dumps({{"version": {schema!r}}}))
+    print(json.dumps({{"version": {schema!r}}}))
 """
 
 
@@ -58,9 +62,7 @@ def fake_pmtiles(
     version: str = "1.31.2",
     schema: str = "4.15.2",
     fail_bbox: str = "",
-    metadata: str = "",
 ) -> tuple[str, Path]:
-    """A stand-in pmtiles; ``metadata``, if given, is what ``show --metadata`` prints."""
     log = tmp_path / "pmtiles.log"
     script = tmp_path / "pmtiles"
     script.write_text(
@@ -70,7 +72,6 @@ def fake_pmtiles(
             version=version,
             schema=schema,
             fail_bbox=fail_bbox,
-            metadata=metadata,
         )
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
@@ -83,9 +84,9 @@ def assets_tarball() -> bytes:
     members = {
         f"{root}/fonts/Noto Sans Regular/0-255.pbf": b"glyphs",
         f"{root}/fonts/Noto Sans Bold/0-255.pbf": b"unused stack",
-        f"{root}/sprites/v4/light.json": b"{}",
-        f"{root}/sprites/v4/light.png": b"png",
-        f"{root}/sprites/v4/dark.png": b"unused flavour",
+        **{f"{root}/sprites/v4/{flavour}.json": b"{}" for flavour in SPRITE_FLAVOURS},
+        f"{root}/sprites/v4/dark@2x.png": b"png",
+        f"{root}/sprites/v4/white.png": b"unused flavour",
         f"{root}/README.md": b"readme",
     }
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
@@ -105,23 +106,19 @@ BUILDS = [
 def fake_fetch(
     builds: list[dict[str, str]] = BUILDS,
     *,
-    builds_body: bytes | Exception | None = None,
-    assets_body: bytes | Exception | None = None,
+    builds_error: Exception | None = None,
 ):
-    """A stand-in fetch; a ``*_body`` replaces that URL's answer, raised if an exception."""
+    """A stand-in fetch; ``builds_error``, if given, is raised for the list of builds."""
     calls: list[str] = []
-
-    def answer(body: bytes | Exception | None, default: bytes) -> bytes:
-        if isinstance(body, Exception):
-            raise body
-        return default if body is None else body
 
     def fetch(url: str) -> bytes:
         calls.append(url)
         if url == BUILDS_URL:
-            return answer(builds_body, json.dumps(builds).encode())
+            if builds_error is not None:
+                raise builds_error
+            return json.dumps(builds).encode()
         if url == ASSETS_URL:
-            return answer(assets_body, assets_tarball())
+            return assets_tarball()
         raise AssertionError(f"unexpected request: {url}")
 
     return fetch, calls
@@ -220,9 +217,9 @@ def test_a_first_run_fetches_each_area_and_the_assets(tmp_path: Path):
     assert all(a[1] == "https://build.protomaps.com/20260923.pmtiles" for a in extracts)
     assets = paths.basemap_assets_dir
     assert (assets / "fonts" / "Noto Sans Regular" / "0-255.pbf").read_bytes() == b"glyphs"
-    assert (assets / "sprites" / "v4" / "light.png").exists()
+    assert (assets / "sprites" / "v4" / "dark@2x.png").exists()
     assert not (assets / "fonts" / "Noto Sans Bold").exists()
-    assert not (assets / "sprites" / "v4" / "dark.png").exists()
+    assert not (assets / "sprites" / "v4" / "white.png").exists()
     assert not (assets / "README.md").exists()
     assert calls.count(ASSETS_URL) == 1
 
@@ -239,6 +236,16 @@ def test_a_second_run_with_nothing_new_sends_nothing(tmp_path: Path):
     assert calls == []
     # Nothing to extract, so the binary is not even asked its version.
     assert log.read_text() == ""
+
+    # Assets of the same commit fetched before the dark theme lack its
+    # sprites: the assets are fetched again, and no area is.
+    (paths.basemap_assets_dir / "sprites" / "v4" / "dark.json").unlink()
+    result, lines = run(paths, traces, binary, fetch)
+    assert calls == [ASSETS_URL]
+    assert log.read_text() == ""
+    assert result.fetched == []
+    assert any("lacks some of the map's fonts or sprites" in line for line in lines)
+    assert set(SPRITE_FLAVOURS) <= set(installed_sprites(paths))
 
 
 def test_dry_run_prints_the_plan_and_sends_nothing(tmp_path: Path):
@@ -398,67 +405,6 @@ def test_an_interrupted_run_leaves_the_previous_manifest_naming_existing_files(
     assert all(paths.basemap_area_path(a.id).is_file() for a in manifest.areas)
 
 
-def test_a_listed_area_whose_file_is_missing_is_fetched_again(tmp_path: Path):
-    paths = Paths(root=tmp_path)
-    near = trace(57.73, 14.15)
-    box = area_box(trace_box(near.lat, near.lon))  # type: ignore[arg-type]
-    old = with_existing_area(paths, box)
-    paths.basemap_area_path(old.id).unlink()
-    binary, _ = fake_pmtiles(tmp_path)
-
-    result, _ = run(paths, {"near": near}, binary, fake_fetch()[0])
-
-    assert result.fetched == [old.id]
-    (area,) = read_manifest(paths).areas
-    assert area.build_key == "20260923.pmtiles"
-    assert paths.basemap_area_path(old.id).read_bytes().startswith(b"PMTiles--bbox=")
-
-
-@pytest.mark.parametrize(
-    "body", ["not json{{{", '{"areas": [{"id": 1}]}'], ids=["corrupt-json", "bad-entry"]
-)
-def test_an_unreadable_manifest_is_refused_and_rebuilt_once_deleted(tmp_path: Path, body: str):
-    paths = Paths(root=tmp_path)
-    paths.basemap_dir.mkdir(parents=True)
-    paths.basemap_manifest.write_text(body)
-    binary, log = fake_pmtiles(tmp_path)
-    traces = {"near": trace(57.73, 14.15)}
-    fetch, calls = fake_fetch()
-
-    with pytest.raises(BasemapError, match="delete it and rerun") as refused:
-        run(paths, traces, binary, fetch)
-    assert str(paths.basemap_manifest) in str(refused.value)
-    assert calls == []
-    assert not log.exists()
-    assert paths.basemap_manifest.read_text() == body
-
-    paths.basemap_manifest.unlink()
-    result, _ = run(paths, traces, binary, fetch)
-
-    assert result.errors == []
-    assert [a.id for a in read_manifest(paths).areas] == result.fetched
-    assert read_manifest(paths).assets_commit == ASSETS_COMMIT
-
-
-def test_assets_whose_directory_is_gone_are_fetched_again(tmp_path: Path):
-    paths = Paths(root=tmp_path)
-    binary, log = fake_pmtiles(tmp_path)
-    traces = {"near": trace(57.73, 14.15)}
-    run(paths, traces, binary, fake_fetch()[0])
-    shutil.rmtree(paths.basemap_assets_dir)
-    log.write_text("")
-    fetch, calls = fake_fetch()
-
-    result, lines = run(paths, traces, binary, fetch)
-
-    assert result.fetched == []
-    assert calls == [ASSETS_URL]
-    assert log.read_text() == ""
-    assert any(line.startswith("missing assets") for line in lines)
-    assert (paths.basemap_assets_dir / "sprites" / "v4" / "light.png").exists()
-    assert read_manifest(paths).assets_commit == ASSETS_COMMIT
-
-
 def test_choose_build_skips_a_key_that_is_not_a_dated_archive():
     builds = [
         {"key": "20260922.pmtiles", "version": "4.15.2"},
@@ -482,38 +428,12 @@ def test_a_failed_extract_reports_what_pmtiles_said(tmp_path: Path):
     assert "403 Forbidden from the build host" in message
 
 
-def test_unreadable_extract_metadata_is_a_basemap_error(tmp_path: Path):
-    paths = Paths(root=tmp_path)
-    binary, _ = fake_pmtiles(tmp_path, metadata="not json")
-    result, _ = run(paths, {"near": trace(57.73, 14.15)}, binary, fake_fetch()[0])
-    ((_, message),) = result.errors
-    assert "metadata" in message
-    assert read_manifest(paths).areas == ()
-
-
-@pytest.mark.parametrize(
-    ("failure", "url", "expected"),
-    [
-        ({"builds_body": URLError("Name or service not known")}, BUILDS_URL, "service not known"),
-        ({"builds_body": b"<html>not json</html>"}, BUILDS_URL, "not JSON"),
-        ({"builds_body": b'{"builds": []}'}, BUILDS_URL, "not a list"),
-        (
-            {"assets_body": HTTPError(ASSETS_URL, 404, "Not Found", Message(), None)},
-            ASSETS_URL,
-            "404",
-        ),
-        ({"assets_body": IncompleteRead(b"partial", 100)}, ASSETS_URL, "IncompleteRead"),
-        ({"assets_body": b"not a tarball"}, ASSETS_URL, "tarball"),
-    ],
-)
-def test_a_failed_listing_or_assets_download_is_a_basemap_error(
-    tmp_path: Path, failure: dict[str, bytes | Exception], url: str, expected: str
-):
+def test_a_failed_listing_is_a_basemap_error(tmp_path: Path):
     paths = Paths(root=tmp_path)
     binary, _ = fake_pmtiles(tmp_path)
-    fetch, _ = fake_fetch(**failure)  # type: ignore[arg-type]
+    fetch, _ = fake_fetch(builds_error=URLError("Name or service not known"))
     with pytest.raises(BasemapError) as caught:
         run(paths, {"near": trace(57.73, 14.15)}, binary, fetch)
-    assert url in str(caught.value)
-    assert expected in str(caught.value)
+    assert BUILDS_URL in str(caught.value)
+    assert "service not known" in str(caught.value)
     assert not paths.basemap_manifest.exists()

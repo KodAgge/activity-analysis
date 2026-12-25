@@ -56,10 +56,8 @@ const LADDER: ProgressionPoint[] = [
  * context. The detail route renders a marker so a test can see the
  * navigation land.
  */
-function renderScatter(points: ProgressionPoint[], showIneligible = true) {
-  return renderInRouter(
-    <ProgressionScatter points={points} distanceM={5000} showIneligible={showIneligible} ariaLabel="5 km progression" />,
-  )
+function renderScatter(points: ProgressionPoint[]) {
+  return renderInRouter(<ProgressionScatter points={points} distanceM={5000} ariaLabel="5 km progression" />)
 }
 
 function renderInRouter(chart: ReactNode) {
@@ -88,11 +86,11 @@ function renderInRouter(chart: ReactNode) {
 }
 
 /**
- * The scatter under a toggle for `showIneligible`, so one test can take the
- * panel from its empty state to a drawn one without remounting the
+ * A route's scatter under a toggle for `showIneligible`, so one test can take
+ * the panel from its empty state to a drawn one without remounting the
  * component - which is the path a reader takes with the page's checkbox.
  */
-function renderToggleableScatter(points: ProgressionPoint[]) {
+function renderToggleableScatter(runs: RouteRun[]) {
   function Toggleable() {
     const [showIneligible, setShowIneligible] = useState(false)
     return (
@@ -105,7 +103,7 @@ function renderToggleableScatter(points: ProgressionPoint[]) {
         >
           toggle ineligible
         </button>
-        <ProgressionScatter points={points} distanceM={5000} showIneligible={showIneligible} ariaLabel="5 km progression" />
+        <ProgressionScatter kind="route" runs={runs} showIneligible={showIneligible} ariaLabel="Loop progression" />
       </>
     )
   }
@@ -170,12 +168,14 @@ function measureHeights(panelHeightPx: number, readoutHeightPx: number): () => v
 }
 
 describe('ProgressionScatter', () => {
-  it('renders a faster effort at a greater y than a slower one, so it sits lower on the chart', async () => {
+  it('puts a faster effort higher, and says so at the two ends of the ladder', async () => {
     const { container } = renderScatter(LADDER)
     await screen.findByRole('img', { name: '5 km progression' })
     const fast = Number(circleFor(container, 'fastest').getAttribute('cy'))
     const slow = Number(circleFor(container, 'slower').getAttribute('cy'))
-    expect(fast).toBeGreaterThan(slow)
+    expect(fast).toBeLessThan(slow)
+    const end = (word: string) => Number(screen.getByText(word).getAttribute('y'))
+    expect(end('Faster')).toBeLessThan(end('Slower'))
   })
 
   it('draws records in the accent colour and visually apart from ordinary efforts', async () => {
@@ -196,7 +196,7 @@ describe('ProgressionScatter', () => {
     const stair = container.querySelector('[data-testid="staircase"]')
     if (stair === null) throw new Error('no staircase drawn')
     const points = (stair.getAttribute('points') ?? '').trim().split(' ')
-    // Two records: the first, held across to the second's day, then down
+    // Two records: the first, held across to the second's day, then up
     // to it. The second is also the last effort, so there is nothing to
     // hold it out to - three vertices.
     expect(points).toHaveLength(3)
@@ -244,7 +244,6 @@ describe('ProgressionScatter', () => {
         points={[record, easy('easy-1', '2024-10-15T08:00:00Z'), easy('easy-2', '2024-12-01T08:00:00Z')]}
         distanceM={5000}
         predictions={predictions}
-        showIneligible
         ariaLabel="5 km progression"
       />,
     )
@@ -276,20 +275,6 @@ describe('ProgressionScatter', () => {
     expect(treadmill.getAttribute('data-record')).toBe('false')
     expect(treadmill.getAttribute('fill')).not.toBe('var(--accent)')
     expect(treadmill.getAttribute('fill')).not.toBe(circleFor(container, 'slower').getAttribute('fill'))
-  })
-
-  it('hides the ineligible efforts when asked, and only them', async () => {
-    const { container } = renderScatter(LADDER, false)
-    await screen.findByRole('img', { name: '5 km progression' })
-    // Sorted, because the DOM order is the paint order rather than the
-    // payload order - records are drawn last so a later ordinary effort
-    // cannot cover one. `progressionMath.test.ts` pins that ordering; what
-    // this test is about is which points survive the toggle.
-    expect(circles(container).map((c) => c.getAttribute('data-activity-id')).sort()).toEqual([
-      'fastest',
-      'first',
-      'slower',
-    ])
   })
 
   it('paints the records last, so an ordinary effort beside one cannot cover it', async () => {
@@ -355,12 +340,13 @@ describe('ProgressionScatter', () => {
       point({ ...p, age_grade: { grade: 1000 / p.elapsed_time_s, sex: 'male', standard_s: 1000 } }),
     )
     const { container } = renderInRouter(
-      <ProgressionScatter points={graded} distanceM={5000} showIneligible ageGradeBands ariaLabel="5 km progression" />,
+      <ProgressionScatter points={graded} distanceM={5000} ageGradeBands ariaLabel="5 km progression" />,
     )
     await screen.findByRole('img', { name: '5 km progression' })
     const bands = screen.getAllByTestId('age-grade-band')
     expect(bands.map((band) => band.getAttribute('data-grade'))).toEqual(['0.7'])
-    expect(bands[0]).toHaveTextContent('70% regional class')
+    expect(bands).toHaveLength(1)
+    expect(screen.getByText('Age grade 70%, regional class')).toBeInTheDocument()
 
     act(() => {
       fireEvent.mouseEnter(circleFor(container, 'fastest'))
@@ -371,7 +357,7 @@ describe('ProgressionScatter', () => {
 
   it('draws no band unless asked to', async () => {
     const graded = [point({ age_grade: { grade: 0.66, sex: 'male', standard_s: 1000 } })]
-    renderInRouter(<ProgressionScatter points={graded} distanceM={5000} showIneligible ariaLabel="5 km progression" />)
+    renderInRouter(<ProgressionScatter points={graded} distanceM={5000} ariaLabel="5 km progression" />)
     await screen.findByRole('img', { name: '5 km progression' })
     expect(screen.queryByTestId('age-grade-band')).toBeNull()
   })
@@ -474,10 +460,9 @@ describe('ProgressionScatter', () => {
   it('flips the readout below a point too near the top edge to fit it above, once the heights are measurable', async () => {
     // A desktop panel, 360px tall, with a readout of about 150px. jsdom
     // reports zero for the width, so the chart falls back to its default
-    // plot width and lays the points out in the stubbed height. The
-    // inverted time axis puts
-    // `slower`, the slowest effort in the ladder, nearest the top, where
-    // the readout does not fit above it; `treadmill` is the fastest and
+    // plot width and lays the points out in the stubbed height.
+    // `treadmill`, the fastest effort in the ladder, sits nearest the top,
+    // where the readout does not fit above it; `slower` is the slowest and
     // sits lowest, with room to spare.
     const restore = measureHeights(360, 150)
     try {
@@ -485,13 +470,13 @@ describe('ProgressionScatter', () => {
       await screen.findByRole('img', { name: '5 km progression' })
 
       act(() => {
-        fireEvent.mouseEnter(circleFor(container, 'slower'))
+        fireEvent.mouseEnter(circleFor(container, 'treadmill'))
       })
       expect(screen.getByTestId('progression-readout').className).toContain(styles.readoutBelow)
 
       act(() => {
-        fireEvent.mouseLeave(circleFor(container, 'slower'))
-        fireEvent.mouseEnter(circleFor(container, 'treadmill'))
+        fireEvent.mouseLeave(circleFor(container, 'treadmill'))
+        fireEvent.mouseEnter(circleFor(container, 'slower'))
       })
       expect(screen.getByTestId('progression-readout').className).not.toContain(styles.readoutBelow)
     } finally {
@@ -532,30 +517,25 @@ describe('ProgressionScatter', () => {
   })
 
   it('measures a panel that first mounts after an absence, so the readout still flips at phone width', async () => {
-    // Every effort here is ineligible, so the first render states an
+    // Every run here is ineligible, so the first render states an
     // absence and no panel exists to measure. Showing them mounts the panel
     // as a new element, and a measurement taken only on the component's
     // first mount would leave its size at zero: the readout would then
     // never flip below its point, however little room there is above it.
-    const ineligible = LADDER.map((p) => ({ ...p, is_eligible: false, is_record: false, ineligible_reason: 'treadmill' }))
+    const ineligible = LOOP.map((r) => ({ ...r, eligible: false, is_record: false, ineligible_reason: 'treadmill' }))
     const restore = measureHeights(157, 150)
     try {
       const { container } = renderToggleableScatter(ineligible)
       expect(await screen.findByRole('note')).toHaveTextContent(/ineligible/)
       fireEvent.click(screen.getByRole('button', { name: 'toggle ineligible' }))
-      await screen.findByRole('img', { name: '5 km progression' })
+      await screen.findByRole('img', { name: 'Loop progression' })
       act(() => {
-        fireEvent.mouseEnter(circleFor(container, 'treadmill'))
+        fireEvent.mouseEnter(markFor(container, 'loop-jump'))
       })
       expect(screen.getByTestId('progression-readout').className).toContain(styles.readoutBelow)
     } finally {
       restore()
     }
-  })
-
-  it('states the absence in words when the toggle has hidden every effort there is', async () => {
-    renderScatter([point({ is_eligible: false, is_record: false, ineligible_reason: 'treadmill' })], false)
-    expect(await screen.findByRole('note')).toHaveTextContent(/ineligible/)
   })
 })
 
@@ -656,20 +636,20 @@ function staircaseVertices(container: HTMLElement): { x: number; y: number }[] {
 }
 
 describe('ProgressionScatter over a route', () => {
-  it('draws one mark per run, with pace on the same axis as the distance chart: the fastest lowest', async () => {
+  it('draws one mark per run, with pace on the same axis as the distance chart: the fastest highest', async () => {
     const three = LOOP.filter((r) => ['loop-first', 'loop-reverse', 'loop-best'].includes(r.activity_id))
     const { container } = renderRouteScatter(three)
     await screen.findByRole('img', { name: 'Loop progression' })
 
     expect(container.querySelectorAll('[data-activity-id]')).toHaveLength(3)
     // 5:00/km, 5:33/km and 5:45/km. The axis is the distance chart's own,
-    // which puts a faster value lower and says so with `FASTER` under the
+    // which puts a faster value higher and says so with `Faster` over the
     // ladder, so the ordering on screen is pace order.
     const best = centreOf(markFor(container, 'loop-best')).y
     const first = centreOf(markFor(container, 'loop-first')).y
     const slowest = centreOf(markFor(container, 'loop-reverse')).y
-    expect(best).toBeGreaterThan(first)
-    expect(first).toBeGreaterThan(slowest)
+    expect(best).toBeLessThan(first)
+    expect(first).toBeLessThan(slowest)
   })
 
   it('labels the ladder in pace, which a mark sits on at 1000 / speed seconds', async () => {
@@ -729,13 +709,20 @@ describe('ProgressionScatter over a route', () => {
     expect(jump.getAttribute('data-eligible')).toBe('false')
     expect(jump.getAttribute('data-record')).toBe('false')
     const jumpY = centreOf(jump).y
-    expect(jumpY).toBeGreaterThan(centreOf(markFor(container, 'loop-best')).y)
+    expect(jumpY).toBeLessThan(centreOf(markFor(container, 'loop-best')).y)
     expect(staircaseVertices(container).some((v) => Math.abs(v.y - jumpY) < 1e-6)).toBe(false)
 
     act(() => {
       fireEvent.mouseEnter(jump)
     })
     expect(screen.getByTestId('progression-readout')).toHaveTextContent('Not eligible: a jump in the recorded distance')
+  })
+
+  it('hides the ineligible runs when asked, and only them', async () => {
+    const { container } = renderRouteScatter(LOOP, false)
+    await screen.findByRole('img', { name: 'Loop progression' })
+    const drawn = Array.from(container.querySelectorAll('[data-activity-id]'), (mark) => mark.getAttribute('data-activity-id'))
+    expect(drawn.sort()).toEqual(LOOP.filter((r) => r.eligible).map((r) => r.activity_id).sort())
   })
 
   it("names each mark's direction and status in words, since the readout is hidden from a screen reader", async () => {

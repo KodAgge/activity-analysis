@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { Session, WeekEntry } from './planMath'
+import type { Session, SessionState, WeekEntry } from './planMath'
 import { weekRangeLabel, weekStartLabel, weekText } from './weekText'
 
 function session(id: string, date: string, over: Partial<Session> = {}): Session {
-  return { id, date, kind: 'easy', title: id, description: '', steps: [], ...over }
+  return { id, date, kind: 'easy', title: id, description: '', rules: [], steps: [], ...over }
 }
 
 const intervals = session('2026-08-25-intervals', '2026-08-25', {
@@ -26,6 +26,7 @@ const entry: WeekEntry = {
     phase: 'build',
     focus: 'Add one quality session.',
     detailed: true,
+    rules: [],
     sessions: [intervals, rest],
   },
   sessions: [
@@ -78,6 +79,24 @@ describe('weekText', () => {
   it('labels a heart rate target with its zone when given the zone boundaries', () => {
     const text = weekText('5 km under 25:00', entry, new Date(2026, 7, 23), [150, 160, 170, 180])
     expect(text).toContain('- Warm-up 2 km · 130-145 bpm (Z1)')
+  })
+
+  it('gives an easy run the pace its ceiling is likely to be run at', () => {
+    const easy = session('2026-08-26-easy', '2026-08-26', {
+      steps: [{ role: 'work', repeat: 1, distance_m: 5000, heart_rate: { high_bpm: 150 } }],
+    } as Partial<Session>)
+    const week: WeekEntry = { week: { ...entry.week, sessions: [easy] }, sessions: [{ session: easy, phase: 'build' }] }
+    const paces = {
+      newest_run_date: '2026-08-20',
+      runs: 8,
+      long_runs: 0,
+      items: [{ ceiling_bpm: 150, speed_mps: 1000 / 372, long_speed_mps: null }],
+    }
+    const text = (states?: Map<string, SessionState>) =>
+      weekText('5 km under 25:00', week, new Date(2026, 7, 23), null, null, paces, states)
+    expect(text()).toContain('- Work 5 km · up to 150 bpm · about 6:20/km')
+    // Not once it has been run, a day early.
+    expect(text(new Map([[easy.id, { state: 'ran', runs: [] }]]))).toMatch(/- Work 5 km · up to 150 bpm$/)
   })
 
   it('names a week across a month and a year by its days', () => {

@@ -1,0 +1,20 @@
+/* A note under the number it explains, in the caveats' size and grey. */
+.note {
+  margin: 0;
+  max-width: 44rem;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+.run {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.run:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

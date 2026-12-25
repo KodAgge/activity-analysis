@@ -6,29 +6,18 @@
  * so `UPlot`'s inner container would otherwise be sized from its own
  * content - the kind of container its ResizeObserver must never observe.
  *
- * `--chart-height` is 11rem rather than the old 15: the reference's own
- * plot is 24% of the screen width where 15rem was 58%, and the rest of the
- * screen wants that height back. See `theme/tokens.css` for the
- * measurement and for why it is not taken all the way down to the
- * reference's figure.
+ * `--chart-small`, shorter than the hero charts on purpose: 148 bars are a
+ * texture that says "this is the shape of three years", not twelve
+ * quantities to read off.
  *
  * The chart is full width with no horizontal padding of its own, and
  * VolumeBars gives uPlot zero left padding, so the plot's left edge is
- * this element's left edge is the page gutter. Do not add an inset here.
+ * this element's left edge is the card's text edge. Do not add an inset here.
  */
 .chart {
   position: relative;
   width: 100%;
-  height: var(--chart-height);
-}
-
-/*
- * The full-history strip. Shorter on purpose: 148 bars are a texture that
- * says "this is the shape of three years", not twelve quantities to read
- * off, and drawing it at the hero chart's height said the opposite.
- */
-.compact {
-  height: var(--chart-strip);
+  height: var(--chart-small);
 }
 
 /*
@@ -73,8 +62,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .readoutRow {
@@ -85,9 +72,9 @@
 }
 
 /* The numbers in the readout are a column - three rows stacked, read down -
-   which is the one case `theme/global.css`'s `.mono` is still for. The
+   which is what `theme/global.css`'s `.figures` is for. The
    words beside them are not. */
-.readoutRow :global(.mono) {
+.readoutRow :global(.figures) {
   color: var(--ink);
   font-weight: var(--weight-medium);
 }

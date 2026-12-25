@@ -40,7 +40,14 @@
 .chart {
   position: relative;
   width: 100%;
-  height: var(--chart-zone-mix-height);
+  height: var(--chart-normal);
+}
+
+/* Beside the load chart on a desktop, at its height. */
+@media (min-width: 60rem) {
+  .chart {
+    height: var(--chart-hero);
+  }
 }
 
 /* The load chart's readout. */
@@ -64,8 +71,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .readoutRow {

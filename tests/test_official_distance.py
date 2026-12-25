@@ -34,6 +34,7 @@ def _even_grid(distance_m: float, seconds: int) -> pd.DataFrame:
             "distance_m": t_s * speed,
             "speed_mps": np.full(len(t_s), speed),
             "hr_bpm": np.full(len(t_s), 170.0),
+            "hr_recorded_bpm": np.full(len(t_s), 170.0),
             "cadence_spm": np.full(len(t_s), 180.0),
             "paused": np.zeros(len(t_s), dtype=bool),
             "outage": np.zeros(len(t_s), dtype=bool),
@@ -141,11 +142,16 @@ def test_a_run_with_no_correction_is_unchanged():
             "max_speed_mps": [5.0, 4.0],
         }
     )
-    none = pd.DataFrame(columns=["activity_id", "official_distance_m", "scale"])
+    none = pd.DataFrame(columns=["activity_id", "official_distance_m", "lane_distance_m", "scale"])
     assert correct_activities(activities, none) is activities
 
     corrections = pd.DataFrame(
-        {"activity_id": ["race"], "official_distance_m": [5000.0], "scale": [5000.0 / 4850.0]}
+        {
+            "activity_id": ["race"],
+            "official_distance_m": [5000.0],
+            "lane_distance_m": [None],
+            "scale": [5000.0 / 4850.0],
+        }
     )
     corrected = correct_activities(activities, corrections)
     assert corrected["distance_m"].tolist() == [5000.0, 8000.0]

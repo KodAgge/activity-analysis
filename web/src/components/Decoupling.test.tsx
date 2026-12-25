@@ -23,6 +23,7 @@ function renderInRouter(children: ReactNode) {
 function referenceRun(overrides: Partial<DecouplingOut> = {}): DecouplingOut {
   return {
     decoupling_pct: 13.076,
+    compared_from_t_s: 600,
     first_half_speed_mps: 2.5574,
     second_half_speed_mps: 2.4451,
     first_half_hr_bpm: 148.41,
@@ -38,14 +39,14 @@ const OUTSIDE =
 
 describe('Decoupling', () => {
   it('reads a population run against the 5% line and links to the trend', async () => {
-    renderInRouter(<Decoupling decoupling={referenceRun()} absentReason={null} />)
+    renderInRouter(<Decoupling decoupling={referenceRun()} />)
     expect(await screen.findByText('+13.1%')).toBeInTheDocument()
     expect(screen.getByText('Above the 5% durability line')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Decoupling trend' })).toHaveAttribute('href', '/trends#decoupling')
   })
 
   it("shows each half's pace and heart rate in a table", async () => {
-    renderInRouter(<Decoupling decoupling={referenceRun()} absentReason={null} />)
+    renderInRouter(<Decoupling decoupling={referenceRun()} />)
     const table = await screen.findByRole('table')
     expect(table).toHaveTextContent('First half')
     expect(table).toHaveTextContent('Second half')
@@ -56,11 +57,18 @@ describe('Decoupling', () => {
     expect(screen.getByRole('row', { name: /Heart rate/ })).toHaveTextContent('163 bpm')
   })
 
+  it.each([
+    [600, /^After the first 10:00, heart rate against pace/],
+    [2485, /^After the first 41:25, heart rate against pace/],
+  ])('says where the comparison starts when the API serves %s', async (from, words) => {
+    renderInRouter(<Decoupling decoupling={referenceRun({ compared_from_t_s: from })} />)
+    expect(await screen.findByText(words)).toBeInTheDocument()
+  })
+
   it('states why a run outside the population is not a durability reading, in the open', async () => {
     renderInRouter(
       <Decoupling
         decoupling={referenceRun({ decoupling_pct: 4.68, is_aerobic_long_run: false, outside_population_reason: OUTSIDE })}
-        absentReason={null}
       />,
     )
     // Visible text, not a disclosure or a popover: it is what makes the number honest.
@@ -75,16 +83,9 @@ describe('Decoupling', () => {
     renderInRouter(
       <Decoupling
         decoupling={referenceRun({ is_aerobic_long_run: null, outside_population_reason: unknown })}
-        absentReason={null}
       />,
     )
     expect(await screen.findByText(unknown)).toBeVisible()
     expect(screen.queryByText(/durability line/)).not.toBeInTheDocument()
-  })
-
-  it('states the absent reason verbatim when the run has no value', async () => {
-    renderInRouter(<Decoupling decoupling={null} absentReason="An interval session, which the efficiency fit leaves out." />)
-    expect(await screen.findByRole('note')).toHaveTextContent('An interval session, which the efficiency fit leaves out.')
-    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 })

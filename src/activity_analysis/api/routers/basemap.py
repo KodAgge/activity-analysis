@@ -17,6 +17,7 @@ from activity_analysis.api.models import Basemap, BasemapArea
 from activity_analysis.basemap.manifest import (
     ATTRIBUTION,
     Manifest,
+    installed_sprites,
     read_manifest,
     unreadable_manifest,
 )
@@ -52,6 +53,7 @@ def basemap(paths: PathsDep) -> Basemap:
             for a in manifest.areas
         ],
         attribution=ATTRIBUTION,
+        sprites=installed_sprites(paths),
     )
 
 

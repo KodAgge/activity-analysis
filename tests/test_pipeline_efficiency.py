@@ -60,9 +60,9 @@ def test_recompute_writes_the_smoothed_columns(ingested_store: Paths) -> None:
 
 
 #: The 2026-08-28 reference run, steady and 2932 fitted seconds, so inside
-#: the population. Its halves were measured on 2026-10-03, independently of
-#: this module, from the grid's moving seconds with speed above 1 m/s and
-#: finite heart rate: 2.5574 and 2.4451 m/s, 148.41 and 163.24 bpm.
+#: the population. Its halves were measured on 2026-12-22, independently of
+#: this module, from the grid's moving seconds after the first 600, with speed
+#: above 1 m/s and finite heart rate: 2.4894 and 2.4919 m/s, 158.62 and 163.34 bpm.
 REFERENCE_RUN = "854fd775d479ca9f"
 
 
@@ -70,11 +70,11 @@ def test_recompute_writes_the_halves_decoupling_compares(ingested_store: Paths) 
     recompute(ingested_store)
     rows = read_activity_efficiency(ingested_store).set_index("activity_id")
     row = rows.loc[REFERENCE_RUN]
-    assert row["decoupling_pct"] == pytest.approx(13.0762, abs=1e-4)
-    assert row["decoupling_first_speed_mps"] == pytest.approx(2.5574, abs=1e-4)
-    assert row["decoupling_second_speed_mps"] == pytest.approx(2.4451, abs=1e-4)
-    assert row["decoupling_first_hr_bpm"] == pytest.approx(148.41, abs=0.01)
-    assert row["decoupling_second_hr_bpm"] == pytest.approx(163.24, abs=0.01)
+    assert row["decoupling_pct"] == pytest.approx(2.7927, abs=1e-4)
+    assert row["decoupling_first_speed_mps"] == pytest.approx(2.4894, abs=1e-4)
+    assert row["decoupling_second_speed_mps"] == pytest.approx(2.4919, abs=1e-4)
+    assert row["decoupling_first_hr_bpm"] == pytest.approx(158.62, abs=0.01)
+    assert row["decoupling_second_hr_bpm"] == pytest.approx(163.34, abs=0.01)
     first = row["decoupling_first_speed_mps"] / row["decoupling_first_hr_bpm"]
     second = row["decoupling_second_speed_mps"] / row["decoupling_second_hr_bpm"]
     assert row["decoupling_pct"] == pytest.approx(100.0 * (first - second) / first, rel=1e-9)

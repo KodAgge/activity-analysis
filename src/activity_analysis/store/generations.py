@@ -48,14 +48,22 @@ from activity_analysis.config import (
 _PUBLISH_ATTEMPTS = 50
 _PUBLISH_RETRY_S = 0.1
 
+#: The start of a generation's name.
+_STAMP = "%Y%m%dT%H%M%SZ"
+
 #: The legacy generation's grid directory, directly under ``data/derived/``.
 _LEGACY_GRID_DIR = "streams_1hz"
 
 
 def new_generation_name() -> str:
     """A generation directory name: when it was started, then a random suffix."""
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime(_STAMP)
     return f"{stamp}-{secrets.token_hex(4)}"
+
+
+def generation_started(name: str) -> datetime:
+    """When the recompute that built a generation started, to the second below."""
+    return datetime.strptime(name.partition("-")[0], _STAMP).replace(tzinfo=UTC)
 
 
 @contextmanager

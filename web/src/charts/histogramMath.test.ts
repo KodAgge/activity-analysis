@@ -32,6 +32,7 @@ function run(overrides: Partial<DistributionRun> = {}): DistributionRun {
     start_time_utc: '2026-01-01T06:00:00Z',
     utc_offset_s: 3600,
     is_indoor: false,
+    surface: 'road',
     distance_m: 5000,
     moving_time_s: 1800,
     elapsed_time_s: 1850,
@@ -467,6 +468,7 @@ describe('barValues', () => {
 describe('barFormatter', () => {
   it('writes the unit the bars are in', () => {
     expect(barFormatter('runs', false)(3)).toBe('3')
+    expect(barFormatter('runs', false)(1200)).toBe('1,200')
     expect(barFormatter('distance', false)(20000)).toBe('20 km')
     expect(barFormatter('distance', false)(7300)).toBe('7.3 km')
     expect(barFormatter('time', false)(2.5)).toBe('2.5 h')
@@ -538,29 +540,25 @@ describe('groupCaption', () => {
 })
 
 describe('variableCaption', () => {
-  it('names the variable and its unit', () => {
-    expect(variableCaption(variableById('avg_hr'), null, 'runs', false)).toBe('Average heart rate, bpm.')
-    expect(variableCaption(variableById('pace'), null, 'runs', false)).toBe('Average pace, min/km.')
+  it('opens with the unit, since the heading above it names the variable', () => {
+    expect(variableCaption(variableById('avg_hr'), 'runs', false)).toBe('In bpm.')
+    expect(variableCaption(variableById('pace'), 'runs', false)).toBe('In min/km.')
   })
 
-  it('names a unitless variable alone', () => {
-    expect(variableCaption(weekday, null, 'runs', false)).toBe('Weekday.')
-  })
-
-  it('names the reference pace from the payload', () => {
-    expect(variableCaption(variableById('cadence_at_reference'), 2.6667, 'runs', false)).toBe('Cadence at 6:15/km, spm.')
+  it('says nothing of a variable without a unit', () => {
+    expect(variableCaption(weekday, 'runs', false)).toBe('')
   })
 
   it('says what a comparison\'s bars are a share of', () => {
-    expect(variableCaption(distance, null, 'distance', true)).toBe(
-      'Distance, km. Each bar is a share of its own group\'s kilometres.',
+    expect(variableCaption(distance, 'distance', true)).toBe(
+      'In km. Each bar is a share of its own group\'s kilometres.',
     )
-    expect(variableCaption(distance, null, 'runs', true)).toContain('its own group\'s runs')
-    expect(variableCaption(distance, null, 'time', true)).toContain('its own group\'s hours')
+    expect(variableCaption(distance, 'runs', true)).toContain('its own group\'s runs')
+    expect(variableCaption(distance, 'time', true)).toContain('its own group\'s hours')
   })
 
   it('carries the variable\'s own note', () => {
-    expect(variableCaption(decoupling, null, 'runs', false)).toBe(`Aerobic decoupling, %. ${decoupling.note ?? ''}`)
+    expect(variableCaption(decoupling, 'runs', false)).toBe(`In %. ${decoupling.note ?? ''}`)
   })
 })
 

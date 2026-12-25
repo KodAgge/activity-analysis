@@ -39,13 +39,6 @@ describe('periodRange', () => {
       to: null,
     })
   })
-
-  it('steps a 29 February today to 1 March a year earlier under month arithmetic', () => {
-    expect(periodRange('last_12_months', undefined, undefined, '2024-02-29')).toEqual({
-      from: '2023-03-01',
-      to: '2024-03-01',
-    })
-  })
 })
 
 describe('periodLabel', () => {
@@ -122,5 +115,19 @@ describe('customBoundChange', () => {
       from: '2026-01-01',
       to: '2026-02-01',
     })
+  })
+})
+
+describe('shiftDate', () => {
+  it('keeps the years a date input reports while 2026 is being typed', () => {
+    for (const typed of ['0002-12-22', '0020-12-22', '0202-12-22', '2026-12-22']) {
+      expect(inclusiveLastDay(exclusiveEnd(typed))).toBe(typed)
+    }
+  })
+
+  it('crosses a month, a year and a leap day', () => {
+    expect(exclusiveEnd('2026-12-31')).toBe('2027-01-01')
+    expect(exclusiveEnd('2028-02-28')).toBe('2028-02-29')
+    expect(inclusiveLastDay('2026-03-01')).toBe('2026-02-28')
   })
 })

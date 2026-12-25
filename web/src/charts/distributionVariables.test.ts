@@ -15,6 +15,7 @@ function run(overrides: Partial<DistributionRun> = {}): DistributionRun {
     start_time_utc: '2026-01-01T06:00:00Z',
     utc_offset_s: 3600,
     is_indoor: false,
+    surface: 'road',
     distance_m: 5000,
     moving_time_s: 1800,
     elapsed_time_s: 1850,

@@ -1,0 +1,14 @@
+/* A verdict's glyph in a disc: ink, never the kind's colour. */
+.glyph {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--raised);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}

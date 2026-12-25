@@ -98,6 +98,20 @@ def test_context_fitness_now_carries_best_efforts_vdot(
     assert context["fitness_now"]["vdot"] is not None or served is None
 
 
+def test_context_fitness_peak_is_the_series_highest_value_in_two_years(
+    cur: duckdb.DuckDBPyConnection, ingested_store: Paths
+) -> None:
+    newest = _newest_run(ingested_store)
+    series = read_fitness_series(ingested_store)
+    local = _local_dates(ingested_store)
+    top = series.loc[series["best_efforts_vdot"].idxmax()]
+    peak = _context(cur, ingested_store, newest + timedelta(days=1))["fitness_peak"]
+    assert peak["best_efforts_vdot"] == pytest.approx(top["best_efforts_vdot"])
+    assert str(peak["local_date"]) == str(local[top["activity_id"]])
+    # Two years and a day after the newest run, nothing is recent enough.
+    assert _context(cur, ingested_store, newest + timedelta(days=732))["fitness_peak"] is None
+
+
 def test_context_records_carry_the_fitness_in_force_on_their_day(
     cur: duckdb.DuckDBPyConnection, ingested_store: Paths
 ) -> None:
@@ -211,6 +225,7 @@ def test_recent_runs_carry_the_fields_a_plan_is_judged_on(
             "local_date",
             "distance_m",
             "moving_time_s",
+            "session_time_s",
             "avg_speed_mps",
             "avg_hr_bpm",
             "max_hr_bpm",
@@ -221,6 +236,8 @@ def test_recent_runs_carry_the_fields_a_plan_is_judged_on(
             "longest_prior_30d_m",
             "longest_prior_30d_ratio",
             "trimp",
+            "trimp_estimated",
+            "hr_left_out_s",
             "rest_from_setting",
             "estimated_zone_s",
             "laps",
@@ -233,6 +250,9 @@ def test_recent_runs_carry_the_fields_a_plan_is_judged_on(
         assert row["longest_prior_30d_m"] is None
         assert row["longest_prior_30d_ratio"] is None
     assert any(row["zone_time_s"] for row in rows)
+    stood = next(row for row in rows if row["activity_id"] == "6116b2e90f551a6c")
+    assert stood["moving_time_s"] == pytest.approx(3181.0)
+    assert stood["session_time_s"] == pytest.approx(3318.0)
 
 
 def test_recent_runs_carry_each_laps_peak_heart_rate(
@@ -452,6 +472,7 @@ def test_context_is_json_serialisable(
         "predictions",
         "records",
         "fitness_now",
+        "fitness_peak",
         "trends",
         "plan",
         "athlete_log",
@@ -596,6 +617,7 @@ def test_context_carries_zones_and_daily_load(
     assert set(context["load"][0]) == {
         "local_date",
         "trimp",
+        "trimp_running",
         "ctl",
         "atl",
         "form",
@@ -642,9 +664,8 @@ def test_propose_stamps_five_trimp_per_minute_values(
     paths, con = synthetic
     store = PlanStore(paths)
     context = build_context(con, today=date(2026, 6, 10), store=store, log=AthleteLog())
-    version = store.propose(
-        five_week_draft(), context, now=datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
-    )
+    draft = _on_series(five_week_draft(), context)
+    version = store.propose(draft, context, now=datetime(2026, 6, 10, 12, 0, tzinfo=UTC))
     stamped = version.provenance.trimp_per_minute
     assert stamped is not None
     assert len(stamped) == 5
@@ -680,6 +701,10 @@ def test_recent_runs_carry_trimp_and_estimated_zones(
 def test_weekly_rows_carry_trimp(tmp_path: Path) -> None:
     # A run without heart rate two weeks after the others.
     paths = _synthetic_store(tmp_path, [("d1", 15, 3.0, None)])
+    # A match beside that run, and one in the week without runs.
+    write_session(paths, "t1", 8, "tennis", 160.0)
+    write_session(paths, "t2", 16, "tennis", 160.0)
+    assert recompute(paths).errors == []
     con = connect(paths)
     try:
         today = date(2026, 6, 24)
@@ -694,12 +719,16 @@ def test_weekly_rows_carry_trimp(tmp_path: Path) -> None:
     assert first["trimp"] == expected[date(2026, 6, 1)]["trimp"] > 0
     assert first["zone_minutes"] == expected[date(2026, 6, 1)]["zone_minutes"]
     assert len(first["zone_minutes"]) == 5
-    # A week of runs without heart rate is unknown, a week without runs is zero.
-    assert weekly["2026-06-15"]["runs"] == 1
-    assert weekly["2026-06-15"]["trimp"] is None
-    assert weekly["2026-06-15"]["zone_minutes"] is None
-    assert weekly["2026-06-08"]["trimp"] == 0.0
-    assert weekly["2026-06-08"]["zone_minutes"] == [0.0] * 5
+    assert first["trimp_running"] == pytest.approx(first["trimp"])
+    assert first["zone_minutes_running"] == first["zone_minutes"]
+    # A week of runs without heart rate is unknown, a week without runs is
+    # zero, and the matches in both count in the whole load alone.
+    unknown, rested = weekly["2026-06-15"], weekly["2026-06-08"]
+    assert unknown["runs"] == 1
+    assert (unknown["trimp_running"], unknown["zone_minutes_running"]) == (None, None)
+    assert (rested["trimp_running"], rested["zone_minutes_running"]) == (0.0, [0.0] * 5)
+    assert unknown["trimp"] > 0 and rested["trimp"] > 0
+    assert sum(unknown["zone_minutes"]) > 0 and sum(rested["zone_minutes"]) > 0
 
 
 def test_context_reports_how_old_the_measured_resting_heart_rate_is(tmp_path: Path) -> None:

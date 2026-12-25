@@ -178,7 +178,11 @@ def test_clearing_a_correction_restores_the_recorded_run(ingested_store: Paths):
     pd.testing.assert_frame_equal(_efforts(paths), before)
     assert read_distance_corrections(paths).empty
     # Kept, empty, so its time still tells derived_is_behind it changed.
-    assert json.loads(paths.corrections.read_text()) == {"official_distances": {}, "races": {}}
+    assert json.loads(paths.corrections.read_text()) == {
+        "official_distances": {},
+        "races": {},
+        "track_lanes": {},
+    }
     assert "official distances: none" in _correct(paths, "list").output
 
 

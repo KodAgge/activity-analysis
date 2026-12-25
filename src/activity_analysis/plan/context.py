@@ -43,6 +43,7 @@ from activity_analysis.api.models import (
 )
 from activity_analysis.athlete_log import AthleteLog
 from activity_analysis.plan.models import GoalIndex
+from activity_analysis.plan.rules import registry
 from activity_analysis.plan.store import PlanStore
 from activity_analysis.plan.validate import checkpoints_without_result
 
@@ -111,7 +112,8 @@ def _recent_best_efforts(
 ) -> list[dict[str, Any]]:
     """The best effort in the prediction window at each distance of 1 km or more.
 
-    Shortest first, each with the run it came from. These are what a plan's
+    Shortest first, each with the run it came from and the day of the newest
+    effort at the distance, which may be a slower one. These are what a plan's
     estimate rests on, so a distance with no eligible effort is absent.
     """
     out: list[dict[str, Any]] = []
@@ -132,6 +134,7 @@ def _recent_best_efforts(
                 "elapsed_time_s": effort["elapsed_time_s"],
                 "activity_id": source["activity_id"],
                 "local_date": source["local_date"],
+                "newest_local_date": effort["newest_local_date"],
             }
         )
     return out
@@ -188,13 +191,30 @@ def _zones(cur: duckdb.DuckDBPyConnection, today: date) -> dict[str, Any] | None
     }
 
 
+def _fitness_peak(cur: duckdb.DuckDBPyConnection, today: date) -> dict[str, Any] | None:
+    """The best-efforts series' highest value in the years the improvement rule looks back.
+
+    A plan may expect an athlete to regain a level they have held sooner than
+    to reach a new one, so ``rule_checks.rules_verdict`` reads it.
+    """
+    years = registry().value("improvement", "held_within_years")
+    return queries.best_efforts_peak(
+        cur, since=today - timedelta(days=round(365.25 * years)), through=today
+    )
+
+
+#: What ``queries.weekly_load`` adds to a week.
+_WEEKLY_LOAD = ("trimp", "trimp_running", "zone_minutes", "zone_minutes_running")
+
+
 def _weekly(
     cur: duckdb.DuckDBPyConnection, *, today: date, first_week: date
 ) -> list[dict[str, Any]]:
     """Weekly volume with each week's TRIMP and minutes per estimated zone.
 
-    Both are null for a week of runs without heart rate, as ``weekly_load``
-    reports it.
+    Each is there twice: of the runs and other cardio together, and of the
+    runs alone, which is what a plan's running is measured against. Null for a
+    week of sessions without heart rate, as ``weekly_load`` reports it.
     """
     loads = {
         row["period_start"]: row
@@ -205,7 +225,7 @@ def _weekly(
         if row["period_start"] < first_week:
             continue
         load = loads.get(row["period_start"], {})
-        out.append({**row, "trimp": load.get("trimp"), "zone_minutes": load.get("zone_minutes")})
+        out.append(row | {key: load.get(key) for key in _WEEKLY_LOAD})
     return out
 
 
@@ -288,9 +308,8 @@ def _other_sports(
     time. ``distance_m`` is null where the activity recorded none or zero,
     as an indoor ride or a gym session does. ``local_date`` is
     ``LOCAL_DATE_SQL``'s day, the one ``recent_runs`` and the window use.
-    ``trimp`` is the session's training load, which only a HIIT session has,
-    since HIIT is the one other sport the load counts; it is null for every
-    other sport, and for a HIIT session without heart rate.
+    ``trimp`` is the session's training load, null for a sport the load does
+    not count, such as the gym or golf, and for a session without heart rate.
     """
     rows: list[dict[str, Any]] = []
     offset = 0
@@ -380,6 +399,7 @@ def build_context(
         "predictions": _predictions(cur),
         "records": _records(cur),
         "fitness_now": queries.fitness_on(cur, on=today),
+        "fitness_peak": _fitness_peak(cur, today),
         "trends": _trends(cur, since, today),
         "plan": _plan(store, freshness["newest_run_local_date"]),
         "athlete_log": {

@@ -2,7 +2,7 @@
 
 A RUN argument is an activity id, or a local date that holds exactly one run;
 a date with none or several exits 1 listing that day's runs with their ids,
-so the athlete can name one. ``log effort``, ``correct distance`` and ``correct race`` take it.
+so the athlete can name one. ``log effort`` and the ``correct`` commands take it.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def find_runs(
 ) -> list[dict[str, Any]]:
     """Activities of the athlete matching ``where``, with their local date and start.
 
-    Read through the ``activities`` view, so ``distance_m`` is the official
+    Read through the ``activities`` view, so ``distance_m`` is the corrected
     distance of a corrected run and ``recorded_distance_m`` what its device
     recorded, null on a run not corrected.
     """
@@ -42,6 +42,7 @@ def find_runs(
         table = con.execute(
             f"""
             SELECT activity_id, sport, recorded_sport, distance_m, recorded_distance_m,
+                   rep_lane,
                    {LOCAL_DATE_SQL} AS local_date,
                    strftime(start_time_utc AT TIME ZONE 'UTC'
                             + to_seconds(coalesce(utc_offset_s, 0)), '%H:%M') AS local_start

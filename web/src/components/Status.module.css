@@ -1,0 +1,8 @@
+/* A loading line or a request's failure. Quiet: a passing state does not get
+   to be the loudest thing on the screen. */
+.status {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}

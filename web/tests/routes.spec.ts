@@ -28,7 +28,7 @@ test('a route is followed from Records to the activity it recurs on', async ({ p
   await page.goto('/records')
   const routesSection = page
     .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Routes', level: 2 }) })
+    .filter({ has: page.getByRole('heading', { name: 'Routes, best pace', level: 2 }) })
   const firstRouteLink = routesSection.getByRole('link', { name: new RegExp(`^${escapeRegExp(first.name)}`) })
   await firstRouteLink.waitFor()
   await firstRouteLink.click()

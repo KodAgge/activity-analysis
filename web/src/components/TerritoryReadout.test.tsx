@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
-import { TerritoryReadout, TerritoryRules } from './TerritoryReadout'
+import { TerritoryReadout } from './TerritoryReadout'
+import { explanationOf } from '../testAbout'
 
 type TerritoryGrowthPoint = components['schemas']['TerritoryGrowthPoint']
 
@@ -64,30 +65,30 @@ afterEach(() => {
 describe('TerritoryReadout', () => {
   it('states the total in km², the unit its own element', () => {
     renderReadout()
-    const value = screen.getByText('Claimed ground').nextElementSibling
+    const value = screen.getByText('Claimed ground').closest('dt')?.nextElementSibling
     expect(value?.tagName).toBe('DD')
     expect(value).toHaveTextContent(/^4\.75 km²$/)
     const figure = value?.firstElementChild
-    expect(Array.from(figure?.children ?? [], (child) => child.textContent)).toEqual(['4.75', ' km²'])
+    expect(Array.from(figure?.children ?? [], (child) => child.textContent)).toEqual(['4.75', 'km²'])
   })
 
   it('says how the total grew: what the last claim year added, and the latest readable gain', () => {
     renderReadout()
-    const gain = screen.getByText('Claimed ground').parentElement?.querySelectorAll('dd')[1]
+    const gain = screen.getByText('Claimed ground').closest('dl')?.querySelectorAll('dd')[1]
     // The last run added 1.5 m², which would read 0.00 km²; the one before it is named.
     expect(gain).toHaveTextContent('+2.50 km² in 2026, most recently 2.50 km² on 3 May 2026')
   })
 
   it('says since when instead of a year gain when every claim is in one year', () => {
     renderReadout({ growth: [point('2026-02-01T08:00:00Z', 500_000, 500_000), ...growth.slice(2)] })
-    const gain = screen.getByText('Claimed ground').parentElement?.querySelectorAll('dd')[1]
+    const gain = screen.getByText('Claimed ground').closest('dl')?.querySelectorAll('dd')[1]
     expect(gain).toHaveTextContent('Claimed since 1 Feb 2026, most recently 2.50 km² on 3 May 2026')
     expect(gain).not.toHaveTextContent(' in 2026')
   })
 
   it('names the one day of a single claim', () => {
     renderReadout({ growth: growth.slice(0, 1), totalM2: 250_000 })
-    const gain = screen.getByText('Claimed ground').parentElement?.querySelectorAll('dd')[1]
+    const gain = screen.getByText('Claimed ground').closest('dl')?.querySelectorAll('dd')[1]
     expect(gain).toHaveTextContent(/^Claimed on 10 Mar 2024$/)
   })
 
@@ -106,29 +107,25 @@ describe('TerritoryReadout', () => {
     expect(screen.getByText('1 part')).toBeInTheDocument()
   })
 
-  it('on a phone, carries the spark beside the total and leaves the rules to the view', () => {
+  it('on a phone, carries the spark beside the total', () => {
     renderReadout()
     expect(screen.getByTestId('territory-growth-spark')).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.queryByText('What counts, and why')).not.toBeInTheDocument()
   })
 
-  it('on a desktop, where the chart is in sight under the map, has no spark and sets the rules under the counts', () => {
+  it('on a desktop, where the chart is in sight under the map, has no spark', () => {
     asDesktop()
     renderReadout()
     expect(screen.queryByTestId('territory-growth-spark')).not.toBeInTheDocument()
-    expect(screen.getByText('What counts, and why')).toBeInTheDocument()
   })
 
   it('draws no spark for a single claim, which has no shape', () => {
     renderReadout({ growth: growth.slice(0, 1), totalM2: 250_000 })
     expect(screen.queryByTestId('territory-growth-spark')).not.toBeInTheDocument()
   })
-})
 
-describe('TerritoryRules', () => {
-  it('states the closure and sliver rules from the payload', () => {
-    render(<TerritoryRules closureMaxM={200} sliverRadiusM={15} />)
-    const body = screen.getByText(/claims ground when/)
+  it('states the closure and sliver rules from the payload behind the mark by the total', () => {
+    renderReadout({ closureMaxM: 200, sliverRadiusM: 15 })
+    const body = explanationOf('What counts, and why')
     expect(body).toHaveTextContent('within 200 m of its first')
     expect(body).toHaveTextContent('Strips narrower than 30 m')
     expect(body).toHaveTextContent('Ground claimed twice counts once')

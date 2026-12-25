@@ -37,6 +37,9 @@ Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 VersionStatus = Literal["proposed", "accepted", "superseded", "rejected", "withdrawn"]
 GoalStatus = Literal["proposed", "active", "archived", "closed"]
 
+#: How the goal sits against the fitness the plan expects, least hopeful last.
+Verdict = Literal["likely", "possible", "unlikely"]
+
 ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,99}$"
 
 #: How far a week's planned zone minutes may differ from its sessions' planned duration.
@@ -114,6 +117,10 @@ class Step(_Strict):
         return self
 
 
+#: The longest stop rule accepted: one or two short sentences, read before every run.
+MAX_STOP_RULE_LENGTH = 200
+
+
 class Session(_Strict):
     id: str = Field(pattern=ID_PATTERN)
     date: date
@@ -127,6 +134,19 @@ class Session(_Strict):
     planned_distance_m: float | None = Field(default=None, gt=0)
     planned_duration_s: float | None = Field(default=None, gt=0)
     steps: list[Step] = []
+    #: The training rules the session follows, ids in ``rules.json``.
+    rules: list[str] = []
+    #: When to cut the session short because of an injury or niggle, which the
+    #: Plan view shows without a tap. Null when nothing calls for one, and on a
+    #: version stored before the field: nothing reads a rule out of ``description``.
+    stop_rule: str | None = Field(default=None, max_length=MAX_STOP_RULE_LENGTH)
+
+    @field_validator("stop_rule")
+    @classmethod
+    def _stop_rule_written(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("stop_rule must not be blank; leave it out instead")
+        return value
 
 
 class Week(_Strict):
@@ -145,6 +165,13 @@ class Week(_Strict):
     expected_garmin_vo2max: float | None = Field(default=None, gt=0)
     #: One or two sentences on how to run the week given its load, written by Claude.
     load_note: str | None = None
+    #: Only for an outline week, whose sessions are not written yet: how long its
+    #: longest run is and how many hard sessions it holds. A detailed week's are
+    #: read off its sessions.
+    long_run_m: float | None = Field(default=None, ge=0)
+    hard_sessions: int | None = Field(default=None, ge=0)
+    #: The training rules that shape the week, ids in ``rules.json``.
+    rules: list[str] = []
 
     @field_validator("planned_zone_minutes")
     @classmethod
@@ -182,8 +209,27 @@ class Assessment(_Strict):
     #: effort supports one and a time trial is scheduled instead.
     estimate_s: float | None = Field(default=None, gt=0)
     estimate_reasoning: str
-    verdict: Literal["likely", "possible", "unlikely"]
+    verdict: Verdict
     citations: list[Citation] = []
+    #: The training rules the plan as a whole rests on, ids in ``rules.json``.
+    rules: list[str] = []
+
+
+class RuleException(_Strict):
+    """A training rule the plan breaks on purpose, with the reason the athlete reads."""
+
+    #: The rule's id in ``rules.json``.
+    rule: str
+    #: The Monday of the week that breaks it, or null for a rule on the whole plan.
+    week_start: date | None = None
+    reason: str
+
+    @field_validator("reason")
+    @classmethod
+    def _written(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("reason must not be blank")
+        return value
 
 
 class ChangeEntry(_Strict):
@@ -227,6 +273,8 @@ class PlanDraft(_Strict):
     changes: list[ChangeEntry] = []
     outcomes: list[Outcome] = []
     checkpoints: list[Checkpoint] = []
+    #: Every training rule the plan breaks, each with its reason; see ``rule_checks.py``.
+    rule_exceptions: list[RuleException] = []
     result: RaceResult | None = None
 
 
@@ -272,7 +320,8 @@ class ExpectedLoad(_Strict):
     docs/reference/math/plan-projection.md.
     """
 
-    #: The context's last ``load`` day, which the projection starts from.
+    #: The measured ``load`` day the projection starts from: the context's last,
+    #: or the day before when that is today and holds other cardio but no run.
     start: LoadPoint
     #: The end of the day before the race.
     race_morning: LoadPoint
@@ -296,6 +345,8 @@ class Provenance(_Strict):
     estimate_vdot: float | None = None
     #: What the planned load does to fitness and fatigue, or null when it cannot be projected.
     expected_load: ExpectedLoad | None = None
+    #: The version of ``rules.json`` the plan was checked against; null before it existed.
+    rules_version: int | None = None
 
     @field_validator("trimp_per_minute")
     @classmethod

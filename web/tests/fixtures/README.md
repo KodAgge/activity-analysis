@@ -15,6 +15,8 @@ Its map data is © OpenStreetMap contributors, available under the Open Database
 `plan-draft.json` is a synthetic five kilometre plan of five weeks, one of them an outline, with a time trial and its checkpoint.
 `scripts/e2e-api-server.mjs` proposes and accepts it as of 2026-08-29, and `plan.spec.ts` reads it.
 Its weeks are built around the dates of the five fixture runs, and every value in it is made up.
+Its verdict is `unlikely`, the one the training rules give against the fixture store, and it breaks five of them, each with a reason in `rule_exceptions`.
+It names only rules every distance shares, since the server also proposes it as a 10 km plan.
 Its four weeks not ended at that day carry zone minutes, an expected VDOT and an expected Garmin VO2max.
 The expected VDOT starts at 32.4, within check 21's 1.9 units of the fixture store's best-efforts series at 2026-08-29, 32.2, and rises 0.3 a week.
 The fixture runs carry a TRIMP but give no threshold estimate, so the accepted version has no zone boundaries and no TRIMP per minute, and the weekly load draws its runs beside no planned bar.

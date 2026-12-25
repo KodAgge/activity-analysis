@@ -1,7 +1,6 @@
 /*
  * The route view: the activity view's shape - hero, title block, then the
- * chart - with the chart's key and footnote borrowed from the progression
- * view, whose chart this is.
+ * chart, which is the one Records draws a distance with.
  *
  * Every size here is a token, and every colour.
  */
@@ -51,28 +50,21 @@
   composes: section divided from './ActivityDetail.module.css';
 }
 
-/* The chart's key, the toggle and the footnote are the progression view's,
-   composed rather than restated so the two charts' furniture cannot drift. */
+/* The chart's key and the one control that changes what it draws, on one
+   line where there is room for one and two where there is not. */
 .key {
-  composes: key from './Progression.module.css';
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .legend {
-  composes: legend from './Progression.module.css';
+  composes: legend from '../charts/chartKey.module.css';
 }
 
 .legendItem {
-  composes: legendItem from './Progression.module.css';
-}
-
-.toggle {
-  composes: toggle from './Progression.module.css';
-}
-
-.toggleInput {
-  composes: toggleInput from './Progression.module.css';
-}
-
-.footnote {
-  composes: footnote from './Progression.module.css';
+  composes: legendItem from '../charts/chartKey.module.css';
 }

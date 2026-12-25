@@ -1,9 +1,9 @@
 /* The panel, sized from outside like every uPlot chart here: its height is
-   `--chart-height`, which `HEIGHT_PX` in `TerritoryGrowth.tsx` mirrors. */
+   `--chart-normal`, which `HEIGHT_PX` in `TerritoryGrowth.tsx` mirrors. */
 .chart {
   position: relative;
   width: 100%;
-  height: var(--chart-height);
+  height: var(--chart-normal);
 }
 
 /* The hover readout, `VolumeBars.module.css`'s own, composed so the two

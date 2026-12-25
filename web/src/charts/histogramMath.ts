@@ -1,4 +1,4 @@
-import { NO_VALUE, distance, hoursFromSeconds, hoursLabel, pace, percentLabel, runCount, trimmedNumber } from '../format'
+import { NO_VALUE, distance, hoursFromSeconds, hoursLabel, pace, percentLabel, runCount, wholeNumber } from '../format'
 import type {
   CategoryVariable,
   DistributionRun,
@@ -300,7 +300,6 @@ export function barValues(totals: readonly number[], measure: BarMeasure, compar
 // One function per choice, at module level, so a caller handing one to
 // `Histogram` hands the same identity on every render: the formatter is
 // part of the chart's options, and a new one rebuilds the chart.
-const FORMAT_COUNT = (value: number): string => trimmedNumber(value)
 const FORMAT_KM = (metres: number): string => distance(metres, Number.isInteger(metres / 1000) ? 0 : 1)
 const FORMAT_HOURS = (hours: number): string => hoursLabel(hours)
 const FORMAT_SHARE = (percent: number): string => percentLabel(percent)
@@ -310,7 +309,7 @@ export function barFormatter(measure: BarMeasure, comparing: boolean): (value: n
   if (comparing) return FORMAT_SHARE
   if (measure === 'distance') return FORMAT_KM
   if (measure === 'time') return FORMAT_HOURS
-  return FORMAT_COUNT
+  return wholeNumber
 }
 
 /** What one group contributes to a chart: its tally, its bars, its median and where the median's tick sits. */
@@ -416,8 +415,8 @@ export function histogramScale(maxValue: number, wholeNumbers: boolean): VolumeS
  * unweighted by the bar measure, which is why it is the median run's.
  */
 export function groupCaption(label: string | null, counts: Tally, medianText: string | null): string {
-  const parts = [`${String(counts.counted)} of ${runCount(counts.counted + counts.missing)}`]
-  if (counts.missing > 0) parts.push(`${String(counts.missing)} left out`)
+  const parts = [`${wholeNumber(counts.counted)} of ${runCount(counts.counted + counts.missing)}`]
+  if (counts.missing > 0) parts.push(`${wholeNumber(counts.missing)} left out`)
   if (medianText !== null) parts.push(`median run ${medianText}`)
   const text = parts.join(', ')
   return label === null ? text : `${label}: ${text}`
@@ -431,17 +430,16 @@ export function measureNoun(measure: BarMeasure): string {
 }
 
 /**
- * The caption's opening: the variable, its unit, the variable's own note,
- * and under a comparison what each group's bars are a share of.
+ * The caption's opening: the variable's unit, its own note, and under a
+ * comparison what each group's bars are a share of. The name is not here:
+ * it is the heading the caption stands under.
  */
 export function variableCaption(
   variable: DistributionVariable,
-  referenceMps: number | null,
   measure: BarMeasure,
   comparing: boolean,
 ): string {
-  const name = variable.unit === '' ? variable.label(referenceMps) : `${variable.label(referenceMps)}, ${variable.unit}`
-  const sentences = [`${name}.`]
+  const sentences = variable.unit === '' ? [] : [`In ${variable.unit}.`]
   if (variable.note !== undefined) sentences.push(variable.note)
   if (comparing) sentences.push(`Each bar is a share of its own group's ${measureNoun(measure)}.`)
   return sentences.join(' ')

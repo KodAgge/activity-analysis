@@ -1,8 +1,8 @@
 """The ``log`` commands: the athlete's niggles, injuries and perceived efforts.
 
 The ``/training-plan`` skill runs them at each revision with what the athlete
-says; they can be run by hand too, and a run's effort can also be set in the
-app. Every expected failure leaves as one
+says; they can be run by hand too. The planning chat's tools write the same
+entries, and a run's effort can also be set in the app. Every expected failure leaves as one
 message on stderr and exit code 1, as the ``plan`` commands do. See
 ``athlete_log.py`` for the file they write.
 """

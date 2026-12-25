@@ -145,22 +145,29 @@ describe('the plan snapshot', () => {
   })
 
   it('draws the aerobic fitness chart on Progression from the trend the file holds', async () => {
-    getMock.mockImplementation((path: string) => {
-      if (path === '/api/plans') return Promise.resolve(jsonResult(contract.plans))
-      if (path === '/api/plans/{goal_id}') return Promise.resolve(jsonResult(contract.detail))
-      if (path === '/api/trends') {
-        const items = ['2027-01-20', '2027-01-27', '2027-02-03'].map((date, i) =>
-          bareTrendPoint(date, { hr_at_median_smoothed_bpm: 150 - i }),
-        )
-        return Promise.resolve(jsonResult(trendsResult(items)))
-      }
-      return Promise.resolve(errorResult('not answered in this test', 503))
-    })
-    const router = show(`/plan/${GOAL}?tab=progression`)
-    expect(await screen.findByRole('img', { name: /^Aerobic fitness from .*150 bpm on 20 Jan to 148 bpm on 3 Feb/ })).toBeInTheDocument()
-    expect(router.state.location.search).toEqual({ tab: 'progression' })
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Plan pages' })).getByRole('link', { name: 'Schedule' }))
-    expect(await screen.findByRole('heading', { level: 2, name: 'Calendar' })).toBeInTheDocument()
-    expect(router.state.location.search).toEqual({ tab: 'schedule' })
+    // The day after the newest run: a reading past today is not drawn.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2027, 1, 4, 12))
+    try {
+      getMock.mockImplementation((path: string) => {
+        if (path === '/api/plans') return Promise.resolve(jsonResult(contract.plans))
+        if (path === '/api/plans/{goal_id}') return Promise.resolve(jsonResult(contract.detail))
+        if (path === '/api/trends') {
+          const items = ['2027-01-20', '2027-01-27', '2027-02-03'].map((date, i) =>
+            bareTrendPoint(date, { hr_at_median_smoothed_bpm: 150 - i }),
+          )
+          return Promise.resolve(jsonResult(trendsResult(items)))
+        }
+        return Promise.resolve(errorResult('not answered in this test', 503))
+      })
+      const router = show(`/plan/${GOAL}?tab=progression`)
+      expect(await screen.findByRole('img', { name: /^Aerobic fitness from .*150 bpm on 20 Jan to 148 bpm on 3 Feb/ })).toBeInTheDocument()
+      expect(router.state.location.search).toEqual({ tab: 'progression' })
+      fireEvent.click(within(screen.getByRole('navigation', { name: 'Plan pages' })).getByRole('link', { name: 'Schedule' }))
+      expect(await screen.findByRole('heading', { level: 2, name: 'Calendar' })).toBeInTheDocument()
+      expect(router.state.location.search).toEqual({ tab: 'schedule' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

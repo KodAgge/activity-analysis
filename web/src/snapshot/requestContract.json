@@ -1,5 +1,5 @@
 {
-  "about": "The requests the Plan view makes for this goal, for the version the page embeds (version): the one it opens on, which is the pending version here. tests/test_plan_snapshot.py computes them in Python from plans, detail and runs, and planRequests.test.tsx records what the Plan view asks for, with every session's detail opened in turn: both must equal requests. runs answer /api/activities over each requested span by local date and sport: the plan's own span asks for every sport, the weeks before it for running only. The strength session on the intervals' day is not a run, so the intervals session still counts its one run and asks for its laps. Version 2, the pending one the page opens on, carries an expected load starting 70 days before its first week, and its first week holds the intervals session. Version 1 is accepted and not embedded, so the page asks for nothing for it. The intervals run starts at 23:30 local on the intervals' day, so its laps are asked for only when runs are filed by local day; the easy session has no step to line laps up against, so its run's are not.",
+  "about": "The requests the Plan view makes for this goal, for the version the page embeds (version): the one it opens on, which is the pending version here. tests/test_plan_snapshot.py computes them in Python from plans, detail and runs, and planRequests.test.tsx records what the Plan view asks for, with every session's detail opened in turn: both must equal requests. runs answer /api/activities over each requested span by local date and sport: the plan's own span asks for every sport, the weeks before it for running only. The strength session on the intervals' day is not a run, so the intervals session still counts its one run and asks for its laps. Version 2, the pending one the page opens on, carries an expected load starting 70 days before its first week, and its first week holds the intervals session. Version 1 is accepted and not embedded, so the page asks for nothing for it. The intervals run starts at 23:30 local on the intervals' day, so its laps are asked for only when runs are filed by local day; the easy session has no step to line laps up against, so its run's are not. The trajectory names the improvement rule, so the page asks for the rules whatever the plan names.",
   "version": 2,
   "plans": {
     "items": [
@@ -339,7 +339,24 @@
             "local_date": "2027-03-13",
             "time_s": 1238.491615984683
           }
-        ]
+        ],
+        "expected_race_time": {
+          "points": [
+            {
+              "local_date": "2027-02-06",
+              "time_s": 1540.0,
+              "low_s": 1540.0,
+              "high_s": 1540.0
+            },
+            {
+              "local_date": "2027-03-13",
+              "time_s": 1511.125,
+              "low_s": 1482.25,
+              "high_s": 1540.0
+            }
+          ],
+          "missing": null
+        }
       },
       {
         "number": 2,
@@ -364,6 +381,9 @@
             "estimate_s": 1540.0,
             "estimate_reasoning": "Recent efforts.",
             "verdict": "possible",
+            "rules": [
+              "verdict"
+            ],
             "citations": [
               {
                 "label": "Prediction",
@@ -665,7 +685,24 @@
             "local_date": "2027-03-13",
             "time_s": 1238.491615984683
           }
-        ]
+        ],
+        "expected_race_time": {
+          "points": [
+            {
+              "local_date": "2027-02-06",
+              "time_s": 1540.0,
+              "low_s": 1540.0,
+              "high_s": 1540.0
+            },
+            {
+              "local_date": "2027-03-13",
+              "time_s": 1511.125,
+              "low_s": 1482.25,
+              "high_s": 1540.0
+            }
+          ],
+          "missing": null
+        }
       }
     ]
   },
@@ -682,6 +719,7 @@
       "elapsed_time_s": 2880.0,
       "timer_time_s": 2880.0,
       "moving_time_s": 2880.0,
+      "session_time_s": 2880.0,
       "ascent_m": 10.0,
       "descent_m": 10.0,
       "avg_speed_mps": 2.7777777777777777,
@@ -706,6 +744,7 @@
       "elapsed_time_s": 1800.0,
       "timer_time_s": 1800.0,
       "moving_time_s": 1800.0,
+      "session_time_s": 1800.0,
       "ascent_m": 10.0,
       "descent_m": 10.0,
       "avg_speed_mps": 2.7777777777777777,
@@ -730,6 +769,7 @@
       "elapsed_time_s": 2700.0,
       "timer_time_s": 2700.0,
       "moving_time_s": 2700.0,
+      "session_time_s": 2700.0,
       "ascent_m": 10.0,
       "descent_m": 10.0,
       "avg_speed_mps": 3.3333333333333335,
@@ -754,6 +794,7 @@
       "elapsed_time_s": 2700.0,
       "timer_time_s": 2700.0,
       "moving_time_s": null,
+      "session_time_s": null,
       "ascent_m": null,
       "descent_m": null,
       "avg_speed_mps": null,
@@ -771,12 +812,15 @@
     "/api/plans",
     "/api/plans/5k-2027-03-13",
     "/api/threshold",
+    "/api/ceiling-paces",
     "/api/fitness",
     "/api/trends",
+    "/api/plans/rules",
     "/api/activities?from=2027-02-08&limit=200&offset=0&sport=all&to=2027-03-15",
     "/api/training-load?decay=false&from=2026-11-30&to=2027-03-14",
     "/api/activities?from=2026-12-14&limit=200&offset=0&sport=running&to=2027-02-08",
     "/api/predictions/history?distance_m=5000",
+    "/api/plans/5k-2027-03-13/odds?version=2",
     "/api/activities/contract-intervals/laps"
   ]
 }

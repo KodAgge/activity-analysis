@@ -17,6 +17,14 @@ A run with fewer than `MIN_SAMPLES` = 10 usable seconds produces no trace and ta
 
 Resampling by distance rather than by time is what makes two traces comparable point by point regardless of pace: point $k$ of one trace and point $k$ of another sit at the same fraction of each run's own distance, whatever the pace was that day.
 
+## Track runs are left out
+
+A run whose `surface` is `track` (`docs/reference/math/track-runs.md`) is no candidate, since `ANALYSIS_VERSION` 32.
+Every session on one track follows the same oval, so the pairwise test makes them a route, and ranks a set of intervals against an easy run by average speed.
+On the real store 4 of 17 routes held track sessions and nothing else; the other 13 kept their runs.
+The test is the run's own surface, not where its trace goes: a road run that passes a track, or runs a lap of one, is `road` and still groups.
+A store whose track pass failed has a null surface on every run and leaves none out.
+
 ## The per-pair projection, and why
 
 Two traces are compared as points on a plane rather than on the sphere, because the comparison is a nearest-point search over 200 x 200 pairs per candidate, and a flat plane is cheap where a great-circle search is not.
@@ -176,7 +184,7 @@ The rule checked is `best_efforts.jump_reasons` over the run's own rows in `best
 No real run reaches this today, since the shortest standard distance is 400 m, but the code carries no special case for it.
 
 GPX is checked ahead of the jump columns because it is a fact about the whole activity rather than about one effort, the same ordering `progression`'s `is_indoor` check uses in `api/queries.py`.
-Unlike that check, a route run is never excluded for being indoors: the input to `group_routes` is already every activity with `has_gps` and not `is_indoor`, so a treadmill or GPS-less run never reaches grouping, and its route membership is absent rather than marked ineligible.
+Unlike that check, a route run is never excluded for being indoors: the input to `group_routes` is already every activity with `has_gps` that is neither `is_indoor` nor a track run, so a treadmill, GPS-less or track run never reaches grouping, and its route membership is absent rather than marked ineligible.
 
 ## Rank and the record staircase
 
@@ -203,7 +211,7 @@ This is the same "the first eligible effort is a record" rule [tags.md](tags.md)
 ## What is deliberately not modelled
 
 - **Timing between two fixed points on a route.** The most direct comparison, and it would count a longer run that contains the route, but it needs a canonical route line and passage detection, neither of which exists. Pace over the whole run needs neither, so a run that extends past the loop is measured over its extra ground too.
-- **Renaming a route.** The API writes nothing but a run's perceived effort; a name the athlete chooses needs a write path, and a rule for surviving `recompute`, which rewrites `routes.parquet` from scratch.
+- **Renaming a route.** No API route writes one; a name the athlete chooses needs a write path, and a rule for surviving `recompute`, which rewrites `routes.parquet` from scratch.
 - **Other sports.** The input is running activities only, like every other analysis stage in this pipeline.
 - **Gradient, weather and footwear.** A route holds terrain fixed by construction, not the conditions on the day; route records narrow the comparison to the ground, not to everything else that varies run to run.
 

@@ -6,7 +6,7 @@ type ActivitySummary = components['schemas']['ActivitySummary']
 
 export interface DistanceCorrectionNoteProps {
   /** `ActivityDetail.summary`, verbatim. */
-  summary: Pick<ActivitySummary, 'distance_m' | 'recorded_distance_m'>
+  summary: Pick<ActivitySummary, 'distance_m' | 'recorded_distance_m' | 'rep_lane' | 'rest_lane'>
 }
 
 /**
@@ -16,11 +16,21 @@ export interface DistanceCorrectionNoteProps {
  * device's. `recompute` scaled every distance and speed of the run to the
  * official distance the athlete gave with `activity-analysis correct
  * distance`, so the splits, the paces and the best efforts on this page all
- * read the course. Renders nothing for a run that was not corrected.
+ * read the course. A track run corrected from its lanes says so instead, and
+ * how much of the run they moved is `TrackLanes`' to say. Renders nothing for
+ * a run that was not corrected.
  */
 export function DistanceCorrectionNote({ summary }: DistanceCorrectionNoteProps) {
-  const { distance_m: official, recorded_distance_m: recorded } = summary
+  const { distance_m: official, recorded_distance_m: recorded, rep_lane: repLane, rest_lane: restLane } = summary
   if (recorded === null || official === null || official <= 0) return null
+  if (repLane !== null) {
+    return (
+      <p className={styles.note}>
+        {`Distance on the track corrected to lane ${repLane} for the reps and ${restLane} for the rest: ` +
+          `the watch recorded ${distance(recorded)} for the run.`}
+      </p>
+    )
+  }
   // How far the watch was off, as a share of the course: 9.68 km of a
   // 10 km course is 3.2% short.
   const off = (official - recorded) / official

@@ -7,22 +7,6 @@
   /* The same inset `Route.module.css` sets, read by `ScaleBar` and the
      switch below. */
   --route-inset: var(--hero-inset, 1rem);
-  /*
-   * Inside a height cap the panel keeps its ratio and narrows, centred,
-   * rather than being cropped: `--hero-max-height` is the activity view's
-   * pinned desktop hero's (`views/ActivityDetail.module.css`), and
-   * `--route-ratio` this panel's own width over height, set inline beside
-   * its `aspect-ratio`. `Route.module.css`'s `.wrap` carries the same rule,
-   * for the bare trace.
-   *
-   * No fallback for `--hero-max-height`, deliberately. Where nothing sets
-   * it - the route view, a phone, a route drawn outside a hero - the
-   * declaration is invalid at computed-value time and `width` is `auto`,
-   * the full width it always had. A `100vh` fallback would cap the route
-   * view's hero too, on a window shorter than the hero is tall.
-   */
-  width: min(100%, calc(var(--hero-max-height) * var(--route-ratio)));
-  margin-inline: auto;
 }
 
 .underlay {
@@ -125,6 +109,26 @@
 .segment input:focus-visible + span {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/*
+ * A WebGL canvas prints blank, so paper gets the bare trace underneath,
+ * whatever state the map is in, and none of what sits on the map: its
+ * controls, its scale bar, and the attribution of data that is not shown.
+ */
+@media print {
+  .wrap {
+    /* Over the inline style, which shapes the panel for the map. */
+    aspect-ratio: auto !important;
+  }
+
+  .underlay {
+    visibility: visible !important;
+  }
+
+  .wrap > :not(.underlay) {
+    display: none;
+  }
 }
 
 /*

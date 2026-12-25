@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { NO_VALUE, distanceMeasure } from '../format'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { NO_VALUE, decouplingMeasure, distanceMeasure, paceMeasure } from '../format'
+import { Card } from './Card'
 import { Stat, StatGroup } from './Stat'
 
 /**
@@ -25,15 +26,14 @@ describe('Stat', () => {
   it('sets the unit in its own element, not stapled into the number', () => {
     // The whole reason `format` exposes a `Measure`: the number and the
     // unit have to be two boxes so the number can carry
-    // `font-variant-numeric` and the unit cannot, and so a later screen
-    // can subordinate the unit from one place. A component that received
+    // `font-variant-numeric` and the unit can be set dim and smaller. A component that received
     // "8.00 km" as a single string could not do either without splitting a
     // formatted value, which `src/format` exists to prevent.
     const { container } = group(<Stat label="This week" value={distanceMeasure(8000)} />)
 
     const dd = container.querySelector('dd')
     const parts = Array.from(dd?.children ?? [], (child) => child.textContent)
-    expect(parts).toEqual(['8.00', ' km'])
+    expect(parts).toEqual(['8.00', 'km'])
   })
 
   it('renders no unit element at all when the value is missing', () => {
@@ -43,6 +43,16 @@ describe('Stat', () => {
     const dd = container.querySelector('dd')
     expect(dd?.textContent).toBe(NO_VALUE)
     expect(dd?.children).toHaveLength(1)
+  })
+
+  it('sets a pace and a percentage against their number, without a space', () => {
+    const { container } = group(
+      <>
+        <Stat label="Pace" value={paceMeasure(1000 / 270)} />
+        <Stat label="Decoupling" value={decouplingMeasure(3.5)} />
+      </>,
+    )
+    expect(Array.from(container.querySelectorAll('dd'), (dd) => dd.textContent)).toEqual(['4:30/km', '+3.5%'])
   })
 
   it('accepts a bare string for a value that has no unit to separate', () => {
@@ -69,6 +79,56 @@ describe('Stat', () => {
     ])
     expect(container.querySelector('p')).toBeNull()
     expect(screen.getByText('through 10 November 2025').tagName).toBe('DD')
+  })
+
+  it('hides the icon from a screen reader and keeps the label as the name', () => {
+    const { container } = group(<Stat label="This week" icon="distance" value="8.00 km" />)
+    expect(container.querySelector('dt')?.textContent).toBe('This week')
+    expect(container.querySelector('dt svg')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('states a change under the value as signed text, the arrow only decoration', () => {
+    const { container } = group(
+      <Stat
+        label="Distance"
+        value="8.00 km"
+        change={{ direction: 'down', amount: '-15%', against: 'vs the week before' }}
+        detail="so far"
+      />,
+    )
+    expect(Array.from(container.querySelectorAll('dd'), (dd) => dd.textContent)).toEqual([
+      '8.00 km',
+      '-15% vs the week before',
+      'so far',
+    ])
+    expect(container.querySelector('dd svg')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it("opens its explanation over the label, clear of the number, and under it only for want of room", () => {
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(100)
+    /** Whether the pop-up opens under its mark, with the mark this far down the window. */
+    const opensUnder = (name: string, markTop: number) => {
+      const mark = screen.getByRole('button', { name })
+      mark.getBoundingClientRect = () => new DOMRect(100, markTop, 16, 16)
+      fireEvent.click(mark)
+      const top = Number.parseFloat(document.getElementById(mark.getAttribute('aria-controls') ?? '')?.style.top ?? '')
+      fireEvent.click(mark)
+      return top > markTop
+    }
+    render(
+      <Card title="Lately" about="The card.">
+        <StatGroup>
+          <Stat label="Streak" value="5 weeks" about="The figure." />
+        </StatGroup>
+      </Card>,
+    )
+
+    expect(opensUnder('About Streak', 300)).toBe(false)
+    expect(opensUnder('About Streak', 50)).toBe(true)
+    // A title's mark has nothing under it to keep in sight.
+    expect(opensUnder('What this measures', 300)).toBe(true)
+    vi.restoreAllMocks()
   })
 
   it('omits the detail element entirely when there is none, rather than rendering an empty one', () => {
@@ -99,11 +159,11 @@ describe('StatGroup', () => {
   })
 })
 
-describe('every stat is the same object', () => {
+describe('how a group is laid out', () => {
   /**
    * jsdom applies no CSS module styles, so what is asserted here is the
-   * hook the stylesheet hangs the reservation on rather than a rendered
-   * height. The height itself is a screenshot's job, and was measured.
+   * hook the stylesheet hangs the layout on. That a row's numbers share
+   * one line is asserted in a browser, by `tests/stats.spec.ts`.
    *
    * Vite hashes a CSS module's class names, so the name is matched as a
    * substring of the generated one rather than compared whole.
@@ -111,105 +171,51 @@ describe('every stat is the same object', () => {
   function classes(element: Element | null | undefined): string {
     return element?.className ?? ''
   }
-  it('reserves the caption line on the stats of a group where something has a caption', () => {
-    // Two neighbouring cells in one row coming out different heights - one
-    // with a caption, one without - is what both round-1 critics named.
-    const cells = group(
-      <>
-        <Stat label="A" value="1" detail="a caption" />
-        <Stat label="B" value="2" />
-        <Stat label="C" value="3" />
-      </>,
-    ).container.querySelectorAll('dl > div')
 
-    // The one that has a caption does not need the line held open: it is
-    // drawing on it.
-    expect(classes(cells[0])).not.toMatch(/reserved/)
-    expect(classes(cells[1])).toMatch(/reserved/)
-    expect(classes(cells[2])).toMatch(/reserved/)
+  it('draws the smaller size unless asked for the larger', () => {
+    const plain = render(<StatGroup><Stat label="A" value="1" /></StatGroup>).container
+    const large = render(<StatGroup size="lg"><Stat label="A" value="1" /></StatGroup>).container
+    expect(classes(plain.querySelector('dl'))).not.toMatch(/lg/)
+    expect(classes(large.querySelector('dl'))).toMatch(/lg/)
   })
 
-  it('reserves nothing in a group where no stat has a caption', () => {
-    // The reservation is there to keep one row's cells the same object.
-    // Where no caption exists anywhere in the group there is no raggedness
-    // to prevent, and reserving anyway is dead air: measured on the
-    // activity detail screen at 412px, 16px of surplus on every row pitch
-    // and another 21px hanging under the last row.
-    const cells = group(
-      <>
-        <Stat label="A" value="1" />
-        <Stat label="B" value="2" />
-      </>,
-    ).container.querySelectorAll('dl > div')
-
-    expect(classes(cells[0])).not.toMatch(/reserved/)
-    expect(classes(cells[1])).not.toMatch(/reserved/)
+  it('states how many stats it holds and its row in a chart card', () => {
+    const { container } = render(
+      <StatGroup layout="fit" data-part="stats">
+        {['A', 'B', 'C', 'D'].map((label) => (
+          <Stat key={label} label={label} value="1" />
+        ))}
+      </StatGroup>,
+    )
+    const dl = container.querySelector('dl')
+    expect(classes(dl)).toMatch(/fit/)
+    expect(dl?.dataset['count']).toBe('4')
+    expect(dl?.dataset['part']).toBe('stats')
   })
 
-  it('finds a caption that arrives through a fragment or a mapped array', () => {
-    // How the activity feed card builds its stats. A walk that only looked
-    // at `StatGroup`'s immediate children would see one array and no
-    // caption, and the group would come out ragged - which is the failure
-    // mode a per-caller flag has too, and the reason the group works this
-    // out itself.
-    const cells = group(
-      <>
-        {[
-          <Stat key="a" label="A" value="1" />,
-          <Stat key="b" label="B" value="2" detail="a caption" />,
-        ]}
-      </>,
-    ).container.querySelectorAll('dl > div')
-
-    expect(classes(cells[0])).toMatch(/reserved/)
-    expect(classes(cells[1])).not.toMatch(/reserved/)
+  it('gives each line of a caption a description of its own', () => {
+    const { container } = group(<Stat label="A" value="1" detail={['one', 'two']} />)
+    expect(Array.from(container.querySelectorAll('dd'), (dd) => dd.textContent)).toEqual(['1', 'one', 'two'])
   })
 
-  it('marks the group itself, because its row gap depends on the same answer', () => {
-    // Rows that are 21px taller for the reserved line need less between
-    // them than rows that are not: 8px against 16. Both live in
-    // `Stat.module.css` and both hang off this one class.
-    const captioned = group(<Stat label="A" value="1" detail="a caption" />).container
-    const plain = group(<Stat label="A" value="1" />).container
-
-    expect(classes(captioned.querySelector('dl'))).toMatch(/captioned/)
-    expect(classes(plain.querySelector('dl'))).not.toMatch(/captioned/)
-  })
-
-  it('treats a caption that computed to undefined as no caption at all', () => {
-    // `StatRail` passes `detail={... ? undefined : text}`. The group's test
-    // and the stat's own have to be the same test, or a group can mark
-    // itself captioned while every stat in it reserves.
-    const cells = group(
-      <>
-        <Stat label="A" value="1" detail={undefined} />
-        <Stat label="B" value="2" />
-      </>,
-    ).container.querySelectorAll('dl > div')
-
-    expect(classes(cells[0])).not.toMatch(/reserved/)
-    expect(classes(cells[1])).not.toMatch(/reserved/)
-  })
-
-  it('does not reserve it by rendering an empty description', () => {
-    // An empty `<dd>` is a term announced as having a blank description.
-    // Reserving space is a layout concern and stays in the stylesheet.
-    const { container } = group(<Stat label="B" value="2" />)
-    expect(container.querySelectorAll('dd')).toHaveLength(1)
+  it('keeps the room of a detail for all its lines together, so a short first line leaves no gap', () => {
+    const { container } = group(
+      <Stat label="A" value="1" detail={['from 23 October', '2 lower than 4 weeks ago']} room={{ detail: 'the longest' }} />,
+    )
+    const kept = container.querySelectorAll('[data-room="the longest"]')
+    expect(kept).toHaveLength(1)
+    for (const line of ['from 23 October', '2 lower than 4 weeks ago']) {
+      expect(kept[0]).toContainElement(screen.getByText(line))
+    }
   })
 
   it('takes a third of the group by default, and the share it is given otherwise', () => {
-    // A row fills as three thirds, as two thirds and a third, as two
-    // halves, or as one full-width stat. Five stats fill two rows exactly
-    // on the first of those plus the second; a fixed three-wide grid could
-    // only do it by leaving a sixth cell empty.
+    // A row fills as three thirds, as two halves, or as one full-width stat.
     const byDefault = group(<Stat label="A" value="1" />).container
-    const asTwoThirds = group(<Stat label="B" value="2" share="two-thirds" />).container
     const asHalf = group(<Stat label="C" value="3" share="half" />).container
     const asFull = group(<Stat label="D" value="4" share="full" />).container
 
     expect(classes(byDefault.querySelector('dl > div'))).toMatch(/third/)
-    expect(classes(asTwoThirds.querySelector('dl > div'))).toMatch(/twoThirds/)
     expect(classes(asHalf.querySelector('dl > div'))).toMatch(/half/)
     expect(classes(asFull.querySelector('dl > div'))).toMatch(/full/)
   })

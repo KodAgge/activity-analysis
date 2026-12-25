@@ -29,7 +29,10 @@ def activity_metrics(grid: pd.DataFrame, activity: pd.Series) -> dict[str, Any]:
     """
     paused = grid["paused"].to_numpy(dtype=bool) if not grid.empty else np.zeros(0, dtype=bool)
     elapsed = float(len(grid) - 1) if not grid.empty else 0.0
-    paused_time = float(paused.sum())
+    # A row is the second that ends at it, so the first row is none.
+    paused_time = float(paused[1:].sum())
+    # Only a stop the watch fell silent through leaves the speed null.
+    silent = paused & grid["speed_mps"].isna().to_numpy() if not grid.empty else paused
 
     distance = grid["distance_m"].to_numpy(dtype=np.float64) if not grid.empty else np.zeros(0)
     covered = float(np.nanmax(distance)) if distance.size and not np.isnan(distance).all() else 0.0
@@ -56,10 +59,8 @@ def activity_metrics(grid: pd.DataFrame, activity: pd.Series) -> dict[str, Any]:
     #: device's own `avg_speed` is that timer's average, and it is null on 224
     #: of the 307 real runs because the device began writing it only in late
     #: January 2026, which left the browser's Pace column empty on 73% of the
-    #: list. This one exists for every run. Where both exist they agree to a
-    #: median of 0.025% over the 67 outdoor rows, 59 of them to under 0.4%;
-    #: the remaining 8 differ by up to 32 s/km, the largest across 133 paused
-    #: seconds. See docs/reference/math/units.md.
+    #: list. This one exists for every run. How far the two differ where both
+    #: exist is measured in docs/reference/math/units.md.
     #:
     #: None rather than zero when either term is missing or not positive: a
     #: zero speed renders as an infinite pace, which is a measurement nobody
@@ -84,6 +85,7 @@ def activity_metrics(grid: pd.DataFrame, activity: pd.Series) -> dict[str, Any]:
         "elapsed_time_s": elapsed,
         "moving_time_s": moving_time,
         "paused_time_s": paused_time,
+        "session_time_s": elapsed - float(silent[1:].sum()),
         "distance_m": covered,
         "avg_speed_mps": avg_speed,
         "ascent_per_km_m": ascent_per_km,
@@ -93,6 +95,52 @@ def activity_metrics(grid: pd.DataFrame, activity: pd.Series) -> dict[str, Any]:
         "is_gpx_sourced": str(activity.get("source")) == SOURCE_GPX,
         **_where(grid),
     }
+
+
+def lap_moving_times(laps: pd.DataFrame, grid: pd.DataFrame) -> pd.DataFrame:
+    """Each lap's moving time, and the distance it covered in that time.
+
+    Both are the lap's own figures less what the grid holds of its stopped
+    seconds, so a lap without a stop keeps the watch's time to the millisecond
+    and its exact pace. The odometer catches up after a halt and drifts while
+    the athlete stands, and those metres are no part of a pace.
+
+    A lap's start is recorded in whole seconds, so up to a second of running
+    can land on the wrong side of it, which a lap of a few moving seconds would
+    show as an impossible pace. The distance is therefore at most what the
+    lap's fastest moving second gives over its moving time.
+
+    ``laps`` and ``grid`` are as the watch recorded them, before a distance
+    correction, which the ``laps`` view applies. A lap without a start or an
+    elapsed time gets no row.
+    """
+    columns = ["lap_index", "moving_time_s", "moving_distance_m"]
+    if laps.empty or grid.empty:
+        return pd.DataFrame(columns=columns)
+    began = pd.Timestamp(grid["timestamp_utc"].iloc[0])
+    starts = (pd.to_datetime(laps["start_time_utc"], utc=True) - began).dt.total_seconds()
+    t_s = grid["t_s"].to_numpy(dtype=np.float64)
+    advance = np.nan_to_num(np.diff(grid["distance_m"].to_numpy(dtype=np.float64)))
+    paused = grid["paused"].to_numpy(dtype=bool)[1:]
+    rows = []
+    for lap_index, start, elapsed, distance in zip(
+        laps["lap_index"],
+        starts,
+        laps["elapsed_time_s"].astype(float),
+        laps["distance_m"].astype(float),
+        strict=True,
+    ):
+        if np.isnan(start + elapsed):
+            continue
+        inside = np.minimum(t_s[1:], start + elapsed) - np.maximum(t_s[:-1], start)
+        stopped = np.where(paused, np.clip(inside, 0.0, None), 0.0)
+        moving_s = max(round(elapsed - float(stopped.sum()), 3), 0.0)
+        moving_m = distance
+        if stopped.any():
+            fastest = advance[(inside > 0) & ~paused].max(initial=0.0)
+            moving_m = float(np.clip(distance - (stopped * advance).sum(), 0.0, moving_s * fastest))
+        rows.append((lap_index, moving_s, moving_m))
+    return pd.DataFrame(rows, columns=columns)
 
 
 def _where(grid: pd.DataFrame) -> dict[str, Any]:

@@ -171,6 +171,7 @@ class FakeResizeObserver {
 
 const { default: RouteMap } = await import('./RouteMap')
 
+const sprites = ['light', 'grayscale', 'dark', 'black']
 const area = { id: 'abc123', west: 14.1, south: 57.7, east: 14.3, north: 57.8 }
 const lat = [57.71, 57.72, null, 57.75]
 const lon = [14.15, 14.16, null, 14.2]
@@ -213,7 +214,7 @@ afterEach(() => {
 })
 
 function renderMap() {
-  render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+  render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
   const map = MockMap.instances[0]
   if (map === undefined) throw new Error('no map constructed')
   return map
@@ -260,12 +261,12 @@ describe('RouteMap', () => {
     // gap sits at index 2, which the "a null position removes it" case
     // below moves onto instead.
     it('creates one marker after load, adds it to the map, and places it at the moment', () => {
-      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('load'))
 
-      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
 
       expect(MockMarker.instances).toHaveLength(1)
       const marker = MockMarker.instances[0]
@@ -275,13 +276,13 @@ describe('RouteMap', () => {
     })
 
     it('moves the same marker when the moment changes to another valid sample', () => {
-      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('load'))
       expect(MockMarker.instances).toHaveLength(1)
 
-      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={0} />)
+      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={0} />)
 
       expect(MockMarker.instances).toHaveLength(1)
       const marker = MockMarker.instances[0]
@@ -291,34 +292,34 @@ describe('RouteMap', () => {
     })
 
     it('removes the marker when the moment clears', () => {
-      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('load'))
       const marker = MockMarker.instances[0]
       if (marker === undefined) throw new Error('no marker constructed')
 
-      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={null} />)
+      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={null} />)
 
       expect(marker.removeCount).toBe(1)
     })
 
     it("removes the marker when the moment's own position is null", () => {
       // Index 2 on the module fixture is the GPS gap.
-      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('load'))
       const marker = MockMarker.instances[0]
       if (marker === undefined) throw new Error('no marker constructed')
 
-      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={2} />)
+      rerender(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={2} />)
 
       expect(marker.removeCount).toBe(1)
     })
 
     it('places no marker before the map has loaded', () => {
-      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       expect(MockMarker.instances).toHaveLength(0)
     })
 
@@ -327,13 +328,13 @@ describe('RouteMap', () => {
       // long as the map fails to reach it) the underlay's own `Route` is
       // the only thing that can show the moment at all - it needs `moment`
       // passed through, not only `lat`/`lon`/`pace`.
-      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       const underlay = screen.getByTestId('route-underlay')
       expect(underlay.querySelector('circle')).not.toBeNull()
     })
 
     it("draws the moment's dot on the underlay's bare trace when the map fails to load", async () => {
-      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       await act(async () => map.fire('error', { error: new Error('tiles 404') }))
@@ -344,7 +345,7 @@ describe('RouteMap', () => {
     })
 
     it('removes the marker on dispose', () => {
-      const { unmount } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" moment={3} />)
+      const { unmount } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} moment={3} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('load'))
@@ -375,7 +376,7 @@ describe('RouteMap', () => {
     }
 
     it('draws the pace pieces as their own source, coloured per piece', () => {
-      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" pace={pace} />)
+      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} pace={pace} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('style.load'))
@@ -418,7 +419,7 @@ describe('RouteMap', () => {
 
       function renderLoaded(replayHead: number | null) {
         const view = render(
-          <RouteMap lat={lat} lon={lon} area={area} attribution="attr" pace={replayPace} replayHead={replayHead} />,
+          <RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} pace={replayPace} replayHead={replayHead} />,
         )
         const map = MockMap.instances[0]
         if (map === undefined) throw new Error('no map constructed')
@@ -426,7 +427,7 @@ describe('RouteMap', () => {
         act(() => map.fire('load'))
         const rerender = (head: number | null) =>
           view.rerender(
-            <RouteMap lat={lat} lon={lon} area={area} attribution="attr" pace={replayPace} replayHead={head} />,
+            <RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} pace={replayPace} replayHead={head} />,
           )
         return { map, rerender }
       }
@@ -498,7 +499,7 @@ describe('RouteMap', () => {
       })
 
       it('draws nothing on the map before it has loaded, where the underlay draws the head', () => {
-        render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" pace={replayPace} replayHead={4} />)
+        render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} pace={replayPace} replayHead={4} />)
         const map = MockMap.instances[0]
         if (map === undefined) throw new Error('no map constructed')
         expect(strokes(map)).toEqual([])
@@ -549,7 +550,7 @@ describe('RouteMap', () => {
     })
 
     it('redraws the pace pieces on a flavour switch', () => {
-      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" pace={pace} />)
+      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} pace={pace} />)
       const map = MockMap.instances[0]
       if (map === undefined) throw new Error('no map constructed')
       act(() => map.fire('load'))
@@ -627,7 +628,7 @@ describe('RouteMap', () => {
   })
 
   it('falls back to the bare trace when the map errors before loading', async () => {
-    const { unmount } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+    const { unmount } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
     const map = MockMap.instances[0]
     if (map === undefined) throw new Error('no map constructed')
     await act(async () => map.fire('error', { error: new Error('tiles 404') }))
@@ -683,7 +684,7 @@ describe('RouteMap', () => {
 
   it('falls back when the map cannot be constructed at all', () => {
     MockMap.throwOnConstruct = true
-    render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+    render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
     expect(screen.getByTestId('route-underlay')).toBeVisible()
     expect(screen.queryByRole('radiogroup', { name: 'Map style' })).toBeNull()
     expect(screen.getAllByRole('img', { name: 'Route map' })).toHaveLength(1)
@@ -695,7 +696,7 @@ describe('RouteMap', () => {
       throw new Error('WebGL unavailable')
     }
     try {
-      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+      render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
       expect(screen.getByTestId('route-underlay')).toBeVisible()
       expect(screen.queryByRole('radiogroup', { name: 'Map style' })).toBeNull()
       expect(MockMap.instances[0]?.removeCount).toBe(1)
@@ -705,7 +706,7 @@ describe('RouteMap', () => {
   })
 
   it('removes the map and stops observing on unmount', () => {
-    const { unmount } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+    const { unmount } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
     const map = MockMap.instances[0]
     unmount()
     expect(map?.removeCount).toBe(1)
@@ -715,7 +716,7 @@ describe('RouteMap', () => {
   it('survives StrictMode mounting it twice, leaving one live map', () => {
     const { unmount } = render(
       <StrictMode>
-        <RouteMap lat={lat} lon={lon} area={area} attribution="attr" />
+        <RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />
       </StrictMode>,
     )
     expect(MockMap.instances).toHaveLength(2)
@@ -734,7 +735,7 @@ describe('RouteMap', () => {
   })
 
   it('starts over when it is handed a different route', () => {
-    const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" />)
+    const { rerender } = render(<RouteMap lat={lat} lon={lon} area={area} attribution="attr" sprites={sprites} />)
     const first = MockMap.instances[0]
     if (first === undefined) throw new Error('no map constructed')
     act(() => first.fire('load'))
@@ -742,7 +743,7 @@ describe('RouteMap', () => {
 
     const otherLat = [57.76, 57.77]
     const otherLon = [14.21, 14.22]
-    rerender(<RouteMap lat={otherLat} lon={otherLon} area={area} attribution="attr" />)
+    rerender(<RouteMap lat={otherLat} lon={otherLon} area={area} attribution="attr" sprites={sprites} />)
     expect(first.removeCount).toBe(1)
     const second = MockMap.instances[1]
     if (second === undefined) throw new Error('no second map constructed')

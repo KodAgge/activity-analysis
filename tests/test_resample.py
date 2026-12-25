@@ -14,9 +14,9 @@ from activity_analysis.analysis.best_efforts import best_efforts
 from activity_analysis.analysis.resample import (
     GAP_OUTAGE,
     GAP_STOP,
-    PAUSE_MAX_IMPLIED_SPEED_MPS,
-    PAUSE_MIN_GAP_S,
     PAUSE_UNCONDITIONAL_GAP_S,
+    STOP_MAX_SPEED_MPS,
+    STOP_MIN_S,
     find_gaps,
     resample_to_1hz,
 )
@@ -60,14 +60,14 @@ def test_a_long_gap_with_no_distance_is_a_stop() -> None:
 
 
 def test_a_gap_just_under_the_threshold_is_never_a_stop() -> None:
-    gap = PAUSE_MIN_GAP_S - 0.5
+    gap = STOP_MIN_S - 0.5
     assert _kinds([0.0, gap], [0.0, 0.0]) == []
 
 
 def test_a_gap_over_the_threshold_but_moving_is_not_a_stop() -> None:
     # A GPS dropout while running: distance advanced normally, so interpolating
     # is the honest thing to do.
-    speed = PAUSE_MAX_IMPLIED_SPEED_MPS + 1.0
+    speed = STOP_MAX_SPEED_MPS + 1.0
     assert _kinds([0.0, 20.0], [0.0, 20.0 * speed]) == []
 
 
@@ -127,9 +127,85 @@ def test_across_a_stop_distance_interpolates_and_channels_are_null() -> None:
     # The clock kept running, so the grid still spans the whole activity.
     assert grid["t_s"].iloc[-1] == 80.0
     assert len(grid) == 81
-    # The samples bounding the stop are real measurements and are kept.
-    assert not bool(grid.loc[grid["t_s"] == 10.0, "paused"].iloc[0])
-    assert not bool(grid.loc[grid["t_s"] == 70.0, "paused"].iloc[0])
+    # The samples bounding the gap are real measurements and are kept. The
+    # athlete ran through the first and still stood at the second.
+    bounds = grid[grid["t_s"].isin([10.0, 70.0])]
+    assert bounds["paused"].tolist() == [False, True]
+    assert bounds["hr_bpm"].tolist() == [150.0, 90.0]
+
+
+def _recorded(
+    *legs: tuple[int, float, float, float],
+) -> pd.DataFrame:
+    """1 Hz legs of (seconds, recorded speed, odometer speed, cadence)."""
+    speed = np.concatenate([np.full(n, v) for n, v, _, _ in legs])
+    advance = np.concatenate([np.full(n, d) for n, _, d, _ in legs])
+    cadence = np.concatenate([np.full(n, c) for n, _, _, c in legs])
+    t_s = np.arange(float(len(speed)))
+    return _streams(
+        list(t_s),
+        list(np.cumsum(advance)),
+        speed_mps=list(speed),
+        cadence_spm=list(cadence),
+        hr_bpm=[120.0] * len(t_s),
+    )
+
+
+RUN = (60, 3.0, 3.0, 170.0)
+
+
+@pytest.mark.parametrize(
+    ("leg", "stopped"),
+    [
+        pytest.param((14, 0.0, 0.0, 0.0), 0, id="a second short of a stop"),
+        pytest.param((15, 0.0, 0.0, 0.0), 15, id="a stop"),
+        pytest.param((40, 0.0, 0.7, 10.0), 40, id="GPS drift moves the odometer"),
+        pytest.param((40, 0.6, 0.6, 60.0), 0, id="a very steep hill"),
+        pytest.param((40, 1.3, 1.3, 105.0), 0, id="a walking break"),
+        pytest.param((40, 0.0, 2.8, 170.0), 0, id="speed lost while running"),
+        pytest.param((40, 0.0, 2.8, np.nan), 0, id="speed lost, no cadence"),
+        pytest.param((40, 0.0, 0.0, 170.0), 40, id="jogging on the spot"),
+        pytest.param((40, np.nan, 0.0, 0.0), 0, id="no speed recorded"),
+    ],
+)
+def test_fifteen_recorded_seconds_of_standing_still_are_a_stop(
+    leg: tuple[int, float, float, float], stopped: int
+) -> None:
+    streams = _recorded(RUN, leg, RUN)
+    if np.isnan(leg[1]):
+        # A null between two readings interpolates, so nothing after it is read.
+        streams.loc[60:, "speed_mps"] = np.nan
+    grid = resample_to_1hz(streams)
+    assert grid.loc[grid["paused"], "t_s"].tolist() == list(range(60, 60 + stopped))
+    # Measured while standing, so kept, unlike in a gap.
+    assert (grid["hr_bpm"] == 120.0).all()
+
+
+def test_the_odometer_catching_up_does_not_split_a_stop() -> None:
+    # The speed is 0 at once, while the odometer and the smoothed cadence run
+    # on for 6 s.
+    grid = resample_to_1hz(_recorded(RUN, (6, 0.0, 2.0, 120.0), (12, 0.0, 0.0, 0.0), RUN))
+    assert grid["paused"].sum() == 18
+
+
+def test_a_speed_that_never_leaves_zero_says_nothing() -> None:
+    # A treadmill without a footpod records 0 throughout.
+    assert not resample_to_1hz(_recorded((600, 0.0, 0.0, 165.0)))["paused"].any()
+
+
+def test_a_stop_can_run_from_a_recorded_standstill_into_a_gap() -> None:
+    # 10 s recorded and then silence for 20 s: neither rule sees 30 s alone.
+    streams = _recorded(RUN, (31, 0.0, 0.0, 0.0), RUN)
+    grid = resample_to_1hz(streams[(streams["t_s"] < 70) | (streams["t_s"] > 89)])
+    assert grid.loc[grid["paused"], "t_s"].tolist() == list(range(60, 91))
+    assert grid.loc[grid["hr_bpm"].isna(), "t_s"].tolist() == list(range(70, 90))
+
+
+def test_a_gap_the_athlete_ran_across_is_not_a_stop_whatever_its_ends_read() -> None:
+    # Speed is interpolated from 0 to 0 across 60 s that covered 180 m.
+    streams = _recorded(RUN, (62, 0.0, 3.0, 0.0), RUN)
+    grid = resample_to_1hz(streams[(streams["t_s"] <= 60) | (streams["t_s"] >= 121)])
+    assert not grid["paused"].any()
 
 
 def test_distance_never_decreases() -> None:
@@ -218,7 +294,7 @@ def test_a_stop_the_odometer_advanced_across_cannot_manufacture_a_fast_effort() 
     """The regression on the stop branch, mirroring the outage one.
 
     600 m at 3 m/s, then a 300 s gap across which distance advances 140 m.
-    That implies 0.47 m/s, under PAUSE_MAX_IMPLIED_SPEED_MPS, so it is a
+    That implies 0.47 m/s, under STOP_MAX_SPEED_MPS, so it is a
     stop. Holding distance flat put all 140 m in the second the recording
     resumed, and best_effort interpolated a window start inside that jump:
     400 m in 88 s, 4.5 m/s, for an athlete who never exceeded 3 m/s, and

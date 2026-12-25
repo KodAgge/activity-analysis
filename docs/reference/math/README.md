@@ -50,7 +50,7 @@ These are the stages it passes through, in order.
 | 5 | Resample to a uniform 1 Hz grid | built | [resampling.md](resampling.md) |
 | 6 | Extract best efforts | built | [best-efforts.md](best-efforts.md) |
 | 7 | Fit efficiency metrics and decoupling | built | [efficiency.md](efficiency.md) |
-| 8 | Estimate VO2max, predict race times | built | [vo2max.md](vo2max.md), [predictions.md](predictions.md) |
+| 8 | Estimate VO2max, predict race times | built | [vo2max.md](vo2max.md), [predictions.md](predictions.md), [goal-odds.md](goal-odds.md) |
 | 9 | Adjust speed for gradient | shelved | [section 9 below](#9-adjust-speed-for-gradient) |
 | 10 | Count streaks and consistency | built | [consistency.md](consistency.md) |
 | 11 | Classify the session, tag it | built | [tags.md](tags.md) |
@@ -67,9 +67,17 @@ These are the stages it passes through, in order.
 | 22 | Place Garmin's VO2max in published populations of the athlete's sex and age | built | [vo2max-percentiles.md](vo2max-percentiles.md) |
 | 23 | Scale a run to the official distance the athlete gave | built | [best-efforts.md](best-efforts.md#correcting-a-run-to-its-official-distance) |
 | 24 | Simplify every activity's track for the browser's thumbnails | built | [tracks.md](tracks.md) |
+| 25 | Tell runs on a 400 m track from road runs | built | [track-runs.md](track-runs.md) |
+| 26 | Correct a track run's distance from the lanes the athlete gave | built | [track-runs.md](track-runs.md#correcting-the-distance-from-the-lane) |
+| 27 | Compare the last four weeks' distance with the four before | built | [volume-change.md](volume-change.md) |
+| 28 | Hold a training plan to the training rules | built | [plan-rules.md](plan-rules.md) |
+| 29 | Leave out the heart rate a run starts with before the watch finds the pulse | built | [hr-misreadings.md](hr-misreadings.md) |
+| 30 | Estimate the pace that keeps heart rate under a ceiling | built | [ceiling-pace.md](ceiling-pace.md) |
 
 Stage 17 runs between stages 5 and 6: it needs the grid's moving time, and an activity it counts as a walk reaches none of the stages after it. It is numbered last because it was added last, and the numbers above are cited elsewhere.
 Stage 23 runs between stages 5 and 17, for the same reason: every stage after resampling, the walk rule included, reads the corrected run.
+Stage 29 runs right after stage 5, on the grid as recorded, so every stage that reads heart rate leaves the same seconds out.
+Stage 25 runs after every run's own stages and before every stage over the whole history, and stage 26 then sends each run with lanes through its own stages again, so those too read the corrected run.
 
 Stages 10 and 19 are not part of the derived pipeline.
 Stage 10 is computed at read time by the API, from the local dates of the stored runs, because it depends on today's date and so has no fixed answer to store.
@@ -141,7 +149,7 @@ Cadence and heart rate both rise with speed, so plotting either one raw over mon
 Fitting the relationship and reading it off at a fixed reference pace separates the change in the athlete from the change in the session.
 The fit is not the per-activity one the original design specified: this athlete's runs are too evenly paced to carry a slope, so each activity's own slope is shrunk toward one shared across the history, weighted by a standard error that has to come from a block bootstrap rather than from ordinary least squares.
 
-[efficiency.md](efficiency.md) derives the three reference paces, the shrinkage and its weights, why the warm-up cannot be excluded, why the naive standard error is ten times too small, and aerobic decoupling.
+[efficiency.md](efficiency.md) derives the three reference paces, the shrinkage and its weights, why the warm-up cannot be excluded from the fit, why the naive standard error is ten times too small, and aerobic decoupling, which does leave it out.
 
 ### 8. Estimate VO2max, predict race times
 
@@ -152,8 +160,10 @@ On the real history the heart-rate estimate sits at about 1.6 times VDOT, and th
 
 Race times come from two series in VDOT, inverted to a time at any distance: one from the mean of the three best runs in the last 90 days, with a band measured from its own error against the best run of the following four weeks that held a race-like effort, and one calibrated from the smoothed heart-rate estimate, which needs no maximal effort, carries the residual band of its calibration, and reads what typical training supports.
 Each is a daily value averaged over 42 days, which on the real history moves neither by more than 0.17 VDOT units in a day, and each run's row stores the value on its day, which is what the charts draw over time.
+The race-day number is apart from both: up to 10 km the best single run of the last 90 days, scored against each past race.
 
-[predictions.md](predictions.md) derives the two series, measures them against the best run of the following four weeks and measures how far they lag a rise and a fall, records why Riegel, Cameron and a critical-speed fit were removed, measures why the ordinary-run prediction sits slower than the best efforts after a breakthrough run, traces the error that propagates from an undetected jump in the recorded distance into a predicted race time, and fits the four-week rate the Plan view sets against the plan's.
+[predictions.md](predictions.md) derives the two series and the race-day number, measures them against the best run of the following four weeks and measures how far they lag a rise and a fall, records why Riegel, Cameron and a critical-speed fit were removed, measures why the ordinary-run prediction sits slower than the best efforts after a breakthrough run, traces the error that propagates from an undetected jump in the recorded distance into a predicted race time, fits the four-week rate the Plan view sets against the plan's, and derives the expected race time the Plan view draws up to race day.
+[goal-odds.md](goal-odds.md) counts the best-efforts series' past errors into the chance of a plan's target, and measures how much worse that chance holds months before the race.
 
 ### 9. Adjust speed for gradient
 
@@ -169,7 +179,7 @@ What remains of the case for it is terrain heavier than this history holds, and 
 Whether the athlete trained, as opposed to how much, reduced to a current streak, a longest streak and a count of active weeks in the last year.
 
 [consistency.md](consistency.md) derives why the unit is the week rather than the day, why an unfinished week cannot count against a streak, and what the bucket key has to be so that a run belongs to the week the athlete ran it in.
-It also defines the Full history chart's 9-week distance trend and why its line ends before weeks the store knows nothing about.
+It also defines the Overview's 9-week distance trend and why its line ends before weeks the store knows nothing about.
 
 ### 11. Classify the session, tag it
 
@@ -216,12 +226,12 @@ Most of what it catches are treadmill sessions, which is why the distance is the
 
 ### 18. Estimate threshold heart rate, zone each run on it, weigh the load as TRIMP
 
-The heart rate at lactate threshold, read from the final 20 minutes of the 30 to 60 minute efforts that were themselves hard, on runs tagged all out, as Friel's field test reads it, with a guard against a wrist sensor that locks on late, and time-versioned like the athlete profile.
+The heart rate at lactate threshold, read from the final 20 minutes of the 30 to 60 minute efforts that were themselves hard, on runs tagged all out, as Friel's field test reads it, with a guard against a walk or a stop inside them, and time-versioned like the athlete profile.
 Five zones as percentages of it split each run's heart-rate time.
-Each run's load is Banister's TRIMP, every second weighed by where its heart rate sits between the measured resting heart rate and a maximum read from the history's peaks, and the daily TRIMP gives fitness, fatigue and form as exponentially weighted means, with their weekly means beside them.
+Each run's load, and that of tennis, a ride and other cardio, is Banister's TRIMP, every second weighed by where its heart rate sits between the measured resting heart rate and a maximum read from the history's peaks, and the daily TRIMP gives fitness, fatigue and form as exponentially weighted means, with their weekly means beside them.
 Its inputs are the whole history's best efforts, the runs not known to be outdoors, the runs the effort tag calls all out, the running athlete profile, the canonical daily resting heart rate and the written grids; it reads nothing the fitness pass writes, and runs before it because the fitness pass scores the best-efforts band only over the four weeks that hold a run with a threshold reading or a race the athlete marked or gave an official distance.
 
-[threshold-and-load.md](threshold-and-load.md) derives the eligibility rule and why each part of it exists, the zones, TRIMP and the rest and max it rests on, the two time constants and the weekly means, and measures the lock-on guard, the fall guard, the window and the minimum reading count, the rest and max windows, the sawtooth and an outside check against Strava's Relative Effort on the real store.
+[threshold-and-load.md](threshold-and-load.md) derives the eligibility rule and why each part of it exists, the zones, TRIMP and the rest and max it rests on, the two time constants and the weekly means, and measures the stop guard, the fall guard, the window and the minimum reading count, the rest and max windows, the sawtooth and an outside check against Strava's Relative Effort on the real store.
 
 ### 19. Project a training plan's fitness, fatigue and form
 
@@ -262,11 +272,47 @@ Each corrected run gets a row in `distance_corrections`, and the `activities` an
 
 ### 24. Simplify every activity's track for the browser's thumbnails
 
-Each card in the activity browser draws its route, and a card needs the route's shape rather than its every fix.
-Douglas-Peucker on a local plane, at a tolerance proportional to the track's own extent so that it is under a device pixel at the size a card draws it, with a cap on points for the few tracks whose detail no such tolerance removes.
+Each row in the activity browser draws its route, and a row needs the route's shape rather than its every fix.
+Douglas-Peucker on a local plane, at a tolerance proportional to the track's own extent so that it is under a device pixel at the size a row draws it, with a cap on points for the few tracks whose detail no such tolerance removes.
 It reads the canonical stream of every sport, not only running's 1 Hz grid.
 
 [tracks.md](tracks.md) derives the tolerance from the thumbnail's size, bounds the projection's and the rounding's error, and measures what the stored tracks cost.
+
+### 25. Tell runs on a 400 m track from road runs
+
+Laps are cut from each outdoor run about its densest spot and kept when they have the area and the box of a 400 m track; three of them find a track when together they trace its round-ended outline, and every run with 400 m or more on a found track is a track run.
+It gives every run its `surface`, `road`, `track` or `treadmill`.
+
+[track-runs.md](track-runs.md) derives the ring a lap enclosed from its area, says what each bound rejects, and measures how far the watch reads over that ring.
+Its constants are fitted to one track and one watch.
+
+### 26. Correct a track run's distance from the lanes the athlete gave
+
+`activity-analysis correct lanes` and the activity page take the average lane of a session's reps and of its rest.
+The time on the track is then measured by the progress round the oval, metres of straight and radians of bend, at the lane's radius, and the way there and back keeps the watch's distance.
+
+[track-runs.md](track-runs.md#correcting-the-distance-from-the-lane) derives that distance, the rule that tells reps from rest and where it fails, and which lanes are refused.
+
+### 28. Hold a training plan to the training rules
+
+A draft plan's runs, weeks, zone minutes and expected VDOT, compared with the limits in `src/activity_analysis/plan/rules.json` when it is proposed.
+Nothing is stored but the rules' version: a breach is refused, or passes with a written reason the plan carries.
+
+[plan-rules.md](plan-rules.md) derives the steps, the easy share, the verdict and its cut-offs, and the taper, says which limits are judgements, and works the end-to-end suite's plan through them.
+
+### 29. Leave out the heart rate a run starts with before the watch finds the pulse
+
+A wrist sensor can read tens of beats too low for the first minutes of a run and then jump to the true value within seconds, at an unchanged pace and cadence.
+The seconds before such a jump are nulled on the grid, with the recorded values kept beside them for the chart, and only the training load puts an estimate in their place.
+
+[hr-misreadings.md](hr-misreadings.md) states the rule, checks it against its mirror image, lists what each figure does without those seconds, and measures the estimate the load uses by hiding the start of runs that read right.
+
+### 30. Estimate the pace that keeps heart rate under a ceiling
+
+For each whole bpm the recent easy and steady outdoor runs cover, the median pace they would have had with nine tenths of their seconds at or under it, each run scaled by its heart rate reserve, and a slower figure from runs of over an hour.
+The Plan view shows it beside the ceiling of an easy or long run.
+
+[ceiling-pace.md](ceiling-pace.md) states what under a ceiling means, tests the estimate on past runs from earlier runs only, and lists the methods that came out too fast.
 
 ## Conventions for documents in this directory
 

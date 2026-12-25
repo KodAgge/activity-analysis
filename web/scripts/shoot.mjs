@@ -43,7 +43,8 @@ const SCREENS = {
   detail: `/activities/${REFERENCE_ACTIVITY}`,
   records: '/records',
   trends: '/trends?period=all',
-  progression: '/progression?distance=5k',
+  'trends-race-times': '/trends?period=all&tab=race-times',
+  'trends-load': '/trends?period=all&tab=load',
 }
 
 const args = process.argv.slice(2).filter((arg) => arg !== '--viewport')

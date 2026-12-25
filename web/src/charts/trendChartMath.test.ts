@@ -8,6 +8,7 @@ import {
   bandRange,
   dateAxisSplits,
   dateTickLabels,
+  firstDateLabelPlacement,
   paddedDayRange,
   seriesExtent,
   type TrendSeries,
@@ -59,25 +60,6 @@ describe('alignSeries', () => {
       { label: 'b', points: [{ t: 2, v: 20, note: 'all_out' }] },
     ])
     expect(aligned.notes).toEqual(['easy', 'all_out'])
-  })
-
-  it("carries each point's readout text to its series and x position, from the point whose value is there", () => {
-    const aligned = alignSeries([
-      {
-        label: 'a',
-        points: [
-          { t: 1, v: 10, readout: 'ten' },
-          { t: 2, v: 12 },
-          { t: 3, v: 13, readout: 'old' },
-          { t: 3, v: 14 },
-        ],
-      },
-      { label: 'b', points: [{ t: 2, v: 20, readout: 'twenty' }] },
-    ])
-    expect(aligned.readouts).toEqual([
-      ['ten', undefined, undefined],
-      [undefined, 'twenty', undefined],
-    ])
   })
 
   it('keeps two runs on the same day at different times as two x positions', () => {
@@ -486,5 +468,22 @@ describe('dateTickLabels', () => {
 
   it('is empty for no ticks', () => {
     expect(dateTickLabels([])).toEqual([])
+  })
+})
+
+describe('firstDateLabelPlacement', () => {
+  it('leaves a label centred when the whole of it is inside the plot', () => {
+    expect(firstDateLabelPlacement([25, 200], [50, 50])).toBe('centred')
+    expect(firstDateLabelPlacement([], [])).toBe('centred')
+  })
+
+  it('starts at the edge a label that centring would cut, alone or with room before the next', () => {
+    expect(firstDateLabelPlacement([24, 200], [50, 50])).toBe('edge')
+    expect(firstDateLabelPlacement([0], [50])).toBe('edge')
+    expect(firstDateLabelPlacement([5, 81], [50, 50])).toBe('edge')
+  })
+
+  it('leaves out a label that would run into the next one from the edge', () => {
+    expect(firstDateLabelPlacement([5, 80], [50, 50])).toBe('hidden')
   })
 })

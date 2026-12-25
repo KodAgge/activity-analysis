@@ -36,7 +36,7 @@ const speed = [3.0, 3.2, 3.4]
 const paused = [false, false, false]
 const outage = [false, false, false]
 
-const basemap = { areas: [{ id: 'abc', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr' }
+const basemap = { areas: [{ id: 'abc', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'] }
 
 describe('RouteHero', () => {
   it(
@@ -127,7 +127,7 @@ describe('RouteHero', () => {
     })
 
     it('drops below the top row when there is no covering area, where the pace legend - not a fixed-width switch - shares it instead', () => {
-      renderWithMoment(1, { areas: [], attribution: 'attr' })
+      renderWithMoment(1, { areas: [], attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'] })
 
       const label = screen.getByTestId('moment-label')
       expect(label).toHaveClass(css('momentLabel'), css('momentLabelBelowTop'))

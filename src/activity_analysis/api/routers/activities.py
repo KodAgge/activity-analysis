@@ -17,12 +17,10 @@ from fastapi import APIRouter, HTTPException, Query
 
 from activity_analysis.analysis.efficiency import (
     AEROBIC_TAGS,
-    EXCLUDED_EFFORT_TAG,
+    LEFT_OUT_SLOPE,
     MIN_AEROBIC_LONG_RUN_SECONDS,
-    MIN_DECOUPLING_SECONDS,
-    MIN_FIT_MOVING_SPEED_MPS,
 )
-from activity_analysis.analysis.pipeline import RUNNING_SPORT
+from activity_analysis.analysis.pipeline import RUNNING_SPORT, is_load_only
 from activity_analysis.analysis.reclassification import WALK_THRESHOLD_MPS
 from activity_analysis.api import queries
 from activity_analysis.api.deps import CursorDep, PathsDep
@@ -39,13 +37,15 @@ from activity_analysis.api.models import (
     BestEffort,
     DecouplingOut,
     DerivedBlocks,
+    HeartRateTrace,
+    HrMisreading,
     Lap,
     Reclassification,
     SportCount,
     Streams,
     ZoneBucket,
 )
-from activity_analysis.store.db import read_grid
+from activity_analysis.store.db import read_grid, read_heart_rate
 
 router = APIRouter(tags=["activities"])
 
@@ -230,6 +230,13 @@ RUN_WITHOUT_A_DERIVED_LAYER = (
 )
 
 
+#: Other cardio, which the training load counts (``is_load_only``).
+LOAD_ONLY = (
+    "the derived layer covers running only, so this session has no metrics, zone "
+    "distribution or best efforts, but its heart rate counts towards the training load"
+)
+
+
 _WALK_THRESHOLD_MIN, _WALK_THRESHOLD_S = divmod(round(1000.0 / WALK_THRESHOLD_MPS), 60)
 
 #: A run ``recompute`` judged and counted as a walk, which is a decision about
@@ -241,8 +248,10 @@ COUNTED_AS_A_WALK = (
 )
 
 
-def derived_absent_reason(sport: str | None, recorded_sport: str | None) -> str:
-    """Why an activity has no derived layer, from the sport it counts as and the recorded one.
+def derived_absent_reason(
+    sport: str | None, recorded_sport: str | None, sub_sport: str | None
+) -> str:
+    """Why an activity has no derived layer, from the sport it counts as and those recorded.
 
     Both routes read the wording from here. Saying "the derived layer covers
     running only" of an activity whose sport was never looked at would assert
@@ -255,62 +264,23 @@ def derived_absent_reason(sport: str | None, recorded_sport: str | None) -> str:
         return RUN_WITHOUT_A_DERIVED_LAYER
     if recorded_sport == RUNNING_SPORT:
         return COUNTED_AS_A_WALK
+    if is_load_only(sport, sub_sport):
+        return LOAD_ONLY
     return NOT_A_RUN
 
-
-_WALK_PACE_MIN, _WALK_PACE_S = divmod(round(1000.0 / MIN_FIT_MOVING_SPEED_MPS), 60)
-
-#: Why a run has no decoupling value. Tested in this order, so the first
-#: fact that applies names the run; the counts are the real store's on
-#: 2026-10-03.
-#: 82 runs.
-DECOUPLING_INDOORS = (
-    "A treadmill run: its speed is a footpod estimate, so the efficiency fit "
-    "that decoupling belongs to leaves it out."
-)
-#: 12 runs.
-DECOUPLING_INTERVALS = "An interval session, which the efficiency fit leaves out."
-#: 53 runs.
-DECOUPLING_NO_HEART_RATE = (
-    "No heart rate was recorded, and decoupling compares heart rate with pace."
-)
-#: 10 runs.
-DECOUPLING_TOO_SHORT = (
-    f"Under {MIN_DECOUPLING_SECONDS // 60} minutes of moving time, too short to split "
-    "into two halves worth comparing."
-)
-#: None today: the one outdoor run with heart rate under walking pace is too short first,
-#: so the reason above names it.
-DECOUPLING_WALK = (
-    f"An average moving pace slower than {_WALK_PACE_MIN}:{_WALK_PACE_S:02d}/km, "
-    "which the efficiency fit leaves out as a walk."
-)
-#: A store written before ANALYSIS_VERSION 12: the percentage is stored and
-#: its halves are not. Tested before every other fact, because the run may
-#: well have a value the store cannot show yet.
-DECOUPLING_NOT_RECOMPUTED = (
-    "This run's halves are not known until 'activity-analysis recompute' rewrites the store."
-)
-#: None today. The fallback when every fact above allows a value.
-DECOUPLING_TOO_FEW_SECONDS = (
-    f"Fewer than {MIN_DECOUPLING_SECONDS // 60} minutes carrying both speed and heart rate, "
-    "too few to split into two halves worth comparing."
-)
 
 _AEROBIC_RULE = (
     "aerobic durability is read on easy or steady runs of "
     f"{MIN_AEROBIC_LONG_RUN_SECONDS // 60} minutes or more"
 )
-#: Why a run with a value is not a durability reading. 62 runs.
+#: Why a run with a value is not a durability reading.
 OUTSIDE_ALL_OUT = (
     f"An all-out session, so this measures the session rather than the athlete: {_AEROBIC_RULE}."
 )
-#: 57 runs.
 OUTSIDE_SHORT = (
     f"Under {MIN_AEROBIC_LONG_RUN_SECONDS // 60} fitted minutes, so this measures the session "
     f"rather than the athlete: {_AEROBIC_RULE}."
 )
-#: 2 runs.
 OUTSIDE_UNTAGGED = (
     "This run has no effort classification, so it cannot be shown to have been easy or "
     f"steady: {_AEROBIC_RULE}."
@@ -338,38 +308,26 @@ def _finite(value: object) -> bool:
     return isinstance(value, (int, float)) and math.isfinite(value)
 
 
-def decoupling_absent_reason(facts: dict[str, Any]) -> str:
-    """Why a run has no decoupling value, from the stored facts that decide it.
-
-    Only an explicit True or False names a reason: a null flag is not known,
-    and saying "no heart rate was recorded" of a run nobody checked would
-    assert a cause.
-    """
-    if _finite(facts["decoupling_pct"]) and not all(_finite(facts[c]) for c in _HALVES):
-        return DECOUPLING_NOT_RECOMPUTED
-    if facts["is_indoor"] is True:
-        return DECOUPLING_INDOORS
-    if facts["effort_tag"] == EXCLUDED_EFFORT_TAG:
-        return DECOUPLING_INTERVALS
-    if facts["has_hr"] is False:
-        return DECOUPLING_NO_HEART_RATE
-    moving = facts["moving_time_s"]
-    if _finite(moving) and moving < MIN_DECOUPLING_SECONDS:
-        return DECOUPLING_TOO_SHORT
-    speed = facts["avg_speed_mps"]
-    if _finite(speed) and speed < MIN_FIT_MOVING_SPEED_MPS:
-        return DECOUPLING_WALK
-    return DECOUPLING_TOO_FEW_SECONDS
+def _outside_for_slope(first_m_per_km: float, second_m_per_km: float) -> str:
+    apart = second_m_per_km - first_m_per_km
+    return (
+        f"Not in the trend: the second half climbs {abs(apart):.0f} m/km "
+        f"{'more' if apart > 0 else 'less'} than the first, and hills move heart rate more than "
+        "endurance does."
+    )
 
 
-def outside_population_reason(
-    is_aerobic_long_run: bool | None, effort_tag: str | None
-) -> str | None:
+def outside_population_reason(facts: dict[str, Any]) -> str | None:
     """Why a run's decoupling is not a durability reading, or None when it is."""
+    is_aerobic_long_run, effort_tag = facts["is_aerobic_long_run"], facts["effort_tag"]
     if is_aerobic_long_run is True:
         return None
     if is_aerobic_long_run is None:
         return OUTSIDE_UNKNOWN
+    if facts["decoupling_left_out"] == LEFT_OUT_SLOPE:
+        return _outside_for_slope(
+            facts["decoupling_first_slope_m_per_km"], facts["decoupling_second_slope_m_per_km"]
+        )
     if effort_tag is None:
         return OUTSIDE_UNTAGGED
     if effort_tag in AEROBIC_TAGS:
@@ -379,49 +337,22 @@ def outside_population_reason(
     return OUTSIDE_NOT_EASY_OR_STEADY
 
 
-def decoupling_block(facts: dict[str, Any]) -> tuple[DecouplingOut | None, str | None]:
-    """The served decoupling, or the reason there is none; never both."""
+def decoupling_block(facts: dict[str, Any]) -> DecouplingOut | None:
+    """The served decoupling, or None when the store holds no finite value and halves."""
     values = [facts["decoupling_pct"], *(facts[column] for column in _HALVES)]
     if not all(_finite(value) for value in values):
-        return None, decoupling_absent_reason(facts)
-    pct, first_speed, second_speed, first_hr, second_hr = values
-    return (
-        DecouplingOut(
-            decoupling_pct=pct,
-            first_half_speed_mps=first_speed,
-            second_half_speed_mps=second_speed,
-            first_half_hr_bpm=first_hr,
-            second_half_hr_bpm=second_hr,
-            is_aerobic_long_run=facts["is_aerobic_long_run"],
-            outside_population_reason=outside_population_reason(
-                facts["is_aerobic_long_run"], facts["effort_tag"]
-            ),
-        ),
-        None,
-    )
-
-
-#: Why a run's longest prior run is not known, when the stored file was
-#: written before ``ANALYSIS_VERSION`` 17 added the column.
-SPIKE_NOT_RECOMPUTED = "Not known until 'activity-analysis recompute' rewrites the store."
-#: Why it is not known on a current store: the 30 days reach back before the
-#: first run the store holds, so runs the store never saw may lie in them.
-SPIKE_HISTORY_TOO_SHORT = (
-    "Not known: the running history in this store starts less than 30 days before this run, "
-    "so it may not hold every run of those days."
-)
-#: The version that added the two spike columns to ``activity_metrics``.
-SPIKE_ANALYSIS_VERSION = 17
-
-
-def spike_absent_reason(metrics: dict[str, Any]) -> str | None:
-    """Why the longest prior run is not known, or None when it is."""
-    if _finite(metrics["longest_prior_30d_m"]):
         return None
-    version = metrics.get("analysis_version")
-    if version is None or version < SPIKE_ANALYSIS_VERSION:
-        return SPIKE_NOT_RECOMPUTED
-    return SPIKE_HISTORY_TOO_SHORT
+    pct, first_speed, second_speed, first_hr, second_hr = values
+    return DecouplingOut(
+        decoupling_pct=pct,
+        compared_from_t_s=facts["decoupling_from_t_s"],
+        first_half_speed_mps=first_speed,
+        second_half_speed_mps=second_speed,
+        first_half_hr_bpm=first_hr,
+        second_half_hr_bpm=second_hr,
+        is_aerobic_long_run=facts["is_aerobic_long_run"],
+        outside_population_reason=outside_population_reason(facts),
+    )
 
 
 @router.get("/api/activities/{activity_id}")
@@ -437,16 +368,15 @@ def activity(cur: CursorDep, activity_id: str) -> ActivityDetail:
 
     metrics, zones, efforts = queries.derived_blocks(cur, activity_id)
     facts = queries.decoupling_facts(cur, activity_id) if metrics is not None else None
-    decoupling, decoupling_absent = decoupling_block(facts) if facts is not None else (None, None)
+    misreading = queries.hr_misreading(cur, activity_id)
     derived = (
         DerivedBlocks(
             metrics=ActivityMetrics(**metrics),
             zones=[ZoneBucket(**zone) for zone in zones],
             best_efforts=[BestEffort(**effort) for effort in efforts],
             tags=[ActivityTag(**row) for row in queries.activity_tags(cur, activity_id)],
-            decoupling=decoupling,
-            decoupling_absent_reason=decoupling_absent,
-            spike_absent_reason=spike_absent_reason(metrics),
+            decoupling=decoupling_block(facts) if facts is not None else None,
+            hr_misreading=None if misreading is None else HrMisreading(**misreading),
         )
         if metrics is not None
         else None
@@ -460,10 +390,13 @@ def activity(cur: CursorDep, activity_id: str) -> ActivityDetail:
         derived_absent_reason=(
             None
             if derived is not None
-            else derived_absent_reason(summary["sport"], summary["recorded_sport"])
+            else derived_absent_reason(
+                summary["sport"], summary["recorded_sport"], summary["sub_sport"]
+            )
         ),
         reclassification=Reclassification(**reclassified) if reclassified is not None else None,
         route=ActivityRoute(**route_row) if route_row is not None else None,
+        trimp=queries.session_trimp(cur, activity_id),
     )
 
 
@@ -476,12 +409,29 @@ def activity_laps(cur: CursorDep, activity_id: str) -> ActivityLaps:
     embeds every response the view reads and so would otherwise carry every
     compared run's place name and derived blocks.
     """
-    stored, _, _ = queries.stored_sport(cur, activity_id)
+    stored, *_ = queries.stored_sport(cur, activity_id)
     if not stored:
         raise HTTPException(status_code=404, detail=f"no such activity: {activity_id}")
     return ActivityLaps(
         activity_id=activity_id, laps=[Lap(**lap) for lap in queries.laps(cur, activity_id)]
     )
+
+
+@router.get("/api/activities/{activity_id}/heart-rate")
+def heart_rate(cur: CursorDep, paths: PathsDep, activity_id: str) -> HeartRateTrace:
+    """The heart rate the device recorded, for any sport, as ``streams`` serves a run's grid.
+
+    Canonical readings rather than the grid, which only runs have. That is
+    refused to ``streams`` because pauses and distance need the grid; one
+    sensor channel read against the clock does not. A run's wrong start, which
+    ``streams`` leaves out of ``hr_bpm``, is in here. Empty lists when the
+    activity recorded no heart rate.
+    """
+    stored, *_ = queries.stored_sport(cur, activity_id)
+    if not stored:
+        raise HTTPException(status_code=404, detail=f"no such activity: {activity_id}")
+    trace = read_heart_rate(paths, activity_id)
+    return HeartRateTrace(activity_id=activity_id, **trace)
 
 
 #: The grid columns the frontend plots. ``activity_id`` is in the file too,
@@ -491,6 +441,7 @@ CHANNELS = (
     "distance_m",
     "speed_mps",
     "hr_bpm",
+    "hr_recorded_bpm",
     "cadence_spm",
     "altitude_m",
     "lat_deg",
@@ -523,12 +474,17 @@ def streams(cur: CursorDep, paths: PathsDep, activity_id: str) -> Streams:
         # An unknown id, a run the rebuild has not reached, and an activity of
         # another sport are three different facts. A body that named any of
         # them while meaning another would assert a reason nobody checked.
-        stored, sport, recorded_sport = queries.stored_sport(cur, activity_id)
+        stored, sport, recorded_sport, sub_sport = queries.stored_sport(cur, activity_id)
         detail = (
-            f"no 1 Hz grid for {activity_id}: {derived_absent_reason(sport, recorded_sport)}"
+            f"no 1 Hz grid for {activity_id}: "
+            f"{derived_absent_reason(sport, recorded_sport, sub_sport)}"
             if stored
             else f"no such activity: {activity_id}"
         )
         raise HTTPException(status_code=404, detail=detail)
     columns = {name: table.column(name).to_pylist() for name in CHANNELS}
+    # A grid written before ANALYSIS_VERSION 33 has no recorded column, and its
+    # heart rate is the recorded one.
+    if table.column("hr_recorded_bpm").null_count == table.num_rows:
+        columns["hr_recorded_bpm"] = columns["hr_bpm"]
     return Streams(activity_id=activity_id, sample_count=table.num_rows, **columns)

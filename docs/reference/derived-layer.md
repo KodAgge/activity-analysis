@@ -47,29 +47,34 @@ Its first `recompute` keeps it as the previous generation, and the one after pru
 
 Only running activities are processed: 307 of the 1944 ingested.
 Best efforts and the efficiency fits that come later are running metrics, so other sports stay canonical-only until there is a reason.
-The one exception is a HIIT session, which gets the training load's rows and nothing else; see `run_load.parquet` below.
+The one exception is other cardio, tennis, cycling and the rest of `LOAD_ONLY_SPORTS`, which gets the training load's rows and nothing else; see `run_load.parquet` below.
 A run slower than 9:00/km is counted as a walk and gets nothing past its own judgement; see "Sport reclassification" below.
 
 ## The gap rule: stops and outages
 
-Three constants, all in `analysis/resample.py`, all fixed by measurement over the real history on 2026-08-29.
+Five constants, all in `analysis/resample.py`, all fixed by measurement over the real history.
 Do not scatter copies of them.
 
 | Constant | Value | Why |
 | --- | --- | --- |
-| `PAUSE_MIN_GAP_S` | 15 s | The device's smart recording reaches 9 s during ordinary running, and 99% of all 171146 measured gaps fall at or below that |
-| `PAUSE_MAX_IMPLIED_SPEED_MPS` | 0.5 m/s | At 20 to 30 seconds the median implied speed across a gap is 0.11 m/s, so the athlete had stopped |
+| `STOP_MIN_S` | 15 s | The device's smart recording reaches 9 s during ordinary running, and 99% of all 171146 measured gaps fall at or below that |
+| `STOP_MAX_SPEED_MPS` | 0.5 m/s | At 20 to 30 seconds the median implied speed across a gap is 0.11 m/s, so the athlete had stopped |
 | `PAUSE_UNCONDITIONAL_GAP_S` | 120 s | Nothing plausible keeps a running watch silent for two minutes mid-effort |
+| `MOVING_MIN_CADENCE_SPM`, `MOVING_MIN_S` | 100 spm, 10 s | A recorded speed of 0 is not believed where cadence and the odometer both say the athlete ran for this long |
+
+A stop is `STOP_MIN_S` or more under `STOP_MAX_SPEED_MPS`, recorded or silent, and `paused` marks both (`ANALYSIS_VERSION` 34).
+A recorded one keeps its heart rate, speed and cadence, so it leaves moving time and stays in time in zone, the load and the heart rate averages.
+`docs/reference/math/resampling.md`, "Standing still while the watch records", has the rule and its measurements.
 
 `find_gaps` classifies every unrecorded stretch as one of two things, and the difference is load-bearing.
 
 | Kind | When | Flag | Counts as moving time |
 | --- | --- | --- | --- |
-| **Stop** | Gap over 15 s **and** the distance advanced across it implies under 0.5 m/s | `paused` | No |
+| **Silent stop** | Gap over 15 s **and** the distance advanced across it implies under 0.5 m/s | `paused` | No |
 | **Outage** | Gap over 120 s that is not a stop, so the odometer did advance | `outage` | Yes |
 
 **Distance is never held, across either kind.**
-`distance_m` and the positional channels interpolate linearly across every gap without exception, including one whose distance channel is simply null; `speed_mps`, `hr_bpm` and `cadence_spm` are null across stops and outages, because nothing measured them there.
+`distance_m` and the positional channels interpolate linearly across every gap without exception, including one whose distance channel is simply null; `speed_mps`, `hr_bpm` and `cadence_spm` are null across silent stops and outages, because nothing measured them there.
 
 A gap of 15 to 120 s across which the athlete kept moving is neither a stop nor an outage.
 It is ordinary smart recording, so every channel interpolates across it and its seconds count as measured.
@@ -85,7 +90,7 @@ Spreading the advance over the seconds it actually occupied is what happened: 14
 A stop is time the athlete was not training, so those seconds leave `moving_time_s`.
 An outage is time they were running unobserved, so those seconds stay in it.
 Neither kind reaches time in zone: heart rate is null across both, and a second with no heart rate cannot be attributed to a zone.
-So `sum(zone_time.seconds_s)` is below `moving_time_s` by the length of every outage, by construction rather than by accident.
+So `sum(zone_time.seconds_s)` is not `moving_time_s`: it lacks every outage and has the recorded standstill.
 
 **Duration alone is not enough to find a stop, and this is the part that is easy to get wrong.**
 In the 10 to 14 second band, 1433 gaps across 131 runs, the median implied speed is 1.60 m/s: the athlete was still running, and nulling those samples would tear holes in over 40% of the history.
@@ -101,13 +106,14 @@ One row per second of elapsed time, including seconds spent standing still.
 | `timestamp_utc` | Wall clock, advancing exactly one second per row |
 | `distance_m` | Cumulative, monotone non-decreasing |
 | `speed_mps`, `hr_bpm`, `cadence_spm`, `altitude_m`, `lat_deg`, `lon_deg` | Linearly interpolated between recorded samples |
-| `paused` | True for seconds inside a detected stop. Excluded from moving time and from time in zone |
+| `hr_recorded_bpm` | What the watch wrote, which differs from `hr_bpm` only at the start of a run where the watch had not found the pulse: `hr_bpm` is null there. The heart rate chart draws it; everything else that reads it does so only to tell which seconds were left out. Null on a grid written before `ANALYSIS_VERSION` 33 |
+| `paused` | True for seconds inside a stop, silent or recorded. Excluded from moving time. The measured channels are null only in the silent ones |
 | `outage` | True for seconds inside a recording outage. Counted as moving time, but nothing there was measured |
 
 **Across a gap of either kind, `distance_m` interpolates and the row is still emitted.**
 The row is emitted rather than skipped because the clock has to keep running for best efforts to span the stop.
 Distance interpolates because the odometer is the only record of what happened, and spreading its advance over the seconds it occupied is the honest reading.
-`speed_mps`, `hr_bpm` and `cadence_spm` are null across a classified stop or outage, so no measurement is invented there; `lat_deg`, `lon_deg` and `altitude_m` interpolate along with distance, since they come from the same track.
+`speed_mps`, `hr_bpm` and `cadence_spm` are null across a silent stop or an outage, so no measurement is invented there; `lat_deg`, `lon_deg` and `altitude_m` interpolate along with distance, since they come from the same track.
 
 **A channel is never extrapolated beyond where it was recorded.**
 If the heart rate monitor connected four seconds into the run, those four seconds are null rather than backfilled with the first reading.
@@ -134,37 +140,70 @@ The DuckDB `activities` view serves the counted one as `sport`, with the recorde
 
 ## Distance corrections, `distance_corrections.parquet`
 
-`data/corrections.json` holds the official distances the athlete gave with `activity-analysis correct distance RUN --km K`, `ANALYSIS_VERSION` 23, and since `ANALYSIS_VERSION` 27 the runs they marked races with `activity-analysis correct race RUN`:
+`data/corrections.json` holds the official distances the athlete gave with `activity-analysis correct distance RUN --km K`, `ANALYSIS_VERSION` 23, since `ANALYSIS_VERSION` 27 the runs they marked races with `activity-analysis correct race RUN`, and since `ANALYSIS_VERSION` 31 the lanes of a track run, set with `activity-analysis correct lanes RUN --reps L --rest L` or on its page in the app:
 
 ```json
 {"official_distances": {"<activity_id>": {"distance_m": 10000.0, "recorded_at": "2026-12-05T10:12:00Z"}},
- "races": {"<activity_id>": {"recorded_at": "2026-12-09T21:40:00Z"}}}
+ "races": {"<activity_id>": {"recorded_at": "2026-12-09T21:40:00Z"}},
+ "track_lanes": {"<activity_id>": {"rep_lane": 1.5, "rest_lane": 7.5, "recorded_at": "2026-12-22T18:00:00Z"}}}
 ```
 
-A race scores the best-efforts band around it, beside the runs that gave a threshold reading, and a run with an official distance is a race without a mark; `math/predictions.md`, "Which days are scored", has why and what it changed.
+A race scores the best-efforts band around it, beside the runs that gave a threshold reading, and gets a row in `race_scorecard.parquet`; a run with an official distance is a race without a mark.
+`math/predictions.md`, "Which days are scored", has why the band is scored so and what it changed.
 
 Keyed by activity id alone, since a content-derived id already names one athlete's run; the pydantic models in `src/activity_analysis/corrections.py` are its one definition.
 **It sits beside the canonical layer, not in it**, by the decision the athlete log made for athlete-entered data on 2026-12-04 ("The athlete log" below): `data/raw/` cannot rebuild it, so a reset of `data/canonical/` must not take it.
 Unlike the log it changes what `recompute` computes, so `recompute` reads it and `derived_is_behind` lists it.
-Clearing the last correction keeps the file, holding `{"official_distances": {}, "races": {}}`, so its time still moves.
+Clearing the last correction keeps the file, holding `{"official_distances": {}, "races": {}, "track_lanes": {}}`, so its time still moves.
+The app can save lanes while a `recompute` runs, after it read the file, so `derived_is_behind` holds this file against when the recompute started, which is in the generation's name, and the other inputs against when it finished.
 `ingest`, `ingest --force` and `pull` never write it, and reconciliation keeps a run's id across them, so a correction stays attached; `correct list` flags one naming a run no longer stored.
 
-`recompute` scales a corrected run right after resampling it, before anything reads it: the grid's `distance_m`, measured from its first reading, and `speed_mps` by `scale`, its last odometer value set to the official distance exactly, the activity's distance to the official one, and its device speeds and laps by `scale`.
+`recompute` scales a run with an official distance right after resampling it, before anything reads it: the grid's `distance_m`, measured from its first reading, and `speed_mps` by `scale`, its last odometer value set to the official distance exactly, the activity's distance to the official one, and its device speeds and laps by `scale`.
 Every derived table then holds the course's numbers: best efforts, metrics, tags, efficiency, fitness, load, routes, territory and age grades.
 `docs/reference/math/best-efforts.md`, "Correcting a run to its official distance", derives what that does to an effort and why the factor is taken on the grid.
 A correction more than 20% from the grid's distance, or on a run with no distance or no stream data, is not applied; the run is computed as recorded and reported in `RecomputeResult.errors`.
 A file that does not validate is reported the same way and corrects nothing.
-One row per run the correction was applied to:
+
+A run with lanes and no official distance is computed twice.
+The first pass computes it as recorded, `analysis.track_runs` finds it on its track, and `analysis.track_lanes` then corrects the grid's seconds on the track, leaves the rest of it as recorded, and has the run computed again from that grid.
+`docs/reference/math/track-runs.md`, "Correcting the distance from the lane", derives the distance and the rule that tells reps from rest.
+Lanes on a run that is not on a track, that the trace cannot measure, that change the distance on the track by more than 15%, or that would make the run slow enough to count as a walk, are not applied; the run stays as recorded and is reported in `RecomputeResult.errors`.
+An official distance wins over lanes on the same run.
+
+One row per run a correction was applied to:
 
 | Column | Meaning |
 | --- | --- |
-| `official_distance_m` | The distance the athlete gave, which the run now measures |
+| `official_distance_m` | The distance the athlete gave, which the run now measures. Null for a run corrected from its lanes |
 | `recorded_distance_m` | The canonical session distance, what the device reported |
 | `grid_distance_m` | The distance the grid's odometer covers, its end less its start, before the correction |
-| `scale` | `official_distance_m / grid_distance_m` |
+| `scale` | The corrected distance over `grid_distance_m`, one factor for the whole run's average speeds |
+| `lane_distance_m` | The run's distance with the time on the track measured along the lanes. Null for an official distance |
+| `rep_lane`, `rest_lane` | The lanes it was measured along. Null for an official distance |
 
 Canonical keeps what the device recorded.
-The DuckDB `activities` view serves the official distance as `distance_m`, the device's average and maximum speeds multiplied by `scale`, and the device's distance as `recorded_distance_m`, the grid's when the session carries none, so it is null exactly on a run not corrected; the `laps` view multiplies each lap's distance and average speed by `scale`; see "DuckDB" below.
+`lap_corrections.parquet` holds a run corrected from its lanes once more, one row per lap: `activity_id`, `lap_index` and `scale`, the corrected over the recorded distance of the grid between the lap's ends, 1 for a lap off the track.
+
+The DuckDB `activities` view serves the official distance, or the lanes', as `distance_m`, the device's average and maximum speeds multiplied by `scale`, and the device's distance as `recorded_distance_m`, the grid's when the session carries none, so it is null exactly on a run not corrected; it serves `rep_lane` and `rest_lane` too. The `laps` view multiplies each lap's distance and average speed by the lap's own `scale`, or by the run's when it has none; see "DuckDB" below.
+
+## Wrong heart rate at the start, `hr_misreadings.parquet` and `lap_heart_rates.parquet`
+
+A watch can take minutes to find the pulse and read tens of beats too low until it does (`ANALYSIS_VERSION` 33).
+`hr_misreadings.parquet` holds one row per run where the recording shows that, and no row means nothing shows it, not that the heart rate is known to be right.
+
+| Column | Meaning |
+| --- | --- |
+| `end_t_s` | The wrong seconds are those of the grid before this one, from the run's first |
+| `step_t_s`, `rise_s`, `hr_before_bpm`, `hr_after_bpm` | The step that shows it, the whole rise the rule judged: when it starts, how long it takes and what heart rate goes from and to, at least 20 bpm in at most 30 seconds. `end_t_s` is where nine tenths of it is done |
+| `speed_before_mps`, `speed_after_mps`, `cadence_before_spm`, `cadence_after_spm` | Means over the minute before the step and the minute after it, on the run at its corrected distance. Cadence is null on a run without one |
+| `level_bpm`, `level_from_t_s`, `level_to_t_s` | The mean heart rate after the step and the seconds it was read over, which the load of the stretch is estimated from |
+| `avg_hr_bpm` | The run's average heart rate without the stretch, null when under half of the recorded seconds are left |
+
+`lap_heart_rates.parquet` holds one row per lap with wrong seconds in it: its average and highest heart rate over the seconds left, both null when under half are.
+
+The `activities` and `laps` views serve these averages in place of the device's, so a consumer reads the corrected figure without knowing the rule.
+A run's highest heart rate stays the device's, since the wrong readings are the low ones.
+`math/hr-misreadings.md` has the rule, how sure it is, and what every figure does without the stretch.
 
 ## Best efforts, `best_efforts.parquet`
 
@@ -228,8 +267,8 @@ The device supplies six, 104 / 124 / 145 / 166 / 186 / 207 bpm, so there are sev
 Zone 0 is everything below the first boundary and zone 6 everything at or above the last.
 **A sample sitting exactly on a boundary belongs to the zone that boundary opens**, so 104 bpm is zone 1, not zone 0.
 
-Paused seconds and seconds with no heart rate are excluded.
-Standing still is not time in zone 1, and an unrecorded second is not a measurement.
+Seconds with no heart rate are excluded: an unrecorded second is not a measurement.
+Seconds stood still with the watch recording are counted, as the device's own totals count them.
 
 **The device's own totals are the test oracle.**
 Every FIT carries `time_in_zone` messages, per lap and per session, holding the device's own answer.
@@ -334,8 +373,8 @@ It sits beside the canonical layer rather than in it, since nothing ingested wri
 
 ### The athlete log
 
-`data/athlete_log.json` is what the athlete reported, written by `activity-analysis log`, usually from the training plan's weekly check-in (`docs/reference/plans.md`, "The athlete log"), and a run's effort also by the app's effort routes (`docs/reference/api.md`, "Run efforts").
-Both write through `athlete_log.update`, so a change from either is stored the same way.
+`data/athlete_log.json` is what the athlete reported, written by `activity-analysis log`, usually from the training plan's weekly check-in (`docs/reference/plans.md`, "The athlete log"), a run's effort also by the app's effort routes (`docs/reference/api.md`, "Run efforts"), and both kinds by the planning chat's log tools under `serve --planner` (`docs/reference/plans.md`, "The planning chat").
+All three write through `athlete_log.update`, so a change from any of them is stored the same way.
 It is a JSON object keyed by athlete id, as `athlete.json` is, each value holding two lists, with `src/activity_analysis/athlete_log.py`'s pydantic models as their one definition:
 
 - `entries`: one observation of one body site on one local date: `id`, `<date>-<n>`; `date`; `site`, trimmed and lowercased so one site keeps one name; `status`, `niggle`, `injury` or `resolved`; `severity`, a whole number from 0 to 10, 0 on a `resolved` entry; `note`; and `recorded_at` in UTC. An episode is a site's entries up to its `resolved` one; nothing groups them.
@@ -353,10 +392,21 @@ No device or export supplies perceived effort to merge with it, measured on the 
 
 - `athlete.parquet`: `athlete_id`, `sex`, `sex_source`, `has_birth_date` and `birth_date_source`, the sources being `setting`, `garmin_export` or `fit`. The birth date itself is not here.
 - `age_grades.parquet`: one row per eligible best effort at a distance the bundled 2025 road table covers, while sex and birth date are known: `activity_id`, `distance_key`, `sex`, `age_years` on the effort's local day, `age_factor`, `open_standard_s`, `age_standard_s` and `age_grade`, a fraction. Eligibility is the records rule under "Best efforts" above.
-- `device_vo2max_percentiles.parquet`: one row per `device_vo2max` day and bundled population whose bands cover the athlete's age that day: `athlete_id`, `calendar_date`, `population_id`, `sex`, `age_years`, `band_from_age`, `band_to_age` (null for an open band), `percentile` and `beyond`, `below` or `above` when the reading is past what the population's table resolves. `/api/fitness` serves the latest day's rows alone, with its one `age_years`, since the day `age_years` steps is the birthday and the plan snapshot embeds that response; `/api/fitness/populations`, which the snapshot does not read, serves every day's rows without `sex` or `age_years`.
+- `device_vo2max_percentiles.parquet`: one row per `device_vo2max` day and bundled population whose bands cover the athlete's age that day: `athlete_id`, `calendar_date`, `population_id`, `sex`, `age_years`, `band_from_age`, `band_to_age` (null for an open band), `percentile` and `beyond`, `below` or `above` when the reading is past what the population's table resolves. `/api/fitness` serves the latest day's rows alone, with its one `age_years`, since the day `age_years` steps is the birthday and the plan snapshot embeds that response; no route serves the older days.
 
 All three are written empty when the settings file cannot be read, with the error reported.
 `docs/reference/math/age-grading.md` and `docs/reference/math/vo2max-percentiles.md` derive them.
+
+## Lap moving times, `lap_moving_times.parquet`
+
+One row per lap of a run: `activity_id`, `lap_index`, `moving_time_s` and `moving_distance_m` (`ANALYSIS_VERSION` 34).
+`moving_time_s` is the lap's `elapsed_time_s` less its stopped seconds, so a lap without a stop keeps the watch's time to the millisecond and its exact pace.
+A run's laps therefore sum to its `moving_time_s` as displayed, to within a few seconds, and not exactly: the run's is counted on whole grid seconds, and a lap's start is recorded in whole seconds.
+`moving_distance_m` is the lap's distance less what the odometer advanced in those stopped seconds, where it catches up after a halt and drifts while the athlete stands.
+It is at most the lap's fastest moving second over its moving time, because the rounding of a lap's start can leave a second of running in a lap that was otherwise stood through.
+Both are as the watch recorded the lap; the `laps` view scales the distance as it scales the lap's own.
+The view serves both, and as `avg_speed_mps` the one over the other, null for a lap stood through whole; `distance_m` stays the lap's whole distance.
+A lap of an activity without a grid keeps the device's average speed and a null in both.
 
 ## Per-activity metrics, `activity_metrics.parquet`
 
@@ -366,10 +416,12 @@ One row per running activity.
 | --- | --- |
 | `elapsed_time_s` | The span the grid covers, last second minus first, so total seconds including stops. Not the canonical `activities.elapsed_time_s`, which for a FIT with a session is the device's own `total_elapsed_time` |
 | `moving_time_s`, `paused_time_s` | Elapsed split by the `paused` flag |
+| `session_time_s` | `moving_time_s` with recorded standstill counted: elapsed less only the silent stops (`ANALYSIS_VERSION` 34). A planned session's duration includes its standing rests, so the Plan view, the phone's snapshot and the plan context's `recent_runs` give this to compare it with, and the Intervals rule's average pace is over it. See `docs/reference/math/tags.md` |
 | `distance_m` | Last value on the grid |
 | `avg_speed_mps` | The **canonical** `activities.distance_m` over the `moving_time_s` in this table, null rather than zero unless both are positive. **Not `distance_m` over `moving_time_s` from this same row**: the grid's odometer is a footpod estimate indoors, where there is no satellite fix, and the two differ by up to 17.6% on the real treadmill runs. Mixing the two sources is the same shape as `ascent_per_km_m` below and has the same justification, that the device's number is the better one for that term. Served unchanged by the API, and read by the efficiency fit to tell a walk from a run. See `docs/reference/math/units.md` |
 | `ascent_per_km_m` | From the device's barometric total, not from summing per-second altitude differences, which inflates badly |
 | `is_indoor` | `sub_sport == "treadmill"`, 81 of 335 runs. Not the same set as `has_gps` false, which is 86: five Garmin FIT runs with `sub_sport` `generic` recorded no position either |
+| `surface` | What the run was run on: `treadmill` where `is_indoor`, `track` for a run on a 400 m track, `road` for every other outdoor run, trails and runs with no GPS included. Null on every run when the track pass failed, since nobody then looked (`ANALYSIS_VERSION` 30). See "Track runs" below |
 | `has_hr`, `has_gps` | Whether the channel exists at all, so consumers can say what they excluded |
 | `is_gpx_sourced` | GPX carries 10.2 times the sample-to-sample speed noise of FIT |
 | `locality`, `country_code`, `country`, `locality_distance_m` | Where the activity started, resolved offline; see "Where an activity happened" below |
@@ -408,7 +460,7 @@ Its `reason` says it was the first eligible effort at the distance rather than t
 The earlier rule tagged nothing for a first effort, which made the tags disagree with `/api/records` for exactly one case, a distance with a sole eligible effort; the progression chart forced the question because a first point must either be marked or not.
 On the real history this is one extra `pr` row per distance key, eight in all.
 
-A run with no `effort` row was not classified, and the `reason` on the classifier's null result says which absence stopped it: no recorded reps and no heart rate, or heart rate present but no maximum heart rate in the athlete profile for that activity.
+A run with no `effort` row was not classified, and the `reason` on the classifier's null result says which absence stopped it: no recorded reps and no heart rate, heart rate on under half of the run, a wrong start left out included, or heart rate present but no maximum heart rate in the athlete profile for that activity.
 Measured over the real history on 2026-08-30, 86 of 307 running activities carry no `effort` tag: 84 of them have no heart rate at all, the same 84 that carry no zone rows, and two more fall in the few days after the athlete profile's first observation, where a `user_profile` message exists but its own `max_hr_bpm` is null.
 Since `ANALYSIS_VERSION` 22 a missing maximum is taken from the top zone boundary when a recorded maximum confirms the zone set, as "The two profile tables" above describes.
 On the real store, measured on 2026-12-05, 351 of its 359 runs then carry an `effort` tag; the 8 without are the runs of the six intervals the fill leaves null, which have heart rate but no maximum.
@@ -434,16 +486,19 @@ A walk is excluded as a whole activity, by its own moving speed being under 2.08
 | `hr_slope_weight`, `cadence_slope_weight` | `tau^2 / (tau^2 + se^2)`, the share of the activity's own slope that survived. Zero means it took the shared slope entirely |
 | `hr_slope_shrunk_bpm_per_mps`, `cadence_slope_shrunk_spm_per_mps` | `weight * own + (1 - weight) * shared` |
 | `hr_at_{slow,median,fast}_bpm`, `cadence_at_{slow,median,fast}_spm` | The activity's level, refitted at its shrunk slope, evaluated at the three reference paces in `athlete_fit`. `(fast - slow) / (ref_fast_mps - ref_slow_mps)` recovers the shrunk slope |
-| `decoupling_pct` | Percentage loss of speed per heartbeat from the first half of the usable seconds to the second. Positive means the second half cost more heart rate at the same speed |
-| `decoupling_{first,second}_speed_mps`, `decoupling_{first,second}_hr_bpm` | The mean speed and mean heart rate of each half of the seconds `decoupling_pct` compares, which reproduce it exactly. Null together with it. Halves of the seconds carrying both channels, not of elapsed time: the halfway second falls between 45% and 52% of elapsed time on 90% of the 167 runs with a value, and at 33% and 62% at the extremes, measured on 2026-10-03 |
+| `decoupling_pct` | Percentage loss of speed per heartbeat from the first half of the usable seconds after the first ten minutes of moving time to the second. Positive means the second half cost more heart rate at the same speed |
+| `decoupling_{first,second}_speed_mps`, `decoupling_{first,second}_hr_bpm` | The mean speed and mean heart rate of each half of the seconds `decoupling_pct` compares, which reproduce it exactly. Null together with it. Halves of the seconds carrying both channels after the warm-up, not of elapsed time |
+| `decoupling_{first,second}_slope_m_per_km` | Each half's net climb over its distance. Null without altitude |
+| `decoupling_from_t_s` | Elapsed seconds from the run's start to the first compared second: ten minutes of moving time and any stop in them, or later when the watch had not found the pulse by then. Null together with `decoupling_pct` |
+| `decoupling_left_out` | Why a run that is long and easy or steady is outside the population: `slope` when its halves differ by more than 15 m/km. Null on every other run |
 | `hr_at_{slow,median,fast}_smoothed_bpm`, `cadence_at_{slow,median,fast}_smoothed_spm` | Trailing 42-day means of the six columns above, which is the form a trend is readable in. Raw, the gap between the fast and slow heart rate series is a fifth of the step from one run to the next; smoothed, it is nearly three times it |
-| `is_aerobic_long_run` | Whether the run is in the population decoupling is interpretable over: `effort_tag` is `easy` or `steady` and `fit_seconds` is at least 2400. 46 of the 218 rows on 2026-10-03. An unclassified run is outside it rather than assumed aerobic |
-| `decoupling_smoothed_pct` | Trailing 90-day mean of `decoupling_pct` over that population, and null on every row outside it, which is 172 of the 218 on 2026-10-03. A wider window than the reference paces use because the population is a quarter the size |
+| `is_aerobic_long_run` | Whether the run is in the population decoupling is interpretable over: `effort_tag` is `easy` or `steady`, `fit_seconds` is at least 2400 and `decoupling_left_out` is null. 59 of the 248 rows on 2026-12-22. An unclassified run is outside it rather than assumed aerobic |
+| `decoupling_smoothed_pct` | Trailing 90-day mean of `decoupling_pct` over that population, and null on every row outside it, which is 189 of the 248 on 2026-12-22. A wider window than the reference paces use because the population is a quarter the size |
 | `fit_seconds` | Usable seconds that entered the fit, so a consumer can tell a fit over 40 minutes from one over 6 |
 
-Every heart rate column, the weight and the shrunk slope included, is null on a run whose heart rate channel has fewer than 600 finite usable seconds, while its cadence columns are filled: 51 of the 208 on 2026-09-12, and none of the 227 on 2026-10-16.
+Every heart rate column, the weight and the shrunk slope included, is null on a run whose heart rate channel has fewer than 600 finite usable seconds, while its cadence columns are filled: 51 of the 208 on 2026-09-12, none of the 227 on 2026-10-16, and 3 of the 248 on 2026-12-22, whose wrong starts leave too little.
 That is a different case from a run whose speed did not vary: that run has no slope of its own, so it takes the shared slope at weight 0, and its level is the channel mean minus the shared slope times mean speed, which leaves its `*_at_*` columns defined.
-`decoupling_pct` needs 600 seconds carrying both speed and heart rate.
+`decoupling_pct` needs 600 seconds carrying both speed and heart rate after the first ten minutes of moving time.
 
 **A consumer must not substitute an ordinary least-squares error for `*_slope_se_*`.**
 The two differ by a factor of about nine on this data, and feeding the smaller one into the weight formula sends every weight to 1 and undoes the shrinkage.
@@ -482,7 +537,33 @@ Either is null where no day of its 42 has a raw value, which for the first means
 Since `ANALYSIS_VERSION` 25 a day is scored only when its 28 days hold a race-like effort, a run that gave a `threshold_readings` row, and since `ANALYSIS_VERSION` 27 also a race, one marked with `correct race` or given an official distance, so a failed threshold pass leaves the band scored around the races alone.
 They are null on every row when fewer than 365 days could be scored, and wherever `best_efforts_vdot` is null.
 No time is stored: the API inverts them at the distance asked for.
+`race_day_vdot`, since `ANALYSIS_VERSION` 35, is the race-day number, on the row of the run it is: the run's own VDOT as above, unsmoothed, with its effort in `race_day_distance_key`.
+`race_day_from` and `race_day_until` are the first and last local day on which that run is the best of the 90 days ending that day, so the number on any day is the one row whose days hold it.
+The days run on past the newest run, until 90 days hold no eligible effort of 1 km or more, so a rest does not need a `recompute` to move the number to the next best run.
+All four are null on a run that is never the best.
+`race_day_low_vdot` and `race_day_high_vdot` are the number plus the 16th and 84th percentile of where past races fell against it, null where the number is and on every row below 10 races of up to 10 km.
 `docs/reference/math/predictions.md` derives both series, measures their lag, and measures and chooses the band.
+
+## Race scorecard, `race_scorecard.parquet`
+
+One row per run that was a race, marked with `correct race` or given an official distance, since `ANALYSIS_VERSION` 35, written by the fitness pass.
+`distance_m` and `elapsed_time_s` are the race's own, which need not be the run's, and `result_vdot` is their VDOT; all are null when no trusted effort says what they were, as for a run that reads a few percent short of a standard distance.
+`has_much_faster_part` is true when the run is as long as a standard distance but a shorter effort in it scores more than 5% above the whole: a shorter race recorded with its warm-up, or a race where the runner faded.
+It has no result until an official distance says the whole run was the race, and then the column is false.
+`predicted_vdot` for a race of up to 10 km, where `from_best_run` is true, is the `race_day_vdot` whose days hold the day before the race's local day.
+For a longer one it is `best_efforts_vdot` on the newest `fitness_series` row on a day before the race.
+It is null when those 90 days hold no eligible effort, and for a longer race when that row has no value or there is no such row.
+`trend_vdot`, since `ANALYSIS_VERSION` 36, is `best_efforts_vdot` on that row at every distance, which the on-track card counts races against.
+A mark on a run no longer stored gives no row, and a failed fitness pass leaves the table empty.
+`docs/reference/math/predictions.md`, "The race-day number", derives both.
+
+## Prediction errors, `prediction_errors.parquet`
+
+One row per scored day of the best-efforts series, since `ANALYSIS_VERSION` 36, written by the fitness pass.
+`local_date` is the day and `error_vdot` the highest run VDOT of the 28 days after it less the series that day, so an error is known only once those days are over.
+The best-efforts band is the 16th and 84th percentile of the column, and a goal's odds are the share of it that reaches the goal's gap.
+The table has its rows below 365 scored days too, where there is no band and no odds.
+`docs/reference/math/predictions.md`, "The band on the best-efforts series", has which days are scored, and `docs/reference/math/goal-odds.md` the odds.
 
 ## Threshold heart rate and load
 
@@ -491,20 +572,21 @@ It reads nothing the fitness pass writes: its inputs are the whole history's bes
 `docs/reference/math/threshold-and-load.md` derives the estimate, the zones, TRIMP and the daily and weekly series, and records the measurement behind the constants.
 A failure in the pass is reported under `"threshold"` in `RecomputeResult.errors` and leaves all six written with no rows.
 
-`threshold_readings.parquet` holds one row per run with an eligible effort: the effort with the highest VDOT among those of 1800 to 3600 s elapsed time with no pause, outage or jump, on a run tagged `all_out` in `activity_tags` and known to be outdoors, with at least 10% of the effort's own heart-rate seconds at or above 90% of the maximum in force for the run, whose final 1200 s give a reading.
-They give none when, after the leading seconds more than 20 bpm under the window's median heart rate are cut as a sensor locking on late, fewer than 900 s remain, or fewer than 90% of the remaining unpaused seconds carry a heart rate within 20 bpm of that median, or, since `ANALYSIS_VERSION` 21, the least-squares line through those seconds falls faster than 0.5 bpm per minute, as a window ending in a cool-down does.
+`threshold_readings.parquet` holds one row per run with an eligible effort: the effort with the highest VDOT among those of 1800 to 3600 s elapsed time with no unrecorded stop, outage or jump, on a run tagged `all_out` in `activity_tags` and known to be outdoors, with at least 10% of the effort's own heart-rate seconds at or above 90% of the maximum in force for the run, whose final 1200 s give a reading.
+They give none when, after the seconds before the watch found the pulse are cut, fewer than 900 s remain, or fewer than 90% of the remaining seconds carry a heart rate within 20 bpm of their median, or, since `ANALYSIS_VERSION` 21, the least-squares line through those seconds falls faster than 0.5 bpm per minute, as a window ending in a cool-down does.
 A hard effort whose window falls this way does not fall through to the run's next effort: the run gives no reading, since a slower effort's window can lie wholly in the same cool-down.
 `final_hr_bpm` is the mean over the remaining seconds within 20 bpm of the median, and `hr_coverage` the share of the remaining seconds that are.
 A run with no effort tag, which before `ANALYSIS_VERSION` 22 was every run from before the device recorded a maximum heart rate, gives no reading.
 
-`run_load.parquet` holds one row per run with a grid, and since `ANALYSIS_VERSION` 24 one per HIIT session with a stream, the one other sport the load counts; `math/threshold-and-load.md` under "Load from HIIT" says why and what a session gets.
+`run_load.parquet` holds one row per run with a grid, and one per session of other cardio with a stream; `math/threshold-and-load.md` under "Load from other cardio" says which sports, why, and what a session gets.
 A session is weighed as a run is, but gives no reading, its peak sets no `max_bpm`, and it has no grid in `streams_1hz`: its heart rate is resampled in memory with its distance dropped, so that no gap reads as a stop.
 `lthr_bpm` is the threshold estimate in force at the run's start, the median of the readings in the trailing 365 days, and `reading_ids` the runs that median rests on; both are null and empty before three readings exist.
 `trimp` is the run's Banister TRIMP, weighed on `rest_bpm` and `max_bpm`, the resting and maximum heart rate in force on its date.
+`trimp_estimated` is the part of it counted at an estimated heart rate, for the seconds before the watch found the pulse: 0 on a run without any, and null with `trimp`.
 `rest_bpm` is the median of the canonical `resting_hr` days in the 28 days up to and including the run's local date, and `max_bpm` the median of the three highest `peak_hr_10s_bpm` in the trailing 540 days, the run's own included.
 When those 28 days hold no measured day, `rest_bpm` is the median of the 28 days up to the newest measured day before the run, provided that day is at most 90 days before it (`trimp.REST_CARRY_DAYS`), because only a full Garmin export carries the resting series.
 `rest_measured_through` is the newest measured day the rest rests on, so its age is visible; null when the rest is the setting or there is none.
-`peak_hr_10s_bpm` is the run's highest mean heart rate over 10 consecutive unpaused seconds, null without heart rate.
+`peak_hr_10s_bpm` is the run's highest mean heart rate over 10 consecutive seconds with one, null without heart rate.
 No API route, plan context or view reads these two; they are stored as provenance, so a run's rest and max can be traced to the days and peaks behind them.
 With no measured value, each falls back to the device setting in force in `athlete_profile`, and `rest_from_setting` or `max_from_setting` is true.
 **`trimp` is null, never 0, when the run has no heart rate**, because a zero would say the run was effortless; it is null too when neither a measured value nor a setting gives a rest or a max, or when the rest is at or above the max.
@@ -512,27 +594,37 @@ TRIMP needs no threshold estimate, so a run before the first estimate still has 
 A run without heart rate still carries the estimate, rest and max in force on its date.
 
 `zone_time_estimated.parquet` has `zone_time`'s schema and conventions on five zones whose upper edges are 85%, 90%, 95% and 100% of the run's `lthr_bpm`, plus `trimp`, the run's TRIMP from the seconds in that zone.
-The five `trimp` values sum to the run's, and are null when the run's is null for want of a rest or max, or because the rest is at or above the max.
+The five `trimp` values sum to the run's less its `trimp_estimated`, since an estimated second is in no zone, and are null when the run's is null for want of a rest or max, or because the rest is at or above the max.
 Only a run with both an estimate and heart rate has rows.
 `zone_time.parquet` keeps the device's zones, because the device's own totals are its test oracle.
 
-`hr_histogram.parquet` holds a run's seconds at each whole bpm, paused and heart-rate-less seconds excluded as in `zone_time`, for every run with heart rate whether or not an estimate exists.
+`hr_histogram.parquet` holds a run's seconds at each whole bpm, heart-rate-less seconds excluded as in `zone_time`, for every run with heart rate whether or not an estimate exists.
 A ceiling written under any threshold is answered from it by a sum, without reading the grids again.
 
-`training_load.parquet` holds one row per local calendar day, local as `queries.LOCAL_DATE_SQL` has it, from the first `run_load` row's day to the last's, a run's or a HIIT session's.
-`trimp` is the day's summed run and HIIT TRIMP, 0 on a day without either or whose sessions have none, and `ctl` and `atl` its exponentially weighted means with time constants of 42 and 7 days; `form` is `ctl - atl`.
-`distance_m` is the day's summed canonical run distance, a treadmill's session total included and a HIIT session's never, and `distance_7d_m` its sum over the 7 days ending that day; a run without heart rate counts here though not in `trimp`.
+`training_load.parquet` holds one row per local calendar day, local as `queries.LOCAL_DATE_SQL` has it, from the first `run_load` row's day to the last's, a run's or other cardio's.
+`trimp` is the day's summed run and other cardio TRIMP, 0 on a day without either or whose sessions have none, `trimp_running` the runs' part of it, and `ctl` and `atl` the exponentially weighted means of `trimp` with time constants of 42 and 7 days; `form` is `ctl - atl`.
+`distance_m` is the day's summed canonical run distance, a treadmill's session total included and other cardio's never, and `distance_7d_m` its sum over the 7 days ending that day; a run without heart rate counts here though not in `trimp`.
 The series ends at the last such day, not today, so that two recomputes of one store write one table; the API and the plan context append the days since, decayed with no training and flagged, as `docs/reference/math/threshold-and-load.md` under "Decayed to today" has it.
 The ratio of `atl` to `ctl` is deliberately not stored.
 
 `training_load_weekly.parquet` holds one row per Monday-started week of the daily series.
-`days` is how many of the week's days the series holds, under 7 only in its first and last week; `trimp` and `distance_m` are sums over them and `ctl_mean`, `atl_mean` and `form_mean` means.
+`days` is how many of the week's days the series holds, under 7 only in its first and last week; `trimp`, `trimp_running` and `distance_m` are sums over them and `ctl_mean`, `atl_mean` and `form_mean` means.
+`trimp_estimated` is the part of the week's `trimp` counted at an estimated heart rate, summed from `run_load`.
 A weekly mean smooths the sawtooth a few runs a week cut into the daily `atl` and `form`.
+
+## Ceiling paces
+
+`ceiling_paces.parquet` holds one row per whole heart rate the athlete's recent easy and steady outdoor runs cover, with the speed likely to keep heart rate at or under it: `ceiling_bpm`, `speed_mps`, `long_speed_mps` for a run of over an hour, null where too few such runs cover it, and the evidence, the same on every row: `runs`, `long_runs` and `newest_run_date`.
+It has no rows when there are too few runs.
+The pass reads the moving seconds the efficiency pass collects, each run's `surface` and `is_gpx_sourced`, and `run_load.rest_bpm`, so it runs after the threshold pass, and a failed threshold pass leaves it empty.
+It reads no training plan.
+A failure in it is reported under `"ceiling_paces"` in `RecomputeResult.errors` and leaves the table with no rows.
+`docs/reference/math/ceiling-pace.md` derives it.
 
 ## Routes, `routes.parquet` and `route_runs.parquet`
 
 Which runs followed the same path, and how each one compares to the others on it.
-Written by `analysis.routes`, run after the tags pass, over every running activity with `has_gps` and not `is_indoor`.
+Written by `analysis.routes`, run after the tags pass, over every running activity with `has_gps`, not `is_indoor` and not on a track (`surface`), since `ANALYSIS_VERSION` 32.
 `docs/reference/math/routes.md` derives the grouping rule, the thresholds and every measurement behind them; this section only describes the tables' shape.
 
 Two runs group into a route when their traces, each resampled to 200 points by distance, stay within 20 m of each other on average and within 150 m at every point once the first and last 5% are trimmed, and a group needs 3 or more runs to become a route.
@@ -579,7 +671,8 @@ The jump strings are the ones `api/queries.py`'s `progression` serves for the sa
 ## Territory, `territory_claims.parquet`, `territory_regions.parquet` and `territory_parts.parquet`
 
 The ground every outdoor loop run has enclosed, and how it accumulated.
-Written by `analysis.territory`, run after the routes pass, over the same runs routes consider: every running activity with `has_gps` and explicitly not `is_indoor`.
+Written by `analysis.territory`, run after the routes pass, over every running activity with `has_gps` and explicitly not `is_indoor`.
+Track runs take part, though routes leave them out.
 GPX-sourced runs take part, because the ground a track encloses does not divide by its speed, which is where GPX's noise does its harm.
 `docs/reference/math/territory.md` derives the closure rule, the enclosed ground, the sliver rule, the projection and the regions, with every measurement behind them; this section only describes the tables' shape.
 
@@ -648,7 +741,7 @@ Every activity's recorded path, simplified for the activity browser's route thum
 `analysis/tracks.py` builds it and `docs/reference/math/tracks.md` derives the tolerance, the cap and the error left.
 
 **Every sport, from the canonical stream.**
-The browser lists every sport, and a ride's or a walk's card needs its route as much as a run's does, so this is the one derived table not scoped to running.
+The browser lists every sport, and a ride's or a walk's row needs its route as much as a run's does, so this is the one derived table not scoped to running.
 It reads the stream's recorded `lat_deg` and `lon_deg` rather than the 1 Hz grid, which exists for running alone and interpolates across gaps; only those two columns are read.
 A null fix is dropped rather than breaking the line.
 
@@ -665,6 +758,43 @@ On the real store the kept tracks hold a median of 31 points, 83 at the 90th per
 Reading every activity's positions and simplifying them adds about 6 s to a rebuild of the real store, measured 2026-12-19 on a warm cache.
 
 `store/db.py` gets a view over it, `activity_tracks`.
+
+## Track runs, `tracks.parquet` and `track_runs.parquet`
+
+The 400 m tracks the runs circled, and the runs run on them, from `ANALYSIS_VERSION` 30.
+Written by `analysis.track_runs`, run straight after the per-run loop and before every other whole-history pass, over every running activity with `has_gps` and not `is_indoor`, and read by `activity_metrics.surface`.
+`docs/reference/math/track-runs.md` derives the rule and measures it; its constants are fitted to one track and one watch.
+Not to be confused with `activity_tracks` above, the thumbnails' simplified GPS paths.
+
+**These tables describe and correct nothing.**
+Their distances are the device's own, also on a run corrected to an official distance or from its lanes.
+`track_runs.activity_id` gives a run its surface, and the six `rep_` and `rest_` columns let the app and the CLI say what any lane does to the run without a `recompute`.
+
+`tracks.parquet`, one row per track:
+
+| Column | Meaning |
+| --- | --- |
+| `track_id` | The `activity_id` of the earliest run that found it, so it holds as later runs join |
+| `centre_lat_deg`, `centre_lon_deg` | The middle of the infield, in degrees |
+| `bearing_deg` | The long axis, clockwise from north, in [0, 180) |
+| `ring_radius_m` | The median bend radius over the laps it was found by |
+| `analysis_version` | |
+
+`track_runs.parquet`, one row per run with at least 400 m of moving distance on a track, in start-time order:
+
+| Column | Meaning |
+| --- | --- |
+| `activity_id`, `start_time_utc`, `track_id` | A run on two tracks has one row, for the one it covered most of |
+| `oval_laps` | Whole laps of the track's size. The first turn of each unbroken stretch is not counted, so this is a lower bound on the laps run |
+| `on_track_recorded_m` | Moving distance the device recorded while on the track |
+| `on_track_share` | That over the run's whole moving distance, 0 to 1 |
+| `ring_radius_m` | Bend radius of the ring the median lap enclosed; lane 1's running line is 36.8 m. Null for a run with no whole lap |
+| `rep_recorded_m`, `rest_recorded_m` | `on_track_recorded_m` split into reps and rest, from `ANALYSIS_VERSION` 31 |
+| `rep_straight_m`, `rep_turned_rad`, `rest_straight_m`, `rest_turned_rad` | Metres of straight and radians of bend those cover, so `straight + r * turned` is their distance in the lane of bend radius `r`. No turn where the trace measured none of them, whose distance is then the recorded one in every lane |
+| `watch_over_ring` | A lap's recorded distance over the perimeter of the ring it enclosed, the median lap: 1.02 is a watch reading 2% long. Null for a run with no whole lap |
+| `analysis_version` | |
+
+`store/db.py` gets a view over each, `tracks` and `track_runs`.
 
 ## Where an activity happened
 
@@ -694,13 +824,14 @@ The bundled table is `src/activity_analysis/data/places.parquet`, 170 911 places
 
 ## DuckDB
 
-`store/db.py` exposes a view over both layers for each table a consumer queries: `activities`, `canonical_activities`, `sport_reclassifications`, `distance_corrections`, `laps`, `canonical_laps`, `device_vo2max`, `resting_hr`, `streams`, `streams_1hz`, `best_efforts`, `zone_time`, `activity_metrics`, `athlete_profile`, `activity_tags`, `activity_efficiency`, `athlete_fit`, `fitness_series`, `routes`, `route_runs`, `territory_claims`, `territory_regions`, `territory_parts`, `activity_tracks`, `threshold_readings`, `run_load`, `zone_time_estimated`, `hr_histogram`, `training_load`, `training_load_weekly`.
+`store/db.py` exposes a view over both layers for each table a consumer queries: `activities`, `canonical_activities`, `sport_reclassifications`, `distance_corrections`, `lap_corrections`, `hr_misreadings`, `lap_heart_rates`, `lap_moving_times`, `laps`, `canonical_laps`, `device_vo2max`, `resting_hr`, `streams`, `streams_1hz`, `best_efforts`, `zone_time`, `activity_metrics`, `athlete_profile`, `activity_tags`, `activity_efficiency`, `athlete_fit`, `fitness_series`, `routes`, `route_runs`, `territory_claims`, `territory_regions`, `territory_parts`, `activity_tracks`, `tracks`, `track_runs`, `threshold_readings`, `run_load`, `zone_time_estimated`, `hr_histogram`, `training_load`, `training_load_weekly`, `ceiling_paces`.
 `activities` is `canonical_activities` with `sport` replaced by the sport the activity is counted as and the recorded one added as `recorded_sport`, so every query that filters on `sport` leaves a reclassified walk out without knowing the rule.
-It also serves a corrected run at its official distance, with the device's speeds scaled and the device's distance as `recorded_distance_m`, and `laps` serves that run's laps scaled, so every query reads the course without knowing a correction exists.
+It also serves a corrected run at its official distance or its lanes', with the device's speeds scaled and the device's distance as `recorded_distance_m`, and `laps` serves that run's laps scaled, so every query reads the corrected run without knowing a correction exists.
+Both serve average heart rates without the start a watch read wrong, as "Wrong heart rate at the start" above has it.
 `canonical_activities` and `canonical_laps` are the stored tables unadjusted.
 `profile_observations` deliberately has none: it is the raw input `athlete_profile` is collapsed from, so it is read by the rebuild rather than queried.
 Views exist even when nothing has been computed, so callers query unconditionally rather than branching on whether files exist.
-None is that case today: the efficiency pass fills `activity_efficiency` and `athlete_fit`, the fitness pass fills `fitness_series`, and the threshold pass fills its six tables.
+None is that case today: the efficiency pass fills `activity_efficiency` and `athlete_fit`, the fitness pass fills `fitness_series`, `race_scorecard` and `prediction_errors`, and the threshold pass fills its six tables.
 Each is still written with its schema and no rows when its pass produced nothing, so the guarantee holds on an empty store and after a failed pass.
 
 Each view is projected through the current schema rather than being a bare `SELECT *`, so a file written before a column existed does not break every query that names it.

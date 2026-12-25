@@ -43,7 +43,7 @@ So the single session is the unit this project stores, and the weekly distance s
 `docs/reference/math/threshold-and-load.md` explains why the acute:chronic ratio is not stored.
 
 The figures above were taken from the paper's abstract (Br J Sports Med 2025;59:1203-1210, doi:10.1136/bjsports-2024-109380) as published on the Aarhus University research portal, since the journal's page refused automated access.
-The full text, with the model's covariates and the injury definition in detail, was not read.
+The full text was read for the training rules on 2026-12-22, once it was open; most of the overuse injuries it counted came without a spike.
 
 ## What the evidence does and does not support
 
@@ -55,14 +55,14 @@ The full text, with the model's covariates and the injury definition in detail, 
 
 ## The decision: the 10% line is drawn
 
-This project's stance on load, in `threshold-and-load.md`, is that no threshold on it is enforced in code, because the evidence for one is weak.
+This project's stance on load, in `threshold-and-load.md`, is that no threshold on the measured load is enforced in code, because the evidence for one is weak.
 On 2026-11-16 the maintainer chose to draw the published 10% line beside the ratio on the activity page and the Overview, over showing the ratio with no line, citing the cohort above.
 That choice covers this one reference line.
 
 - The analysis layer stores the ratio and no threshold: `run_spike.py` holds no 10%.
-- The line is `web/src/components/runSpikeMath.ts`'s `SPIKE_REFERENCE_RATIO`, drawn dashed on a scale beside the run, with a caption naming the study and calling it an association in an observational study, not a rule.
+- The line is `web/src/components/runSpikeMath.ts`'s `SPIKE_REFERENCE_RATIO`, drawn dashed on a scale beside the run, with an explanation behind an information mark that names the study and calls it an association in an observational study, not a rule.
 - Nothing turns on it: the bar is one colour on either side, no word such as "risk" or "over" is printed, and no alarm, badge or score is derived from it.
-- The training plan skill reads the same 10% as guidance it may depart from with a stated reason; `plan propose` checks nothing about it.
+- The training plan is held to the same 10%: `plan propose` refuses a planned run past it unless the plan gives a written reason, as [plan-rules.md](plan-rules.md) derives.
 
 ## Why the canonical distance, treadmill runs included
 
@@ -94,7 +94,7 @@ The ratio is null, since nothing divides by zero, and the activity page says the
 Every run is then a step up from nothing, the case the study's critics name, a runner returning after a break, which a 30-day window cannot tell from a beginner.
 On the demo store this is 1 of 568 runs, the first run back from its scripted five-week injury, and the nine runs after it read 1.17, 0.55, 0.55, 0.85, 1.00, 1.40, 0.61, 0.71 and 2.00 as the rebuilt long run grows from the short returning runs.
 On the real store it is 2 of 351.
-The Overview ranks such a run above any ratio when it picks the week's biggest step.
+On the Overview, where it is the week's longest run, it reads `The first run in 30 days.`
 
 **A window reaching before the history.**
 $L(t)$ and the ratio are null.
@@ -102,7 +102,6 @@ A run less than 30 days after the first run in the store may follow runs the sto
 This is the same argument `rest-days.md` makes for the first run's null gap.
 On the committed fixtures it is every run: all five fall within 8 days of the first.
 On the demo store it is 14 of 568 runs, and on the real store 2 of 351.
-The API serves the reason as `spike_absent_reason`, and tells it from a file written before `ANALYSIS_VERSION` 17 by the row's version.
 
 The history starts at the first run, not the first activity of any sport.
 An activity of another sport says the watch was in use, not that the athlete was running.

@@ -1,0 +1,85 @@
+/* The lanes control, `TrackLanes.tsx`: two choices and one action in a row,
+   and under it what they do to the run. */
+.lanes {
+  display: grid;
+  gap: var(--space-2);
+  max-inline-size: 32rem;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
+/* As tall as the selects beside it. */
+.action {
+  position: relative;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+/* The touch area, `--touch-target` tall. */
+.action::before {
+  content: '';
+  position: absolute;
+  inset: var(--touch-inset) -1px;
+}
+
+.action:disabled {
+  color: var(--ink-dim);
+  cursor: default;
+}
+
+.action:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.state {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+.state:empty {
+  display: none;
+}
+
+.state p,
+.warning,
+.warning p {
+  margin: 0;
+}
+
+.state .pending {
+  color: var(--ink);
+}
+
+.warning,
+.state .warning {
+  color: var(--accent);
+  font-size: var(--text-small);
+}
+
+/* The lanes asked for beside an effort, on the Plan. */
+.prompt {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.promptTitle {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+}

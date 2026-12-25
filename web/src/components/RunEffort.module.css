@@ -1,0 +1,51 @@
+/* The section's title, and for a rated run what it was rated and the button
+   that opens the control, on one line. */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+/* Beside the rating the title reads as the start of its sentence. */
+.name {
+  font-size: var(--text-body);
+  font-weight: var(--weight-regular);
+}
+
+.value {
+  margin: 0;
+  font-weight: var(--weight-bold);
+}
+
+.change {
+  position: relative;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+/* The touch area, `--touch-target` tall. */
+.change::before {
+  content: '';
+  position: absolute;
+  inset: -0.7rem calc(-1 * var(--space-2));
+}
+
+.change:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.note {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}

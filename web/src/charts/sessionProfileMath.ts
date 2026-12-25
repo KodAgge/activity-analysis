@@ -24,7 +24,7 @@ export const RECOVERY_FACTOR = 0.85
 export const WORK_FACTOR = 1.2
 /** Strides are drawn this much faster than the session's fastest work... */
 export const STRIDE_FACTOR = 1.15
-/** ...and never slower than this, about 3:42/km: strides are near top speed whatever the session. */
+/** ...and never slower than this, about 3:42/km, so a stride stays a spike in an easy run: a drawing speed, not the one a plan asks for. */
 export const DEFAULT_STRIDE_MPS = 4.5
 /** The walk between two strides, which the plan does not write as a step. */
 export const STRIDE_GAP_S = 45
@@ -137,6 +137,18 @@ export function stepSpeed(session: Session, step: Step, easyMps: number | null):
 }
 
 /**
+ * The speed the walks between a session's strides are drawn at: a
+ * recovery's, and where the plan writes slower paces, no faster than its
+ * slowest recovery and slower than all its other running.
+ */
+function walkSpeed(session: Session, easyMps: number): number {
+  const slowest = session.steps
+    .filter((s) => s.role !== 'strides')
+    .map((s) => stepSpeed(session, s, easyMps) * (s.role === 'recovery' ? 1 : RECOVERY_FACTOR))
+  return Math.min(easyMps * RECOVERY_FACTOR, ...slowest)
+}
+
+/**
  * Whether a stretch is hard running, which the full profile draws in the
  * kind and the step list marks with the kind's swatch: strides always,
  * anything else when it is drawn at `HARD_FACTOR` times easy or faster.
@@ -153,7 +165,9 @@ export function isHard(role: ProfileRole, speedMps: number, easyMps: number | nu
  * A work step followed by a recovery that `interleaves` alternates with
  * it; strides alternate with a `STRIDE_GAP_S` walk, none after the last;
  * any other repeated step repeats in place. A step's duration is its own,
- * else its distance at the speed it is drawn at, `stepSpeed`'s. A running
+ * else its distance at the speed it is drawn at, `stepSpeed`'s; a session
+ * of one step without a pace takes its planned duration, so the time axis
+ * ends where the card says the run does. A running
  * session with no steps is one piece of its planned duration, else its
  * planned distance at easy speed; a rest day, a
  * cross-training session and a session with nothing to measure have none.
@@ -173,10 +187,14 @@ export function profilePieces(session: Session, easyMps: number | null): Profile
     ]
   }
 
+  // The whole session in one step with no pace: its planned time is the step's.
+  const [only] = session.steps
+  const plannedS =
+    session.steps.length === 1 && only?.repeat === 1 && midSpeed(only) === null ? (session.planned_duration_s ?? null) : null
   const piece = (step: Step, stepIndex: number, rep: number, group: number): ProfilePiece => {
     const mid = midSpeed(step)
     const speedMps = mid ?? byRole[step.role]
-    const durationS = step.duration_s ?? (step.distance_m ?? 0) / speedMps
+    const durationS = step.duration_s ?? plannedS ?? (step.distance_m ?? 0) / speedMps
     return { role: step.role, stepIndex, rep, repeats: step.repeat, gap: false, group, durationS, speedMps, speedSet: mid !== null }
   }
 
@@ -204,7 +222,7 @@ export function profilePieces(session: Session, easyMps: number | null): Profile
             gap: true,
             group,
             durationS: STRIDE_GAP_S,
-            speedMps: byRole.recovery,
+            speedMps: walkSpeed(session, easy),
             speedSet: false,
           })
         }
@@ -226,8 +244,8 @@ function scaleOf(pieces: ProfilePiece[], easyMps: number): ProfileScale {
 
 /**
  * The plan's easy speed: the mean of the middle of every speed range on
- * an `easy` session's work steps, as `planShapeMath.easyBand` reads the
- * easy range. Null when no easy session gives a speed.
+ * an `easy` session's work steps, a long run's faster finish and a warm-up
+ * left out. Null when no easy session gives a speed.
  */
 export function planEasySpeed(version: PlanVersion): number | null {
   const mids = version.weeks
@@ -363,17 +381,6 @@ export function segmentReadout(
   return { heading, rows }
 }
 
-/**
- * The index of the segment at `fraction` of the session's time, or null
- * outside `[0, 1)`, so a pointer past either end reads nothing out rather
- * than the nearest segment.
- */
-export function segmentAt(segments: ProfileSegment[], fraction: number): number | null {
-  if (!(fraction >= 0 && fraction < 1)) return null
-  const index = segments.findIndex((s) => fraction >= s.x && fraction < s.x + s.width)
-  return index === -1 ? null : index
-}
-
 /** The air between the readout and the pointer or segment it reads. */
 export const READOUT_OFFSET_PX = 12
 
@@ -393,7 +400,7 @@ export function readoutBeside(anchorPx: number, readoutWidthPx: number, panelWid
 
 /** Whole-minute tick steps, in minutes. */
 const TICK_MINUTES = [1, 2, 5, 10, 20, 30, 60] as const
-/** The least room between two time labels, `120 min` at `--text-small` with space to spare. */
+/** The least room between two time labels, `120 min` at `--text-caption` with space to spare. */
 export const MIN_TICK_GAP_PX = 64
 
 /**

@@ -15,6 +15,7 @@ import type { components } from './api/schema'
 type ActivitySummary = components['schemas']['ActivitySummary']
 type ActivityListItem = components['schemas']['ActivityListItem']
 type Health = components['schemas']['Health']
+type HrMisreading = components['schemas']['HrMisreading']
 type Lap = components['schemas']['Lap']
 type TrendPoint = components['schemas']['TrendPoint']
 type Trends = components['schemas']['Trends']
@@ -66,12 +67,16 @@ export function activitySummaryFixture(overrides: Partial<ActivitySummary> = {})
     sport: 'running',
     recorded_sport: 'running',
     sub_sport: 'generic',
+    surface: 'road',
     name: 'Run',
     distance_m: 7456.06,
     recorded_distance_m: null,
+    rep_lane: null,
+    rest_lane: null,
     elapsed_time_s: 2931.205,
     timer_time_s: 2931.205,
     moving_time_s: 2931.0,
+    session_time_s: 2931.0,
     ascent_m: 56.0,
     descent_m: 52.0,
     avg_speed_mps: 2.544,
@@ -102,7 +107,10 @@ export function lapFixture(overrides: Partial<Lap> & { lap_index: number }): Lap
     start_time_utc: '2026-08-25T15:41:23Z',
     trigger: 'distance',
     elapsed_time_s: 300,
+    // A lap without a stop, whatever time the caller gives it.
+    moving_time_s: overrides.elapsed_time_s === undefined ? 300 : overrides.elapsed_time_s,
     distance_m: 1000,
+    moving_distance_m: overrides.distance_m === undefined ? 1000 : overrides.distance_m,
     avg_speed_mps: 3.3,
     avg_hr_bpm: 160,
     max_hr_bpm: 170,
@@ -122,8 +130,9 @@ export function lapFixture(overrides: Partial<Lap> & { lap_index: number }): Lap
  * value fails at the read rather than as a confusing `null`.
  */
 export function statValue(label: string, container: HTMLElement = document.body): string {
-  const dt = within(container).getByText(label, { selector: 'dt' })
-  const wrapper = dt.closest('div')
+  // A label with a mark after it keeps its words in a span of their own.
+  const term = within(container).getByText(label, { selector: 'dt, dt *' })
+  const wrapper = term.closest('dt')?.parentElement ?? null
   if (wrapper === null) throw new Error(`no wrapper for "${label}"`)
   const dd = wrapper.querySelector('dd')
   if (dd === null) throw new Error(`no value rendered for "${label}"`)
@@ -242,6 +251,7 @@ export function bareTrendPoint(date: string, overrides: Partial<TrendPoint> = {}
     cadence_slope_weight: null,
     decoupling_pct: null,
     is_aerobic_long_run: false,
+    decoupling_left_out: null,
     decoupling_smoothed_pct: null,
     fit_seconds: 1800,
     ...overrides,
@@ -255,5 +265,48 @@ export function trendsResult(items: TrendPoint[], medianMps: number | null = nul
     hr_slope_shared_bpm_per_mps: null,
     cadence_slope_shared_spm_per_mps: null,
     items,
+  }
+}
+
+/** A run whose watch found the pulse at 15:00: 33 bpm in 8 seconds at an even pace and cadence. */
+export function misreadingFixture(overrides: Partial<HrMisreading> = {}): HrMisreading {
+  return {
+    end_t_s: 909,
+    step_t_s: 900,
+    rise_s: 10,
+    hr_before_bpm: 125,
+    hr_after_bpm: 158,
+    speed_before_mps: 3.0,
+    speed_after_mps: 3.02,
+    cadence_before_spm: 170,
+    cadence_after_spm: 171,
+    trimp: 100,
+    trimp_estimated: 24,
+    ...overrides,
+  }
+}
+
+export type RaceDay = components['schemas']['RaceDay']
+
+/** The race-day object at 5 km, off a 3 km run, with too few past races for a range. */
+export function raceDayFixture(
+  timeS: number,
+  overrides: Partial<RaceDay> = {},
+  time: Partial<RaceDay['times'][number]> = {},
+): RaceDay {
+  return {
+    run: {
+      activity_id: 'best-run',
+      start_time_utc: '2026-08-19T16:00:00Z',
+      utc_offset_s: 7200,
+      distance_m: 3000,
+      elapsed_time_s: 860,
+      is_uncorrected_track: false,
+    },
+    max_distance_m: 10_000,
+    races: 2,
+    races_needed: 10,
+    times: [{ distance_m: 5000, predicted_time_s: timeS, low_s: null, high_s: null, from_best_run: true, ...time }],
+    ...overrides,
   }
 }

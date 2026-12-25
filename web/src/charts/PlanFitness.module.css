@@ -1,5 +1,5 @@
 /*
- * Fitness, fatigue and form. Laid out as `PlanOutlook.module.css`: the
+ * Fitness, fatigue and form. Laid out as `PlanVolume.module.css`: the
  * column's width, two panels and a date axis tall. The three series take
  * the Trends view's slots, so fitness, fatigue and form keep one colour
  * across the app.
@@ -36,7 +36,7 @@
 }
 
 .rule {
-  stroke: var(--border);
+  stroke: var(--chart-rule);
   stroke-width: 1;
 }
 
@@ -49,7 +49,7 @@
 .axisLabel {
   fill: var(--ink-dim);
   font-family: inherit;
-  font-size: var(--text-label);
+  font-size: var(--text-caption);
   font-variant-numeric: proportional-nums;
 }
 
@@ -107,7 +107,7 @@
 
 /* Where the week starts and is expected to end: filled, ringed in the surface so they stand off the lines. */
 .weekPoint {
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 1.5;
 }
 
@@ -123,7 +123,7 @@
   fill: var(--series-5);
 }
 
-/* What the plan expects: dashed, as the VO2max outlook draws its expected line. */
+/* What the plan expects: dashed, as the trajectory draws its expected line. */
 .expected {
   stroke-dasharray: 4 3;
 }
@@ -145,7 +145,7 @@
   font-size: var(--text-label);
   font-weight: var(--weight-medium);
   paint-order: stroke;
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -155,7 +155,6 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
   margin: 0;
-  margin-top: auto;
   padding: 0;
   list-style: none;
   color: var(--ink-dim);

@@ -1,7 +1,9 @@
 import type { components } from '../../api/schema'
-import { localCalendarDay } from '../../format'
+import { calendarDayOfDate, dayMonthNear, localCalendarDay } from '../../format'
 
 type TrendPoint = components['schemas']['TrendPoint']
+type DeviceVo2maxPoint = components['schemas']['DeviceVo2maxPoint']
+type PlanVersion = components['schemas']['PlanVersion']
 
 /** How many weeks before the newest reading the card compares it with. */
 export const COMPARISON_WEEKS = [4, 12] as const
@@ -78,13 +80,16 @@ function comparison(series: Reading[], weeks: number, nowDay: number): Compariso
  * them. Nothing is averaged or fitted here: each figure is one stored
  * value, picked by its run's local day.
  *
- * "Now" is the newest run's reading rather than today's, since the series
+ * Only runs through `lastDay` are read, every run where it is left out, as
+ * the Trends view does. "Now" is the newest of their
+ * readings rather than today's, since the series
  * moves only when a run comes in, and the comparisons count back from that
  * run's day, so a week without runs does not stretch them.
  */
-export function aerobicFitness(items: TrendPoint[]): AerobicFitness {
-  const hr = readings(items, 'hr_at_median_smoothed_bpm')
-  const decouplingSeries = readings(items, 'decoupling_smoothed_pct')
+export function aerobicFitness(items: TrendPoint[], lastDay = Number.POSITIVE_INFINITY): AerobicFitness {
+  const upTo = (field: SmoothedField) => readings(items, field).filter((r) => r.day <= lastDay)
+  const hr = upTo('hr_at_median_smoothed_bpm')
+  const decouplingSeries = upTo('decoupling_smoothed_pct')
   const now = hr.at(-1) ?? null
   return {
     now,
@@ -94,53 +99,96 @@ export function aerobicFitness(items: TrendPoint[]): AerobicFitness {
 }
 
 /**
- * How the newest heart rate stands against an earlier one, from the two as
- * they are shown, in whole beats, so the words never disagree with the
- * figures beside them: `5 bpm lower now`, `2 bpm higher now`, `Same as now`.
+ * How the newest heart rate stands against the earlier ones, in the whole
+ * beats shown: `3 lower than 4 weeks ago, 2 higher than 12`, and on a line
+ * each the comparisons that have no reading, with why.
  */
-export function changeWords(nowBpm: number, earlierBpm: number): string {
-  const change = Math.round(nowBpm) - Math.round(earlierBpm)
-  if (change === 0) return 'Same as now'
-  return `${String(Math.abs(change))} bpm ${change < 0 ? 'lower' : 'higher'} now`
+export function comparisonWords(now: Reading, earlier: readonly Comparison[]): string[] {
+  const readings: string[] = []
+  const without: string[] = []
+  for (const c of earlier) {
+    if (c.kind === 'reading') {
+      const change = Math.round(now.value) - Math.round(c.reading.value)
+      const words = change === 0 ? 'same as' : `${String(Math.abs(change))} ${change < 0 ? 'lower' : 'higher'} than`
+      // The first says the unit of time, so the next need not.
+      readings.push(`${words} ${String(c.weeks)}${readings.length === 0 ? ' weeks ago' : ''}`)
+    } else {
+      without.push(`${String(c.weeks)} weeks ago: ${c.kind === 'short' ? 'no runs that far back' : 'no run near then'}`)
+    }
+  }
+  return [...(readings.length === 0 ? [] : [readings.join(', ')]), ...without]
 }
 
 /**
- * How far apart two runs' readings may lie and still be joined by a line:
- * each series' own smoothing window, 42 days for heart rate and 90 for
- * decoupling. Across a longer gap the straight segment is not a value the
- * mean held day by day, as `progressionMath.breakAtGaps` says of the
- * predictions.
+ * Each mean's own smoothing window, 42 days for heart rate and 90 for
+ * decoupling: a figure older than it is dated (`staleWords`). Heart rate's
+ * also dates Garmin's VO2max, and is how far apart two of either's readings
+ * may lie and still be joined by a line. Across a longer gap the straight
+ * segment is not a value that held day by day, as
+ * `progressionMath.breakAtGaps` says of the predictions.
  */
 export const HEART_RATE_WINDOW_DAYS = 42
 export const DECOUPLING_WINDOW_DAYS = 90
 
-/** The aerobic fitness chart's two series, each as the unbroken lines it is drawn in. */
+/**
+ * `from 22 November`, for a figure whose value is more than `windowDays`
+ * older than `lastDay`, the day the card reads its figures as of; nothing
+ * for a newer one.
+ */
+export function staleWords(day: number, windowDays: number, lastDay: number, todayDay: number): string[] {
+  return lastDay - day > windowDays ? [`from ${dayMonthNear(day, todayDay)}`] : []
+}
+
+/** Readings as the unbroken lines they are drawn in, broken at gaps longer than `HEART_RATE_WINDOW_DAYS`. */
+function unbrokenLines(series: readonly Reading[]): Reading[][] {
+  const out: Reading[][] = []
+  for (const reading of series) {
+    const line = out.at(-1)
+    const last = line?.at(-1)
+    if (line === undefined || last === undefined || reading.day - last.day > HEART_RATE_WINDOW_DAYS) out.push([reading])
+    else line.push(reading)
+  }
+  return out
+}
+
+/** The aerobic fitness chart's two measured series, each as the unbroken lines it is drawn in. */
 export interface AerobicSeries {
   heartRate: Reading[][]
-  decoupling: Reading[][]
+  vo2max: Reading[][]
 }
 
 /**
- * The card's two series over the chart's days, `[firstDay, lastDay]`, as
- * the stored smoothed values `aerobicFitness` reads its figures from, each
- * broken into lines at gaps longer than its window. Decoupling is the
- * long runs' alone, as the Trends view draws it: at any other run the
- * mean is not defined, not missing.
+ * What the card's chart draws as measured over `[firstDay, lastDay]`: the
+ * smoothed heart rate `aerobicFitness` reads its figure from, and Garmin's
+ * VO2max in the whole numbers the watch shows, as the card's figure is.
  */
-export function aerobicSeries(items: TrendPoint[], firstDay: number, lastDay: number): AerobicSeries {
-  const lines = (field: SmoothedField, windowDays: number): Reading[][] => {
-    const inSpan = readings(items, field).filter((r) => r.day >= firstDay && r.day <= lastDay)
-    const out: Reading[][] = []
-    for (const reading of inSpan) {
-      const line = out.at(-1)
-      const last = line?.at(-1)
-      if (line === undefined || last === undefined || reading.day - last.day > windowDays) out.push([reading])
-      else line.push(reading)
-    }
-    return out
-  }
+export function aerobicSeries(
+  items: TrendPoint[],
+  device: readonly DeviceVo2maxPoint[],
+  firstDay: number,
+  lastDay: number,
+): AerobicSeries {
+  const inSpan = (r: Reading) => r.day >= firstDay && r.day <= lastDay
   return {
-    heartRate: lines('hr_at_median_smoothed_bpm', HEART_RATE_WINDOW_DAYS),
-    decoupling: lines('decoupling_smoothed_pct', DECOUPLING_WINDOW_DAYS),
+    heartRate: unbrokenLines(readings(items, 'hr_at_median_smoothed_bpm').filter(inSpan)),
+    vo2max: unbrokenLines(
+      device.map((d) => ({ day: calendarDayOfDate(d.calendar_date), value: d.vo2max_reported })).filter(inSpan),
+    ),
   }
+}
+
+/**
+ * What the version expects Garmin's VO2max to be, oldest first: each week's
+ * `expected_garmin_vo2max`, on the day it is expected for, the week's Sunday
+ * or the race in the race's week. Empty for a version that expects none.
+ */
+export function vo2maxForecast(plan: PlanVersion): Reading[] {
+  const raceDay = calendarDayOfDate(plan.goal.race_date)
+  return plan.weeks
+    .flatMap((w) =>
+      w.expected_garmin_vo2max == null
+        ? []
+        : [{ day: Math.min(calendarDayOfDate(w.start_date) + 6, raceDay), value: w.expected_garmin_vo2max }],
+    )
+    .sort((a, b) => a.day - b.day)
 }

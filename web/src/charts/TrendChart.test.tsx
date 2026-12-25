@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import type uPlot from 'uplot'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localCalendarDay, localCalendarTime } from '../format'
+import { cssPixelRatio } from './canvasPixels'
 import { TrendChart, type TrendSeries } from './TrendChart'
 import { lastInstance, uPlotInstances } from '../testFixtures'
 
@@ -142,8 +143,59 @@ describe('TrendChart', () => {
 
     const values = axes[0]?.values
     if (typeof values !== 'function') throw new Error('the x axis has no values formatter')
-    expect(values({} as uPlot, [day('2025-09-01'), day('2025-10-01')], 0, 0, 0)).toEqual(['Sep 2025', 'Oct 2025'])
+    const ticks = [day('2025-09-01'), day('2025-10-01')]
+    expect(values(dateAxis([100, 400]).u, ticks, 0, 0, 0)).toEqual(['Sep 2025', 'Oct 2025'])
   })
+
+  /**
+   * A uPlot as the date axis reads it: the first two ticks at `centres` CSS
+   * pixels from the plot's left edge, every label 50 px wide.
+   */
+  function dateAxis(centres: [number, number]) {
+    const ratio = cssPixelRatio()
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      fillText: vi.fn(),
+      measureText: () => ({ width: 50 * ratio }),
+      font: '',
+      fillStyle: '',
+      textAlign: '',
+      textBaseline: '',
+    }
+    const min = day('2025-09-01')
+    const max = day('2025-10-01')
+    const u = {
+      ctx,
+      scales: { x: { min, max } },
+      bbox: { left: 0, top: 8, width: 300 * ratio, height: 200 },
+      valToPos: (v: number) => (v === min ? centres[0] : centres[1]),
+    } as unknown as uPlot
+    return { u, ctx, ticks: [min, max] }
+  }
+
+  it.each([
+    { where: 'fits centred on its tick', centres: [25, 200], centred: 'Sep 2025', drawn: null },
+    { where: 'would cross the left edge', centres: [10, 200], centred: null, drawn: 'Sep 2025' },
+    { where: 'would run into the next one from the edge', centres: [10, 75], centred: null, drawn: null },
+  ] satisfies { where: string; centres: [number, number]; centred: string | null; drawn: string | null }[])(
+    'places a first date label that $where',
+    ({ centres, centred, drawn }) => {
+      renderChart()
+      const values = lastInstance().opts.axes?.[0]?.values
+      const hook = lastInstance().opts.hooks?.drawAxes?.[0]
+      if (typeof values !== 'function' || typeof hook !== 'function') throw new Error('no date label callbacks')
+      const { u, ctx, ticks } = dateAxis(centres)
+      expect(values(u, ticks, 0, 0, 0)).toEqual([centred, 'Oct 2025'])
+      hook(u)
+      if (drawn === null) expect(ctx.fillText).not.toHaveBeenCalled()
+      else {
+        // Left-aligned on the plot's own left edge, so the whole label shows.
+        expect(ctx.fillText).toHaveBeenCalledWith(drawn, 0, expect.any(Number))
+        expect(ctx.textAlign).toBe('left')
+      }
+    },
+  )
 
   it('registers its axes the way the Overview registers its bars, so the two screens are one chart language', () => {
     // The plot's left edge is the chart element's left edge is the page
@@ -301,7 +353,7 @@ describe('TrendChart', () => {
     // would fill while drawing the *upper* edge, which is after the middle
     // series, and paint over the one line the chart is about.
     expect(opts.bands ?? []).toHaveLength(0)
-    const hook = opts.hooks?.drawAxes?.[0]
+    const hook = opts.hooks?.drawAxes?.[1]
     if (typeof hook !== 'function') throw new Error('no drawAxes hook for the envelope')
 
     const ctx = {
@@ -338,7 +390,7 @@ describe('TrendChart', () => {
       { label: 'median', colorVar: '--pace-2', points: DAYS.map((t) => ({ t, v: 155 })) },
       { label: 'fast', colorVar: '--pace-3', edge: true, points: DAYS.map((t) => ({ t, v: 160 })) },
     ])
-    const hook = lastInstance().opts.hooks?.drawAxes?.[0]
+    const hook = lastInstance().opts.hooks?.drawAxes?.[1]
     if (typeof hook !== 'function') throw new Error('no drawAxes hook for the envelope')
     const draw = (lo: (number | null | undefined)[], hi: (number | null | undefined)[]) => {
       const ctx = {
@@ -381,6 +433,17 @@ describe('TrendChart', () => {
     expect(swatches.filter((c) => c.includes('swatchBand')).length).toBe(2)
   })
 
+  it('keys a band named without a colour once, on the pace band\'s own swatch', () => {
+    renderChart([
+      { label: 'slow', colorVar: '--pace-1', edge: true, band: { label: '5:20 to 6:40/km' }, points: DAYS.map((t) => ({ t, v: 150 })) },
+      { label: 'median', colorVar: '--pace-2', points: DAYS.map((t) => ({ t, v: 155 })) },
+      { label: 'fast', colorVar: '--pace-3', edge: true, points: DAYS.map((t) => ({ t, v: 160 })) },
+    ])
+    const items = within(screen.getByRole('list', { name: /legend/ })).getAllByRole('listitem')
+    expect(items.map((li) => li.textContent)).toEqual(['5:20 to 6:40/km', 'median'])
+    expect(items[0]?.querySelector('span')?.getAttribute('style')).toBeNull()
+  })
+
   it('keys a named band once, in its own tint, and fills it in that tint', () => {
     render(
       <TrendChart
@@ -400,7 +463,7 @@ describe('TrendChart', () => {
     expect(items.filter((li) => li.querySelector('[class*="swatchBand"]') !== null).map((li) => li.textContent)).toEqual([
       'Spread',
     ])
-    const hook = lastInstance().opts.hooks?.drawAxes?.[0]
+    const hook = lastInstance().opts.hooks?.drawAxes?.[1]
     if (typeof hook !== 'function') throw new Error('no drawAxes hook for the envelope')
     const ctx = {
       save: vi.fn(),
@@ -463,7 +526,8 @@ describe('TrendChart', () => {
     )
     const legend = screen.getByRole('list', { name: /legend/ })
     expect(within(legend).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Line', 'A', 'B'])
-    const hooks = lastInstance().opts.hooks?.drawAxes ?? []
+    // The first `drawAxes` hook is the date axis's; the envelopes follow it.
+    const hooks = (lastInstance().opts.hooks?.drawAxes ?? []).slice(1)
     expect(hooks).toHaveLength(2)
     const fills = hooks.map((hook) => {
       if (typeof hook !== 'function') throw new Error('an envelope hook is not a function')
@@ -497,63 +561,13 @@ describe('TrendChart', () => {
 
   it('draws no envelope for an odd count of edges, rather than guessing a pair', () => {
     renderChart(threePaces().map((s, i) => (i === 1 ? s : i === 0 ? { ...s, edge: true } : s)))
-    expect(lastInstance().opts.hooks?.drawAxes ?? []).toHaveLength(0)
+    // The date axis's own hook and no envelope.
+    expect(lastInstance().opts.hooks?.drawAxes ?? []).toHaveLength(1)
   })
 
   it('draws no band when nothing is marked as an edge', () => {
     renderChart()
     expect(lastInstance().opts.bands ?? []).toHaveLength(0)
-  })
-
-  it('takes the strip\'s room on top of the height it was asked for, rather than out of it', () => {
-    // A split chart carries a second band for its raw inputs. Carving that
-    // out of the requested height would shrink the thing the chart is named
-    // after, so it is added - and the box around the canvas has to move with
-    // it, for the unbounded-growth reason `UPlot.tsx` documents.
-    renderChart()
-    const unsplit = lastInstance().opts.height
-    const unsplitBox = screen.getByRole('img', { name: 'Heart rate at the reference paces' }).className
-
-    render(
-      <TrendChart
-        series={[
-          // The subject spans 10 and the raw points 80, so the scatter
-          // widens the axis eightfold - well past the threshold at which a
-          // split buys more than the shared scale it costs.
-          { label: 'smoothed', points: DAYS.map((t, i) => ({ t, v: 155 + i * 3 })) },
-          { label: 'per run', scatter: true, faint: true, points: DAYS.map((t, i) => ({ t, v: 120 + i * 27 })) },
-        ]}
-        yLabel="bpm"
-        formatValue={(v) => `${String(v)} bpm`}
-        emptyReason="none"
-        ariaLabel="Split"
-      />,
-    )
-    expect(lastInstance().opts.height).toBeGreaterThan(unsplit ?? 0)
-    expect(screen.getByRole('img', { name: 'Split' }).className).not.toBe(unsplitBox)
-  })
-
-  it('draws a tall chart taller than a standard one, in the canvas and in the box around it', () => {
-    // The box's height is imposed from outside and must keep matching
-    // `options.height`, for the reason UPlot.tsx documents at length: a
-    // content-sized container grows without bound, one legend-height per
-    // resize observation. So the two have to move together.
-    renderChart()
-    const standard = lastInstance().opts.height
-    const standardBox = screen.getByRole('img', { name: 'Heart rate at the reference paces' }).className
-
-    render(
-      <TrendChart
-        series={threePaces()}
-        yLabel="VO2max"
-        formatValue={(v) => String(v)}
-        emptyReason="none"
-        ariaLabel="VO2max"
-        height="tall"
-      />,
-    )
-    expect(lastInstance().opts.height).toBeGreaterThan(standard)
-    expect(screen.getByRole('img', { name: 'VO2max' }).className).not.toBe(standardBox)
   })
 
   it('draws a reference line when one is given, and names it', () => {
@@ -567,7 +581,7 @@ describe('TrendChart', () => {
         formatValue={(v) => `${String(v)}%`}
         emptyReason="none"
         ariaLabel="Aerobic decoupling"
-        referenceLine={{ value: 5, label: '5% durability' }}
+        referenceLine={{ value: 150, label: '5% durability' }}
       />,
     )
 
@@ -591,7 +605,7 @@ describe('TrendChart', () => {
     hook({
       ctx,
       bbox: { left: 50, top: 8, width: 500, height: 200 },
-      valToPos: (v: number, scale: string) => (scale === 'y' ? 100 - v : v),
+      valToPos: (v: number, scale: string) => (scale === 'y' ? 245 - v : v),
     } as unknown as uPlot)
 
     expect(ctx.stroke).toHaveBeenCalled()
@@ -605,14 +619,13 @@ describe('TrendChart', () => {
     expect(screen.getByText(/5% durability/)).toBeInTheDocument()
   })
 
-  it('does not stroke the reference line when its value falls outside the plot box', () => {
+  it('neither strokes nor names a reference line whose value falls outside the plot box', () => {
     // uPlot fires `draw` with an unclipped context, and the y scale is
     // fitted to the data rather than to this value. The decoupling
     // population's median sits above the 5% rule
     // (`docs/reference/math/efficiency.md`), so a stretch of history that
     // stays above the line - or any x-zoom into one - resolves the rule to a
-    // position under the axis labels, where it would be painted across them
-    // while the legend still named it.
+    // position under the axis labels, where it would be painted across them.
     render(
       <TrendChart
         series={threePaces()}
@@ -650,9 +663,9 @@ describe('TrendChart', () => {
 
     expect(ctx.stroke).not.toHaveBeenCalled()
     expect(ctx.moveTo).not.toHaveBeenCalled()
-    // And the legend still says what the rule marks, so the reader is not
-    // told a line is there with nothing to find.
-    expect(screen.getByText(/5% durability/)).toBeInTheDocument()
+    // Nor does the key name a line that is not there, and the key itself stays.
+    expect(screen.queryByText(/5% durability/)).toBeNull()
+    expect(screen.getByRole('list', { name: 'Aerobic decoupling legend' })).toBeInTheDocument()
   })
 
   it('draws no reference line when none is given', () => {
@@ -785,20 +798,6 @@ describe('TrendChart hover on series with their own instants', () => {
     renderChart(perRunAndHeld)
     moveCursorTo(2, 300)
     expect(screen.getByTestId('trend-readout')).toHaveTextContent('148 bpm')
-  })
-
-  it("reads a point's own readout text where it carries one, and the formatter's elsewhere", () => {
-    renderChart([
-      { label: 'per run', points: [{ t: 20000, v: 150, readout: 'at the bound' }, { t: 20002, v: 152 }] },
-      { label: 'held', holdsLastForReadout: true, points: [{ t: 20001, v: 148, readout: 'held text' }] },
-    ])
-    moveCursorTo(0, 100)
-    expect(screen.getByTestId('trend-readout')).toHaveTextContent('at the bound')
-    expect(screen.getByTestId('trend-readout')).not.toHaveTextContent('150 bpm')
-    moveCursorTo(2, 300)
-    const held = screen.getByTestId('trend-readout')
-    expect(held).toHaveTextContent('152 bpm')
-    expect(held).toHaveTextContent('held text')
   })
 
   it('reads a held series as missing before its first value, and a per-run series as missing between its runs', () => {

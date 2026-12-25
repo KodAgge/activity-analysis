@@ -19,9 +19,11 @@ from activity_analysis.cli import app
 from activity_analysis.config import PLAN_SNAPSHOT_DIR_ENV_VAR, Paths
 from activity_analysis.ingest.pipeline import ingest
 from activity_analysis.plan import snapshot
+from activity_analysis.plan.rules import registry
 from activity_analysis.plan.snapshot import (
     FILE_NAME,
     PLACEHOLDER,
+    RULES_PATH,
     Request,
     SnapshotError,
     build_snapshot,
@@ -171,8 +173,10 @@ def test_the_requests_of_a_version_the_page_does_not_embed_are_not_asked_for() -
     assert set(plan_requests(older)) - set(plan_requests(detail["versions"][1]["plan"]))
     assert set(goal_requests(detail)) == {
         Request("/api/threshold"),
+        Request("/api/ceiling-paces"),
         Request("/api/fitness"),
         Request("/api/trends"),
+        Request(RULES_PATH),
         *plan_requests(detail["versions"][1]["plan"]),
     }
 
@@ -237,13 +241,16 @@ def test_laps_are_asked_for_a_session_run_the_day_after() -> None:
     plan = _laps_plan()
     for s in plan["weeks"][0]["sessions"]:
         s["planned_duration_s"] = 3000.0
-    late = _run("late", "2027-02-12T07:00:00Z") | {"moving_time_s": 3100.0}
+    late = _run("late", "2027-02-12T07:00:00Z") | {"session_time_s": 3100.0}
     assert laps_requests(plan, [late]) == [Request("/api/activities/late/laps")]
 
 
 def test_a_version_without_weeks_asks_for_its_history_alone() -> None:
     plan = CONTRACT["detail"]["versions"][0]["plan"] | {"weeks": []}
-    assert plan_requests(plan) == [Request("/api/predictions/history", (("distance_m", "5000"),))]
+    assert plan_requests(plan) == [
+        Request("/api/predictions/history", (("distance_m", "5000"),)),
+        Request(f"/api/plans/{GOAL}/odds", (("version", "1"),)),
+    ]
 
 
 @pytest.mark.parametrize("distance_m", [800.0, 100_000.5])
@@ -284,8 +291,14 @@ def test_the_page_embeds_every_response_the_plan_view_reads(planned: Paths, temp
     assert data["data_through"] is None
     responses = data["responses"]
     detail = responses[f"/api/plans/{GOAL}"]["body"]
-    expected = ["/api/plans", f"/api/plans/{GOAL}", *first_page_keys(goal_requests(detail))]
+    expected = [
+        "/api/plans",
+        f"/api/plans/{GOAL}",
+        *first_page_keys(goal_requests(detail)),
+    ]
     assert sorted(responses) == sorted(expected)
+    rules = responses[RULES_PATH]["body"]
+    assert rules == registry().model_dump(mode="json")
     assert [v["number"] for v in detail["versions"]] == [1, 2]
     # Version 2 is pending, so it is the one the page opens on: the page
     # holds nothing of version 1 but its place in the detail.

@@ -1,9 +1,6 @@
-import { useState } from 'react'
-import { About } from '../components/About'
-import { Segmented } from '../components/Segmented'
-import { PlanCard } from '../components/plan/PlanCard'
+import { Absent } from '../components/Absent'
 import { totalThrough, type Accumulated, type StepPoint } from '../components/plan/planProgressMath'
-import { calendarDayLabel, dayMonthLabel, distance as distanceText } from '../format'
+import { NO_VALUE, calendarDayLabel, dayMonthLabel, distance as distanceText, wholeNumber } from '../format'
 import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
   PLAN_CHART_FALLBACK_WIDTH_PX,
@@ -17,31 +14,26 @@ import {
 import type { Ladder } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
 import type { PlanChartStat } from './PlanChartStats'
+import { settledText } from './chartStatus'
+import type { ChartStatus } from './chartStatus'
+import { PlotLoading } from './PlotLoading'
 import { usePanelWidth } from './usePanelWidth'
 import { useSvgHover } from './useSvgHover'
 import styles from './PlanAccumulated.module.css'
 
-export type AccumulatedView = 'distance' | 'load'
+export type AccumulatedUnit = 'distance' | 'load'
 
 export interface PlanAccumulatedProps {
-  /** `planProgressMath.accumulatedDistance`. */
-  distance: Accumulated
-  /** `planProgressMath.accumulatedLoad`. */
-  load: Accumulated
+  unit: AccumulatedUnit
+  /** `planProgressMath.accumulatedDistance` or `accumulatedLoad`, in `unit`'s own. */
+  series: Accumulated
   /** Today's local calendar day, where the run line ends. */
   todayDay: number
-  /** Why the runs' distances are not drawn, while they load or after they failed; null once in. */
-  distanceNote: string | null
-  /** The same for the runs' TRIMP. */
-  loadNote: string | null
+  /** Why what was run is not drawn: it loads, it failed, or no run so far has a load; null when it is. */
+  runsNote: ChartStatus | null
 }
 
-const VIEW_OPTIONS = [
-  { value: 'distance', label: 'Distance' },
-  { value: 'load', label: 'Load' },
-] as const satisfies readonly { value: AccumulatedView; label: string }[]
-
-/** The load view's statement of the rule its planned line rests on. */
+/** The rule the load's planned line rests on, for the card's `About`. */
 export const LOAD_ASSUMPTION =
   "The plan prices its load by the week, so each week's planned TRIMP is shared over its sessions by their planned time."
 
@@ -50,7 +42,7 @@ const DATE_LABEL_DY = 16
 const TODAY_LABEL_DY = -6
 
 interface Unit {
-  name: AccumulatedView
+  name: AccumulatedUnit
   /** A total as the stat row writes it, without the unit. */
   figure: (value: number) => string
   /** A rule's label on the ladder. */
@@ -72,81 +64,23 @@ const DISTANCE: Unit = {
 
 const LOAD: Unit = {
   name: 'load',
-  figure: (t) => Math.round(t).toLocaleString('en-GB'),
-  tick: (t) => Math.round(t).toLocaleString('en-GB'),
+  figure: wholeNumber,
+  tick: wholeNumber,
   unit: 'TRIMP',
   ladder: wholeLadder,
-  spoken: (t) => `${Math.round(t).toLocaleString('en-GB')} TRIMP`,
+  spoken: (t) => `${wholeNumber(t)} TRIMP`,
 }
 
-/**
- * Planned against run, added up day by day over the plan, in distance or
- * in load: a card of its own with a two-option switch on its title's line
- * that swaps one view for the other in place. Distance is the default:
- * its planned line needs no assumption, since a plan dates every
- * session's distance. Load, Banister's TRIMP, rests on sharing each
- * week's planned TRIMP over its sessions (`LOAD_ASSUMPTION`), which the
- * view states under its stat row.
- *
- * Both views are rendered and the one not chosen is hidden by CSS, so the
- * switch is React state alone and works in the offline snapshot; on paper
- * the switch is left off and distance shows, whichever is chosen.
- */
-export function PlanAccumulated({ distance, load, todayDay, distanceNote, loadNote }: PlanAccumulatedProps) {
-  const [view, setView] = useState<AccumulatedView>('distance')
-  return (
-    <PlanCard
-      title="Accumulated"
-      note="Planned against run, added up day by day over the plan."
-      aside={
-        <Segmented
-          legend="Accumulate"
-          legendHidden
-          options={VIEW_OPTIONS}
-          value={view}
-          onChange={setView}
-          className={styles.switch}
-        />
-      }
-    >
-      <div className={styles.views} data-view={view}>
-        <div className={styles.distance} data-testid="accumulated-distance">
-          <AccumulatedChart series={distance} unit={DISTANCE} todayDay={todayDay} runsNote={distanceNote} />
-        </div>
-        <div className={styles.load} data-testid="accumulated-load">
-          <AccumulatedChart
-            series={load}
-            unit={LOAD}
-            todayDay={todayDay}
-            runsNote={loadNote}
-            assumption={LOAD_ASSUMPTION}
-            unplanned={unplannedText(load)}
-          />
-        </div>
-      </div>
-    </PlanCard>
-  )
-}
+const UNITS = { distance: DISTANCE, load: LOAD } as const satisfies Record<AccumulatedUnit, Unit>
 
 /**
  * The weeks the planned line leaves out, in the open: it says how the line
- * must be read now, where the assumption under it is method and folds.
+ * must be read now, where the assumption under it is method, behind the mark.
  */
 function unplannedText(load: Accumulated): string | null {
   const n = load.unplannedWeeks
   if (n === 0) return null
   return `${n === 1 ? 'One week has' : `${String(n)} weeks have`} no planned TRIMP and add${n === 1 ? 's' : ''} none.`
-}
-
-interface AccumulatedChartProps {
-  series: Accumulated
-  unit: Unit
-  todayDay: number
-  runsNote: string | null
-  /** How the planned line is made, folded into `About` under the key. */
-  assumption?: string
-  /** What the planned line leaves out, stated in the open; null for nothing. */
-  unplanned?: string | null
 }
 
 /** A step line's points: flat until each step's day, where it rises. */
@@ -164,51 +98,86 @@ function stepPath(steps: readonly StepPoint[], fromDay: number, toDay: number, x
 }
 
 /**
- * One view: its stat row, the planned line in the progress dashes' todo
- * grey and the run line in their done ink, both stepping on the days the
- * plan puts its amounts and the runs were run, from the first Monday to
- * the race. The run line ends today, under a dotted rule.
+ * Planned against run, added up day by day over the plan, in distance or
+ * in load: the planned line in the progress dashes' todo grey and the run
+ * line in their done ink, both stepping on the days the plan puts its
+ * amounts and the runs were run, over the plan's own days (`planBounds`). The run
+ * line ends today, under a dotted rule. Over them stands what was run so
+ * far against what was planned by today.
+ *
+ * Distance's planned line needs no assumption, since a plan dates every
+ * session's distance. Load, Banister's TRIMP, rests on sharing each week's
+ * planned TRIMP over its sessions (`LOAD_ASSUMPTION`), which the card puts
+ * behind its mark. The other cardio's load is a line of its own from zero,
+ * since the plan holds none of it, and is drawn also when no run could be
+ * weighed; the weeks the plan priced no TRIMP for are said here, since they
+ * change how the line must be read.
  */
-function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplanned = null }: AccumulatedChartProps) {
+export function PlanAccumulated({ unit: name, series, todayDay, runsNote }: PlanAccumulatedProps) {
+  const unit = UNITS[name]
+  const unplanned = name === 'load' ? unplannedText(series) : null
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const hoverAt = useSvgHover()
   const width = measured > 0 ? measured : PLAN_CHART_FALLBACK_WIDTH_PX
   const height = PLAN_CHART_HEIGHT_PX
   const plot = plotBox(width, height)
-  const { firstDay, raceDay } = series
+  const { firstDay, lastDay } = series
   const run = runsNote === null ? series.run : null
-  const runEnd = Math.min(todayDay, raceDay)
-  const showRun = run !== null && todayDay >= firstDay
-  const ladder = unit.ladder(Math.max(series.plannedTotal, showRun ? (series.runSoFar ?? 0) : 0))
-  const x = linearScale(firstDay, raceDay, plot.left, plot.right)
+  const runEnd = Math.min(todayDay, lastDay)
+  const begun = todayDay >= firstDay
+  const showRun = run !== null && begun
+  const showOther = begun && series.other.length > 0
+  const loading = runsNote?.loading === true && begun
+  const note = settledText(runsNote)
+  const anyPlanned = series.planned.length > 0
+  if (!anyPlanned && !showRun && !showOther && !loading) {
+    const reasons = [unplanned, note].filter((n) => n !== null)
+    return <Absent reason={reasons.length > 0 ? reasons.join(' ') : 'Nothing planned or run yet.'} />
+  }
+  const otherSoFar = showOther ? (series.other.at(-1)?.value ?? 0) : 0
+  const ladder = unit.ladder(Math.max(series.plannedTotal, showRun ? (series.runSoFar ?? 0) : 0, otherSoFar))
+  const x = linearScale(firstDay, lastDay, plot.left, plot.right)
   const y = linearScale(ladder.min, ladder.max, plot.bottom, plot.top)
-  const [firstLabel, lastLabel] = spanEndLabels(firstDay, raceDay)
-  const todayShown = todayDay >= firstDay && todayDay <= raceDay
+  const [firstLabel, lastLabel] = spanEndLabels(firstDay, lastDay)
+  const todayShown = todayDay >= firstDay && todayDay <= lastDay
 
-  const stats: PlanChartStat[] = [
-    ...(showRun && series.runSoFar !== null ? [{ label: 'Run so far', value: unit.figure(series.runSoFar), unit: unit.unit }] : []),
-    ...(todayShown ? [{ label: 'Planned by today', value: unit.figure(series.plannedByToday), unit: unit.unit }] : []),
-    { label: 'Planned in all', value: unit.figure(series.plannedTotal), unit: unit.unit },
-  ]
+  // Against what was planned by today while the plan runs, and alone after it.
+  const over = todayDay > lastDay
+  const stats: PlanChartStat[] =
+    !loading && (!showRun || series.runSoFar === null)
+      ? []
+      : [
+          {
+            ...(name === 'distance' ? { icon: 'distance' as const } : {}),
+            label: over ? 'In all' : 'Run so far',
+            value: loading ? NO_VALUE : unit.figure(series.runSoFar ?? 0),
+            unit: over || !anyPlanned ? unit.unit : `of ${unit.figure(series.plannedByToday)} ${unit.unit} planned by today`,
+          },
+        ]
   const figures = [
-    `${unit.spoken(series.plannedTotal)} planned in all`,
-    ...(todayShown ? [`${unit.spoken(series.plannedByToday)} planned by today`] : []),
+    ...(anyPlanned ? [`${unit.spoken(series.plannedTotal)} planned in all`] : []),
+    ...(anyPlanned && todayShown ? [`${unit.spoken(series.plannedByToday)} planned by today`] : []),
     ...(showRun && series.runSoFar !== null ? [`${unit.spoken(series.runSoFar)} run so far`] : []),
+    ...(showOther ? [`${unit.spoken(otherSoFar)} of other cardio so far`] : []),
   ]
   // Every day of the span reads out: the lines step on any of them.
-  const days = Array.from({ length: Math.max(0, raceDay - firstDay) + 1 }, (_, i) => firstDay + i)
+  const days = Array.from({ length: Math.max(0, lastDay - firstDay) + 1 }, (_, i) => firstDay + i)
   const { hover, x: hoverX, panelProps } = hoverAt(days.map(x), plot.left, plot.right)
   const hoveredDay = hover === null ? undefined : days[hover.index]
   const readoutRows: ReadoutRow[] =
     hoveredDay === undefined
       ? []
       : [
-          {
-            key: 'planned',
-            name: 'Planned',
-            swatch: <span className={`${styles.swatch} ${styles.swatchPlanned}`} />,
-            value: unit.spoken(totalThrough(series.planned, hoveredDay)),
-          },
+          ...(anyPlanned
+            ? [
+                {
+                  key: 'planned',
+                  name: 'Planned',
+                  swatch: <span className={`${styles.swatch} ${styles.swatchPlanned}`} />,
+                  value: unit.spoken(totalThrough(series.planned, hoveredDay)),
+                },
+              ]
+            : []),
           ...(showRun && hoveredDay <= runEnd
             ? [
                 {
@@ -219,24 +188,54 @@ function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplan
                 },
               ]
             : []),
+          ...(showOther && hoveredDay <= runEnd
+            ? [
+                {
+                  key: 'other',
+                  name: 'Other cardio',
+                  swatch: <span className={`${styles.swatch} ${styles.swatchOther}`} />,
+                  value: unit.spoken(totalThrough(series.other, hoveredDay)),
+                },
+              ]
+            : []),
         ]
 
   const label = [
-    `Accumulated ${unit.name}, planned against run, ${dayMonthLabel(firstDay)} to ${dayMonthLabel(raceDay)}: ${figures.join(', ')}.`,
-    runsNote ?? '',
+    `Accumulated ${unit.name}, ${anyPlanned ? 'planned against run' : showRun || loading ? 'run' : 'other cardio'}, ${dayMonthLabel(firstDay)} to ${dayMonthLabel(lastDay)}${figures.length > 0 ? `: ${figures.join(', ')}` : ''}.`,
+    runsNote?.text ?? '',
   ]
     .filter((s) => s !== '')
     .join(' ')
 
   return (
     <div className={styles.chart} data-chart="">
-      <PlanChartStats stats={stats} />
+      <PlanChartStats stats={stats} line={anyPlanned ? `${unit.figure(series.plannedTotal)} ${unit.unit} planned in all` : null} />
       {unplanned !== null && <p className={styles.note}>{unplanned}</p>}
-      {runsNote !== null && (
+      {note !== null && (
         <p className={styles.note} role="status">
-          {runsNote}
+          {note}
         </p>
       )}
+      <ul className={styles.key} aria-hidden="true" data-part="key">
+        {anyPlanned && (
+          <li>
+            <span className={`${styles.swatch} ${styles.swatchPlanned}`} />
+            Planned
+          </li>
+        )}
+        {(showRun || loading) && (
+          <li>
+            <span className={`${styles.swatch} ${styles.swatchRun}`} />
+            Run
+          </li>
+        )}
+        {showOther && (
+          <li>
+            <span className={`${styles.swatch} ${styles.swatchOther}`} />
+            Other cardio
+          </li>
+        )}
+      </ul>
       <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           {ladder.ticks.map((t) => (
@@ -267,11 +266,20 @@ function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplan
               </text>
             </g>
           )}
-          <polyline
-            className={`${styles.line} ${styles.planned}`}
-            data-series="planned"
-            points={stepPath(series.planned, firstDay, raceDay, x, y)}
-          />
+          {anyPlanned && (
+            <polyline
+              className={`${styles.line} ${styles.planned}`}
+              data-series="planned"
+              points={stepPath(series.planned, firstDay, lastDay, x, y)}
+            />
+          )}
+          {showOther && (
+            <polyline
+              className={`${styles.line} ${styles.other}`}
+              data-series="other"
+              points={stepPath(series.other, firstDay, runEnd, x, y)}
+            />
+          )}
           {showRun && (
             <polyline
               className={`${styles.line} ${styles.run}`}
@@ -287,33 +295,18 @@ function AccumulatedChart({ series, unit, todayDay, runsNote, assumption, unplan
           </text>
           {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        <PlotLoading statuses={[runsNote]} />
         {hover !== null && hoveredDay !== undefined && (
           <ChartReadout
             heading={calendarDayLabel(hoveredDay)}
             rows={readoutRows}
+            notes={anyPlanned ? [] : [`No planned ${unit.name}`]}
             anchorPx={hover.anchorPx}
             panelWidthPx={hover.panelWidthPx}
             testId={`accumulated-${unit.name}-readout`}
           />
         )}
       </div>
-      <ul className={styles.key} aria-hidden="true" data-part="key">
-        <li>
-          <span className={`${styles.swatch} ${styles.swatchPlanned}`} />
-          Planned
-        </li>
-        {showRun && (
-          <li>
-            <span className={`${styles.swatch} ${styles.swatchRun}`} />
-            Run
-          </li>
-        )}
-      </ul>
-      {assumption !== undefined && (
-        <About className={styles.about}>
-          <p>{assumption}</p>
-        </About>
-      )}
     </div>
   )
 }

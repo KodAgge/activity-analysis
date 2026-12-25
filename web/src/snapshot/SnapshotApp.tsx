@@ -5,6 +5,7 @@ import { WritesContext } from '../api/writes'
 import { Plan } from '../views/Plan'
 import type { SnapshotData } from './snapshotData'
 import { writtenLabel } from './snapshotData'
+import { ThemeMenu } from './ThemeMenu'
 import styles from './SnapshotApp.module.css'
 
 /** The embedded goal drawn by the app's own Plan view; any other goal is not in the snapshot. */
@@ -26,16 +27,20 @@ export function SnapshotPlan({ goalId }: { goalId: string }) {
 /**
  * The app shell's content column without the tab bar, under one line
  * saying when the snapshot was written and where its runs end, since
- * nothing on the page updates itself.
+ * nothing on the page updates itself. The theme's button shares that line,
+ * so it is at the top of every page and takes no height from the plan.
  */
 export function SnapshotShell({ snapshot, children }: { snapshot: SnapshotData; children: ReactNode }) {
   const through = snapshot.data_through === null ? null : calendarDate(snapshot.data_through)
   return (
     <main className={styles.main}>
-      <p className={styles.strip}>
-        {writtenLabel(snapshot.generated_at)}
-        {through !== null && <> · runs through {through}</>}
-      </p>
+      <div className={styles.strip}>
+        <ThemeMenu />
+        <p className={styles.written}>
+          {writtenLabel(snapshot.generated_at)}
+          {through !== null && <> · runs through {through}</>}
+        </p>
+      </div>
       <div className={styles.content}>{children}</div>
     </main>
   )

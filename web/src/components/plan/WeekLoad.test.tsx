@@ -17,7 +17,6 @@ const PROPS: WeekLoadProps = {
   fitness: {
     expected: [{ day: day('2027-02-18'), ctl: 45, atl: 50, form: -5 }],
     measured: [{ day: day('2027-02-11'), ctl: 44, atl: 58, form: -14 }],
-    start: null,
     raceMorning: null,
     bridgedFrom: [],
     firstDay: day('2027-01-04'),
@@ -45,9 +44,9 @@ describe('WeekLoad', () => {
   })
 
   it("says why the chart draws no measured weeks while they load", () => {
-    const note = 'Loading the measured fitness and fatigue.'
+    const note = { text: 'Loading the measured fitness and fatigue.', loading: true }
     render(<WeekLoad {...PROPS} fitness={{ ...PROPS.fitness, measured: [] }} measuredNote={note} />)
-    expect(screen.getByText(note)).toBeInTheDocument()
+    expect(screen.getByText(note.text)).toBeInTheDocument()
   })
 
   it('shows the note alone without the stamp', () => {

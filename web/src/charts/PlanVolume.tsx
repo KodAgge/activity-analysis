@@ -1,4 +1,5 @@
 import { Absent } from '../components/Absent'
+import type { PlanMoment } from '../components/plan/planLoadMath'
 import { calendarDayOfDate, distance } from '../format'
 import { ChartReadout, ReadoutGuide, type ReadoutRow } from './ChartReadout'
 import {
@@ -13,7 +14,10 @@ import {
   weekStride,
 } from './planChartMath'
 import { PlanChartStats } from './PlanChartStats'
-import type { PlanChartStat } from './PlanChartStats'
+import { plannedLine, weekStat, withPlanned } from './planWeekStat'
+import { settledText } from './chartStatus'
+import type { ChartStatus } from './chartStatus'
+import { PlotLoading } from './PlotLoading'
 import { usePanelWidth } from './usePanelWidth'
 import { useSvgHover } from './useSvgHover'
 import styles from './PlanVolume.module.css'
@@ -34,7 +38,9 @@ export interface PlanVolumeProps {
    * set, no run bar is drawn, because a week whose runs have not arrived
    * would otherwise draw as a week with nothing run in it.
    */
-  runsNote: string | null
+  runsNote: ChartStatus | null
+  /** Where today falls in the plan, which picks the figure over the bars. */
+  moment: PlanMoment
 }
 
 /** Where a week's label sits under the baseline. */
@@ -45,21 +51,6 @@ const LADDER_LABEL_DX = 6
 /** Kilometres to one decimal without the unit, which the stat row sets apart. */
 function km(metres: number): string {
   return (metres / 1000).toFixed(1)
-}
-
-/**
- * The stat row over the bars: the plan's whole distance, its biggest week
- * and what has been run so far, the last only once the runs are known.
- */
-function volumeStats(weeks: PlanVolumeWeek[], showRuns: boolean): PlanChartStat[] {
-  const planned = weeks.reduce((sum, w) => sum + w.plannedM, 0)
-  const peak = Math.max(...weeks.map((w) => w.plannedM))
-  const run = weeks.reduce((sum, w) => sum + (w.runM ?? 0), 0)
-  return [
-    { label: 'Planned', value: km(planned), unit: 'km' },
-    { label: 'Biggest week', value: km(peak), unit: 'km' },
-    ...(showRuns ? [{ label: 'Run so far', value: km(run), unit: 'km' }] : []),
-  ]
 }
 
 /**
@@ -93,7 +84,7 @@ function volumeReadout(week: PlanVolumeWeek, showRuns: boolean): { rows: Readout
 /**
  * Weekly distance, planned against run: per plan week a pale bar for what
  * the plan asks and an ink bar for what was run, beside it, both with
- * Runna's rounded tops, under a stat row of the plan's distance.
+ * Runna's rounded tops, under this week's distance against its plan.
  *
  * Plain SVG rather than uPlot: a handful of marks, and SVG prints as
  * vectors when the page is saved as a PDF. The viewBox is the panel's
@@ -105,7 +96,7 @@ function volumeReadout(week: PlanVolumeWeek, showRuns: boolean): { rows: Readout
  * a week that has, with nothing run, has one of zero height on the
  * baseline, and the text alternative says `0.0 km run`.
  */
-export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
+export function PlanVolume({ weeks, runsNote, moment }: PlanVolumeProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const hoverAt = useSvgHover()
   if (weeks.length === 0) return <Absent reason="This plan has no weeks to chart." />
@@ -114,6 +105,7 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
   const height = PLAN_CHART_HEIGHT_PX
   const plot = plotBox(width, height)
   const showRuns = runsNote === null
+  const note = settledText(runsNote)
   const largest = Math.max(...weeks.map((w) => Math.max(w.plannedM, showRuns ? (w.runM ?? 0) : 0)))
   const ladder = distanceLadder(largest)
   const y = linearScale(ladder.min, ladder.max, plot.bottom, plot.top)
@@ -131,16 +123,38 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
   )
   const hovered = hover === null ? undefined : weeks[hover.index]
 
-  const label = ['Weekly distance, planned against run.', runsNote ?? '', ...described].filter((s) => s !== '').join(' ')
+  const label = ['Weekly distance, planned against run.', runsNote?.text ?? '', ...described].filter((s) => s !== '').join(' ')
 
   return (
     <div className={styles.chart} data-chart="">
-      <PlanChartStats stats={volumeStats(weeks, showRuns)} />
+      <PlanChartStats
+        {...withPlanned(
+          weekStat(
+            moment,
+            weeks.map((w) => ({ start: w.startDate, planned: w.plannedM, run: w.runM })),
+            km,
+            'km',
+            runsNote,
+            'distance',
+          ),
+          plannedLine(weeks.map((w) => w.plannedM), km, 'km'),
+        )}
+      />
+      <ul className={styles.key} aria-hidden="true" data-part="key">
+        <li>
+          <span className={`${styles.swatch} ${styles.swatchPlanned}`} />
+          Planned
+        </li>
+        <li>
+          <span className={`${styles.swatch} ${styles.swatchRun}`} />
+          Run
+        </li>
+      </ul>
       {/* The status line rides with the plot, in the card's plot row. */}
       <div className={styles.body} data-part="panel">
-      {runsNote !== null && (
+      {note !== null && (
         <p className={styles.note} role="status">
-          {runsNote}
+          {note}
         </p>
       )}
       <div className={styles.panel} ref={panelRef} {...panelProps}>
@@ -192,6 +206,7 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
           })}
           {hoverX !== null && <ReadoutGuide x={hoverX} top={plot.top} bottom={plot.bottom} />}
         </svg>
+        <PlotLoading statuses={[runsNote]} />
         {hover !== null && hovered !== undefined && (
           <ChartReadout
             heading={planWeekHeading(hover.index + 1, calendarDayOfDate(hovered.startDate))}
@@ -203,16 +218,6 @@ export function PlanVolume({ weeks, runsNote }: PlanVolumeProps) {
         )}
       </div>
       </div>
-      <ul className={styles.key} aria-hidden="true" data-part="key">
-        <li>
-          <span className={`${styles.swatch} ${styles.swatchPlanned}`} />
-          Planned
-        </li>
-        <li>
-          <span className={`${styles.swatch} ${styles.swatchRun}`} />
-          Run
-        </li>
-      </ul>
     </div>
   )
 }

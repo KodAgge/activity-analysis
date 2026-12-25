@@ -115,6 +115,7 @@ function streamsFixture(overrides: Partial<Streams> = {}): Streams {
     distance_m: t.map((ti) => ti * 3),
     speed_mps: t.map(() => 3),
     hr_bpm: t.map(() => 160),
+    hr_recorded_bpm: t.map(() => 160),
     cadence_spm: t.map(() => 170),
     altitude_m: t.map(() => 10),
     lat_deg: t.map((ti) => 57.75 + ti * 0.001),
@@ -138,7 +139,7 @@ function mockApi(opts: MockOpts = {}) {
       return Promise.resolve(opts.streams ?? jsonResult(streamsFixture()))
     }
     if (path === '/api/basemap') {
-      return Promise.resolve(jsonResult(opts.basemap ?? { areas: [], attribution: 'attr' }))
+      return Promise.resolve(jsonResult(opts.basemap ?? { areas: [], attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'] }))
     }
     return Promise.resolve(jsonResult(healthFixture()))
   })
@@ -164,9 +165,9 @@ function renderRouteAt(routeId: string, before: string[] = []) {
   return testRouter
 }
 
-function lastScatter(): ProgressionScatterProps {
+function lastScatter(): Extract<ProgressionScatterProps, { kind: 'route' }> {
   const props = scatterCalls.at(-1)
-  if (props === undefined) throw new Error('the scatter was never drawn')
+  if (props?.kind !== 'route') throw new Error('the scatter was never drawn')
   return props
 }
 
@@ -180,7 +181,7 @@ describe('RouteDetail', () => {
     mockApi()
     renderRouteAt(ROUTE_ID)
 
-    const title = await screen.findByRole('heading', { level: 1 })
+    const title = await screen.findByRole('heading', { level: 1, name: /km/ })
     expect(title).toHaveTextContent('Jönköping 7.4 km')
     const byline = screen.getByText('3 runs')
     expect(precedes(title, byline)).toBe(true)
@@ -192,7 +193,7 @@ describe('RouteDetail', () => {
     mockApi()
     renderRouteAt(ROUTE_ID)
 
-    await screen.findByRole('heading', { level: 1 })
+    await screen.findByRole('heading', { level: 1, name: /km/ })
     expect(vi.mocked(api.GET)).toHaveBeenCalledWith('/api/routes/{route_id}', {
       params: { path: { route_id: ROUTE_ID } },
     })
@@ -228,8 +229,8 @@ describe('RouteDetail', () => {
     renderRouteAt(ROUTE_ID)
 
     await screen.findByTestId('scatter')
-    expect(screen.getByText(/Pace per km\. Faster is lower/)).toHaveTextContent(
-      'Pace per km. Faster is lower, so improvement descends. 3 runs, 2 eligible, 2 records.',
+    expect(screen.getByText(/Pace per km, fastest/)).toHaveTextContent(
+      'Pace per km, fastest at the top. 3 runs, 2 eligible, 2 records.',
     )
   })
 
@@ -267,7 +268,7 @@ describe('RouteDetail', () => {
   })
 
   it('draws the map under the trace when a fetched area covers it', async () => {
-    mockApi({ basemap: { areas: [{ id: 'sthlm', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr' } })
+    mockApi({ basemap: { areas: [{ id: 'sthlm', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'] } })
     renderRouteAt(ROUTE_ID)
 
     expect(await screen.findByTestId('route-map-stub')).toHaveAttribute('data-area', 'sthlm')
@@ -303,7 +304,7 @@ describe('RouteDetail', () => {
 
     expect(await screen.findByText('Loading the route…')).toBeInTheDocument()
     expect(screen.queryByText('Loading the map…')).toBeNull()
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Route' })).toBeInTheDocument()
   })
 
   it('says the map is loading while the reference run is in flight', async () => {
@@ -336,7 +337,7 @@ describe('RouteDetail', () => {
     if (stat === null) throw new Error('the record stat has no wrapper')
     expect(within(stat).getByText(NO_VALUE)).toBeInTheDocument()
     expect(stat).not.toHaveTextContent(/\d{4}/)
-    expect(screen.getByText(/Pace per km\./)).toHaveTextContent('3 runs, 0 eligible, 0 records.')
+    expect(screen.getByText(/Pace per km/)).toHaveTextContent('3 runs, 0 eligible, 0 records.')
   })
 
   describe('the way back', () => {

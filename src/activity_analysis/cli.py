@@ -9,7 +9,7 @@ import time
 import webbrowser
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import pandas as pd
 import typer
@@ -56,6 +56,9 @@ from activity_analysis.store.writer import (
     read_athlete_details,
     read_profile_observations,
 )
+
+if TYPE_CHECKING:
+    from activity_analysis.api.routers.planner import Planner
 
 app = typer.Typer(help="Advanced training analysis for runners.", no_args_is_help=True)
 app.add_typer(plan_app, name="plan")
@@ -607,8 +610,12 @@ def openapi(root: RootOption = None) -> None:
     import json
 
     from activity_analysis.api.main import create_app
+    from activity_analysis.api.routers.planner import Planner
 
-    typer.echo(json.dumps(create_app(paths_from(root)).openapi(), indent=2))
+    # With the planner's routes, so the frontend's types cover the chat and
+    # the Accept and Reject buttons; building it reads no key.
+    paths = paths_from(root)
+    typer.echo(json.dumps(create_app(paths, planner=Planner(paths)).openapi(), indent=2))
 
 
 def _reaches_beyond_this_machine(host: str) -> bool:
@@ -632,19 +639,19 @@ def _reaches_beyond_this_machine(host: str) -> bool:
     return not addresses or not all(address.is_loopback for address in addresses)
 
 
-def _open_once_listening(host: str, port: int, *, timeout_s: float = 30.0) -> threading.Thread:
+def _open_once_listening(host: str, port: int) -> threading.Thread:
     """Open the app in the browser from a daemon thread, once ``port`` accepts a connection.
 
     Opened any earlier, the browser shows a connection error before the
     server is up, and someone who has just run the install script has no
     reason to think a reload would fix it. A wildcard bind is reached through
-    loopback. Gives up quietly after ``timeout_s``: the URL is printed anyway.
+    loopback. Gives up quietly after 30 seconds: the URL is printed anyway.
     """
     reach = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
     url = f"http://[{reach}]:{port}" if ":" in reach else f"http://{reach}:{port}"
 
     def wait_then_open() -> None:
-        deadline = time.monotonic() + timeout_s
+        deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
             try:
                 with socket.create_connection((reach, port), timeout=1.0):
@@ -667,6 +674,17 @@ def serve(
     port: Annotated[int, typer.Option(help="Port to bind.")] = 8000,
     open_browser: Annotated[
         bool, typer.Option("--open", help="Open the app in the web browser once it is up.")
+    ] = False,
+    planner: Annotated[
+        bool,
+        typer.Option(
+            "--planner",
+            help=(
+                "Also serve the planning chat and the Plan view's Accept and Reject buttons, "
+                "which write plans and the athlete log and call the Claude API with the key "
+                "in ANTHROPIC_API_KEY, else ~/anthropic/key.txt."
+            ),
+        ),
     ] = False,
 ) -> None:
     """Serve the store over HTTP, with the web frontend when it is built."""
@@ -696,6 +714,22 @@ def serve(
             "Anyone who can reach this port can read the whole history, including the "
             "GPS traces of where the runs started from."
         )
+    chat: Planner | None = None
+    if planner:
+        from activity_analysis.api.routers.planner import Planner
+        from activity_analysis.planner.key import KeyUnavailable, read_key
+
+        chat = Planner(paths)
+        try:
+            read_key()
+            typer.echo("planner: on, so this server also writes plans and the athlete log")
+        except KeyUnavailable as error:
+            typer.echo(f"planner: on, but the chat cannot run until there is a key: {error}")
+        if _reaches_beyond_this_machine(host):
+            typer.echo(
+                "WARNING: the planner's routes have no authentication either, so anyone who "
+                "can reach this port can change the plans and spend on the Claude API key."
+            )
     if open_browser:
         _open_once_listening(host, port)
-    uvicorn.run(create_app(paths, frontend=build, host=host), host=host, port=port)
+    uvicorn.run(create_app(paths, frontend=build, host=host, planner=chat), host=host, port=port)

@@ -1,31 +1,35 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import uPlot from 'uplot'
+import type uPlot from 'uplot'
 import type { components } from '../api/schema'
-import { calendarDayOfDate, dayCount, dayMonthLabel, distance, formLabel, loadLabel, perDayAsWeekly } from '../format'
+import { calendarDayLabel, calendarDayOfDate, dayCount, dayMonthLabel, formLabel, loadLabel, perDayAsWeekly } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { entriesOn, entryLabel, entryMarks, STATUS_LABEL, statusesPresent, type BodyEntry, type EntryStatus } from './athleteLogMarks'
 import { fillBarPath } from './barPath'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
-import { bandRange, dateAxisSplits, dateTickLabels, indicesWithin } from './trendChartMath'
+import { bandRange, dateTickLabels, indicesWithin } from './trendChartMath'
 import {
   decayStart,
   HALF_WEEK_DAYS,
   isDecayedWeek,
+  loadAxisSplits,
   loadPlot,
   loadScales,
   loadXRange,
+  otherTrimp,
   readingAt,
   type LoadReading,
 } from './trainingLoadMath'
+import { PlotLoading } from './PlotLoading'
 import { UPlot } from './UPlot'
 import { barGeometry, bucketHeading, clampReadoutLeft } from './volumeBarsMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './TrainingLoadChart.module.css'
 
 type LoadDay = components['schemas']['LoadDay']
 type LoadWeek = components['schemas']['LoadWeek']
 
 export interface TrainingLoadChartProps {
-  /** The daily series, for the 7-day distance line and the readout's day. */
+  /** The daily series: the days the x axis spans, the decayed ones among them, and the readout's day. */
   days: LoadDay[]
   /** The weekly series: TRIMP bars, fitness and fatigue lines, and form. */
   weeks: LoadWeek[]
@@ -34,7 +38,7 @@ export interface TrainingLoadChartProps {
   /** The local calendar date, `YYYY-MM-DD`: only the week holding it reads `so far`. */
   today: string
   /**
-   * The last loaded run's day, the payload's `measured_through`. The days
+   * The last loaded session's day, the payload's `measured_through`. The days
    * after it are drawn dashed over a shaded band, since they assume no
    * training. Null on an empty store.
    */
@@ -44,15 +48,22 @@ export interface TrainingLoadChartProps {
    * Each day holding one is marked, so the weeks before it can be read.
    */
   entries?: readonly BodyEntry[]
+  /**
+   * The statuses whose key entries' room is held, unseen, while the load or
+   * the entries are on their way, so the key does not grow when they arrive.
+   */
+  awaitedStatuses?: readonly EntryStatus[]
+  /** What the chart is waiting for: the key and an empty panel at its height, under this line. */
+  loading?: string
 }
 
 /**
  * The placeholder canvas height in CSS pixels, used only until `UPlot.tsx`
- * measures the box `--chart-load-height` in `theme/tokens.css` sizes; the
+ * measures the box `TrainingLoadChart.module.css` sizes; the
  * canvas is then built and resized at the box's own height.
  * `web/tests/phase4.spec.ts` checks in a browser that the canvas fills the box.
  */
-const TRAINING_LOAD_HEIGHT_PX = 288
+const TRAINING_LOAD_HEIGHT_PX = CHART_HEIGHT_PX.hero
 
 /**
  * The two panels on one plot, as fractions of its height from the bottom:
@@ -76,6 +87,11 @@ const LINE_WIDTH_PX = 1.8
  */
 const BAR_ALPHA = 0.5
 
+/** The part of a bar that is other cardio, in the colour the calendar draws other sports in. */
+const OTHER_CARDIO_TOKEN = '--other-cardio'
+/** Between a bar's two parts, so they read apart without colour. */
+const STACK_GAP_PX = 1.5
+
 /** Bar geometry in CSS pixels, `VolumeBars`' own: a week is one slot. */
 const BAR_WIDTH_FACTOR = 0.62
 const BAR_MAX_WIDTH_PX = 48
@@ -93,13 +109,10 @@ const AXIS_FONT = `${String(AXIS_FONT_PX)}px ${AXIS_FONT_FAMILY}`
 const AXIS_LABEL_HALF_PX = 8
 
 /**
- * The left label column, for the TRIMP ladder and the form ladder under it.
- * The widest rung is a four-digit TRIMP, about 26 CSS px at 11 px.
+ * The right label column, for the TRIMP ladder and the form ladder under it.
+ * The widest rung is a four-digit TRIMP, `1,000`, at most 31 CSS px at 11 px.
  */
-const LEFT_AXIS_SIZE_PX = 34
-
-/** The right label column, for the distance ladder: `100 km` is about 38 CSS px. */
-const RIGHT_AXIS_SIZE_PX = 44
+const LOAD_AXIS_SIZE_PX = 34
 
 /** One line of date labels under the plot. */
 const X_AXIS_SIZE_PX = 22
@@ -112,47 +125,25 @@ const X_AXIS_SIZE_PX = 22
 const CAPTION_LIFT_PX = 16
 
 /**
- * The distance line's tone. Drawn at the lines' one width, which the page's
- * legends pin, but quieter and before the two weekly lines: it is daily and
- * moves on every run, and at full strength on a phone plot it hid the
- * fatigue line beneath it.
- */
-const DISTANCE_ALPHA = 0.7
-
-/**
- * The 7-day distance holds its value until the next day's, since it changes
- * only on the day a run enters or leaves the seven days. Built once: the
- * builder is a factory uPlot calls per draw.
- */
-const STEPPED = uPlot.paths.stepped?.({ align: 1 })
-
-/**
  * The decayed lines' dash, in CSS pixels: the same colours as the measured
  * lines, so each reads as the continuation of its own, and broken, so it
  * does not read as measured.
  */
 const DECAYED_DASH_PX = [4, 4]
 
-/**
- * The series in the key's order, slot order: the bars, then the lines.
- * uPlot draws them in another, which is also the data rows' order: the
- * bars, the distance line, so it passes under the two weekly lines, then
- * fitness, fatigue and form. See `options.series` and `data`.
- */
+/** The series in the key's order, which is uPlot's drawing order and the data rows' too: the bars, then the lines. */
 const SERIES = [
-  { label: 'TRIMP per week', key: 'TRIMP per week', slot: 1 },
-  { label: 'Fitness (CTL) × 7', key: 'Fitness (CTL) × 7', slot: 2 },
-  { label: 'Fatigue (ATL) × 7', key: 'Fatigue (ATL) × 7', slot: 3 },
-  { label: '7-day distance', key: '7-day distance (right)', slot: 4 },
+  { label: 'TRIMP per week', key: 'Runs, TRIMP per week', slot: 1 },
+  { label: 'Fitness (CTL) × 7', slot: 2 },
+  { label: 'Fatigue (ATL) × 7', slot: 3 },
   { label: 'Form', key: 'Form (below)', slot: 5 },
 ] as const
 
-/** The decayed lines, in the data rows after the five measured ones; see `data`. */
+/** The decayed lines, in the data rows after the four measured ones; see `data`. */
 const DECAYED_SERIES = [
-  { label: '7-day distance, no run loaded', slot: 4, scale: 'km' },
-  { label: 'Fitness (CTL) × 7, no run loaded', slot: 2, scale: 'y' },
-  { label: 'Fatigue (ATL) × 7, no run loaded', slot: 3, scale: 'y' },
-  { label: 'Form, no run loaded', slot: 5, scale: 'form' },
+  { label: 'Fitness (CTL) × 7, nothing loaded', slot: 2, scale: 'y' },
+  { label: 'Fatigue (ATL) × 7, nothing loaded', slot: 3, scale: 'y' },
+  { label: 'Form, nothing loaded', slot: 5, scale: 'form' },
 ] as const
 
 /**
@@ -172,12 +163,29 @@ const MARK_FILLED: Record<EntryStatus, boolean> = { injury: true, niggle: false,
 const MARK_RADIUS_PX = 3.5
 const MARK_LINE_WIDTH_PX = 1
 
-/** The readout's heading: the week, `so far` while it holds today, and its days when it is otherwise short. */
-function readoutHeading(reading: LoadReading & { week: LoadWeek }): string {
+/** A key entry's room, laid out but neither seen nor read. */
+const HELD_ROOM = { visibility: 'hidden' } as const
+
+const NO_STATUSES: readonly EntryStatus[] = []
+
+/**
+ * The readout's heading: the week, `so far` while it holds today, and its
+ * days when it is otherwise short, or the day itself where no week is served,
+ * as before the first Monday of a period.
+ */
+function readoutHeading(reading: LoadReading): string {
+  if (reading.week === undefined) return calendarDayLabel(reading.dayNumber)
   const heading = bucketHeading('week', reading.week.week_start)
   if (reading.weekInProgress) return `${heading}, so far`
   if (reading.week.days < 7) return `${heading}, ${dayCount(reading.week.days)}`
   return heading
+}
+
+/** What the readout gives: the week's stored figures, or the day's where no week is served. */
+function readoutFigures({ week, day }: LoadReading):
+  Pick<LoadDay, 'trimp' | 'trimp_running' | 'ctl' | 'atl' | 'form'> | undefined {
+  if (week === undefined) return day
+  return { trimp: week.trimp, trimp_running: week.trimp_running, ctl: week.ctl_mean, atl: week.atl_mean, form: week.form_mean }
 }
 
 /** uPlot's `points.filter` for a line: the one point of a line that has exactly one, since uPlot draws no path through it. */
@@ -193,36 +201,28 @@ interface HoverState {
 }
 
 /**
- * The Trends view's training load: weekly heart-rate TRIMP as bars, with
+ * The Trends view's training load: weekly heart-rate TRIMP as bars, the
+ * runs' part under the other cardio's, with
  * fitness (CTL) and fatigue (ATL) as weekly means times seven on the bars'
- * own ladder, the running distance over the 7 days ending each day as a line
- * on a right-hand ladder, and the weekly mean of form in a short panel
- * below on the same date axis, with a zero line.
+ * own ladder, and the weekly mean of form in a short panel below on the same
+ * date axis, with a zero line.
  *
  * Every value is a stored column from `GET /api/training-load`; the times
  * seven is `format.perDayAsWeekly`, a unit change from per day to per week.
  *
- * **The days after the last loaded run are drawn apart.** The endpoint
+ * **The days after the last loaded session are drawn apart.** The endpoint
  * serves them `decayed`, the last stored day's values carried with no
  * training through today. They sit over a shaded band, their lines are
  * dashed in the measured lines' colours, the key names them, and the
- * readout says from which day they assume no training: a run since then
+ * readout says from which day they assume no training: a session since then
  * that is not loaded leaves fatigue understated, so they must never read
  * as measured.
- *
- * **Two ladders, one grid.** The TRIMP ladder is on the left and the
- * distance ladder on the right, both three rungs from zero
- * (`trainingLoadMath.loadScales`), so the rules uPlot draws for the TRIMP
- * ladder are the distance ladder's too, and the plot carries one grid. It
- * is the one chart on the page with a ladder on the left, because it is the
- * one with two quantities on one plot; the left column is the narrowest that
- * holds a four-digit TRIMP.
  *
  * The bars are drawn by hand in a `drawAxes` hook, after uPlot's grid and
  * before its series, so the lines pass over them, with `VolumeBars`' own
  * geometry and path. The form panel's ladder and zero line are drawn there
  * too, since uPlot has one axis column a side and the form ladder shares the
- * left one with TRIMP's.
+ * right one with TRIMP's.
  *
  * The legend and hover readout are HTML outside and absolutely inside the
  * chart's box, for the reason `UPlot.tsx` documents: nothing may add
@@ -235,6 +235,8 @@ export function TrainingLoadChart({
   today,
   measuredThrough,
   entries = [],
+  awaitedStatuses = NO_STATUSES,
+  loading,
 }: TrainingLoadChartProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
   const readoutRef = useRef<HTMLDivElement | null>(null)
@@ -251,11 +253,9 @@ export function TrainingLoadChart({
       [
         plot.x,
         plot.trimp,
-        plot.distance,
         plot.fitness,
         plot.fatigue,
         plot.form,
-        plot.distanceDecayed,
         plot.fitnessDecayed,
         plot.fatigueDecayed,
         plot.formDecayed,
@@ -263,19 +263,20 @@ export function TrainingLoadChart({
     [plot],
   )
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     const grid = cssVar('--chart-rule')
     const colours = SERIES.map((s) => cssVar(`--series-${String(s.slot)}`))
     const barColour = colours[0] ?? ''
+    const otherColour = cssVar(OTHER_CARDIO_TOKEN)
     // A surface token, the tone `ZoneBar` and `RowList` fill with: quieter
     // than the chart's rules, so it shades the days rather than framing them.
     const decayBand = cssVar('--grid')
-    const page = cssVar('--page')
     const markTone = Object.fromEntries(
       Object.entries(MARK_TONE).map(([status, token]) => [status, cssVar(token)]),
     ) as Record<EntryStatus, string>
-    const { load, distance: distanceScale, form } = scales
+    const { load, form } = scales
 
     const line = (i: number, scale: string): uPlot.Series => {
       const stroke = colours[i] ?? ''
@@ -298,7 +299,6 @@ export function TrainingLoadChart({
       scales: {
         x: { time: false, range: () => xRange },
         y: { range: () => bandRange(load, LOAD_BAND.from, LOAD_BAND.to) },
-        km: { range: () => bandRange(distanceScale, LOAD_BAND.from, LOAD_BAND.to) },
         form: { range: () => bandRange(form, FORM_BAND.from, FORM_BAND.to) },
       },
       series: [
@@ -312,10 +312,9 @@ export function TrainingLoadChart({
           paths: () => null,
           points: { show: false },
         },
-        { ...line(3, 'km'), alpha: DISTANCE_ALPHA, ...(STEPPED === undefined ? {} : { paths: STEPPED }) },
         line(1, 'y'),
         line(2, 'y'),
-        line(4, 'form'),
+        line(3, 'form'),
         // The decayed days, dashed in their measured line's colour.
         ...DECAYED_SERIES.map((d): uPlot.Series => {
           const stroke = cssVar(`--series-${String(d.slot)}`)
@@ -325,7 +324,6 @@ export function TrainingLoadChart({
             stroke,
             width: LINE_WIDTH_PX,
             dash: DECAYED_DASH_PX,
-            ...(d.scale === 'km' ? { alpha: DISTANCE_ALPHA, ...(STEPPED === undefined ? {} : { paths: STEPPED }) } : {}),
             points: { show: false, filter: lonePoint, stroke, fill: stroke },
           }
         }),
@@ -340,18 +338,17 @@ export function TrainingLoadChart({
           ticks: { show: false },
           border: { show: false },
           splits: (u, _axisIdx, scaleMin, scaleMax) =>
-            dateAxisSplits(scaleMin, scaleMax, u.bbox.width / cssPixelRatio()),
+            loadAxisSplits(scaleMin, scaleMax, u.bbox.width / cssPixelRatio()),
           values: (_u, splits) => dateTickLabels(splits),
         },
         {
-          // The TRIMP ladder, left-aligned on the page gutter. Its rules are
-          // the plot's only grid, and the distance ladder's rungs sit on them.
+          // The TRIMP ladder, right-aligned on the card's text edge.
           scale: 'y',
-          side: 3,
+          side: 1,
           stroke: inkDim,
           font: AXIS_FONT,
-          size: LEFT_AXIS_SIZE_PX,
-          align: 1,
+          size: LOAD_AXIS_SIZE_PX,
+          align: 2,
           alignTo: 2,
           gap: 0,
           grid: { stroke: grid, width: RULE_WIDTH_PX },
@@ -359,21 +356,6 @@ export function TrainingLoadChart({
           border: { show: false },
           splits: () => load.splits,
           values: (_u, splits) => splits.map((s) => loadLabel(s)),
-        },
-        {
-          scale: 'km',
-          side: 1,
-          stroke: inkDim,
-          font: AXIS_FONT,
-          size: RIGHT_AXIS_SIZE_PX,
-          align: 2,
-          alignTo: 2,
-          gap: 0,
-          grid: { show: false },
-          ticks: { show: false },
-          border: { show: false },
-          splits: () => distanceScale.splits,
-          values: (_u, splits) => splits.map((s) => distance(s, 0)),
         },
       ],
       hooks: {
@@ -401,7 +383,6 @@ export function TrainingLoadChart({
             // The bars: one week a slot, centred on its Thursday.
             const baselineY = u.valToPos(0, 'y', true)
             ctx.globalAlpha = BAR_ALPHA
-            ctx.fillStyle = barColour
             for (let k = 0; k < xs.length; k += 1) {
               const value = trimp[k]
               const x = xs[k]
@@ -416,7 +397,23 @@ export function TrainingLoadChart({
                 minHeightPx: BAR_MIN_HEIGHT_PX * ratio,
                 radiusFactor: BAR_RADIUS_FACTOR,
               })
-              if (bar !== null) fillBarPath(ctx, bar)
+              if (bar === null) continue
+              // One bar, clipped into its two parts, so its shape is the total's.
+              const other = plot.other[k] ?? 0
+              const splitY = other > 0 ? u.valToPos(value - other, 'y', true) : bar.y
+              const part = (top: number, bottom: number, colour: string) => {
+                if (bottom <= top) return
+                ctx.save()
+                ctx.beginPath()
+                ctx.rect(bar.x, top, bar.width, bottom - top)
+                ctx.clip()
+                ctx.fillStyle = colour
+                fillBarPath(ctx, bar)
+                ctx.restore()
+              }
+              const foot = bar.y + bar.height
+              part(bar.y, Math.min(splitY, foot), otherColour)
+              part(other > 0 ? splitY + STACK_GAP_PX * ratio : bar.y, foot, barColour)
             }
             ctx.globalAlpha = 1
             // The load panel's zero rule again, over the bars that sit on it.
@@ -439,7 +436,7 @@ export function TrainingLoadChart({
               ctx.stroke()
               ctx.beginPath()
               ctx.arc(x, discY, radius, 0, 2 * Math.PI)
-              ctx.fillStyle = MARK_FILLED[mark.status] ? tone : page
+              ctx.fillStyle = MARK_FILLED[mark.status] ? tone : cssVar('--surface', u.root)
               ctx.fill()
               ctx.stroke()
             }
@@ -447,14 +444,14 @@ export function TrainingLoadChart({
 
             // The form panel: its rungs as rules, zero in the dim ink so the
             // line's side of it reads, and its ladder and caption in the
-            // left column uPlot gave the TRIMP ladder.
+            // right column uPlot gave the TRIMP ladder.
             ctx.save()
             ctx.lineWidth = ruleWidth
             ctx.setLineDash([])
             ctx.font = `${String(Math.round(AXIS_FONT_PX * ratio))}px ${AXIS_FONT_FAMILY}`
-            ctx.textAlign = 'left'
+            ctx.textAlign = 'right'
             ctx.textBaseline = 'middle'
-            const labelX = u.bbox.left - LEFT_AXIS_SIZE_PX * ratio
+            const labelX = u.bbox.left + u.bbox.width + LOAD_AXIS_SIZE_PX * ratio
             for (const tick of form.splits) {
               const y = Math.round(u.valToPos(tick, 'form', true)) + 0.5 * ratio
               ctx.strokeStyle = tick === 0 ? inkDim : grid
@@ -483,10 +480,11 @@ export function TrainingLoadChart({
         ],
       },
     }
-  }, [scales, xRange, decayFrom, marks])
+  }, [plot, cssVar, scales, xRange, decayFrom, marks])
 
   const hoveredX = hover === null ? undefined : plot.x[hover.index]
   const reading = hoveredX === undefined ? undefined : readingAt(days, weeks, hoveredX, today)
+  const figures = reading === undefined ? undefined : readoutFigures(reading)
   const hoveredEntries = reading?.day === undefined ? [] : entriesOn(entries, reading.day.local_date)
 
   useLayoutEffect(() => {
@@ -499,10 +497,10 @@ export function TrainingLoadChart({
   return (
     <div className={styles.wrap}>
       <ul className={styles.legend} aria-label={`${ariaLabel} legend`}>
-        {SERIES.map((s, i) => {
+        {SERIES.flatMap((s, i) => {
           const colour = `var(--series-${String(s.slot)})`
-          return (
-            <li key={s.key} className={styles.legendItem}>
+          const item = (
+            <li key={s.label} className={styles.legendItem}>
               {i === 0 ? (
                 <span aria-hidden="true" className={styles.swatchBar} style={{ background: colour }} />
               ) : (
@@ -512,14 +510,23 @@ export function TrainingLoadChart({
                   style={{ borderTopColor: colour, borderTopWidth: `${String(LINE_WIDTH_PX)}px` }}
                 />
               )}
-              {s.key}
+              {'key' in s ? s.key : s.label}
             </li>
           )
+          if (i > 0) return [item]
+          // Always there, so the key keeps its height when the load arrives.
+          return [
+            item,
+            <li key="other" className={styles.legendItem}>
+              <span aria-hidden="true" className={styles.swatchBar} style={{ background: `var(${OTHER_CARDIO_TOKEN})` }} />
+              Other cardio
+            </li>,
+          ]
         })}
-        {decayFrom !== undefined && (
-          <li className={styles.legendItem}>
+        {(decayFrom !== undefined || loading !== undefined) && (
+          <li className={styles.legendItem} {...(decayFrom === undefined ? { style: HELD_ROOM } : {})}>
             <span aria-hidden="true" className={styles.swatchDecayed} />
-            No run loaded, assumes no training
+            Nothing loaded, assumes no training
           </li>
         )}
         {markedStatuses.map((status) => (
@@ -528,10 +535,20 @@ export function TrainingLoadChart({
             {STATUS_LABEL[status]} logged
           </li>
         ))}
+        {awaitedStatuses.map((status) => (
+          <li key={status} className={styles.legendItem} style={HELD_ROOM}>
+            <span aria-hidden="true" className={styles.swatchMark} />
+            {STATUS_LABEL[status]} logged
+          </li>
+        ))}
       </ul>
-      <div className={styles.chart} role="img" aria-label={ariaLabel}>
-        <UPlot data={data} options={options} />
-        {hover !== null && reading !== undefined && (
+      <div className={styles.chart} {...(loading === undefined ? { role: 'img', 'aria-label': ariaLabel } : { 'data-loading': 'true' })}>
+        {loading === undefined ? (
+          <UPlot data={data} options={options} />
+        ) : (
+          <PlotLoading statuses={[{ text: loading, loading: true }]} />
+        )}
+        {hover !== null && reading !== undefined && figures !== undefined && (
           <div
             ref={readoutRef}
             className={styles.readout}
@@ -540,33 +557,29 @@ export function TrainingLoadChart({
             aria-hidden="true"
             data-testid="load-readout"
           >
-            {reading.week !== undefined && (
-              <>
-                <p className={styles.readoutWhen}>{readoutHeading({ ...reading, week: reading.week })}</p>
-                <p className={styles.readoutRow}>
-                  <span>TRIMP</span>
-                  <span className={styles.readoutValue}>{loadLabel(reading.week.trimp)}</span>
-                </p>
-                <p className={styles.readoutRow}>
-                  <span>Fitness × 7</span>
-                  <span className={styles.readoutValue}>{loadLabel(perDayAsWeekly(reading.week.ctl_mean))}</span>
-                </p>
-                <p className={styles.readoutRow}>
-                  <span>Fatigue × 7</span>
-                  <span className={styles.readoutValue}>{loadLabel(perDayAsWeekly(reading.week.atl_mean))}</span>
-                </p>
-                <p className={styles.readoutRow}>
-                  <span>Form</span>
-                  <span className={styles.readoutValue}>{formLabel(reading.week.form_mean)}</span>
-                </p>
-              </>
-            )}
-            {reading.day !== undefined && (
+            <p className={styles.readoutWhen}>{readoutHeading(reading)}</p>
+            <p className={styles.readoutRow}>
+              <span>TRIMP</span>
+              <span className={styles.readoutValue}>{loadLabel(figures.trimp)}</span>
+            </p>
+            {(otherTrimp(figures) ?? 0) > 0 && (
               <p className={styles.readoutRow}>
-                <span>7 days to {dayMonthLabel(calendarDayOfDate(reading.day.local_date))}</span>
-                <span className={styles.readoutValue}>{distance(reading.day.distance_7d_m, 1)}</span>
+                <span>Of it other cardio</span>
+                <span className={styles.readoutValue}>{loadLabel(otherTrimp(figures) ?? 0)}</span>
               </p>
             )}
+            <p className={styles.readoutRow}>
+              <span>Fitness × 7</span>
+              <span className={styles.readoutValue}>{loadLabel(perDayAsWeekly(figures.ctl))}</span>
+            </p>
+            <p className={styles.readoutRow}>
+              <span>Fatigue × 7</span>
+              <span className={styles.readoutValue}>{loadLabel(perDayAsWeekly(figures.atl))}</span>
+            </p>
+            <p className={styles.readoutRow}>
+              <span>Form</span>
+              <span className={styles.readoutValue}>{formLabel(figures.form)}</span>
+            </p>
             {measuredThrough !== null &&
               (reading.day?.decayed === true || (reading.week !== undefined && isDecayedWeek(reading.week))) && (
                 <p className={styles.readoutDecayed}>

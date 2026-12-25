@@ -1,6 +1,6 @@
 [project]
 name = "activity-analysis"
-version = "0.7.0"
+version = "0.8.0"
 description = "Advanced training analysis for runners"
 readme = "README.md"
 license = "MIT"
@@ -42,6 +42,7 @@ dependencies = [
     "fastapi>=0.141.1",
     "uvicorn>=0.52.4",
     "shapely>=2.1.2",
+    "anthropic>=2.20.0",
 ]
 
 [project.urls]
@@ -60,6 +61,7 @@ dev = [
     "pandas-stubs",
     "httpx2>=2.12.0",
     "types-shapely>=2.1.0.20260728",
+    "pytest-xdist>=3.9.0",
 ]
 
 [build-system]
@@ -72,10 +74,20 @@ build-backend = "hatchling.build"
 packages = ["src/activity_analysis"]
 
 # The Python package and the built frontend, which the hook below adds as
-# web/dist. Not the frontend's sources, the fixtures or the docs: a wheel built
-# from this sdist needs only the build.
+# web/dist, and the reference documents the planning chat serves. Not the
+# frontend's sources, the fixtures or the other docs: a wheel built from this
+# sdist needs only these. hatch_build.py's REFERENCE_DOCUMENTS lists the same.
 [tool.hatch.build.targets.sdist]
-only-include = ["src", "hatch_build.py", "README.md"]
+only-include = [
+    "src",
+    "hatch_build.py",
+    "README.md",
+    "docs/reference/plans.md",
+    "docs/reference/math/threshold-and-load.md",
+    "docs/reference/math/predictions.md",
+    "docs/reference/math/single-run-spike.md",
+    "docs/reference/math/plan-projection.md",
+]
 
 # hatch_build.py: builds web/ into the package.
 [tool.hatch.build.hooks.custom]

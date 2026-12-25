@@ -11,13 +11,10 @@
  * 0.455 at the 412 px judging width, 1.36 on a 1088 px desktop column. An
  * 11 px axis label drew at 5 px on a phone. See `progressionMath.ts`.
  *
- * The height is `--chart-progression-height`, its own token rather than a
- * literal, for the reason `--chart-trend-height` is its own: the Overview's
- * chart is a different object and must not be dragged taller by this one.
- * That token carries the measurement - the short version is that one
- * *eligible* 5 km effort takes 2.5 times as long as the best, the axis stays
- * one continuous linear scale (`docs/reference/frontend.md`), and pixels
- * are therefore the only honest lever on the squeeze that leaves.
+ * The height is `--chart-hero`: one *eligible* 5 km effort takes 2.5 times
+ * as long as the best, the axis stays one continuous linear scale
+ * (`docs/reference/frontend.md`), and pixels are therefore the only honest
+ * lever on the squeeze that leaves.
  *
  * `position: relative` is what the hover readout is positioned against,
  * and this element's own `clientWidth` and `clientHeight` are the outer
@@ -27,7 +24,7 @@
 .wrap {
   position: relative;
   width: 100%;
-  height: var(--chart-progression-height);
+  height: var(--chart-hero);
 }
 
 .svg {
@@ -52,33 +49,24 @@
  * Sans rather than the mono face this used to be set in: nothing numeric
  * anywhere in the six reference screenshots is monospaced, and
  * `charts/VolumeBars.tsx` already draws its own ladder in the sans at
- * `--text-caption`. `tabular-nums` is what a column of times still needs,
- * and this face carries it.
+ * `--text-caption`. A column of times still needs equal-width digits.
  */
 .axisLabel {
   fill: var(--ink-dim);
-  font-family: inherit;
   font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
 }
 
 /*
- * `SLOWER` above the ladder and `FASTER` below it: the only thing on the
- * panel that says which way is an improvement, on an axis where a faster
- * effort sits *lower*.
- *
- * They are deliberately not a matched pair. `FASTER` is set in full ink at
- * the bold weight and `SLOWER` in dim grey at the regular one, so the end
- * of the axis that matters is also the heavier mark - a reader who takes in
- * one word takes in the right one. Uppercase and tracked, which is the
- * treatment the reference gives its own axis eyebrows ("JUL AUG SEP") and
- * its uppercase section bands.
+ * `Faster` above the ladder and `Slower` below it, deliberately not a
+ * matched pair: `Faster` in full ink at the bold weight and `Slower` in dim
+ * grey at the regular one, so the end of the axis that matters is also the
+ * heavier mark.
  */
 .directionSlower,
 .directionFaster {
   font-family: inherit;
   font-size: var(--text-caption);
-  letter-spacing: 0.08em;
 }
 
 .directionSlower {
@@ -245,27 +233,15 @@
   overflow: visible;
 }
 
-/*
- * A route chart's direction key, under the panel. It repeats the view's own
- * legend treatment (`views/Progression.module.css`'s `.legend` and
- * `.legendItem`) so the two keys read as one kind of object when a view
- * sets them together.
- */
+/* A route chart's direction key, over the panel: the view's own key's
+   treatment, so the two read as one kind of object. */
 .directionKey {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin: var(--space-3) 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
+  composes: legend from './chartKey.module.css';
+  margin: 0 0 var(--space-3);
 }
 
 .directionKeyItem {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
+  composes: legendItem from './chartKey.module.css';
 }
 
 /*
@@ -282,7 +258,8 @@
 }
 
 /*
- * Its label sits alone on the panel, so proportional figures: tabular ones
+ * Its label, haloed in the panel's ground where a line passes behind it. It
+ * sits alone on the panel, so proportional figures: tabular ones
  * set `60%` with a figure-width gap, see "Stat and StatGroup" in
  * docs/reference/frontend.md.
  */
@@ -292,4 +269,8 @@
   font-size: var(--text-caption);
   font-variant-numeric: proportional-nums;
   pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3;
+  stroke-linejoin: round;
 }

@@ -19,13 +19,10 @@ export const NO_VALUE = '–'
  * answer, not a second answer.
  *
  * It exists because a stat display has to set the two parts as two
- * elements. The reference sets a unit at the value's own size and weight
- * (measured on three screenshots across two phones: the x-height to cap
- * ratio of "km"/"mi" against the digits beside them is 0.725 every time,
- * which is this face's own ratio, so same size), but it still has to be
- * its own box: the number carries `font-variant-numeric` and the unit must
- * not, and a single string cannot be split in a component - `src/format`
- * is the only place a displayed value may be composed or decomposed.
+ * elements, the number bold and the unit dim and smaller
+ * (`components/Stat`), and a single string cannot be split in a component -
+ * `src/format` is the only place a displayed value may be composed or
+ * decomposed.
  *
  * `unit` is null whenever there is nothing to qualify, which includes
  * every no-value case. That is the same rule the string formatters follow
@@ -41,7 +38,17 @@ export interface Measure {
 
 /** A `Measure` as the one string it reads as: `9.23 km`, or a bare `–`. */
 export function measureText(measure: Measure): string {
-  return measure.unit === null ? measure.value : `${measure.value} ${measure.unit}`
+  return measure.unit === null ? measure.value : `${measure.value}${unitText(measure.unit)}`
+}
+
+/** `Z3`, `Z3 or Z4`, `Z3, Z4 or Z5`. */
+export function orList(items: readonly string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`
+}
+
+/** A unit as it follows its number: `31.5 km` after a space, `4:30/km` and `77%` without one. */
+export function unitText(unit: string): string {
+  return unit.startsWith('/') || unit === '%' ? unit : ` ${unit}`
 }
 
 const SECONDS_PER_KM_AT_1_MPS = 1000
@@ -76,14 +83,12 @@ export function paceFromSpeed(speedMps: number | null): string {
 }
 
 /**
- * A pace held as seconds per kilometre, as a pace chart's axis holds it:
- * `4:30`, or `4:30/km` with `withUnit`. Through the speed it is the
- * reciprocal of, so it reads exactly as `paceFromSpeed` and `pace` do.
+ * A pace held as seconds per kilometre, `4:30/km`. Through the speed it is
+ * the reciprocal of, so it reads exactly as `pace` does.
  */
-export function paceOfSeconds(secondsPerKm: number, withUnit = false): string {
+export function paceOfSeconds(secondsPerKm: number): string {
   if (!Number.isFinite(secondsPerKm) || secondsPerKm <= 0) return NO_VALUE
-  const speed = speedFromPaceSeconds(secondsPerKm)
-  return withUnit ? pace(speed) : paceFromSpeed(speed)
+  return pace(speedFromPaceSeconds(secondsPerKm))
 }
 
 /**
@@ -97,8 +102,13 @@ export function paceOfSeconds(secondsPerKm: number, withUnit = false): string {
  * the others, used to do this composition themselves.
  */
 export function pace(speedMps: number | null): string {
+  return measureText(paceMeasure(speedMps))
+}
+
+/** The same pace as `pace`, with `/km` kept apart from the number. See `Measure`. */
+export function paceMeasure(speedMps: number | null): Measure {
   const value = paceFromSpeed(speedMps)
-  return value === NO_VALUE ? NO_VALUE : `${value}/km`
+  return { value, unit: value === NO_VALUE ? null : '/km' }
 }
 
 /** `h:mm:ss` above an hour, `m:ss` below it. Zero is a time, not an absence. */
@@ -193,19 +203,14 @@ export function squareKilometres(squareMetres: number): number {
  * Zero is a count and not an absence - a current streak of zero weeks is a
  * measured fact about a training history, which is why this takes a plain
  * `number` rather than a nullable one and never emits `NO_VALUE`.
- *
- * Here rather than in the component that shows it for the reason every
- * other formatter in this file is here: `components/StatRail.tsx` carried
- * its own `weeksLabel`, and a second screen wanting the same words is how
- * two spellings of one unit get into a product.
  */
 export function weeksMeasure(count: number): Measure {
   return { value: String(count), unit: count === 1 ? 'week' : 'weeks' }
 }
 
-/** A count of weeks as one string: `30 weeks`. */
-export function weeks(count: number): string {
-  return measureText(weeksMeasure(count))
+/** A whole number with its thousands marked, `6,206`: one spelling for counts, minutes and TRIMP. */
+export function wholeNumber(value: number): string {
+  return (Math.round(value) + 0).toLocaleString('en-GB')
 }
 
 /**
@@ -214,7 +219,7 @@ export function weeks(count: number): string {
  * three say the count the same way.
  */
 export function runCount(count: number): string {
-  return `${String(count)} ${count === 1 ? 'run' : 'runs'}`
+  return `${wholeNumber(count)} ${count === 1 ? 'run' : 'runs'}`
 }
 
 /**
@@ -262,8 +267,9 @@ export function metresLabel(metres: number): string {
  *
  * A run recorded without heart rate has none at all - 84 of the 307 real
  * runs on the store of 2026-09-12, the oldest year of the history, and none
- * of the 335 on 2026-10-16 - so the null branch here is a real case, not an
- * edge case to special-case away in whatever renders it.
+ * of the 335 on 2026-10-16 - and a run whose watch read most of it wrong has
+ * no average, so the null branch here is a real case, not an edge case to
+ * special-case away in whatever renders it.
  */
 export function heartRate(bpm: number | null): string {
   return measureText(heartRateMeasure(bpm))
@@ -293,8 +299,13 @@ export function cadenceMeasure(spm: number | null): Measure {
 
 /** Ascent in whole metres, or the no-value glyph. Null on a treadmill run: no GPS, so no ascent. */
 export function ascent(metres: number | null): string {
-  if (metres === null || !Number.isFinite(metres)) return NO_VALUE
-  return `${Math.round(metres)} m`
+  return measureText(ascentMeasure(metres))
+}
+
+/** The same climb as `ascent`, with `m` kept apart from the number. See `Measure`. */
+export function ascentMeasure(metres: number | null): Measure {
+  if (metres === null || !Number.isFinite(metres)) return { value: NO_VALUE, unit: null }
+  return { value: String(Math.round(metres)), unit: 'm' }
 }
 
 /**
@@ -313,10 +324,25 @@ export function ascentPerKm(metresPerKm: number | null): string {
 /**
  * A plain number to at most one decimal, with no trailing `.0`: `3`,
  * `2.5`. For a bar total or an axis rung whose unit is said elsewhere or
- * appended by the caller, such as the Distributions view's run counts.
+ * appended by the caller. A count is `wholeNumber`'s.
  */
 export function trimmedNumber(value: number): string {
   return String(Math.round(value * 10) / 10)
+}
+
+/**
+ * A change with its sign and which way it points: `+15%`, `-2.4 km`, and
+ * `No change` when it rounds to zero, so a drawn arrow never stands beside
+ * a `+0%`. The way is read from the rounded number for the same reason.
+ */
+export function signedAmount(
+  value: number,
+  digits: number,
+  unit: string,
+): { direction: 'up' | 'down' | 'level'; amount: string } {
+  const size = Math.abs(value).toFixed(digits)
+  if (Number(size) === 0) return { direction: 'level', amount: 'No change' }
+  return value < 0 ? { direction: 'down', amount: `-${size}${unit}` } : { direction: 'up', amount: `+${size}${unit}` }
 }
 
 /**
@@ -444,7 +470,7 @@ function getArrayElement<T>(arr: readonly T[], index: number): T {
  * `Tuesday 25 August 2026` - the local calendar day, written out, with no
  * time on it.
  *
- * Split out of `formatLocal` so a screen can set the day and the time as
+ * Apart from `localTimeLabel` so a screen can set the day and the time as
  * two different things: `views/ActivityDetail.tsx` gives the day to its
  * `<h1>` and puts the time in the quiet metadata line beneath, which is
  * the shape the reference screens use for a title over its own byline.
@@ -476,28 +502,17 @@ export function localTimeLabel(startTimeUtc: string, utcOffsetS: number | null):
 }
 
 /**
- * `Tuesday 25 August 2026 17:41`, or the same in UTC with a marker.
- *
- * The two halves above composed, rather than a third spelling of the same
- * stamp: one implementation per conversion is this module's whole contract.
- */
-export function formatLocal(startTimeUtc: string, utcOffsetS: number | null): string {
-  return `${localDateLabel(startTimeUtc, utcOffsetS)} ${localTimeLabel(startTimeUtc, utcOffsetS)}`
-}
-
-/**
  * `Wed 26 Aug 2026 20:21`, or the same in UTC with a marker.
  *
- * The list's date column, short. `formatLocal`'s full names make that
+ * The list's date column, short. Full weekday and month names make that
  * column's width swing between "Sunday 3 May" and "Wednesday 26 August",
  * so nothing lines up down the page however tabular the figures are; three
  * letters each and a zero-padded day make every stamp the same number of
  * characters, which is what makes a column of them scannable.
  *
  * Slices this module's own `WEEKDAYS`/`MONTHS` rather than reaching for
- * `Intl`, for the reason `shortCalendarDate` already records: `Intl`
- * output is not pinned across ICU versions, and a table gives the same
- * three letters on every machine this runs on.
+ * `Intl`: `Intl` output is not pinned across ICU versions, and a table
+ * gives the same three letters on every machine this runs on.
  *
  * The UTC marker survives the shortening. It has to: a GPX-sourced
  * activity records no offset at all, and 15 of the 335 real runs were
@@ -505,14 +520,15 @@ export function formatLocal(startTimeUtc: string, utcOffsetS: number | null): st
  * keep saying so.
  */
 export function formatLocalShort(startTimeUtc: string, utcOffsetS: number | null): string {
-  const { date, isUtcFallback } = localWallClock(startTimeUtc, utcOffsetS)
+  return `${localDayShort(startTimeUtc, utcOffsetS)} ${localTimeLabel(startTimeUtc, utcOffsetS)}`
+}
+
+/** `formatLocalShort`'s day alone, `Wed 26 Aug 2026`, for a row that sets the day and the time apart. */
+export function localDayShort(startTimeUtc: string, utcOffsetS: number | null): string {
+  const { date } = localWallClock(startTimeUtc, utcOffsetS)
   const weekday = getArrayElement(WEEKDAYS, date.getUTCDay()).slice(0, 3)
   const month = getArrayElement(MONTHS, date.getUTCMonth()).slice(0, 3)
-  const day = String(date.getUTCDate()).padStart(2, '0')
-  const stamp =
-    `${weekday} ${day} ${month} ${String(date.getUTCFullYear())} ` +
-    `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`
-  return isUtcFallback ? `${stamp} UTC` : stamp
+  return `${weekday} ${String(date.getUTCDate()).padStart(2, '0')} ${month} ${String(date.getUTCFullYear())}`
 }
 
 /**
@@ -548,33 +564,14 @@ export function shortLocalDate(startTimeUtc: string, utcOffsetS: number | null):
 }
 
 /**
- * `25 Aug`, from a bare calendar date (`"YYYY-MM-DD"`) rather than an
- * instant - the shape `PeriodBucket.period_start` arrives in, already the
- * local date the API bucketed by. There is no offset to apply the way
- * `localWallClock` applies one to a `start_time_utc`; this only reads the
- * date apart. Parsed at UTC midnight purely so the calendar day read back
- * is not shifted by whatever timezone the browser happens to be in.
- *
- * Uses this module's own fixed `MONTHS` table rather than `Intl`/
- * `toLocaleString`, for the same reason every other name in this file does:
- * `Intl`'s output is not pinned across ICU versions, so a table gives the
- * same three letters on every machine this ever runs on.
- */
-export function shortCalendarDate(date: string): string {
-  const parsed = new Date(`${date}T00:00:00Z`)
-  const day = parsed.getUTCDate()
-  const month = getArrayElement(MONTHS, parsed.getUTCMonth()).slice(0, 3)
-  return `${day} ${month}`
-}
-
-/**
  * `17 November 2025`, from a bare calendar date (`"YYYY-MM-DD"`) - the full
- * month name and the year, unlike `shortCalendarDate`. For a date that can
- * be well over a year old, such as the week a streak ended: for a
- * `Streak.longest_ended_week` of 2025-11-17 the day-and-month-only form
- * leaves a reader unable to tell it from 2026-11-17.
- * Same UTC-midnight parsing as `shortCalendarDate`, for the same reason -
- * this only reads the date apart, with no offset to apply.
+ * month name and the year. For a date that can be well over a year old,
+ * such as the day a streak ended: without the year a reader cannot tell
+ * 2025-11-23 from 2026-11-23.
+ *
+ * A bare date is already the local day, so there is no offset to apply.
+ * Parsed at UTC midnight and read back in UTC so the browser's timezone
+ * cannot shift the day.
  */
 export function calendarDate(date: string): string {
   const parsed = new Date(`${date}T00:00:00Z`)
@@ -603,11 +600,9 @@ export function calendarMonth(date: string): string {
  * `Aug 2026`, from a bare calendar date (`"YYYY-MM-DD"`) - `calendarMonth`
  * abbreviated, for a place with no room for the full month name.
  *
- * That place is the full-history volume chart's x axis. Its 148 weekly bars
- * were labelled `shortCalendarDate`, which repeats the same twelve
- * three-letter names across three years and never says which year a tick
- * belongs to; the twelve-week chart beside it, where every tick is inside
- * one or two months, keeps the day-and-month form.
+ * That place is the full-history volume chart's x axis. Across its 148
+ * weekly bars, a bare day and month would repeat the same twelve names over
+ * three years and never say which year a tick belongs to.
  *
  * `monthYearLabel` says the same words but takes a *day number*, the
  * fractional-calendar-day coordinate the trend charts plot on.
@@ -662,22 +657,13 @@ export function formatWholeVo2max(value: number | null | undefined): string {
 }
 
 /**
- * A fitted slope, signed, to one decimal, with its unit: `+12.5 spm per
- * m/s`. Or the bare no-value glyph - never the glyph with a unit stapled
- * onto it, for the reason `pace` and `distance` record.
+ * A fitted slope, signed, to one decimal, with its unit kept apart from the
+ * number: `+12.5` and `spm per m/s`. See `Measure`.
  *
  * Signed because the direction is the finding: nearly every cadence slope
  * the fit covers is positive (`docs/reference/math/efficiency.md` has the
  * count), which is the expected sign, and the few that are not deserve to
  * look different.
- */
-export function formatSlope(value: number | null | undefined, unit: string): string {
-  return measureText(slopeMeasure(value, unit))
-}
-
-/**
- * The same fitted slope as `formatSlope`, with its unit kept apart from the
- * number. See `Measure`.
  *
  * A slope's unit is long - `spm per m/s` - so a stat that sets it as its
  * own element is the difference between one line and two at phone width.
@@ -696,8 +682,13 @@ export function slopeMeasure(value: number | null | undefined, unit: string): Me
  * says neither. See `docs/reference/math/efficiency.md`.
  */
 export function formatDecoupling(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return NO_VALUE
-  return `${signedOneDecimal(value)}%`
+  return measureText(decouplingMeasure(value))
+}
+
+/** The same percentage as `formatDecoupling`, with `%` kept apart from the number. See `Measure`. */
+export function decouplingMeasure(value: number | null | undefined): Measure {
+  if (value === null || value === undefined || !Number.isFinite(value)) return { value: NO_VALUE, unit: null }
+  return { value: signedOneDecimal(value), unit: '%' }
 }
 
 /**
@@ -726,12 +717,12 @@ export function perDayAsWeekly(perDay: number): number {
 
 /**
  * A training load, TRIMP or a fitness or fatigue, as a whole number with no
- * unit: `452`, or the no-value glyph. TRIMP is unitless, and a decimal would
+ * unit: `452`, `1,080`, or the no-value glyph. TRIMP is unitless, and a decimal would
  * claim a precision the heart rate behind it does not have.
  */
 export function loadLabel(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return NO_VALUE
-  return String(Math.round(value) + 0)
+  return wholeNumber(value)
 }
 
 /**
@@ -833,10 +824,7 @@ const METRIC_DISTANCE_KEY = /^\d+(?:\.\d+)?(?:m|k|km)$/
  * raw key needs them most.
  *
  * Nothing is recomputed and no fact leaves the page: the row that drops the
- * metres is the row whose label is those metres. Shared by `views/Records`
- * and `views/Trends`, which both list one row per distance key, and by
- * `views/Progression`'s record headline, rather than copied into each - the
- * same rule `distanceKeyLabel` beside it follows.
+ * metres is the row whose label is those metres.
  */
 export function distanceKeyStatesTheDistance(key: string): boolean {
   return METRIC_DISTANCE_KEY.test(key)
@@ -1013,7 +1001,8 @@ export function effortTagLabel(tag: string): string {
 
 /**
  * A sport as a reader would say it: `running` becomes `Running` and
- * `alpine_skiing` becomes `Alpine skiing`.
+ * `alpine_skiing` becomes `Alpine skiing`; `hiit` is an abbreviation and
+ * becomes `HIIT`.
  *
  * Open by construction rather than a lookup table, because `sport` is a
  * plain string on both sides of the API - it is not a closed enum on the
@@ -1028,6 +1017,7 @@ export function effortTagLabel(tag: string): string {
  */
 export function sportLabel(sport: string | null): string {
   if (sport === null || sport === '') return 'Unknown'
+  if (sport === 'hiit') return 'HIIT'
   const words = sport.replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
@@ -1100,6 +1090,11 @@ export function dayMonthNear(day: number, today: number): string {
   return year === dateOfCalendarDay(today).getUTCFullYear() ? base : `${base} ${String(year)}`
 }
 
+/** `May`, the month a day number falls in. */
+export function monthName(day: number): string {
+  return getArrayElement(MONTHS, dateOfCalendarDay(day).getUTCMonth())
+}
+
 /** `Sunday 29 November`: `dayMonthNear` with its weekday, for a day to plan around. */
 export function weekdayDayMonthNear(day: number, today: number): string {
   return `${getArrayElement(WEEKDAYS, dateOfCalendarDay(day).getUTCDay())} ${dayMonthNear(day, today)}`
@@ -1127,21 +1122,45 @@ export function sessionKindLabel(kind: string): string {
   return SESSION_KIND_LABEL[kind] ?? kind
 }
 
-/** A kind as it reads after a distance in a checkpoint label: `3 km TT`, `13 km long run`. */
-const CHECKPOINT_KIND_SHORT: Readonly<Record<string, string>> = { time_trial: 'TT' }
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+
+/** Whether a title already says a distance: `3 km`, `3k`, `3000 m`, `Three kilometre` or `Half marathon`. */
+function titleNamesDistance(title: string, metres: number): boolean {
+  const race = NAMED_RACE_DISTANCE.get(metres)
+  if (race !== undefined) return title.toLowerCase().includes(race.toLowerCase())
+  const km = trimmedNumber(metres / 1000)
+  const amount = [km.replace('.', '[.,]'), NUMBER_WORDS[Number(km)]].filter((a) => a !== undefined).join('|')
+  const kilometres = `(?:${amount})[ -]?(?:k|km|kilomet(?:er|re)s?)`
+  const inMetres = `${String(metres)} ?(?:m|met(?:er|re)s?)`
+  return new RegExp(`(?<![\\w.,])(?:${kilometres}|${inMetres})\\b`, 'i').test(title)
+}
 
 /**
- * A plan checkpoint as the trajectory chart labels it: `3 km TT 11:30`
- * with the distance the target is at and the checkpoint's own target,
- * `Time trial 11:30` without the distance, and the kind alone without a
- * target. The distance is what keeps a 3 km target from being read as a
- * time at the goal's distance on the chart beside it.
+ * A plan checkpoint as the trajectory and the phase strip label it: its
+ * session's title, as every other list on the page names it, and its
+ * target, if it has one, `3 km time trial 11:30`. A time trial or a race
+ * whose title does not say its distance has it added, `All out in the
+ * park, 3 km 11:30`, which keeps a 3 km target from being read as a time
+ * at the goal's distance on the chart beside it. Any other session's
+ * distance is the whole session's, warm-up included, so it is left out.
  */
-export function checkpointLabel(kind: string, targetDistanceM: number | null, targetS: number | null): string {
-  if (targetS === null) return sessionKindLabel(kind)
-  if (targetDistanceM === null) return `${sessionKindLabel(kind)} ${duration(targetS)}`
-  const short = CHECKPOINT_KIND_SHORT[kind] ?? sessionKindLabel(kind).toLowerCase()
-  return `${raceDistanceLabel(targetDistanceM)} ${short} ${duration(targetS)}`
+export function checkpointLabel({
+  kind,
+  title,
+  targetDistanceM,
+  targetS,
+}: {
+  kind: string
+  title: string
+  targetDistanceM: number | null
+  targetS: number | null
+}): string {
+  const isEffort = kind === 'time_trial' || kind === 'race'
+  const name =
+    isEffort && targetDistanceM !== null && !titleNamesDistance(title, targetDistanceM)
+      ? `${title}, ${raceDistanceLabel(targetDistanceM).toLowerCase()}`
+      : title
+  return targetS === null ? name : `${name} ${duration(targetS)}`
 }
 
 /** A session step's role: `warmup` is `Warm-up`. Open, as `sessionKindLabel`. */
@@ -1160,18 +1179,6 @@ export function stepRoleLabel(role: string): string {
 /** Claude's verdict on the goal, `likely` as `Likely`. */
 export function feasibilityLabel(verdict: string): string {
   return verdict.charAt(0).toUpperCase() + verdict.slice(1)
-}
-
-/** A race's surface: `track` as `Track`, and `other` as `Other surface` so it is not a bare `Other`. */
-const SURFACE_LABEL: Readonly<Record<string, string>> = {
-  track: 'Track',
-  road: 'Road',
-  trail: 'Trail',
-  other: 'Other surface',
-}
-
-export function surfaceLabel(surface: string): string {
-  return SURFACE_LABEL[surface] ?? surface
 }
 
 /** A goal's or a version's status, `superseded` as `Superseded`. */
@@ -1193,16 +1200,11 @@ export function phaseLabel(phase: string): string {
 }
 
 /**
- * A calendar cell's day, `17`, from a day number: the bare day of the
- * month, since the row it sits in already places it. The 1st carries its
- * month, `1 Dec`, so a month boundary inside a week is visible, and so
- * does any cell `withMonth` asks for, such as the calendar's first.
+ * A day of the month, `17`, from a day number, without its month, which
+ * the calendar's week already names.
  */
-export function dayOfMonthLabel(day: number, withMonth = false): string {
-  const date = dateOfCalendarDay(day)
-  const dayOfMonth = date.getUTCDate()
-  if (!withMonth && dayOfMonth !== 1) return String(dayOfMonth)
-  return `${String(dayOfMonth)} ${getArrayElement(MONTHS, date.getUTCMonth()).slice(0, 3)}`
+export function dayOfMonthLabel(day: number): string {
+  return String(dateOfCalendarDay(day).getUTCDate())
 }
 
 /**
@@ -1211,22 +1213,24 @@ export function dayOfMonthLabel(day: number, withMonth = false): string {
  * `1:30` otherwise. A step carries exactly one of the two; with neither it
  * is the no-value glyph.
  */
-function stepLength(distanceM: number | null, durationS: number | null): string {
+export function stepLengthMeasure(distanceM: number | null, durationS: number | null): Measure {
   if (distanceM !== null && Number.isFinite(distanceM)) {
-    return distanceM < 1000 ? metresLabel(distanceM) : `${trimmedNumber(distanceM / 1000)} km`
+    return distanceM < 1000
+      ? { value: String(Math.round(distanceM)), unit: 'm' }
+      : { value: trimmedNumber(distanceM / 1000), unit: 'km' }
   }
   if (durationS !== null && Number.isFinite(durationS)) {
     const seconds = Math.round(durationS)
-    if (seconds < 60) return `${String(seconds)} s`
-    if (seconds % 60 === 0) return `${String(seconds / 60)} min`
-    return duration(seconds)
+    if (seconds < 60) return { value: String(seconds), unit: 's' }
+    if (seconds % 60 === 0) return { value: String(seconds / 60), unit: 'min' }
+    return { value: duration(seconds), unit: null }
   }
-  return NO_VALUE
+  return { value: NO_VALUE, unit: null }
 }
 
 /** A step as its repeats and its length: `6 × 800 m`, `20 min`. */
 export function stepAmount(repeat: number, distanceM: number | null, durationS: number | null): string {
-  const length = stepLength(distanceM, durationS)
+  const length = measureText(stepLengthMeasure(distanceM, durationS))
   if (length === NO_VALUE) return NO_VALUE
   return repeat > 1 ? `${String(repeat)} × ${length}` : length
 }

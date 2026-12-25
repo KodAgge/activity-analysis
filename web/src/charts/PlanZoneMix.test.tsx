@@ -9,6 +9,8 @@ const WEEKS: { start: string; planned: [number, number, number] | null; run: [nu
   { start: '2026-11-30', planned: [150, 20, 30], run: null },
 ]
 
+const FIRST_WEEK = { kind: 'week', start: '2026-11-16' } as const
+
 function segments(container: HTMLElement, bar: 'planned' | 'run', week: string): string[] {
   return Array.from(container.querySelectorAll(`[data-bar="${bar}"][data-week="${week}"]`)).map(
     (el) => el.getAttribute('data-segment') ?? '',
@@ -16,21 +18,22 @@ function segments(container: HTMLElement, bar: 'planned' | 'run', week: string):
 }
 
 describe('PlanZoneMix', () => {
-  it('leads with the planned minutes and the shares in zones 1-2 and 4-5', () => {
-    const { container } = render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+  it("leads with this week's minutes against its plan, over the plan's shares in zones 1-2 and 4-5", () => {
+    const { container } = render(<PlanZoneMix moment={FIRST_WEEK} weeks={WEEKS} runsNote={null} />)
     const figures = Array.from(container.querySelectorAll('dl > div')).map((d) => d.textContent)
-    expect(figures).toEqual(['Planned530 min', 'In zones 1-277%', 'In zones 4-515%'])
+    expect(figures).toEqual(['This week140 of 160 min'])
+    expect(screen.getByText('77% of planned minutes in zones 1-2, 15% in zones 4-5')).toBeInTheDocument()
   })
 
   it('draws the plan in grey and the run in the heart-rate zone colours, never a workout kind\'s', () => {
-    const { container } = render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+    const { container } = render(<PlanZoneMix moment={FIRST_WEEK} weeks={WEEKS} runsNote={null} />)
     for (const band of Array.from(container.querySelectorAll('[data-bar]'))) {
       expect(band.getAttribute('class') ?? '').not.toMatch(/slot|series/i)
     }
   })
 
   it('PlanZoneMix stacks three bands', () => {
-    const { container } = render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+    const { container } = render(<PlanZoneMix moment={FIRST_WEEK} weeks={WEEKS} runsNote={null} />)
 
     expect(segments(container, 'planned', '1')).toEqual(['z12', 'z3', 'z45'])
     expect(segments(container, 'run', '1')).toEqual(['z12', 'z3', 'z45'])
@@ -61,7 +64,7 @@ describe('PlanZoneMix', () => {
 
   it('says so for a version without zone minutes', () => {
     const weeks = WEEKS.map((w) => ({ ...w, planned: null }))
-    const { container } = render(<PlanZoneMix weeks={weeks} runsNote={null} />)
+    const { container } = render(<PlanZoneMix moment={FIRST_WEEK} weeks={weeks} runsNote={null} />)
 
     expect(container.querySelectorAll('[data-bar="planned"]')).toHaveLength(0)
     expect(screen.getByText('This version predates heart-rate planning.')).toBeInTheDocument()
@@ -69,14 +72,16 @@ describe('PlanZoneMix', () => {
 
   it('states the absence rather than drawing an empty frame when nothing was planned or run', () => {
     const weeks = WEEKS.map((w) => ({ ...w, planned: null, run: null }))
-    render(<PlanZoneMix weeks={weeks} runsNote={null} />)
+    render(<PlanZoneMix moment={FIRST_WEEK} weeks={weeks} runsNote={null} />)
 
     expect(screen.queryByRole('img')).toBeNull()
-    expect(screen.getByText('This version predates heart-rate planning.')).toBeInTheDocument()
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'This version predates heart-rate planning. No run this week has heart-rate zones, so no zones are drawn for it.',
+    )
   })
 
   it('draws no run bars while the runs are unknown, and says why', () => {
-    const { container } = render(<PlanZoneMix weeks={WEEKS} runsNote="No threshold estimate yet." />)
+    const { container } = render(<PlanZoneMix moment={FIRST_WEEK} weeks={WEEKS} runsNote={{ text: "No threshold estimate yet.", loading: false }} />)
 
     expect(container.querySelectorAll('[data-bar="run"]')).toHaveLength(0)
     expect(screen.getByRole('status')).toHaveTextContent('No threshold estimate yet.')
@@ -86,7 +91,7 @@ describe('PlanZoneMix', () => {
     const readout = () => screen.getByTestId('plan-zone-mix-readout')
 
     it("lists a begun week's minutes per band, top band first, against the minutes planned", () => {
-      render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+      render(<PlanZoneMix moment={FIRST_WEEK} weeks={WEEKS} runsNote={null} />)
       hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(3, 0))
       expect(readout().querySelector('p')).toHaveTextContent('W1 · week of 16 Nov')
       expect(readoutRows(readout())).toEqual({
@@ -97,8 +102,15 @@ describe('PlanZoneMix', () => {
       })
     })
 
+    it('marks the thousands of the minutes run and planned alike', () => {
+      const heavy: (typeof WEEKS)[number] = { start: '2026-11-16', planned: [1100, 0, 0], run: [1050, 0, 0] }
+      render(<PlanZoneMix moment={FIRST_WEEK} weeks={[heavy, ...WEEKS.slice(1)]} runsNote={null} />)
+      hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(3, 0))
+      expect(readoutRows(readout())).toMatchObject({ total: ['In all', '1,050 min', 'of 1,100 planned'] })
+    })
+
     it('lists the planned minutes of a week with no zone minutes run, not begun or without zones, and says so', () => {
-      render(<PlanZoneMix weeks={WEEKS} runsNote={null} />)
+      render(<PlanZoneMix moment={FIRST_WEEK} weeks={WEEKS} runsNote={null} />)
       hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(3, 2))
       expect(readoutRows(readout()).total).toEqual(['In all', '200 min'])
       expect(readoutNotes(readout())).toEqual(['No zone minutes run: not begun, or no heart rate zones'])
@@ -106,7 +118,7 @@ describe('PlanZoneMix', () => {
 
     it('lists the run alone for a week the version planned no zone minutes for', () => {
       const weeks = [{ start: '2026-11-16', planned: null, run: [60, 10, 5] as [number, number, number] }]
-      render(<PlanZoneMix weeks={weeks} runsNote={null} />)
+      render(<PlanZoneMix moment={FIRST_WEEK} weeks={weeks} runsNote={null} />)
       hoverSvgAt(chartSvg(/Heart-rate mix/), weekCentreX(1, 0))
       expect(readoutRows(readout()).z12).toEqual(['Zones 1-2', '60 min'])
       expect(readoutNotes(readout())).toEqual(['No planned zone minutes'])

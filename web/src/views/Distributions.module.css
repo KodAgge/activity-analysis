@@ -1,109 +1,69 @@
 /*
- * One column at the page gutter, with no card, panel or inner max-width,
- * for the reasons `Progression.module.css` records. The gap is the same
- * `--space-8` block rhythm, which `RowList`'s full-bleed band sits in.
- */
-.distributions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-}
-
-/* The title and the controls it introduces, bound tighter than the
-   screen's block rhythm, as on the Progression screen. */
-.head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-/*
- * Every control on wrapping rows. `min-width: 0` on the children lets a
- * select with a long option narrow at phone width rather than widen the
- * document.
+ * The controls, as a grid whose columns the fields fill: two columns on a
+ * phone, so Variable and Compare share the first row and the chart starts
+ * higher up the screen, and from 40rem as many as are wide enough for the
+ * widest joined buttons, which is all six controls on two rows at desktop
+ * width. `minmax(0, 1fr)` lets a select with a long option narrow rather
+ * than widen the document.
  */
 .controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-4);
-}
-
-.controls > * {
-  min-width: 0;
-  max-width: 100%;
-}
-
-/* A small name above a control, as `Activities.module.css` sets its filter fields. */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
-}
-
-.field select,
-.field input {
-  max-width: 100%;
-  padding: var(--space-2) var(--space-3);
-  background: var(--raised);
-  border: var(--hairline);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-family: inherit;
-  font-size: var(--text-small);
-  font-weight: var(--weight-regular);
-}
-
-.toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  line-height: var(--leading-tight);
-  cursor: pointer;
-}
-
-.toggle:has(input:disabled) {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.toggleInput {
-  width: 1.125rem;
-  height: 1.125rem;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-/* The caption, the chart and the pace caveat as one block. */
-.chartBlock {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
   gap: var(--space-3);
 }
 
-/* The caption: the section note's size and grey, on the gutter. */
-.caption {
-  margin: 0;
-  max-width: 44rem;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  line-height: var(--leading-body);
+/* Three joined buttons are wider than half a phone's card. */
+.controls > fieldset {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 40rem) {
+  .controls {
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: var(--space-4);
+  }
+
+  .controls > fieldset {
+    grid-column: auto;
+  }
+}
+
+/* A period fills its column, its select the whole of it. A custom range
+   takes the row: its select, then its two dates side by side. */
+.controls > .period {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.controls > .period[data-custom] {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.period[data-custom] > :first-child {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 40rem) {
+  .controls > .period[data-custom] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+  }
+
+  .period[data-custom] > :first-child {
+    grid-column: auto;
+  }
 }
 
 /* The pace caveat: one line at the caption's size under the chart, as
-   `Trends.module.css` sets a caveat, with no card. */
+   `components/trends/trends.module.css` sets a caveat. */
 .caveat {
-  margin: 0;
+  margin: var(--space-3) 0 0;
   max-width: 44rem;
   color: var(--ink-dim);
-  font-size: var(--text-label);
+  font-size: var(--text-small);
   line-height: var(--leading-body);
 }
 
@@ -133,13 +93,15 @@
   line-height: var(--leading-body);
 }
 
-/* One `RowList` per group, each bringing its own band. */
+/* One `RowList` per group, each on its card with its band as the card's
+   head, cut to the card's corners. */
 .lists {
   display: flex;
   flex-direction: column;
+  gap: var(--card-gap);
 }
 
-.status {
-  margin: 0;
-  color: var(--ink-dim);
+.lists > .list {
+  padding-top: 0;
+  overflow: clip;
 }

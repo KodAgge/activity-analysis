@@ -209,16 +209,25 @@ def shrink(own: float, error: float, shared: float, tau: float) -> tuple[float, 
     return (weight * own + (1.0 - weight) * shared, float(weight))
 
 
-#: Below this many usable seconds a run has no two halves worth comparing.
+#: Below this many compared seconds a run has no two halves worth comparing.
 MIN_DECOUPLING_SECONDS = 600
+
+#: The first ten minutes of moving time are not compared. Heart rate is still
+#: climbing to the level of the effort there, which makes the first half look
+#: efficient on nearly every run: measured on the real store, leaving them out
+#: takes the median of the long easy and steady runs from 6.9% to 2.4%. See
+#: "The warm-up is left out" in docs/reference/math/efficiency.md.
+DECOUPLING_WARM_UP_S = 600
 
 
 @dataclass(frozen=True)
 class Decoupling:
-    """A run's decoupling and the four means it is computed from.
+    """A run's decoupling and what it is computed from.
 
-    All five are NaN together when the run has no two halves worth comparing,
-    so a reader is never shown halves that do not reproduce the percentage.
+    The percentage and the four means are NaN together when the run has no two
+    halves worth comparing, so a reader is never shown halves that do not
+    reproduce the percentage. The slopes are NaN on their own when the run
+    recorded no altitude.
     """
 
     pct: float
@@ -226,16 +235,35 @@ class Decoupling:
     second_speed_mps: float
     first_hr_bpm: float
     second_hr_bpm: float
+    #: Each half's net climb over its distance.
+    first_slope_m_per_km: float = float("nan")
+    second_slope_m_per_km: float = float("nan")
+    #: When the first compared second was, from the run's start. NaN when the
+    #: caller gave no times.
+    from_t_s: float = float("nan")
 
 
-_NO_DECOUPLING = Decoupling(*([float("nan")] * 5))
+_NAN = float("nan")
+_NO_DECOUPLING = Decoupling(_NAN, _NAN, _NAN, _NAN, _NAN)
 
 
-def decoupling(speed: np.ndarray, hr: np.ndarray) -> Decoupling:
-    """Percentage loss of efficiency from the first half to the second.
+def _slope_m_per_km(climb: np.ndarray, advance: np.ndarray) -> float:
+    known = np.isfinite(climb) & np.isfinite(advance)
+    metres = float(advance[known].sum())
+    return 1000.0 * float(climb[known].sum()) / metres if metres > 0.0 else float("nan")
+
+
+def decoupling(
+    speed: np.ndarray,
+    hr: np.ndarray,
+    climb: np.ndarray | None = None,
+    advance: np.ndarray | None = None,
+    t_s: np.ndarray | None = None,
+) -> Decoupling:
+    """Percentage loss of efficiency from the first half to the second, after the warm-up.
 
     Efficiency is speed per heartbeat, ``speed / hr``. Decoupling compares the
-    two halves of one run::
+    two halves of one run, from ``DECOUPLING_WARM_UP_S`` on::
 
         decoupling = 100 * (ef_first - ef_second) / ef_first
 
@@ -243,9 +271,12 @@ def decoupling(speed: np.ndarray, hr: np.ndarray) -> Decoupling:
     which is the usual direction and is the standard measure of endurance
     durability.
 
-    Comparing a run against itself is what makes this the one trend metric
-    that is nearly insensitive to terrain: both halves were run by the same
-    athlete on the same day, so a hilly course inflates both sides.
+    Comparing a run against itself removes the day and the athlete, and the
+    terrain only when both halves climb alike. A course that goes down and
+    then up reads as decoupling, so each half's slope comes with the
+    percentage, from ``climb`` and ``advance``, the metres gained in altitude
+    and covered in each second; ``smooth_efficiency`` leaves a run whose halves
+    differ too much out of the trend.
 
     This is also why the cardiac drift that makes a within-run ``hr ~ speed``
     fit unusable is not removed anywhere in this module. That drift is the
@@ -256,8 +287,14 @@ def decoupling(speed: np.ndarray, hr: np.ndarray) -> Decoupling:
     percentage alone cannot say which of pace and heart rate moved: it rises
     when heart rate climbs and also when pace drops. They are halves of the
     seconds carrying both channels, not of elapsed time.
+
+    The arrays hold a run's moving seconds in order, standing starts and
+    seconds without heart rate included, so that the warm-up is ten minutes
+    of the run and not ten minutes of heart rate. ``t_s`` holds each second's
+    elapsed time, which a stop puts ahead of the moving time.
     """
-    usable = np.isfinite(speed) & np.isfinite(hr) & (hr > 0)
+    usable = np.isfinite(speed) & (speed > MIN_FIT_SPEED_MPS) & np.isfinite(hr) & (hr > 0)
+    usable[:DECOUPLING_WARM_UP_S] = False
     v = speed[usable]
     beats = hr[usable]
     if v.size < MIN_DECOUPLING_SECONDS:
@@ -269,14 +306,22 @@ def decoupling(speed: np.ndarray, hr: np.ndarray) -> Decoupling:
     second_hr = float(np.mean(beats[half:]))
     first = first_speed / first_hr
     second = second_speed / second_hr
-    if first <= 0:
-        return _NO_DECOUPLING
+    slopes = (float("nan"), float("nan"))
+    if climb is not None and advance is not None:
+        gained, covered = climb[usable], advance[usable]
+        slopes = (
+            _slope_m_per_km(gained[:half], covered[:half]),
+            _slope_m_per_km(gained[half:], covered[half:]),
+        )
     return Decoupling(
         pct=100.0 * (first - second) / first,
         first_speed_mps=first_speed,
         second_speed_mps=second_speed,
         first_hr_bpm=first_hr,
         second_hr_bpm=second_hr,
+        first_slope_m_per_km=slopes[0],
+        second_slope_m_per_km=slopes[1],
+        from_t_s=float("nan") if t_s is None else float(t_s[usable][0]),
     )
 
 
@@ -348,6 +393,12 @@ class ActivitySample:
     #: when the caller does not know it, which leaves the activity in the
     #: fit: null means not known, not slow.
     moving_speed_mps: float | None = None
+    #: Metres gained in altitude and covered in each second, for the slope of
+    #: decoupling's halves. None when the caller has neither.
+    climb: np.ndarray | None = None
+    advance: np.ndarray | None = None
+    #: Each second's elapsed time, for when decoupling's comparison starts.
+    t_s: np.ndarray | None = None
 
 
 def _channel(sample: ActivitySample, channel: str) -> np.ndarray:
@@ -473,7 +524,9 @@ def efficiency_rows(
                 activity_id=sample.activity_id,
                 effort_tag=sample.effort_tag,
                 fit_seconds=int(speed.size),
-                decoupling=decoupling(speed, sample.hr[usable]),
+                decoupling=decoupling(
+                    sample.speed, sample.hr, sample.climb, sample.advance, sample.t_s
+                ),
                 hr=_fit_channel(speed, sample.hr[usable], seed=seed),
                 cadence=_fit_channel(speed, sample.cadence[usable], seed=seed),
             )
@@ -502,6 +555,9 @@ def efficiency_rows(
             "decoupling_second_speed_mps": fit.decoupling.second_speed_mps,
             "decoupling_first_hr_bpm": fit.decoupling.first_hr_bpm,
             "decoupling_second_hr_bpm": fit.decoupling.second_hr_bpm,
+            "decoupling_first_slope_m_per_km": fit.decoupling.first_slope_m_per_km,
+            "decoupling_second_slope_m_per_km": fit.decoupling.second_slope_m_per_km,
+            "decoupling_from_t_s": fit.decoupling.from_t_s,
             "fit_seconds": fit.fit_seconds,
         }
         for prefix, unit, reported, suffix in (
@@ -560,24 +616,29 @@ def efficiency_rows(
 REFERENCE_SMOOTHING_WINDOW_DAYS = 42
 
 #: Decoupling is smoothed over a wider window because its population is a
-#: fifth the size: 46 runs against 227, so at 90 days the median window
-#: holds 7 of them and the largest gap is 74 days.
+#: quarter the size; docs/reference/math/efficiency.md has the counts.
 DECOUPLING_SMOOTHING_WINDOW_DAYS = 90
 
 #: Decoupling is only interpretable on long aerobic efforts. Across every
-#: session it measures the shape of the session rather than the athlete:
-#: measured 2026-10-16, all-out 10.37%, steady 8.00% and easy 8.70%, under
-#: two points apart against an interquartile range over nine points wide.
-#: Restricted to this population it reads 7.65%, and to runs of 60 fitted
-#: minutes or more 6.33%, so the median falls toward the conventional 5%
-#: durability line as the population narrows to the efforts the metric is
-#: defined on.
+#: session it measures the shape of the session rather than the athlete: an
+#: all-out session reads lower than an easy one. The medians per session type
+#: are in docs/reference/math/efficiency.md.
 AEROBIC_TAGS = frozenset({"easy", "steady"})
 
 #: Forty minutes of fitted seconds. A run the classifier could not tag is
 #: outside the population rather than assumed aerobic, because a run with no
 #: heart rate cannot be shown to have been easy.
 MIN_AEROBIC_LONG_RUN_SECONDS = 2400
+
+#: The most the two halves may differ in slope, in metres climbed per
+#: kilometre, for a run to say something about durability. Measured over the
+#: 62 long easy and steady outdoor runs of the real store: 95% differ by 12 or
+#: less, the largest but one by 14.5, and the one above this by 39. See "Halves
+#: of different slope" in docs/reference/math/efficiency.md.
+MAX_SLOPE_DIFFERENCE_M_PER_KM = 15.0
+
+#: ``decoupling_left_out`` on a run whose halves differ by more than that.
+LEFT_OUT_SLOPE = "slope"
 
 #: Each raw reference-pace column and the smoothed column it feeds.
 _REFERENCE_COLUMNS = (
@@ -607,16 +668,23 @@ def smooth_efficiency(rows: pd.DataFrame, when: pd.Series) -> pd.DataFrame:
         for _, smoothed in _REFERENCE_COLUMNS:
             out[smoothed] = pd.Series(dtype=float)
         out["is_aerobic_long_run"] = pd.Series(dtype=bool)
+        out["decoupling_left_out"] = pd.Series(dtype=object)
         out["decoupling_smoothed_pct"] = pd.Series(dtype=float)
         return out
 
     for raw, smoothed in _REFERENCE_COLUMNS:
         out[smoothed] = trailing_mean(when, out[raw], window_days=REFERENCE_SMOOTHING_WINDOW_DAYS)
 
-    aerobic = out["effort_tag"].isin(AEROBIC_TAGS) & (
-        out["fit_seconds"] >= MIN_AEROBIC_LONG_RUN_SECONDS
-    )
-    out["is_aerobic_long_run"] = aerobic.fillna(False).astype(bool)
+    long_and_aerobic = (
+        out["effort_tag"].isin(AEROBIC_TAGS) & (out["fit_seconds"] >= MIN_AEROBIC_LONG_RUN_SECONDS)
+    ).fillna(False)
+    # A run without altitude has no slopes, and an unknown slope leaves out nothing.
+    uneven = (
+        out["decoupling_second_slope_m_per_km"] - out["decoupling_first_slope_m_per_km"]
+    ).abs() > MAX_SLOPE_DIFFERENCE_M_PER_KM
+    out["decoupling_left_out"] = None
+    out.loc[long_and_aerobic & uneven, "decoupling_left_out"] = LEFT_OUT_SLOPE
+    out["is_aerobic_long_run"] = (long_and_aerobic & out["decoupling_left_out"].isna()).astype(bool)
     # Masked on both sides of the window. Nulling the input keeps a session
     # type the metric does not hold for out of every mean; nulling the output
     # keeps the series from repeating that mean at each non-qualifying run,

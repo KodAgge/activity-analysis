@@ -28,7 +28,7 @@ export interface BadgeProps {
   children: ReactNode
   tone?: BadgeTone
   /**
-   * The native tooltip. `Tag` has prose beside its badge and needs none;
+   * The native tooltip. `Tag` gives its badge's reason in a popover and needs none;
    * the list's record badge carries the distances it was set at here as
    * well as in its text, because one real run set a 1k, a 1mi and a 3k at
    * once.

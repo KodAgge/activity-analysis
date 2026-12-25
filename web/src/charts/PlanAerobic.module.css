@@ -1,15 +1,14 @@
 /*
- * The aerobic fitness chart, sized as `PlanOutlook.module.css` sizes the
- * outlook: the card's width, and the height its measured viewBox gives it,
- * two panels and a date axis tall.
+ * The aerobic fitness chart: the card's width, and a tall chart's height in
+ * its measured viewBox.
  */
-.chart {
+.body {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
 
-/* `PlanOutlook.module.css`'s `.note`. */
+/* `PlanVolume.module.css`'s `.note`. */
 .note {
   margin: 0;
   color: var(--ink-dim);
@@ -29,15 +28,14 @@
 }
 
 .rule {
-  stroke: var(--border);
+  stroke: var(--chart-rule);
   stroke-width: 1;
 }
 
 .axisLabel {
   fill: var(--ink-dim);
   font-family: inherit;
-  font-size: var(--text-label);
-  /* Proportional: tabular figures space out the period, `4 .5%`. */
+  font-size: var(--text-caption);
   font-variant-numeric: proportional-nums;
 }
 
@@ -61,33 +59,58 @@
   fill: var(--pace-2);
 }
 
-/* Decoupling in ink: Trends draws it in the first series hue, which on
-   this page is the intervals' red and so says a session kind. */
-.decoupling {
+/* Garmin's VO2max in ink: Trends draws it in the third series hue, which
+   the card beside this one gives fatigue. */
+.vo2max {
   fill: none;
   stroke: var(--ink);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
 
-.decouplingDot {
+.vo2maxDot {
   fill: var(--ink);
 }
 
-/* The 5% durability line, dashed in the planned outlines' tone. */
-.reference {
-  stroke: var(--ink-dim);
-  stroke-width: 1;
+/* What the plan expects, and the race: `PlanFitness.module.css`'s. */
+.expected {
   stroke-dasharray: 4 3;
 }
 
-.referenceLabel {
-  fill: var(--ink-dim);
+.neutral {
+  fill: none;
+  stroke: var(--ink-dim);
+  stroke-width: 1.8;
+}
+
+.race {
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.raceLabel {
+  fill: var(--ink);
   font-family: inherit;
   font-size: var(--text-label);
-  font-variant-numeric: proportional-nums;
+  font-weight: var(--weight-medium);
   paint-order: stroke;
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 3px;
   stroke-linejoin: round;
+}
+
+.key {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
+.swatch {
+  display: block;
+  flex: none;
+  overflow: visible;
 }

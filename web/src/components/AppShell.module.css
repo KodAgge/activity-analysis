@@ -28,20 +28,6 @@
 }
 
 /*
- * The store's own identity, in caption type at the end of the scroll. It
- * answers "is this the store I think it is", which is asked on arrival and
- * then not again, so it gets the position that costs the content nothing.
- */
-.store {
-  max-width: var(--content-max);
-  margin-top: var(--space-10);
-  padding-top: var(--space-4);
-  border-top: var(--hairline);
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-}
-
-/*
  * In the scroll flow, never over it, and never the loudest thing in it.
  *
  * Two rounds of getting this wrong, both worth keeping on the record.
@@ -193,8 +179,7 @@
   /* Centred in what the rail leaves, not left-aligned against it: on a
      2560px monitor a capped column pinned to the rail leaves the whole
      right half of the window empty on one side only. */
-  .content,
-  .store {
+  .content {
     margin-inline: auto;
   }
 
@@ -216,8 +201,7 @@
     padding: 0;
   }
 
-  .content,
-  .store {
+  .content {
     max-width: none;
   }
 }

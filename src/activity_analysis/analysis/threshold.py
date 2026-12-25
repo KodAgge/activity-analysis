@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from activity_analysis.analysis.fitness import vdot
+from activity_analysis.analysis.hr_misreading import misread_seconds
 from activity_analysis.analysis.tags import ALL_OUT_ABOVE, ALL_OUT_SHARE
 
 MIN_EFFORT_S = 1800.0
@@ -30,11 +31,11 @@ MIN_HR_COVERAGE = 0.9
 #: Upper edges of zones 1 to 4 as fractions of threshold heart rate (Friel).
 ZONE_FRACTIONS = (0.85, 0.90, 0.95, 1.00)
 
-#: A second this far below the final window's median heart rate is a wrist
-#: sensor misreading or a stop, not the effort's heart rate. Measured on the
-#: real store; see "The lock-on guard" in docs/reference/math/threshold-and-load.md.
-LOCK_ON_DROP_BPM = 20.0
-#: The shortest tail a reading is taken from once a late lock-on is cut.
+#: A second this far below the tail's median heart rate is a walk, a stop or a
+#: dip of the sensor, not the effort's heart rate. Measured on the real store;
+#: see "The stop guard" in docs/reference/math/threshold-and-load.md.
+STOP_DROP_BPM = 20.0
+#: The shortest tail a reading is taken from once wrong heart rate is cut.
 MIN_TAIL_S = 900.0
 #: The steepest fall, in bpm per minute along the least-squares line through
 #: the seconds a reading averages, of an effort that was sustained. A sustained
@@ -55,13 +56,14 @@ MIN_READINGS = 3
 def reading(grid: pd.DataFrame, effort: pd.Series) -> dict[str, float] | None:
     """Mean heart rate over an effort's final 1200 s, or None if it is not one.
 
-    Paused seconds count toward neither the mean nor the coverage. Within the
-    rest, the floor is ``LOCK_ON_DROP_BPM`` below the window's median heart
-    rate. Leading seconds that read under the floor are a sensor locking on
-    late and are cut, leaving the window's tail; a tail shorter than
-    ``MIN_TAIL_S`` gives no reading. In the tail, a second under the floor is
-    counted as a second without heart rate, and coverage is the share of the
-    tail's seconds with a heart rate at or above the floor. Last, the seconds
+    The effort holds no unrecorded stop (``run_readings``), and a recorded one
+    is judged below on its heart rate. Within the window, the leading seconds
+    before the watch had found the pulse (``analysis.hr_misreading``) are cut,
+    leaving the window's tail; a tail
+    shorter than ``MIN_TAIL_S`` gives no reading. In the tail, a second more
+    than ``STOP_DROP_BPM`` below its median heart rate is counted as a second
+    without heart rate, and coverage is the share of the tail's seconds with
+    a heart rate at or above that floor. Last, the seconds
     kept must not fall faster than ``MIN_HR_SLOPE_BPM_PER_MIN``: a window that
     ends in a cool-down passes the floor, since its cool-down sets the median.
     """
@@ -72,19 +74,17 @@ def _reading(grid: pd.DataFrame, effort: pd.Series) -> tuple[dict[str, float] | 
     """``reading``, with whether the fall guard was what rejected it."""
     end = float(effort["end_t_s"])
     t = grid["t_s"]
-    window = grid[(t > end - FINAL_WINDOW_S) & (t <= end) & ~grid["paused"].astype(bool)]
+    window = grid[(t > end - FINAL_WINDOW_S) & (t <= end)]
     hr = window["hr_bpm"].reset_index(drop=True)
     seconds = window["t_s"].to_numpy(dtype=float)
-    if hr.notna().sum() == 0:
-        return None, False
-    floor = float(hr.median()) - LOCK_ON_DROP_BPM
-    # A missing second is not a lock-on: it stays in the tail and counts
-    # against coverage, so only a known, low second is cut.
-    locked = (hr.isna() | (hr >= floor)).to_numpy()
-    start = int(locked.argmax())
+    # A second without a heart rate is not a misread one: it stays in the
+    # tail and counts against coverage.
+    misread = np.flatnonzero(misread_seconds(window))
+    start = int(misread[-1]) + 1 if misread.size else 0
     tail = hr.iloc[start:]
-    if len(tail) < MIN_TAIL_S:
+    if len(tail) < MIN_TAIL_S or tail.notna().sum() == 0:
         return None, False
+    floor = float(tail.median()) - STOP_DROP_BPM
     keep = (tail >= floor).to_numpy()
     kept = tail[keep]
     coverage = len(kept) / len(tail)
@@ -93,6 +93,18 @@ def _reading(grid: pd.DataFrame, effort: pd.Series) -> tuple[dict[str, float] | 
     if hr_slope(seconds[start:][keep], kept.to_numpy(dtype=float)) < MIN_HR_SLOPE_BPM_PER_MIN:
         return None, True
     return {"final_hr_bpm": float(kept.mean()), "hr_coverage": coverage}, False
+
+
+def _holds_unrecorded_stop(grid: pd.DataFrame, effort: pd.Series) -> bool:
+    """Whether the watch fell silent through a stop inside the effort.
+
+    Nothing says what heart rate did there. Through a stop the watch recorded
+    it does, and the stop guard in ``_reading`` judges it.
+    """
+    t = grid["t_s"]
+    inside = (t >= float(effort["start_t_s"])) & (t <= float(effort["end_t_s"]))
+    silent = grid["paused"].astype(bool) & grid["hr_bpm"].isna() & ~misread_seconds(grid)
+    return bool((inside & silent).any())
 
 
 def hr_slope(t_s: np.ndarray, hr_bpm: np.ndarray) -> float:
@@ -104,17 +116,13 @@ def hr_slope(t_s: np.ndarray, hr_bpm: np.ndarray) -> float:
 def is_hard(grid: pd.DataFrame, effort: pd.Series, max_hr_bpm: float) -> bool:
     """Whether the effort itself was run all out, by the all-out tag's first rule.
 
-    At least ``ALL_OUT_SHARE`` of the effort's unpaused seconds with a heart
+    At least ``ALL_OUT_SHARE`` of the effort's seconds with a heart
     rate at or above ``ALL_OUT_ABOVE`` of the maximum in force. A run tagged
     all out can hold a 30 to 60 minute effort that was not: the fast stretch
     of a long run whose median alone tagged it.
     """
     t = grid["t_s"]
-    span = grid[
-        (t >= float(effort["start_t_s"]))
-        & (t <= float(effort["end_t_s"]))
-        & ~grid["paused"].astype(bool)
-    ]
+    span = grid[(t >= float(effort["start_t_s"])) & (t <= float(effort["end_t_s"]))]
     hr = span["hr_bpm"].dropna()
     if hr.empty:
         return False
@@ -131,8 +139,8 @@ def run_readings(
 ) -> pd.DataFrame:
     """One row per run tagged all out: its eligible effort with the highest VDOT.
 
-    Eligible is 30 to 60 minutes of elapsed time, with no pause, outage or
-    jump, on a run that is in ``all_out``, is not in ``excluded`` and whose
+    Eligible is 30 to 60 minutes of elapsed time, with no unrecorded stop,
+    outage or jump, on a run that is in ``all_out``, is not in ``excluded`` and whose
     grid is available. ``all_out`` is the runs whose effort tag is
     ``all_out`` (``tags.classify_effort``), passed in so this module reads no
     store. The effort must also have been hard itself (``is_hard``) under
@@ -164,7 +172,6 @@ def run_readings(
         eligible = group[
             (group["elapsed_time_s"] >= MIN_EFFORT_S)
             & (group["elapsed_time_s"] <= MAX_EFFORT_S)
-            & ~group["contains_pause"].astype(bool)
             & ~group["contains_outage"].astype(bool)
             & ~group["contains_jump"].astype(bool)
         ]
@@ -176,7 +183,7 @@ def run_readings(
             key=lambda pair: -pair[0],
         )
         for value, eff in by_vdot:
-            if not is_hard(grids[aid], eff, max_hr_bpm):
+            if _holds_unrecorded_stop(grids[aid], eff) or not is_hard(grids[aid], eff, max_hr_bpm):
                 continue
             got, fell = _reading(grids[aid], eff)
             if fell:

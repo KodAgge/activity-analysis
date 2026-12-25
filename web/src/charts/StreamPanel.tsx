@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import type uPlot from 'uplot'
-import { Absent } from '../components/Absent'
-import { duration, NO_VALUE } from '../format'
+import { ascentMeasure, duration, measureText, NO_VALUE } from '../format'
 import { isStopped } from './replayTimeline'
 import { currentMoment } from '../moment/momentStore'
 import { useMomentState, useMomentStore } from '../moment/useMoment'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
 import {
   AVERAGE_DASH,
-  AXIS_LABEL_SIZE,
   backgroundHook,
   BARE_PLOT_PADDING_BOTTOM,
   CHANNEL_IS_FILLED,
@@ -21,16 +18,23 @@ import {
   containsNearZeroSpeed,
   elevationYRange,
   formatAverage,
-  hasChartableValue,
   maskSeries,
+  undrawnStops,
   paceAxisSplits,
   paceTick,
   paceYRange,
   PLOT_PADDING_TOP,
+  shadeHook,
+  STACK_PLOT_PX,
+  TIME_AXIS_INCRS,
   TIME_AXIS_SIZE,
+  timeTickSpacePx,
+  VALUE_AXIS_SIZE,
 } from './streamPanelMath'
 import type { StreamChannel } from './streamPanelMath'
 import { UPlot } from './UPlot'
+import { useCssVar } from '../theme/useTheme'
+import { AboutHeading } from '../components/About'
 import styles from './StreamPanel.module.css'
 
 export type { StreamChannel } from './streamPanelMath'
@@ -55,25 +59,34 @@ export interface StreamPanelProps {
   paused: (boolean | null)[]
   outage: (boolean | null)[]
   average: number | null
+  /** The run's total ascent, for the elevation panel, whose heading shows it where another channel's shows its average. */
+  ascentM?: number | null
+  /**
+   * The second up to which the values are what the watch wrote before it had
+   * found the pulse, or null: that part of the trace is drawn dim over a
+   * shade, and the heading keys it.
+   */
+  misreadUntilS?: number | null
   /** Heading level, so the page's outline stays ordered around the panel. */
   headingLevel?: 2 | 3
   /** Set when an enclosing `<section>` names itself from this heading. */
   headingId?: string
+  /** What the panel needs explained, behind a mark by its name; null for no mark. */
+  about?: string | null
   /**
-   * Whether this panel draws its own time axis: its ticks, its labels and
-   * its `Elapsed time` title. `false` for a panel stacked above another that
-   * draws the one axis for all of them - the activity view's compact
-   * desktop charts - which keeps the vertical grid and gives the axis's
-   * space to the plot. See `chartFurniturePx`.
+   * Whether this panel draws the time axis: its ticks and their labels.
+   * `false` for a panel stacked above another that draws the one axis for
+   * all of them.
    */
   timeAxis?: boolean
+  /** The plot's own height in CSS px, `STACK_PLOT_PX` in the activity page's stack. */
+  plotPx?: number
 }
 
 /**
  * The channel's value at the given moment, for the heading - `null` when
- * there is no moment, `'stopped'` for a paused or outage second (the
- * derived layer nulls the sensor channels across both, so the raw value
- * there is not a reading, it is a gap), `NO_VALUE` for a null value outside
+ * there is no moment, `'stopped'` for an outage second and a stopped one the
+ * channel is not drawn across (`undrawnStops`), `NO_VALUE` for a null value outside
  * a stop, and the formatted value otherwise. See docs/reference/frontend.md,
  * "Hovering a stream panel".
  */
@@ -147,7 +160,8 @@ function placeCursorAt(chart: uPlot, t: number[], index: number | null): void {
 
 /**
  * One stream channel over the run's elapsed time, with its own heading and
- * legend.
+ * legend. The caller draws it only for a channel with a value to chart
+ * (`hasChartableValue`).
  *
  * The pace channel plots speed and formats the ticks as pace. Pace is
  * 1000/speed, a reciprocal that diverges as the athlete slows, and the grid
@@ -179,7 +193,8 @@ function placeCursorAt(chart: uPlot, t: number[], index: number | null): void {
  * Its axis is never zero-anchored: altitude is a position on a scale with
  * an arbitrary origin, not a magnitude from zero.
  *
- * A paused or outage stretch is shaded and the series is broken across it -
+ * A paused or outage stretch is shaded and the series is broken across it,
+ * except heart rate across a stop the watch recorded (`undrawnStops`) -
  * for a filled series the fill breaks too, since a closed fill would paint
  * the gap as if the athlete were at ground level through it. Distance
  * still interpolates across the gap, which is the derived layer's own rule
@@ -197,19 +212,26 @@ export function StreamPanel({
   paused,
   outage,
   average,
+  ascentM = null,
+  misreadUntilS = null,
   headingLevel = 3,
   headingId,
+  about = null,
   timeAxis = true,
+  plotPx = STACK_PLOT_PX,
 }: StreamPanelProps) {
-  const masked = useMemo(() => maskSeries(values, paused, outage), [values, paused, outage])
-  // Computed from the *masked* series, not the raw one: a channel whose
-  // only non-null samples all fall inside a pause would otherwise pass
-  // this check on the caller's data and then hand uPlot an all-null series
-  // - a blank chart rather than the "no X recorded" message this guards.
-  const hasAnyValue = useMemo(() => hasChartableValue(values, paused, outage), [values, paused, outage])
+  const undrawn = useMemo(() => undrawnStops(channel, values, paused), [channel, values, paused])
+  const masked = useMemo(() => maskSeries(values, undrawn, outage), [values, undrawn, outage])
   const bands = useMemo(() => computePauseBands(t, paused, outage), [t, paused, outage])
 
-  const data = useMemo<uPlot.AlignedData>(() => [t, masked], [t, masked])
+  // Two series when the start was read wrong, the second the wrong part, so
+  // it can be drawn in its own colour. They share the second at the seam.
+  const data = useMemo<uPlot.AlignedData>(() => {
+    if (misreadUntilS === null) return [t, masked]
+    const right = masked.map((v, i) => ((t[i] ?? 0) < misreadUntilS ? null : v))
+    const wrong = masked.map((v, i) => ((t[i] ?? 0) > misreadUntilS ? null : v))
+    return [t, right, wrong]
+  }, [t, masked, misreadUntilS])
 
   // Held in a ref rather than a dependency of `options` below: `options`'s
   // identity is the chart's own recreation key (UPlot.tsx), and the store
@@ -412,7 +434,7 @@ export function StreamPanel({
     placeCursor(chart)
   }, [placeCursor])
 
-  const momentValue = momentValueFor(channel, values, paused, outage, index)
+  const momentValue = momentValueFor(channel, values, undrawn, outage, index)
 
   // The pace range reads the values only for whether the run touches a
   // near-zero speed, so `options` depends on that one boolean rather than on
@@ -425,20 +447,12 @@ export function StreamPanel({
     [channel, values, paused, outage],
   )
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
-    // `--grid`, deliberately, where every other chart here now reads
-    // `--chart-rule`. This is the one chart in the application that draws a
-    // *lattice* - verticals as well as horizontals - and a lattice is twice
-    // the ink of a ladder at the same value: raised to `--chart-rule`'s
-    // measured weight it stopped framing the trace and started caging it,
-    // captured side by side at 1.10, 1.57 and 1.83 against `--page`.
-    //
-    // The fix is not a third grid colour, it is the verticals: none of the
-    // six reference screenshots draws one, and `VolumeBars` removed its own
-    // for exactly that reason (see its `axes` comment). Once they go, this
-    // should read `--chart-rule` like the rest. Left for this file's owner.
-    const grid = cssVar('--grid')
+    // Horizontal rules only, as every other chart draws them: no time axis
+    // here has a gridline.
+    const grid = cssVar('--chart-rule')
     const accent = cssVar('--accent')
     const seriesColor =
       channel === 'pace'
@@ -452,11 +466,11 @@ export function StreamPanel({
     const yAxis: uPlot.Axis =
       channel === 'pace'
         ? {
+            side: 1,
             stroke: inkDim,
-            grid: { stroke: grid },
-            label: CHANNEL_UNIT.pace,
-            labelFont: AXIS_LABEL_FONT,
-            labelSize: AXIS_LABEL_SIZE,
+            grid: { stroke: grid, width: 1 },
+            size: VALUE_AXIS_SIZE,
+            font: AXIS_FONT,
             // The plot's own height, so a tick with no room for its label
             // is dropped. This is the one boundary the pixel unit crosses:
             // `u.bbox.height` is in *canvas* pixels (uPlot scales the plot's
@@ -464,7 +478,7 @@ export function StreamPanel({
             // which is why `backgroundHook` pairs it with
             // `valToPos(..., true)`), while the separation the thinning
             // tests against is a CSS-pixel quantity derived from uPlot's
-            // 12px axis font. So the ratio is divided out here, and
+            // 11px axis font. So the ratio is divided out here, and
             // `paceAxisSplits` works in CSS pixels throughout. Left in
             // canvas pixels, every gap on a HiDPI display measures double
             // and nothing is ever thinned.
@@ -473,13 +487,21 @@ export function StreamPanel({
             values: (_u, splits) => splits.map((s) => paceTick(s)),
           }
         : {
+            side: 1,
             stroke: inkDim,
-            grid: { stroke: grid },
-            label: CHANNEL_UNIT[channel],
-            labelFont: AXIS_LABEL_FONT,
-            labelSize: AXIS_LABEL_SIZE,
-            values: (_u, splits) => splits.map((s) => String(Math.round(s))),
+            grid: { stroke: grid, width: 1 },
+            size: VALUE_AXIS_SIZE,
+            font: AXIS_FONT,
+            values: (_u, splits) =>
+              splits.map((s) => (channel === 'elevation' ? `${String(Math.round(s))} m` : String(Math.round(s)))),
           }
+
+    // The same ticks on every panel, so the labelled axis stands under the
+    // whole stack.
+    const timeSteps: Pick<uPlot.Axis, 'incrs' | 'space'> = {
+      incrs: TIME_AXIS_INCRS,
+      space: (_u, _axisIdx, _scaleMin, scaleMax) => timeTickSpacePx(scaleMax),
+    }
 
     const yScale: uPlot.Scales =
       channel === 'pace'
@@ -490,14 +512,16 @@ export function StreamPanel({
 
     return {
       width: 600,
-      height: 200,
-      padding: [PLOT_PADDING_TOP, 8, timeAxis ? 0 : BARE_PLOT_PADDING_BOTTOM, 0],
+      height: plotPx + chartFurniturePx(timeAxis),
+      // No gap at the left: the plot starts on the page's text edge, and the
+      // time labels start at their tick rather than centring on it.
+      padding: [PLOT_PADDING_TOP, 0, timeAxis ? 0 : BARE_PLOT_PADDING_BOTTOM, 0],
       // Only the vertical cursor line: uPlot's own hover point on the
       // series stays, and the horizontal one has no channel here to track.
       //
       // No drag either. uPlot's default drag zooms the x scale to the
       // dragged span on that one chart alone, and the activity view's
-      // stacked desktop charts share the bottom chart's time axis: a drag
+      // stacked charts share the bottom chart's time axis: a drag
       // across Elevation relabelled its axis to the dragged span while the
       // three charts above it still spanned the whole run.
       cursor: { y: false, drag: { x: false, y: false, setScale: false } },
@@ -538,32 +562,29 @@ export function StreamPanel({
               }
             : {}),
         },
+        ...(misreadUntilS === null ? [] : [{ stroke: inkDim, width: 1.5, points: { show: false } }]),
       ],
       axes: [
         timeAxis
           ? {
               stroke: inkDim,
-              grid: { stroke: grid },
+              grid: { show: false },
               size: TIME_AXIS_SIZE,
-              label: 'Elapsed time',
-              labelFont: AXIS_LABEL_FONT,
-              labelSize: AXIS_LABEL_SIZE,
+              align: 1,
+              font: AXIS_FONT,
+              ...timeSteps,
               values: (_u, splits) => splits.map((s) => duration(s)),
             }
-          : {
-              // The grid only: no size reserved, no ticks, no title, and a
-              // null for every label, which uPlot skips. `show: false` would
-              // not do, since it drops the axis's grid with the rest.
-              stroke: inkDim,
-              grid: { stroke: grid },
-              size: 0,
-              ticks: { show: false },
-              values: (_u, splits) => splits.map(() => null),
-            },
+          : // Nothing to draw or reserve: the labelled panel below carries the
+            // time axis, and no panel has a vertical gridline.
+            { show: false },
         yAxis,
       ],
       hooks: {
-        drawAxes: [backgroundHook({ bands, average, accentColor: accent, inkDimColor: inkDim })],
+        drawAxes: [
+          ...(misreadUntilS === null ? [] : [shadeHook(misreadUntilS, inkDim)]),
+          backgroundHook({ bands, average, accentColor: accent, inkDimColor: inkDim }),
+        ],
         // No `setCursor` hook here, deliberately: it is not a usable source
         // of the moment. Measured directly against uPlot 1.6.32 across two
         // rounds of this fix, it fires from `_commit` on construction, on
@@ -580,16 +601,7 @@ export function StreamPanel({
         ready: [(u: uPlot) => placeCursorRef.current(u)],
       },
     }
-  }, [channel, bands, average, anchoredAtZero, timeAxis])
-
-  if (!hasAnyValue) {
-    return (
-      <div className={styles.wrap}>
-        <StreamPanelHeading channel={channel} headingLevel={headingLevel} headingId={headingId} />
-        <Absent reason={`No ${CHANNEL_LABEL[channel].toLowerCase()} recorded for this activity.`} />
-      </div>
-    )
-  }
+  }, [cssVar, channel, bands, average, misreadUntilS, anchoredAtZero, timeAxis, plotPx])
 
   return (
     <div className={styles.wrap}>
@@ -597,12 +609,15 @@ export function StreamPanel({
         channel={channel}
         headingLevel={headingLevel}
         headingId={headingId}
+        about={about}
         average={average}
+        ascentM={ascentM}
         momentValue={momentValue}
+        misread={misreadUntilS !== null}
       />
       <div
         className={styles.panel}
-        style={{ '--stream-chart-furniture': `${chartFurniturePx(timeAxis)}px` } as CSSProperties}
+        style={{ '--stream-chart-height': `${String(plotPx + chartFurniturePx(timeAxis))}px` } as CSSProperties}
       >
         <UPlot data={data} options={options} onChart={onChart} />
       </div>
@@ -610,74 +625,77 @@ export function StreamPanel({
   )
 }
 
-export interface StreamPanelHeadingProps {
+interface StreamPanelHeadingProps {
   channel: StreamChannel
-  headingLevel?: 2 | 3
-  headingId?: string
-  /** Omitted when there is no chart to put a reference line on. */
-  average?: number | null
+  headingLevel: 2 | 3
+  headingId: string | undefined
+  about: string | null
+  average: number | null
+  ascentM: number | null
   /**
    * The value at the hovered, dragged or replayed moment, formatted (or
    * `'stopped'`, or `NO_VALUE`) - `null` when there is none, which shows the
-   * average instead. See `momentValueFor` above.
+   * channel's figure instead. See `momentValueFor` above.
    */
-  momentValue?: string | null
+  momentValue: string | null
+  /** Whether the chart shades a start the watch read wrong, which the legend then keys. */
+  misread: boolean
 }
 
-/**
- * A stream panel's heading row, and the legend for its average.
- *
- * Exported because the heading has to render in states where the chart
- * does not - a streams request that failed, or one still in flight, both of
- * which `ActivityDetail` handles by replacing the whole panel. It used to
- * live inside `StreamPanel` only, and the section around it named itself
- * `aria-labelledby` this heading's id: on a failed streams request the
- * heading was never rendered, the id pointed at nothing, and the
- * `<section>` silently stopped being a named landmark at all. A heading
- * that only exists when everything worked is not a heading.
- */
-export function StreamPanelHeading({
+/** The channel's one figure when no moment is on it: its average, the ascent, or the unit its values are in. */
+function restingFigure(channel: StreamChannel, average: number | null, ascentM: number | null): string | null {
+  if (average !== null) return `average ${formatAverage(channel, average)}`
+  // The elevation values carry their unit on the axis.
+  if (channel !== 'elevation') return CHANNEL_UNIT[channel]
+  return ascentM === null ? null : `${measureText(ascentMeasure(ascentM))} up`
+}
+
+/** A stream panel's heading row: the channel, and at the plot's far edge its one figure. */
+function StreamPanelHeading({
   channel,
-  headingLevel = 3,
+  headingLevel,
   headingId,
-  average = null,
-  momentValue = null,
+  about,
+  average,
+  ascentM,
+  momentValue,
+  misread,
 }: StreamPanelHeadingProps) {
+  const figure = restingFigure(channel, average, ascentM)
   return (
-    <div className={styles.head}>
-      {headingLevel === 2 ? (
-        <h2 className={styles.title} id={headingId}>
-          {CHANNEL_LABEL[channel]}
-        </h2>
-      ) : (
-        <h3 className={styles.title} id={headingId}>
-          {CHANNEL_LABEL[channel]}
-        </h3>
-      )}
+    // As wide as the value axis, so the figure ends where the plot does.
+    <div className={styles.head} style={{ paddingRight: VALUE_AXIS_SIZE }}>
+      <AboutHeading
+        level={headingLevel === 2 ? 'h2' : 'h3'}
+        className={headingLevel === 2 ? undefined : styles.title}
+        id={headingId}
+        name={`About ${CHANNEL_LABEL[channel]}`}
+        text={about}
+      >
+        {CHANNEL_LABEL[channel]}
+      </AboutHeading>
       <p className={styles.legend}>
+        {misread && (
+          <span className={styles.misread}>
+            <span aria-hidden="true" className={styles.shade} />
+            read too low, left out
+          </span>
+        )}
         {momentValue !== null ? (
           <>
-            {/* A value that changes on every pointer move is not
-                something to announce (see VolumeBars' own readout), so
-                it is aria-hidden - the average beside it below, hidden
-                visually rather than from the tree, is what a screen
-                reader keeps reading instead. No dash swatch here: the
-                swatch marks the dashed *average* line, and beside a
-                hovered value - on a channel with an average line or not,
-                elevation has none at all - it would either mislabel the
-                value as the average or, on elevation, key a dashed line
-                that is never drawn. */}
+            {/* A value that changes on every pointer move is not something
+                to announce, so it is hidden from a screen reader, which
+                keeps the channel's figure. No dash beside it: the dash marks
+                the average line. */}
             <span aria-hidden="true" className={styles.legendValue}>
               {momentValue}
             </span>
-            {average !== null && (
-              <span className={styles.srOnly}>average {formatAverage(channel, average)}</span>
-            )}
+            {figure !== null && <span className={styles.srOnly}>{figure}</span>}
           </>
-        ) : average !== null ? (
+        ) : figure !== null ? (
           <>
-            <span aria-hidden="true" className={styles.dash} />
-            average <span className={styles.legendValue}>{formatAverage(channel, average)}</span>
+            {average !== null && <span aria-hidden="true" className={styles.dash} />}
+            {figure}
           </>
         ) : null}
       </p>
@@ -685,7 +703,8 @@ export function StreamPanelHeading({
   )
 }
 
-const AXIS_LABEL_FONT = '11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+/** Tick labels, in the font and size every other chart's canvas uses. */
+const AXIS_FONT = '11px "Schibsted Grotesk", system-ui, sans-serif'
 
 /** Re-exported so a test can assert the reference line is dashed. */
 export { AVERAGE_DASH }

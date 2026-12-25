@@ -1,0 +1,69 @@
+/* The page's title on its ground, the chat's button at the line's far end
+   and the race under both, so a phone's line of date and countdown has the
+   screen's whole width. */
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.title {
+  overflow-wrap: anywhere;
+}
+
+.action {
+  grid-area: 1 / 2;
+}
+
+.text {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--space-1);
+}
+
+/* `10 km under 52:00` on one line beside the button at 390px. */
+@media screen and (max-width: 59.99rem) {
+  .title {
+    font-size: 1.375rem;
+  }
+}
+
+.race {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+/* `Stat`'s size for a figure's icon. */
+.icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+/* In place of the countdown once the race is over: something to do, so ink. */
+.passed {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+/* The tab's name, for a screen reader alone: the bar under the title shows it. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -79,3 +79,16 @@ if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
     this.dispatchEvent(new Event('close'))
   }
 }
+
+// jsdom has the `popover` attribute and none of its methods. The pop-up
+// (`components/usePopup.ts`) shows and hides itself with `hidden`, and the
+// top layer these put it in is the browser's. jsdom's own stylesheet hides
+// every `popover` that is not in that layer, so these answer it.
+if (typeof HTMLElement.prototype.showPopover !== 'function') {
+  HTMLElement.prototype.showPopover = function () {
+    this.style.display = 'block'
+  }
+  HTMLElement.prototype.hidePopover = function () {
+    this.style.display = ''
+  }
+}

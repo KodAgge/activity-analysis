@@ -4,17 +4,14 @@ import { calendarDayOfDate } from '../format'
 import {
   LEAD_IN_WEEKS,
   barSlots,
-  easyBand,
   goalPaceS,
   leadInSpan,
   leadInSummary,
   leadInWeeks,
-  paceMarks,
   phaseBands,
   planDays,
   runCategory,
   sessionMix,
-  sideBySide,
   todayInPlan,
   weeklyMix,
 } from './planShapeMath'
@@ -28,11 +25,11 @@ type S = components['schemas']
  * Saturday 21 March, every figure made up.
  */
 function session(id: string, date: string, over: Partial<S['Session']> = {}): S['Session'] {
-  return { id, date, kind: 'easy', title: id, description: '', steps: [], ...over }
+  return { id, date, kind: 'easy', title: id, description: '', rules: [], steps: [], ...over }
 }
 
 function week(start: string, phase: string, over: Partial<S['Week']> = {}): S['Week'] {
-  return { start_date: start, phase, focus: '', planned_distance_m: 20000, detailed: true, sessions: [], ...over }
+  return { start_date: start, phase, focus: '', planned_distance_m: 20000, detailed: true, rules: [], sessions: [], ...over }
 }
 
 function plan(weeks: S['Week'][], over: { distanceM?: number; targetS?: number; raceDate?: string } = {}): S['PlanVersion'] {
@@ -45,8 +42,9 @@ function plan(weeks: S['Week'][], over: { distanceM?: number; targetS?: number; 
       surface: 'road',
     },
     constraints: { runs_per_week: 3 },
-    assessment: { summary: '', estimate_reasoning: '', verdict: 'possible', citations: [] },
+    assessment: { summary: '', estimate_reasoning: '', verdict: 'possible', rules: [], citations: [] },
     weeks,
+    rule_exceptions: [],
     changes: [],
     outcomes: [],
     checkpoints: [],
@@ -211,87 +209,6 @@ describe('weeklyMix', () => {
   })
 })
 
-describe('paceMarks', () => {
-  it('takes every work step with a speed from the quality, trial and race sessions, side by side on a day', () => {
-    const weeks = [
-      week('2026-03-02', 'build', {
-        sessions: [
-          session('e', '2026-03-03', {
-            steps: [{ role: 'work', repeat: 1, distance_m: 8000, speed: { low_mps: 2.5, high_mps: 2.8 } }],
-          }),
-          session('i', '2026-03-04', {
-            kind: 'intervals',
-            steps: [
-              { role: 'warmup', repeat: 1, distance_m: 2000, speed: { low_mps: 2.5, high_mps: 2.8 } },
-              { role: 'work', repeat: 4, distance_m: 1000, speed: { low_mps: 3.9, high_mps: 4.0 } },
-              { role: 'work', repeat: 4, distance_m: 200, speed: { low_mps: 4.5, high_mps: 5.0 } },
-              { role: 'work', repeat: 4, duration_s: 20 },
-            ],
-          }),
-        ],
-      }),
-      week('2026-03-09', 'build', { detailed: false }),
-      week('2026-03-16', 'taper', {
-        sessions: [
-          session('r', '2026-03-21', {
-            kind: 'race',
-            steps: [{ role: 'work', repeat: 1, distance_m: 5000, speed: { low_mps: 3.7, high_mps: 3.75 } }],
-          }),
-        ],
-      }),
-    ]
-    const marks = paceMarks(plan(weeks))
-    expect(marks.map((m) => [m.sessionId, m.kind, m.index, m.count])).toEqual([
-      ['i', 'intervals', 0, 2],
-      ['i', 'intervals', 1, 2],
-      ['r', 'race', 0, 1],
-    ])
-    expect(marks[0]?.day).toBe(day('2026-03-04'))
-    expect(marks[0]?.fastS).toBeCloseTo(250, 9)
-    expect(marks[0]?.slowS).toBeCloseTo(1000 / 3.9, 9)
-    expect(marks[0]?.speed).toEqual({ low_mps: 3.9, high_mps: 4.0 })
-  })
-})
-
-describe('easyBand', () => {
-  it("spans the easy sessions' work steps, fastest to slowest, and nothing else", () => {
-    const weeks = [
-      week('2026-03-02', 'build', {
-        sessions: [
-          session('e1', '2026-03-03', {
-            steps: [
-              { role: 'work', repeat: 1, distance_m: 8000, speed: { low_mps: 2.6, high_mps: 2.8 } },
-              { role: 'work', repeat: 4, duration_s: 20 },
-            ],
-          }),
-          session('e2', '2026-03-05', {
-            steps: [
-              { role: 'warmup', repeat: 1, distance_m: 1000, speed: { low_mps: 2.0, high_mps: 2.2 } },
-              { role: 'work', repeat: 1, distance_m: 6000, speed: { low_mps: 2.5, high_mps: 2.7 } },
-            ],
-          }),
-          // A long run's faster finish and a tempo's work are not easy.
-          session('l', '2026-03-08', {
-            kind: 'long',
-            steps: [{ role: 'work', repeat: 1, distance_m: 3000, speed: { low_mps: 3.2, high_mps: 3.3 } }],
-          }),
-          session('t', '2026-03-06', {
-            kind: 'tempo',
-            steps: [{ role: 'work', repeat: 1, distance_m: 5000, speed: { low_mps: 3.4, high_mps: 3.5 } }],
-          }),
-        ],
-      }),
-    ]
-    const band = easyBand(plan(weeks))
-    expect(band?.fastS).toBeCloseTo(1000 / 2.8, 9)
-    expect(band?.slowS).toBeCloseTo(1000 / 2.5, 9)
-  })
-
-  it('is null without an easy work step that has a speed', () => {
-    expect(easyBand(plan([week('2026-03-02', 'build', { sessions: [session('e', '2026-03-03')] })]))).toBeNull()
-  })
-})
-
 describe('goalPaceS', () => {
   it("is the goal's target time per kilometre", () => {
     expect(goalPaceS({ distance_m: 5000, target_time_s: 1500 })).toBe(300)
@@ -299,19 +216,12 @@ describe('goalPaceS', () => {
   })
 })
 
-describe('barSlots and sideBySide', () => {
+describe('barSlots', () => {
   it('stands one bar in the middle of each slot, never wider than half of it', () => {
     const slots = barSlots(4, 0, 400)
     expect(slots.map((s) => s.centre)).toEqual([50, 150, 250, 350])
     expect(slots[0]?.width).toBeLessThanOrEqual(50)
     expect((slots[0]?.x ?? 0) + (slots[0]?.width ?? 0) / 2).toBe(50)
-  })
-
-  it('centres several marks of one day around its x', () => {
-    expect(sideBySide(1, 0, 6, 2)).toBe(0)
-    expect(sideBySide(2, 0, 6, 2)).toBe(-4)
-    expect(sideBySide(2, 1, 6, 2)).toBe(4)
-    expect(sideBySide(3, 1, 6, 2)).toBe(0)
   })
 })
 

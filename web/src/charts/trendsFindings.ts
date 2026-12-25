@@ -194,7 +194,7 @@ function byStart<T extends { start_time_utc: string }>(items: readonly T[]): T[]
   return [...items].sort((a, b) => Date.parse(a.start_time_utc) - Date.parse(b.start_time_utc))
 }
 
-function carriesHeartRate(point: TrendPoint): boolean {
+function hasHeartRateFit(point: TrendPoint): boolean {
   return (
     finite(point.hr_at_slow_bpm) !== null ||
     finite(point.hr_at_median_bpm) !== null ||
@@ -202,13 +202,13 @@ function carriesHeartRate(point: TrendPoint): boolean {
   )
 }
 
-/** How late the heart rate record starts against the history the fit covers. */
+/** How late the heart rate fits start against the history the fit covers. */
 export interface HeartRateRecordStart {
   /** Runs the fit covers, the whole trends payload. */
   fitted: number
-  /** Runs among them that carry no heart rate at all. */
-  withoutHeartRate: number
-  /** How many of those come before the first run that does. */
+  /** Runs among them with too little heart rate that read right to fit. */
+  withoutHeartRateFit: number
+  /** How many of those come before the first run with enough. */
   beforeFirst: number
   /** Runs that carry cadence, the channel the chart below reads. */
   withCadence: number
@@ -216,20 +216,21 @@ export interface HeartRateRecordStart {
 
 /**
  * Why the heart rate chart starts after the history does, or null when it
- * does not: when no run lacks heart rate before the first that has it, or
- * when no run has heart rate at all, where the chart's own empty state
- * speaks instead.
+ * does not: when no run lacks a heart rate fit before the first that has
+ * one, or when no run has one, where the chart's own empty state speaks
+ * instead.
  *
- * "No heart rate at all" is all three raw `hr_at_*_bpm` columns null, the
- * fit's own record that the run had no channel to fit.
+ * A run without a fit is all three raw `hr_at_*_bpm` columns null: too little
+ * heart rate that read right, whether the watch recorded none or most of it
+ * was left out as wrong. The columns do not say which.
  */
 export function heartRateRecordStart(items: readonly TrendPoint[]): HeartRateRecordStart | null {
   const ordered = byStart(items)
-  const firstWith = ordered.findIndex(carriesHeartRate)
+  const firstWith = ordered.findIndex(hasHeartRateFit)
   if (firstWith <= 0) return null
   return {
     fitted: ordered.length,
-    withoutHeartRate: ordered.filter((point) => !carriesHeartRate(point)).length,
+    withoutHeartRateFit: ordered.filter((point) => !hasHeartRateFit(point)).length,
     beforeFirst: firstWith,
     withCadence: ordered.filter((point) => finite(point.cadence_at_median_spm) !== null).length,
   }
@@ -444,6 +445,11 @@ export function decouplingLevels(items: readonly TrendPoint[], line: number): De
   if (level === null) return null
   const long = population.filter((point) => (point.fit_seconds ?? 0) >= HOUR_OR_MORE_FIT_SECONDS)
   return { population: level, hourOrMore: decouplingMedian(long, line) }
+}
+
+/** How many long easy or steady runs the decoupling mean leaves out because their halves differ in slope. */
+export function decouplingLeftOut(items: readonly TrendPoint[]): number {
+  return items.filter((point) => point.decoupling_left_out === 'slope').length
 }
 
 /** The median decoupling of all-out and of easy sessions, across every run with a value. */

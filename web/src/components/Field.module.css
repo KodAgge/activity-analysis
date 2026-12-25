@@ -1,0 +1,62 @@
+/*
+ * A labelled select, date or text input: the one look for all of them,
+ * `Field.tsx`. The name stands above the control in the lower case label
+ * type every field of the application takes.
+ */
+.field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+/*
+ * Drawn `--control-height` tall inside a `--touch-target` box: the block
+ * borders are transparent and the ground stops at them, so the pixels above
+ * and below the drawn control are still the control's own and a tap there
+ * opens it, which a label's padding would not do for a select. The outline
+ * is an inset shadow because the real border is what is transparent, and
+ * the radii are the drawn corner's plus the border beside it. The box's
+ * extra height under the control is given back to the row; above, it is the
+ * gap to the name.
+ */
+.control {
+  --touch-edge: calc((var(--touch-target) - var(--control-height)) / 2);
+
+  width: 100%;
+  min-width: 0;
+  height: var(--touch-target);
+  margin: 0 0 calc(-1 * var(--touch-edge));
+  padding: 0 var(--space-3);
+  border: 0 solid transparent;
+  border-block-width: var(--touch-edge);
+  border-radius: var(--radius-sm) / calc(var(--radius-sm) + var(--touch-edge));
+  background-color: var(--raised);
+  background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-regular);
+  text-overflow: ellipsis;
+}
+
+.control:disabled {
+  color: var(--ink-dim);
+}
+
+/* The transparent outline is what a forced-colours mode draws, where the
+   shadow is dropped. */
+.control:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+/* Half a phone's card holds "Previous 12 months" at this inset. */
+@media (max-width: 39.99rem) {
+  .control {
+    padding: 0 var(--space-2);
+  }
+}

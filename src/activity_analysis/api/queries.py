@@ -12,6 +12,7 @@ is not a dependency of this project, and the failure is an unrelated-looking
 
 from __future__ import annotations
 
+from dataclasses import fields
 from datetime import date
 from typing import Any
 
@@ -25,7 +26,9 @@ from activity_analysis.analysis.best_efforts import (
     VDOT_DISTANCES_M,
 )
 from activity_analysis.analysis.pipeline import RUNNING_SPORT
+from activity_analysis.analysis.track_lanes import LaneTotals
 from activity_analysis.config import DEFAULT_ATHLETE_ID
+from activity_analysis.corrections import CorrectionsError
 
 
 def _sql_text(value: str) -> str:
@@ -44,6 +47,10 @@ def _sql_text(value: str) -> str:
 #: an unverified effort is worse than no effort. The analysis layer applies
 #: the same rule through ``best_efforts.distance_trusted``.
 _EFFORT_ELIGIBLE_SQL = "(m.is_indoor IS FALSE AND be.distance_trusted IS TRUE)"
+
+#: Whether a run is on a 400 m track at the watch's own distance: no lane, and
+#: no official distance, has corrected it. False where the surface is not known.
+_UNCORRECTED_TRACK_SQL = "(coalesce(m.surface = 'track', FALSE) AND a.recorded_distance_m IS NULL)"
 
 #: Why ``_EFFORT_ELIGIBLE_SQL`` fails, or null when it holds. The ``is_indoor``
 #: cases come first because they are the whole activity, and each flag names
@@ -119,6 +126,8 @@ SUMMARY_COLUMNS = (
     "name",
     "distance_m",
     "recorded_distance_m",
+    "rep_lane",
+    "rest_lane",
     "elapsed_time_s",
     "timer_time_s",
     "ascent_m",
@@ -132,7 +141,8 @@ SUMMARY_COLUMNS = (
 )
 
 #: Every ``SUMMARY_COLUMNS`` entry qualified onto ``activities`` (aliased
-#: ``a``), plus ``moving_time_s`` and ``avg_speed_mps`` from the derived layer.
+#: ``a``), plus ``moving_time_s``, ``session_time_s`` and ``avg_speed_mps``
+#: from the derived layer.
 #:
 #: ``elapsed_time_s`` and ``distance_m`` exist on both sides of the join
 #: below, so leaving any of ``SUMMARY_COLUMNS`` unqualified would be an
@@ -168,7 +178,7 @@ SUMMARY_COLUMNS = (
 #: sort by one number while showing another.
 SUMMARY_SELECT = (
     ", ".join(f"a.{column}" for column in SUMMARY_COLUMNS)
-    + ", m.moving_time_s"
+    + ", m.moving_time_s, m.session_time_s, m.surface"
     + ", coalesce(m.avg_speed_mps, a.avg_speed_mps) AS avg_speed_mps"
     # `coalesce(..., [])` rather than a bare list: `list()` over no rows is
     # NULL, and "this run set no records" is an empty list rather than an
@@ -338,7 +348,13 @@ def _filters(
         clauses.append("a.source = ?")
         params.append(source)
     if has_hr is not None:
-        clauses.append("a.avg_hr_bpm IS NOT NULL" if has_hr else "a.avg_hr_bpm IS NULL")
+        # A run the watch read wrong for most of its length has heart rate and no
+        # average.
+        recorded = (
+            "(a.avg_hr_bpm IS NOT NULL "
+            "OR a.activity_id IN (SELECT activity_id FROM hr_misreadings))"
+        )
+        clauses.append(recorded if has_hr else f"NOT {recorded}")
     if q:
         clauses.append("a.name ILIKE ?")
         params.append(f"%{q}%")
@@ -421,7 +437,7 @@ def activity_page(
     # the derived layer does not cover, which is 1637 of 1944 rows in the
     # real store, and those belong at the bottom of a "longest run" sort
     # rather than scattered through it by DuckDB's own default placement.
-    # The card's track is joined here rather than in ``SUMMARY_FROM``, and
+    # The row's track is joined here rather than in ``SUMMARY_FROM``, and
     # only when ``tracks`` asks for it: only the browser draws it, the detail
     # view has the whole grid instead, and the plan snapshot, a file synced
     # to the cloud, must not carry positions.
@@ -486,13 +502,9 @@ def records(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     previous best" while this list meant "your best", and the two coincide
     only when there is a previous best. The first eligible effort at a
     distance is now a record on both sides, so a sole effort is served here
-    with ``effort_count`` 1 and its activity carries the tag, the badge and
-    the ``has_pr`` match. The identity test covers that case with a distance
-    that has one eligible effort beside a faster treadmill one.
-
-    ``effort_count`` counts the eligible efforts only, so it answers "out of
-    how many comparable attempts" rather than "how many times the extractor
-    found this distance".
+    and its activity carries the tag, the badge and the ``has_pr`` match. The
+    identity test covers that case with a distance that has one eligible
+    effort beside a faster treadmill one.
 
     ``local_date`` rides along for the training plan's context, which files
     each record under its day; ``Record`` ignores it, so the endpoint does not
@@ -522,23 +534,23 @@ def records(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
                        row_number() OVER (
                            PARTITION BY e.distance_key
                            ORDER BY e.elapsed_time_s, e.activity_id
-                       ) AS rn,
-                       count(*) OVER (PARTITION BY e.distance_key) AS effort_count
+                       ) AS rn
                 FROM eligible e
             )
             SELECT r.distance_key,
                    r.distance_m,
                    r.elapsed_time_s,
                    r.avg_hr_bpm,
-                   r.effort_count,
                    r.activity_id,
                    a.start_time_utc,
                    a.utc_offset_s,
                    a.name,
                    {LOCAL_DATE_SQL} AS local_date,
+                   {_UNCORRECTED_TRACK_SQL} AS is_uncorrected_track,
                    {_AGE_GRADE_SQL} AS age_grade
             FROM ranked r
             JOIN activities a ON a.activity_id = r.activity_id
+            JOIN activity_metrics m ON m.activity_id = r.activity_id
             LEFT JOIN age_grades g
               ON g.activity_id = r.activity_id AND g.distance_key = r.distance_key
             WHERE r.rn = 1
@@ -557,8 +569,7 @@ def season_bests(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     ``records`` partitioned by year as well as by distance, and nothing else:
     the same ``_EFFORT_ELIGIBLE_SQL``, the same tie-break on
     ``activity_id``, the same nested ``age_grade``. A season best can only be
-    set by an effort that could have been a record, so an ineligible effort
-    is neither a year's best nor counted in its ``effort_count``.
+    set by an effort that could have been a record.
 
     The year is the run's **local** calendar year, ``LOCAL_DATE_SQL``, the
     wall clock the watch was set to: a run at 00:30 on 1 January in UTC+1
@@ -599,8 +610,7 @@ def season_bests(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
                        row_number() OVER (
                            PARTITION BY e.distance_key
                            ORDER BY e.elapsed_time_s, e.activity_id
-                       ) AS all_time_rn,
-                       count(*) OVER (PARTITION BY e.distance_key, e.year) AS effort_count
+                       ) AS all_time_rn
                 FROM eligible e
             )
             SELECT r.year,
@@ -608,15 +618,16 @@ def season_bests(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
                    r.distance_m,
                    r.elapsed_time_s,
                    r.avg_hr_bpm,
-                   r.effort_count,
                    r.all_time_rn = 1 AS is_record,
                    r.activity_id,
                    a.start_time_utc,
                    a.utc_offset_s,
                    a.name,
+                   {_UNCORRECTED_TRACK_SQL} AS is_uncorrected_track,
                    {_AGE_GRADE_SQL} AS age_grade
             FROM ranked r
             JOIN activities a ON a.activity_id = r.activity_id
+            JOIN activity_metrics m ON m.activity_id = r.activity_id
             LEFT JOIN age_grades g
               ON g.activity_id = r.activity_id AND g.distance_key = r.distance_key
             WHERE r.rn = 1
@@ -629,27 +640,67 @@ def season_bests(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
     return rows
 
 
+def held_and_open_records(
+    cur: duckdb.DuckDBPyConnection, activity_id: str, speed_up: float
+) -> tuple[list[str], list[str]]:
+    """The records a run holds, and those it would beat were it ``speed_up`` times faster.
+
+    Both by distance, shortest first, under ``records``' own eligibility and
+    order. The second leaves out the first.
+    """
+    rows = cur.execute(
+        f"""
+        WITH eligible AS (
+            SELECT be.distance_key, be.distance_m, be.elapsed_time_s, be.activity_id,
+                   first_value(be.activity_id) OVER best AS holder,
+                   first_value(be.elapsed_time_s) OVER best AS record_s
+            FROM best_efforts be
+            JOIN activity_metrics m ON m.activity_id = be.activity_id
+            WHERE {_EFFORT_ELIGIBLE_SQL} AND be.elapsed_time_s IS NOT NULL
+            WINDOW best AS (
+                PARTITION BY be.distance_key ORDER BY be.elapsed_time_s, be.activity_id
+            )
+        )
+        SELECT distance_key, holder = activity_id AS holds
+        FROM eligible
+        WHERE activity_id = ?
+          AND (holder = activity_id OR elapsed_time_s / ? < record_s)
+        ORDER BY distance_m
+        """,
+        [activity_id, speed_up],
+    ).fetchall()
+    return [key for key, holds in rows if holds], [key for key, holds in rows if not holds]
+
+
+def session_trimp(cur: duckdb.DuckDBPyConnection, activity_id: str) -> float | None:
+    """The stored training load of a run or other cardio; None where it has none."""
+    row = cur.execute("SELECT trimp FROM run_load WHERE activity_id = ?", [activity_id]).fetchone()
+    return None if row is None else row[0]
+
+
 def stored_sport(
     cur: duckdb.DuckDBPyConnection, activity_id: str
-) -> tuple[bool, str | None, str | None]:
-    """Whether the store knows the id, the sport it counts as and the one recorded.
+) -> tuple[bool, str | None, str | None, str | None]:
+    """Whether the store knows the id, the sport it counts as, and the sport and sub-sport recorded.
 
     The presence is separate because ``sport`` is itself nullable, so a null
     cannot stand in for an absent row. Both sports, because a run counted as a
-    walk has no derived layer for a reason neither one says alone. Separate
+    walk has no derived layer for a reason neither one says alone, and the
+    sub-sport, which tells Cardio mode from the gym. Separate
     from ``activity_summary`` because the stream route needs these and none of
     the other columns.
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT sport, recorded_sport FROM activities WHERE activity_id = ?", [activity_id]
+            "SELECT sport, recorded_sport, sub_sport FROM activities WHERE activity_id = ?",
+            [activity_id],
         )
         .to_arrow_table()
         .to_pylist()
     )
     if not rows:
-        return False, None, None
-    return True, rows[0]["sport"], rows[0]["recorded_sport"]
+        return False, None, None, None
+    return True, rows[0]["sport"], rows[0]["recorded_sport"], rows[0]["sub_sport"]
 
 
 def reclassification(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[str, Any] | None:
@@ -673,8 +724,8 @@ def reclassification(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[s
 def laps(cur: duckdb.DuckDBPyConnection, activity_id: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT lap_index, start_time_utc, trigger, elapsed_time_s, distance_m, "
-            "avg_speed_mps, avg_hr_bpm, max_hr_bpm, avg_cadence_spm, ascent_m, "
+            "SELECT lap_index, start_time_utc, trigger, elapsed_time_s, moving_time_s, distance_m, "
+            "moving_distance_m, avg_speed_mps, avg_hr_bpm, max_hr_bpm, avg_cadence_spm, ascent_m, "
             "descent_m, calories FROM laps WHERE activity_id = ? ORDER BY lap_index",
             [activity_id],
         )
@@ -691,15 +742,13 @@ def derived_blocks(
 
     The metrics row is what says whether the activity has a derived layer at
     all: ``recompute`` writes one per run and nothing for any other sport.
-    It carries its ``analysis_version`` too, which the router reads to tell a
-    column the stored file predates from one the analysis left null.
     """
     metrics_rows: list[dict[str, Any]] = (
         cur.execute(
             "SELECT elapsed_time_s, moving_time_s, paused_time_s, distance_m, "
             "ascent_per_km_m, is_indoor, has_hr, has_gps, is_gpx_sourced, "
             "locality, country_code, country, locality_distance_m, "
-            "longest_prior_30d_m, longest_prior_30d_ratio, analysis_version "
+            "longest_prior_30d_m, longest_prior_30d_ratio "
             "FROM activity_metrics WHERE activity_id = ?",
             [activity_id],
         )
@@ -737,11 +786,10 @@ def derived_blocks(
 
 
 def decoupling_facts(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[str, Any] | None:
-    """What the activity view needs to show a run's decoupling, or say why not.
+    """What the activity view needs to show a run's decoupling.
 
-    The efficiency columns are null when the efficiency pass wrote no row,
-    and the metrics and the effort tag are the stored facts the absent reason
-    is chosen from. None only when the run has no metrics row, which is the
+    The efficiency columns are null when the efficiency pass wrote no row.
+    None only when the run has no metrics row, which is the
     whole derived block being absent and has its own reason.
 
     The effort tag is read from ``activity_tags``, the classifier's own table,
@@ -750,14 +798,32 @@ def decoupling_facts(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[s
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT m.is_indoor, m.has_hr, m.moving_time_s, m.avg_speed_mps, "
-            "t.tag AS effort_tag, e.fit_seconds, e.is_aerobic_long_run, e.decoupling_pct, "
+            "SELECT t.tag AS effort_tag, e.is_aerobic_long_run, e.decoupling_pct, "
             "e.decoupling_first_speed_mps, e.decoupling_second_speed_mps, "
-            "e.decoupling_first_hr_bpm, e.decoupling_second_hr_bpm "
+            "e.decoupling_first_hr_bpm, e.decoupling_second_hr_bpm, "
+            "e.decoupling_first_slope_m_per_km, e.decoupling_second_slope_m_per_km, "
+            "e.decoupling_from_t_s, e.decoupling_left_out "
             "FROM activity_metrics m "
             "LEFT JOIN activity_efficiency e ON e.activity_id = m.activity_id "
             "LEFT JOIN activity_tags t ON t.activity_id = m.activity_id AND t.kind = 'effort' "
             "WHERE m.activity_id = ?",
+            [activity_id],
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return rows[0] if rows else None
+
+
+def hr_misreading(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[str, Any] | None:
+    """The wrong heart rate a run starts with and its evidence, None without any."""
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            "SELECT h.end_t_s, h.step_t_s, h.rise_s, h.hr_before_bpm, h.hr_after_bpm, "
+            "h.speed_before_mps, h.speed_after_mps, h.cadence_before_spm, h.cadence_after_spm, "
+            "l.trimp, l.trimp_estimated "
+            "FROM hr_misreadings h LEFT JOIN run_load l ON l.activity_id = h.activity_id "
+            "WHERE h.activity_id = ?",
             [activity_id],
         )
         .to_arrow_table()
@@ -811,43 +877,39 @@ RUNNING = f"sport = '{RUNNING_SPORT}'"
 THROUGH = f"{LOCAL_DATE_SQL} <= ?"
 
 
+def run_distances(
+    cur: duckdb.DuckDBPyConnection, *, through: date
+) -> list[tuple[date, float | None]]:
+    """Every run's local date and distance up to ``through``, oldest first."""
+    return cur.execute(
+        f"SELECT {LOCAL_DATE_SQL} AS d, distance_m FROM activities "
+        f"WHERE {RUNNING} AND {THROUGH} ORDER BY d",
+        [through],
+    ).fetchall()
+
+
 def run_local_dates(cur: duckdb.DuckDBPyConnection, *, through: date) -> list[date]:
-    dates: list[date] = (
-        cur.execute(
-            f"SELECT {LOCAL_DATE_SQL} AS d FROM activities "
-            f"WHERE {RUNNING} AND {THROUGH} ORDER BY d",
-            [through],
-        )
-        .to_arrow_table()
-        .column("d")
-        .to_pylist()
-    )
-    return dates
+    return [day for day, _ in run_distances(cur, through=through)]
 
 
-def week_spike(
+def longest_run_between(
     cur: duckdb.DuckDBPyConnection, *, since: date, through: date
 ) -> dict[str, Any] | None:
-    """The run between two local dates that stepped furthest past its 30 days.
+    """The longest run between two local dates, against the 30 days before it.
 
-    Read from the stored ``longest_prior_30d_m`` and ``longest_prior_30d_ratio``,
-    never recomputed here. A run that followed 30 days without a run ranks
-    above any ratio, since it stepped up from nothing; then the highest ratio;
-    then a run whose longest prior run is not known; the latest start breaks
-    a tie. None when no run falls between the dates. Distance is the
-    canonical session total, the ratio's own numerator.
+    ``longest_prior_30d_m`` and ``longest_prior_30d_ratio`` are the stored
+    ones, never recomputed here. Of two runs as long, the later one. A run
+    with no distance comes last. None when no run falls between the dates.
+    Distance is the canonical session total, the ratio's own numerator.
     """
     row = (
         cur.execute(
             f"""
-            SELECT a.activity_id, a.start_time_utc, a.utc_offset_s, a.distance_m,
-                   m.longest_prior_30d_m, m.longest_prior_30d_ratio
+            SELECT a.activity_id, a.distance_m, m.longest_prior_30d_m, m.longest_prior_30d_ratio
             FROM activities a
             LEFT JOIN activity_metrics m ON m.activity_id = a.activity_id
             WHERE a.{RUNNING} AND {LOCAL_DATE_SQL} BETWEEN ? AND ?
-            ORDER BY (m.longest_prior_30d_m = 0) DESC NULLS LAST,
-                     m.longest_prior_30d_ratio DESC NULLS LAST,
-                     a.start_time_utc DESC, a.activity_id
+            ORDER BY a.distance_m DESC NULLS LAST, a.start_time_utc DESC, a.activity_id
             LIMIT 1
             """,
             [since, through],
@@ -986,37 +1048,48 @@ def zone_time_by_period(
 ) -> list[dict[str, Any]]:
     """Seconds in each heart rate zone per calendar period, as a dense series.
 
-    The stored ``zone_time`` rows grouped by the local period their run falls
-    in, which is a query over a stored metric rather than a metric computed
-    on read. The periods are ``volume_by_period``'s, from the first run's
-    period to the one holding ``today``, so a period with no run is a row of
-    zeros rather than a gap. Each row carries every zone index the window
-    holds, ascending and zeros included, so a client can stack the zones
-    position by position.
+    **Every period is read on one set of boundaries, the ones in force now**
+    (``current_zone_boundaries``), by the maintainer's choice of 2026-12-22.
+    The stored ``hr_histogram`` seconds are summed between them. The sums were
+    ``zone_time``'s before, each run's under the boundaries it was recorded
+    with, so an edit to the watch's zones read as a change in the training;
+    ``zone_time`` keeps those for the run's own page. A whole bpm on a
+    boundary belongs to the zone it opens, as in ``analysis.zones``, but the
+    histogram rounds each second's heart rate to a whole bpm first, so a
+    second up to half a beat below a boundary counts in the zone above it
+    here and in the zone below it in ``zone_time``.
+
+    The periods are ``volume_by_period``'s, from the first run's period to the
+    one holding ``today``, so a period with no run is a row of zeros rather
+    than a gap. Each row carries every zone index but the top one, ascending
+    and zeros included, so a client can stack the zones position by position.
 
     **The band above the last configured boundary is left out.** It is the
-    only zone with no upper edge, ``high_bpm`` null, and with the device's
+    only zone with no upper edge, and with the device's
     boundaries ending at the configured maximum it is time above the
     athlete's own maximum heart rate. It is not a training zone, and the
     overview's zone chart leaves it out by the maintainer's choice of
-    2026-12-09; the seconds stay in ``zone_time`` and in each activity's own
-    zones. Zone 0,
-    open-ended at the bottom, has an upper edge and stays.
+    2026-12-09; the seconds stay in ``hr_histogram`` and in each activity's
+    own zones. Zone 0, open-ended at the bottom, has an upper edge and stays.
 
-    ``zone_time`` carries no date of its own, so the window and the period
+    ``hr_histogram`` carries no date of its own, so the window and the period
     arrive through the run each row belongs to. Without that join this would
     be the one series of the overview that still counted a run stamped in the
     future.
 
     ``runs`` counts every run in the period, and ``runs_with_zone_time`` the
     ones with at least one second in a served zone: a run with no heart rate
-    or no zone settings has no zone rows, or only zeros, and a period of such
-    runs would otherwise read as a period off.
+    has no histogram, and a period of such runs would otherwise read as a
+    period off.
 
-    Empty when no run in the window has a zone row, an empty store included.
+    Empty when no run in the window has a heart rate, an empty store
+    included, and when no zone boundaries are stored.
     """
     if period not in _PERIOD_STEPS:
         raise ValueError(f"not a period: {period!r}")
+    boundaries = current_zone_boundaries(cur)
+    if not boundaries:
+        return []
     rows: list[dict[str, Any]] = (
         cur.execute(
             f"WITH runs AS ("
@@ -1025,16 +1098,17 @@ def zone_time_by_period(
             f"  FROM activities a WHERE {RUNNING} AND {THROUGH}"
             f"), {_dense_periods_sql(period)}, "
             f"served AS ("
-            f"  SELECT r.period_start, r.activity_id, z.zone_index, z.seconds_s"
-            f"  FROM runs r JOIN zone_time z USING (activity_id)"
-            f"  WHERE z.high_bpm IS NOT NULL"
+            f"  SELECT r.period_start, r.activity_id, h.seconds_s,"
+            f"         len(list_filter(?::DOUBLE[], lambda edge: edge <= h.hr_bpm)) AS zone_index"
+            f"  FROM runs r JOIN hr_histogram h USING (activity_id)"
             f"), zones AS ("
-            f"  SELECT DISTINCT zone_index FROM served"
+            f"  SELECT unnest(range(?)) AS zone_index WHERE EXISTS (SELECT 1 FROM served)"
             f"), seconds AS ("
             f"  SELECT period_start, zone_index, sum(seconds_s) AS seconds_s"
             f"  FROM served GROUP BY 1, 2"
             f"), per_run AS ("
-            f"  SELECT activity_id, sum(seconds_s) AS seconds_s FROM served GROUP BY 1"
+            f"  SELECT activity_id, sum(seconds_s) AS seconds_s FROM served"
+            f"  WHERE zone_index < ? GROUP BY 1"
             f"), counts AS ("
             f"  SELECT r.period_start, count(*) AS runs,"
             f"         count(*) FILTER (WHERE pr.seconds_s > 0) AS runs_with_zone_time"
@@ -1051,7 +1125,7 @@ def zone_time_by_period(
             f"  ON s.period_start = p.period_start AND s.zone_index = zs.zone_index "
             f"LEFT JOIN counts c ON c.period_start = p.period_start "
             f"GROUP BY 1, 2, 3 ORDER BY 1",
-            [through, today],
+            [through, today, boundaries, len(boundaries), len(boundaries)],
         )
         .to_arrow_table()
         .to_pylist()
@@ -1060,10 +1134,11 @@ def zone_time_by_period(
 
 
 def current_zone_boundaries(cur: duckdb.DuckDBPyConnection) -> list[float]:
-    """The boundaries from the profile in force now, or the latest one stored."""
+    """The boundaries in force now: those of the latest profile that has any."""
     rows: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT hr_zone_boundaries FROM athlete_profile ORDER BY effective_from DESC LIMIT 1"
+            "SELECT hr_zone_boundaries FROM athlete_profile "
+            "WHERE hr_zone_boundaries IS NOT NULL ORDER BY effective_from DESC LIMIT 1"
         )
         .to_arrow_table()
         .to_pylist()
@@ -1074,7 +1149,11 @@ def current_zone_boundaries(cur: duckdb.DuckDBPyConnection) -> list[float]:
 
 
 def current_max_hr_bpm(cur: duckdb.DuckDBPyConnection) -> float | None:
-    """The maximum heart rate from the profile ``current_zone_boundaries`` reads."""
+    """The latest profile's own maximum heart rate, null when it has none.
+
+    ``current_zone_boundaries`` skips a profile with no boundaries, so the two
+    can come from different profiles.
+    """
     row = cur.execute(
         "SELECT max_hr_bpm FROM athlete_profile ORDER BY effective_from DESC LIMIT 1"
     ).fetchone()
@@ -1173,32 +1252,6 @@ def latest_device_percentiles(cur: duckdb.DuckDBPyConnection) -> dict[str, Any] 
             for row in rows
         ],
     }
-
-
-def device_percentile_days(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
-    """Every Garmin reading's placements, one entry per day, oldest first.
-
-    A projection of the derived ``device_vo2max_percentiles`` table, grouped
-    by day: each day's ``items`` are its rows, ordered by ``population_id``.
-    A day no population covers has no rows and so no entry. Neither the sex
-    nor the age is served: the band each row was read in is enough to show
-    a step, and ``/api/fitness``, which the plan snapshot embeds, does not
-    carry this history (see ``latest_device_percentiles``).
-    """
-    rows: list[dict[str, Any]] = (
-        cur.execute(
-            "SELECT calendar_date, population_id, band_from_age, band_to_age, percentile, beyond "
-            "FROM device_vo2max_percentiles ORDER BY calendar_date, population_id"
-        )
-        .to_arrow_table()
-        .to_pylist()
-    )
-    days: list[dict[str, Any]] = []
-    for row in rows:
-        if not days or days[-1]["calendar_date"] != row["calendar_date"]:
-            days.append({"calendar_date": row["calendar_date"], "items": []})
-        days[-1]["items"].append({key: row[key] for key in row if key != "calendar_date"})
-    return days
 
 
 def progression(cur: duckdb.DuckDBPyConnection, distance_key: str) -> list[dict[str, Any]]:
@@ -1333,7 +1386,8 @@ def trends(
             "e.cadence_at_median_smoothed_spm, e.cadence_at_fast_smoothed_spm, "
             "e.hr_slope_shrunk_bpm_per_mps, e.hr_slope_weight, "
             "e.cadence_slope_shrunk_spm_per_mps, e.cadence_slope_weight, "
-            "e.decoupling_pct, e.is_aerobic_long_run, e.decoupling_smoothed_pct, "
+            "e.decoupling_pct, e.is_aerobic_long_run, e.decoupling_left_out, "
+            "e.decoupling_smoothed_pct, "
             "e.fit_seconds "
             "FROM activity_efficiency e JOIN activities a ON a.activity_id = e.activity_id "
             f"WHERE (?::DATE IS NULL OR {LOCAL_DATE_SQL} >= ?::DATE) "
@@ -1384,7 +1438,7 @@ def distributions(
     )
     items: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT a.activity_id, a.start_time_utc, a.utc_offset_s, m.is_indoor, "
+            "SELECT a.activity_id, a.start_time_utc, a.utc_offset_s, m.is_indoor, m.surface, "
             "a.distance_m, m.moving_time_s, m.elapsed_time_s, m.avg_speed_mps, "
             "a.avg_hr_bpm, a.max_hr_bpm, a.avg_cadence_spm, m.ascent_per_km_m, "
             "e.hr_at_median_bpm, e.cadence_at_median_spm, e.decoupling_pct, "
@@ -1415,6 +1469,8 @@ def recent_eligible_efforts(
     ``_EFFORT_ELIGIBLE_SQL``, with a missing metrics row excluded like a
     treadmill. The window is ``window_days`` ending at the most recent run in
     the store, so the answer is a function of the store alone.
+    ``newest_local_date`` is the day of the newest eligible effort at the
+    distance, which need not be the best one.
 
     Only ``VDOT_DISTANCES_M`` are considered, the prediction series' candidate
     set, not every extracted distance. See ``analysis/best_efforts.py``.
@@ -1424,7 +1480,8 @@ def recent_eligible_efforts(
             f"""
             SELECT be.distance_key,
                    be.distance_m,
-                   min(be.elapsed_time_s) AS elapsed_time_s
+                   min(be.elapsed_time_s) AS elapsed_time_s,
+                   max({LOCAL_DATE_SQL}) AS newest_local_date
             FROM best_efforts be
             JOIN activities a ON a.activity_id = be.activity_id
             JOIN activity_metrics m ON m.activity_id = be.activity_id
@@ -1468,6 +1525,103 @@ def latest_prediction_vdots(
         return None, None, None, None
     best, ordinary, low, high = (None if v is None else float(v) for v in row)
     return best, ordinary, low, high
+
+
+def latest_race_day(cur: duckdb.DuckDBPyConnection, today: date) -> dict[str, Any] | None:
+    """The race-day VDOT ``recompute`` stored for ``today`` and the run it is.
+
+    None when the 90 days ending ``today`` hold no eligible effort. The run
+    carries what a reader needs to judge it: its day, its effort's time and
+    whether it is a track run at the watch's own distance.
+    """
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            f"""
+            SELECT f.race_day_vdot, f.race_day_low_vdot, f.race_day_high_vdot,
+                   a.activity_id, a.start_time_utc, a.utc_offset_s,
+                   be.distance_m, be.elapsed_time_s,
+                   {_UNCORRECTED_TRACK_SQL} AS is_uncorrected_track
+            FROM fitness_series f
+            JOIN activities a ON a.activity_id = f.activity_id
+            LEFT JOIN activity_metrics m ON m.activity_id = f.activity_id
+            LEFT JOIN best_efforts be ON be.activity_id = f.activity_id
+                AND be.distance_key = f.race_day_distance_key
+            WHERE ? BETWEEN f.race_day_from AND f.race_day_until
+            """,
+            [today],
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return rows[0] if rows else None
+
+
+def race_scorecard(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    """Every race with the prediction the day before it, newest first."""
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            """
+            SELECT s.activity_id, s.start_time_utc, a.utc_offset_s, s.distance_m,
+                   s.elapsed_time_s, s.predicted_vdot, s.from_best_run,
+                   s.has_much_faster_part
+            FROM race_scorecard s JOIN activities a ON a.activity_id = s.activity_id
+            ORDER BY s.start_time_utc DESC, s.activity_id
+            """
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return rows
+
+
+def races_against_the_trend(cur: duckdb.DuckDBPyConnection, *, through: date) -> tuple[int, int]:
+    """How many races up to a local date had a best-efforts value the day before, and
+    how many beat it."""
+    row = cur.execute(
+        f"""
+        SELECT count(*), count(*) FILTER (result_vdot > trend_vdot)
+        FROM (
+            SELECT s.start_time_utc, a.utc_offset_s, s.result_vdot, s.trend_vdot
+            FROM race_scorecard s JOIN activities a ON a.activity_id = s.activity_id
+        )
+        WHERE result_vdot IS NOT NULL AND trend_vdot IS NOT NULL AND {LOCAL_DATE_SQL} <= ?
+        """,
+        [through],
+    ).fetchone()
+    assert row is not None  # an aggregate always returns one row
+    return int(row[0]), int(row[1])
+
+
+def best_efforts_by_day(cur: duckdb.DuckDBPyConnection) -> list[tuple[date, float | None]]:
+    """Every ``fitness_series`` row's local day and ``best_efforts_vdot``, oldest first."""
+    return cur.execute(
+        f"""
+        SELECT {LOCAL_DATE_SQL},
+               CASE WHEN isnan(best_efforts_vdot) THEN NULL ELSE best_efforts_vdot END
+        FROM (
+            SELECT f.activity_id, f.start_time_utc, a.utc_offset_s, f.best_efforts_vdot
+            FROM fitness_series f JOIN activities a ON a.activity_id = f.activity_id
+        )
+        ORDER BY 1, start_time_utc, activity_id
+        """
+    ).fetchall()
+
+
+def prediction_errors(cur: duckdb.DuckDBPyConnection) -> list[tuple[date, float]]:
+    """The best-efforts series' error on each day it is scored, oldest first."""
+    return cur.execute(
+        "SELECT local_date, error_vdot FROM prediction_errors ORDER BY local_date"
+    ).fetchall()
+
+
+def races_the_best_run_predicted(cur: duckdb.DuckDBPyConnection) -> int:
+    """How many races the race-day number's range is, or would be, drawn from."""
+    row = cur.execute(
+        "SELECT count(*) FROM race_scorecard "
+        "WHERE from_best_run AND predicted_vdot IS NOT NULL AND result_vdot IS NOT NULL"
+    ).fetchone()
+    assert row is not None  # an aggregate always returns one row
+    return int(row[0])
 
 
 def prediction_vdot_history(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
@@ -1572,17 +1726,45 @@ def fitness_on(cur: duckdb.DuckDBPyConnection, *, on: date) -> dict[str, Any]:
     }
 
 
+def best_efforts_peak(
+    cur: duckdb.DuckDBPyConnection, *, since: date, through: date
+) -> dict[str, Any] | None:
+    """The highest ``best_efforts_vdot`` stored between two local dates, and its first day.
+
+    None when no run in between has one.
+    """
+    row = cur.execute(
+        f"""
+        SELECT best_efforts_vdot, {LOCAL_DATE_SQL} AS local_date
+        FROM (
+            SELECT f.start_time_utc, a.utc_offset_s, f.best_efforts_vdot
+            FROM fitness_series f JOIN activities a ON a.activity_id = f.activity_id
+        )
+        WHERE best_efforts_vdot IS NOT NULL AND NOT isnan(best_efforts_vdot)
+          AND {LOCAL_DATE_SQL} BETWEEN ? AND ?
+        ORDER BY best_efforts_vdot DESC, start_time_utc
+        LIMIT 1
+        """,
+        [since, through],
+    ).fetchone()
+    return None if row is None else {"best_efforts_vdot": row[0], "local_date": row[1]}
+
+
 def threshold_now(cur: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
     """The threshold heart rate in force at the newest run, with its readings.
 
-    Read as ``fitness_on`` reads the newest row: the latest ``run_load`` row,
-    stored as written. None when the store has no run or the newest run has
-    no estimate yet, which is every run until three readings exist. The
-    readings are the ``reading_ids`` that estimate was taken from, oldest first.
+    Read as ``fitness_on`` reads the newest row: the latest run's ``run_load``
+    row, stored as written. Other cardio has rows there too, and a match long
+    after the last run would have let its readings lapse. None when the store
+    has no run or the newest run has no estimate yet, which is every run until
+    three readings exist. The readings are the ``reading_ids`` that estimate
+    was taken from, oldest first.
     """
     row = cur.execute(
-        "SELECT lthr_bpm, reading_ids FROM run_load "
-        "ORDER BY start_time_utc DESC, activity_id DESC LIMIT 1"
+        "SELECT l.lthr_bpm, l.reading_ids "
+        "FROM run_load l JOIN activities a ON a.activity_id = l.activity_id "
+        f"WHERE a.{RUNNING} "
+        "ORDER BY l.start_time_utc DESC, l.activity_id DESC LIMIT 1"
     ).fetchone()
     if row is None or row[0] is None:
         return None
@@ -1608,6 +1790,19 @@ def threshold_now(cur: duckdb.DuckDBPyConnection) -> dict[str, Any] | None:
     return {"lthr_bpm": row[0], "readings": readings}
 
 
+def ceiling_paces(cur: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    """The speed at each heart rate ceiling the recent runs cover, lowest first."""
+    rows: list[dict[str, Any]] = (
+        cur.execute(
+            "SELECT ceiling_bpm, speed_mps, long_speed_mps, runs, long_runs, newest_run_date "
+            "FROM ceiling_paces ORDER BY ceiling_bpm"
+        )
+        .to_arrow_table()
+        .to_pylist()
+    )
+    return rows
+
+
 def load_days(
     cur: duckdb.DuckDBPyConnection, *, since: date | None, through: date | None
 ) -> list[dict[str, Any]]:
@@ -1618,7 +1813,7 @@ def load_days(
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT local_date, trimp, ctl, atl, form, distance_m, distance_7d_m "
+            "SELECT local_date, trimp, trimp_running, ctl, atl, form, distance_m, distance_7d_m "
             "FROM training_load "
             "WHERE (?::DATE IS NULL OR local_date >= ?::DATE) "
             "AND (?::DATE IS NULL OR local_date <= ?::DATE) "
@@ -1632,7 +1827,7 @@ def load_days(
 
 
 def load_measured_through(cur: duckdb.DuckDBPyConnection) -> date | None:
-    """The daily series' last day, the last loaded run's, or None on an empty store."""
+    """The daily series' last day, the last loaded session's, or None on an empty store."""
     row = cur.execute("SELECT max(local_date) FROM training_load").fetchone()
     return None if row is None else row[0]
 
@@ -1643,8 +1838,8 @@ def load_weeks(
     """The weekly TRIMP series whose Monday is within inclusive dates, oldest first."""
     rows: list[dict[str, Any]] = (
         cur.execute(
-            "SELECT week_start, days, trimp, ctl_mean, atl_mean, form_mean, distance_m "
-            "FROM training_load_weekly "
+            "SELECT week_start, days, trimp, trimp_running, trimp_estimated, ctl_mean, atl_mean, "
+            "form_mean, distance_m FROM training_load_weekly "
             "WHERE (?::DATE IS NULL OR week_start >= ?::DATE) "
             "AND (?::DATE IS NULL OR week_start <= ?::DATE) "
             "ORDER BY week_start",
@@ -1665,7 +1860,7 @@ def trimp_per_minute_by_zone(
     summed minutes of the rows that carry one, None for a zone with no such
     minutes. A run whose rest is at or above its max has zone seconds but no
     TRIMP, and counting its minutes would dilute the rate. Runs alone: the
-    rate prices a plan's runs, and a HIIT session's zone rows are in the
+    rate prices a plan's runs, and other cardio's zone rows are in the
     table for the weekly mix, not for that. A sum over stored rows.
     """
     rows = cur.execute(
@@ -1694,33 +1889,39 @@ def trimp_per_minute_by_zone(
 def run_loads(
     cur: duckdb.DuckDBPyConnection, *, since: date | None, through: date | None
 ) -> list[dict[str, Any]]:
-    """Every run's threshold, TRIMP, estimated zone seconds and heart rate histogram.
+    """Every loaded session's threshold, TRIMP, estimated zone seconds and heart rate histogram.
 
-    ``zone_seconds`` is five values in zone order, empty for a run with no
-    heart rate. The histogram is two parallel lists, whole bpm and seconds,
-    ascending in bpm. Both are aggregated in subqueries before the join so
+    The sessions are the runs and the other cardio the load counts, which
+    ``sport`` tells apart. ``zone_seconds`` is five values in zone order, empty for a session
+    with no heart rate. The histogram is two parallel lists, whole bpm and seconds,
+    ascending in bpm. ``hr_left_out_s`` is how long the run's heart rate read
+    wrong from its start, null without a wrong start: zones and histogram leave
+    those seconds out, and ``trimp_estimated`` is what ``trimp`` counts them at.
+    Zones and histogram are aggregated in subqueries before the join so
     neither multiplies the other's rows.
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
             f"""
-            SELECT activity_id, local_date, lthr_bpm, trimp,
+            SELECT activity_id, local_date, sport, lthr_bpm, trimp, trimp_estimated, hr_left_out_s,
                    rest_bpm, max_bpm, rest_from_setting, max_from_setting,
                    coalesce(zone_seconds, []::DOUBLE[]) AS zone_seconds,
                    coalesce(hr_bpm, []::INTEGER[]) AS hr_bpm,
                    coalesce(hr_seconds, []::DOUBLE[]) AS hr_seconds
             FROM (
-                SELECT activity_id, start_time_utc, {LOCAL_DATE_SQL} AS local_date,
-                       lthr_bpm, trimp, rest_bpm, max_bpm,
+                SELECT activity_id, start_time_utc, {LOCAL_DATE_SQL} AS local_date, sport,
+                       lthr_bpm, trimp, trimp_estimated, hr_left_out_s, rest_bpm, max_bpm,
                        rest_from_setting, max_from_setting,
                        zone_seconds, hr_bpm, hr_seconds
                 FROM (
-                    SELECT l.activity_id, l.start_time_utc, a.utc_offset_s,
-                           l.lthr_bpm, l.trimp, l.rest_bpm, l.max_bpm,
+                    SELECT l.activity_id, l.start_time_utc, a.utc_offset_s, a.sport,
+                           l.lthr_bpm, l.trimp, l.trimp_estimated,
+                           m.end_t_s AS hr_left_out_s, l.rest_bpm, l.max_bpm,
                            l.rest_from_setting, l.max_from_setting,
                            z.zone_seconds, h.hr_bpm, h.hr_seconds
                     FROM run_load l
                     JOIN activities a ON a.activity_id = l.activity_id
+                    LEFT JOIN hr_misreadings m ON m.activity_id = l.activity_id
                     LEFT JOIN (
                         SELECT activity_id,
                                list(seconds_s ORDER BY zone_index) AS zone_seconds
@@ -1746,22 +1947,36 @@ def run_loads(
     return rows
 
 
+_NO_MINUTES = "[0.0, 0.0, 0.0, 0.0, 0.0]"
+
+
+def _zone_sums(condition: str) -> str:
+    """Five sums of ``zoned``'s minutes over the sessions ``condition`` holds for, as a list."""
+    sums = (
+        f"coalesce(sum(z.minutes[{zone}]) FILTER (WHERE {condition}), 0.0)" for zone in range(1, 6)
+    )
+    return f"[{', '.join(sums)}]"
+
+
 def weekly_load(
     cur: duckdb.DuckDBPyConnection, *, since: date, through: date
 ) -> list[dict[str, Any]]:
     """TRIMP and minutes in each estimated zone per local ISO week, oldest first.
 
     One row for every week that overlaps ``since`` through ``through``, keyed
-    by the Monday that starts it. A week with no runs is a rest week, zero
-    TRIMP and five zero minutes. A week with runs but none carrying a TRIMP,
-    because none recorded heart rate, is unknown rather than zero: ``trimp``
-    is None. So is ``zone_minutes`` for a week with runs but none with
-    estimated zones, because none recorded heart rate or all came before the
-    first threshold estimate, as the plan view's ``weeklyZoneMix`` has it. A
-    week is whole: it sums every day in it that the store holds, not only the
-    days inside the range. ``trimp`` sums the daily series and
-    ``zone_minutes`` the estimated zone seconds of the runs dated in the week,
-    five values, zone 1 first.
+    by the Monday that starts it. ``trimp`` and ``zone_minutes`` count the
+    runs and the other cardio, ``trimp_running`` and ``zone_minutes_running``
+    the runs alone, which is what a plan's running is compared with.
+
+    A week with no session to count is a rest week, zero TRIMP and five zero
+    minutes. A week with sessions but none carrying a TRIMP, because none
+    recorded heart rate, is unknown rather than zero, None. So are the minutes
+    of a week with sessions but none with estimated zones, because none
+    recorded heart rate or all came before the first threshold estimate, as
+    the plan view's ``weeklyZoneMix`` has it. A week is whole: it sums every
+    day in it that the store holds, not only the days inside the range. The
+    TRIMP sums the daily series and the minutes the estimated zone seconds of
+    the sessions dated in the week, five values, zone 1 first.
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
@@ -1773,54 +1988,49 @@ def weekly_load(
             ),
             loads AS (
                 SELECT date_trunc('week', local_date)::DATE AS period_start,
-                       sum(trimp) AS trimp
+                       sum(trimp) AS trimp, sum(trimp_running) AS trimp_running
                 FROM training_load GROUP BY 1
             ),
-            runs AS (
-                SELECT date_trunc('week', {LOCAL_DATE_SQL})::DATE AS period_start,
-                       count(*) AS n_runs, count(trimp) AS n_loaded
+            sessions AS (
+                SELECT activity_id, trimp, {RUNNING} AS is_run,
+                       date_trunc('week', {LOCAL_DATE_SQL})::DATE AS period_start
                 FROM (
-                    SELECT l.start_time_utc, a.utc_offset_s, l.trimp
+                    SELECT l.activity_id, l.start_time_utc, a.utc_offset_s, a.sport, l.trimp
                     FROM run_load l
                     JOIN activities a ON a.activity_id = l.activity_id
                 )
-                GROUP BY 1
-            ),
-            zoned_runs AS (
-                SELECT activity_id, zone_index, seconds_s,
-                       date_trunc('week', {LOCAL_DATE_SQL})::DATE AS period_start
-                FROM (
-                    SELECT z.activity_id, z.zone_index, z.seconds_s,
-                           a.start_time_utc, a.utc_offset_s
-                    FROM zone_time_estimated z
-                    JOIN activities a ON a.activity_id = z.activity_id
-                )
             ),
             zoned AS (
-                SELECT period_start, count(DISTINCT activity_id) AS n_zoned
-                FROM zoned_runs GROUP BY 1
+                SELECT activity_id,
+                       list(seconds_s / 60.0 ORDER BY zone_index) AS minutes
+                FROM zone_time_estimated GROUP BY 1
             ),
-            zones AS (
-                SELECT period_start, zone_index, sum(seconds_s) / 60.0 AS minutes
-                FROM zoned_runs
-                GROUP BY 1, 2
+            counted AS (
+                SELECT s.period_start,
+                       count(*) AS n, count(s.trimp) AS n_loaded, count(z.minutes) AS n_zoned,
+                       count(*) FILTER (WHERE is_run) AS n_runs,
+                       count(s.trimp) FILTER (WHERE is_run) AS n_loaded_runs,
+                       count(z.minutes) FILTER (WHERE is_run) AS n_zoned_runs,
+                       {_zone_sums("true")} AS zone_minutes,
+                       {_zone_sums("is_run")} AS zone_minutes_running
+                FROM sessions s LEFT JOIN zoned z USING (activity_id)
+                GROUP BY 1
             )
             SELECT w.period_start,
-                   CASE WHEN r.n_loaded = 0 THEN NULL
+                   CASE WHEN c.n_loaded = 0 THEN NULL
                         ELSE coalesce(l.trimp, 0.0) END AS trimp,
-                   CASE WHEN r.n_runs > 0 AND coalesce(zd.n_zoned, 0) = 0 THEN NULL ELSE
-                   [coalesce(sum(z.minutes) FILTER (WHERE z.zone_index = 0), 0.0),
-                    coalesce(sum(z.minutes) FILTER (WHERE z.zone_index = 1), 0.0),
-                    coalesce(sum(z.minutes) FILTER (WHERE z.zone_index = 2), 0.0),
-                    coalesce(sum(z.minutes) FILTER (WHERE z.zone_index = 3), 0.0),
-                    coalesce(sum(z.minutes) FILTER (WHERE z.zone_index = 4), 0.0)
-                   ] END AS zone_minutes
+                   CASE WHEN c.n_runs > 0 AND c.n_loaded_runs = 0 THEN NULL
+                        -- Null on a store written before the column.
+                        WHEN l.trimp IS NULL THEN 0.0
+                        ELSE l.trimp_running END AS trimp_running,
+                   CASE WHEN c.n > 0 AND c.n_zoned = 0 THEN NULL
+                        ELSE coalesce(c.zone_minutes, {_NO_MINUTES}) END AS zone_minutes,
+                   CASE WHEN c.n_runs > 0 AND c.n_zoned_runs = 0 THEN NULL
+                        ELSE coalesce(c.zone_minutes_running, {_NO_MINUTES})
+                        END AS zone_minutes_running
             FROM weeks w
             LEFT JOIN loads l USING (period_start)
-            LEFT JOIN runs r USING (period_start)
-            LEFT JOIN zoned zd USING (period_start)
-            LEFT JOIN zones z USING (period_start)
-            GROUP BY w.period_start, l.trimp, r.n_loaded, r.n_runs, zd.n_zoned
+            LEFT JOIN counted c USING (period_start)
             ORDER BY w.period_start
             """,
             [since, through],
@@ -1842,6 +2052,10 @@ def recent_runs(
     LEFT for the reason ``volume_by_period``'s is: a run not yet recomputed
     still happened.
 
+    ``session_time_s`` is moving time with the standstill the watch recorded
+    counted, the time a session's planned duration is judged against, since
+    that duration includes its standing rests.
+
     ``tags`` is each tag name once, the effort classification first; a run
     that set records at several distances carries ``pr`` once, and
     ``records`` names the distances. ``zone_time_s`` is seconds per zone in
@@ -1862,6 +2076,11 @@ def recent_runs(
     pace by a minute or more, so a rep's average is dragged down by its
     first minute and reads a hard rep as easy. ``laps`` is empty for a run
     without laps, as a GPX import is.
+
+    ``hr_left_out_s`` is how many seconds from its start the watch read the
+    run's heart rate wrong, null when nothing shows that it did. Its average,
+    zones and laps leave them out, the average null when too little is left,
+    and ``trimp_estimated`` is the part of ``trimp`` estimated for them.
     """
     rows: list[dict[str, Any]] = (
         cur.execute(
@@ -1884,7 +2103,7 @@ def recent_runs(
                 GROUP BY 1
             ),
             loads AS (
-                SELECT activity_id, trimp, rest_from_setting FROM run_load
+                SELECT activity_id, trimp, trimp_estimated, rest_from_setting FROM run_load
             ),
             run_laps AS (
                 SELECT activity_id,
@@ -1899,6 +2118,7 @@ def recent_runs(
                    {LOCAL_DATE_SQL} AS local_date,
                    a.distance_m,
                    m.moving_time_s,
+                   m.session_time_s,
                    coalesce(m.avg_speed_mps, a.avg_speed_mps) AS avg_speed_mps,
                    a.avg_hr_bpm,
                    a.max_hr_bpm,
@@ -1909,6 +2129,8 @@ def recent_runs(
                    m.longest_prior_30d_m,
                    m.longest_prior_30d_ratio,
                    l.trimp,
+                   l.trimp_estimated,
+                   h.end_t_s AS hr_left_out_s,
                    l.rest_from_setting,
                    coalesce(est.estimated_zone_s, []) AS estimated_zone_s,
                    coalesce(rl.laps, []) AS laps
@@ -1919,6 +2141,7 @@ def recent_runs(
             LEFT JOIN zones z ON z.activity_id = a.activity_id
             LEFT JOIN loads l ON l.activity_id = a.activity_id
             LEFT JOIN estimated est ON est.activity_id = a.activity_id
+            LEFT JOIN hr_misreadings h ON h.activity_id = a.activity_id
             LEFT JOIN run_laps rl ON rl.activity_id = a.activity_id
             WHERE a.{RUNNING} AND {LOCAL_DATE_SQL} BETWEEN ? AND ?
             ORDER BY a.start_time_utc, a.activity_id
@@ -2017,8 +2240,8 @@ def activity_route(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[str
     """The route one activity belongs to, or None for a run in no route.
 
     Non-running activities and running ones ``analysis.routes`` never
-    considered - indoor, GPX-only, or too short a history to form a route -
-    have no row in ``route_runs`` at all, so this returns None for both
+    considered - indoor, on a track, without positions, or too short a history
+    to form a route - have no row in ``route_runs`` at all, so this returns None for both
     without needing to ask the activity's own sport.
     """
     rows: list[dict[str, Any]] = (
@@ -2090,3 +2313,44 @@ def territory_summary(cur: duckdb.DuckDBPyConnection) -> tuple[float, dict[str, 
     total, *counts = row if row else (0.0, 0, 0, 0, 0, 0)
     keys = ("outdoor_runs", "loop_runs", "claiming_runs", "regions", "parts")
     return float(total), dict(zip(keys, (int(c) for c in counts), strict=True))
+
+
+def track_run_lanes(cur: duckdb.DuckDBPyConnection, activity_id: str) -> dict[str, Any] | None:
+    """What a track run covered of the oval, its recorded distance and the lanes applied to it.
+
+    The covered columns are ``track_lanes.LaneTotals``'s, null on a store not
+    recomputed since they were added. ``None`` for a run not on a track.
+    """
+    row = cur.execute(
+        """
+        SELECT t.rep_recorded_m, t.rep_straight_m, t.rep_turned_rad,
+               t.rest_recorded_m, t.rest_straight_m, t.rest_turned_rad,
+               coalesce(a.recorded_distance_m, a.distance_m) AS run_recorded_m,
+               a.recorded_distance_m IS NOT NULL AS is_corrected,
+               a.rep_lane, a.rest_lane
+        FROM track_runs t JOIN activities a USING (activity_id)
+        WHERE t.activity_id = ?
+        """,
+        [activity_id],
+    ).fetchone()
+    if row is None:
+        return None
+    assert cur.description is not None
+    return dict(zip([column[0] for column in cur.description], row, strict=True))
+
+
+#: What a store last recomputed before lanes existed says instead of measuring one.
+LANES_NOT_RECOMPUTED = (
+    "This store was last recomputed before lanes could be given. "
+    "Run 'activity-analysis recompute' once first."
+)
+
+
+def track_run_totals(run: dict[str, Any]) -> LaneTotals:
+    """What a ``track_run_lanes`` row covered of the oval, for reading a lane from.
+
+    Raises ``CorrectionsError`` on a store not recomputed since it was stored.
+    """
+    if run["rep_recorded_m"] is None:
+        raise CorrectionsError(LANES_NOT_RECOMPUTED)
+    return LaneTotals(**{column.name: run[column.name] for column in fields(LaneTotals)})

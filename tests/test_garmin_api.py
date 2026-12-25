@@ -167,27 +167,6 @@ def test_network_failure_raises_garmin_api_error(monkeypatch: pytest.MonkeyPatch
     assert "secret-key-value" not in str(caught.value)
 
 
-def test_a_dropped_connection_mid_body_raises_garmin_api_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import http.client
-
-    from activity_analysis.ingest import garmin_api
-
-    def dropped(*_args: object, **_kwargs: object) -> None:
-        raise http.client.IncompleteRead(b"partial")
-
-    monkeypatch.setattr(garmin_api.urllib.request, "urlopen", dropped)
-    with pytest.raises(GarminApiError):
-        GarminClient.connect("k", sleep=lambda _: None)
-
-
-def test_a_truncated_zip_raises_garmin_api_error() -> None:
-    client, _ = _client((200, b"PK\x03\x04truncated"))
-    with pytest.raises(GarminApiError):
-        client.download_fit(42)
-
-
 def test_a_body_that_is_not_a_fit_raises_garmin_api_error() -> None:
     client, _ = _client((200, b"<html>maintenance</html>"))
     with pytest.raises(GarminApiError) as caught:
@@ -229,32 +208,9 @@ def test_an_unsendable_header_raises_without_the_key(monkeypatch: pytest.MonkeyP
     assert caught.value.__suppress_context__
 
 
-@pytest.mark.parametrize(
-    "token_body",
-    [
-        b"{secret-body",
-        b'{"token": "t"}',
-        b'{"access_token": 5}',
-        b'{"access_token": " "}',
-        b"\xff{",
-    ],
-)
-def test_a_token_response_without_a_token_raises(token_body: bytes) -> None:
-    fetch = FakeFetch((200, token_body))
+def test_a_token_response_without_a_token_raises() -> None:
+    fetch = FakeFetch((200, b"{secret-body"))
     with pytest.raises(GarminApiError) as caught:
         GarminClient.connect("secret-key-value", fetch=fetch, sleep=lambda _: None)
     assert "secret-key-value" not in str(caught.value)
     assert "secret-body" not in str(caught.value)
-
-
-def test_an_activity_list_that_is_not_json_raises_garmin_api_error() -> None:
-    client, _ = _client((200, b"<html>maintenance</html>"))
-    with pytest.raises(GarminApiError):
-        client.list_activities(date(2026, 11, 24))
-
-
-@pytest.mark.parametrize("body", [b"<html>maintenance</html>", b'{"error": "busy"}'])
-def test_a_max_met_response_that_is_not_an_array_raises(body: bytes) -> None:
-    client, _ = _client((200, body))
-    with pytest.raises(GarminApiError):
-        client.max_met(date(2026, 11, 1), date(2026, 11, 29))

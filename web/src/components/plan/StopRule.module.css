@@ -1,0 +1,23 @@
+/* Ink, not a kind's colour: a bar and a quiet fill set it off from the run's figures. */
+.rule {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--ink);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.rule strong {
+  font-weight: var(--weight-bold);
+}
+
+@media print {
+  .rule {
+    break-inside: avoid;
+  }
+}

@@ -1,6 +1,8 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
+import { describeApiError } from '../../api/errors'
 import { changeCount } from '../../format'
-import { PlanCard } from './PlanCard'
+import { useAbout } from '../useAbout'
+import { Card } from '../Card'
 import { PlanProse } from './PlanProse'
 import { goalChangesFirst } from './planMath'
 import type { PlanVersionEntry } from './planMath'
@@ -16,15 +18,22 @@ export interface ProposalPanelProps {
    * `archivedByAccepting`, or null when it replaces nothing.
    */
   archives: string | null
+  /**
+   * Accepts or rejects this version, from `usePlanner`, when the server
+   * runs the planner and so takes the decision; absent in the plan
+   * snapshot and from a plain `serve`, where the panel names the command.
+   */
+  decide?: (verb: 'accept' | 'reject') => Promise<unknown>
 }
 
 /**
  * A pending version: what it changes at a glance, how to decide on it,
  * then each change and why.
  *
- * The view never accepts or rejects anything - the server writes nothing but run efforts
- * and the decision belongs to the conversation with Claude - so the panel
- * names the command that does it rather than offering a button.
+ * Where the server runs the planner (`serve --planner`) the decision is
+ * two buttons, the only way the app accepts a version: the chat has no
+ * tool for it. Elsewhere - a plain `serve`, which writes nothing but run
+ * efforts, and the plan snapshot - the panel names the command that does it.
  *
  * The headline comes first, as Runna leads a card with short bold rows
  * (`plan-home-flat`) before any detail: every change's title in a
@@ -37,12 +46,12 @@ export interface ProposalPanelProps {
  * over its reason. A goal change comes first and is marked: a new target
  * time or race date changes what every other entry is for.
  */
-export function ProposalPanel({ entry, goalId, archives }: ProposalPanelProps) {
+export function ProposalPanel({ entry, goalId, archives, decide }: ProposalPanelProps) {
   const { changes, provenance } = entry.plan
   const ordered = goalChangesFirst(changes)
   const note = changes.length > 0 ? changeCount(changes.length) : provenance.revises === null ? 'A first plan' : undefined
   return (
-    <PlanCard title={`Proposed: version ${String(entry.number)}`} note={note}>
+    <Card title={`Proposed: version ${String(entry.number)}`} note={note}>
       <div className={styles.panel}>
         <div className={styles.rail}>
           {changes.length > 0 && (
@@ -59,10 +68,14 @@ export function ProposalPanel({ entry, goalId, archives }: ProposalPanelProps) {
             </ol>
           )}
           <div className={styles.decide}>
-            <p className={styles.how}>
-              Accept or reject in Claude Code, or run{' '}
-              <Command text={`uv run activity-analysis plan accept ${goalId}`} />
-            </p>
+            {decide === undefined ? (
+              <p className={styles.how}>
+                Accept or reject in Claude Code, or run{' '}
+                <Command text={`uv run activity-analysis plan accept ${goalId}`} />
+              </p>
+            ) : (
+              <Decision decide={decide} />
+            )}
             {archives !== null && <p className={styles.archives}>Accepting it archives {archives}.</p>}
           </div>
         </div>
@@ -85,7 +98,54 @@ export function ProposalPanel({ entry, goalId, archives }: ProposalPanelProps) {
           </ol>
         )}
       </div>
-    </PlanCard>
+    </Card>
+  )
+}
+
+/** The Accept and Reject buttons, and what accepting does behind a mark after them. */
+function Decision({ decide }: { decide: (verb: 'accept' | 'reject') => Promise<unknown> }) {
+  const [pending, setPending] = useState<'accept' | 'reject' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const run = (verb: 'accept' | 'reject') => {
+    setPending(verb)
+    setError(null)
+    decide(verb).then(
+      () => setPending(null),
+      (failure: unknown) => {
+        setPending(null)
+        setError(describeApiError(failure))
+      },
+    )
+  }
+  const about = useAbout({
+    name: 'How accepting works',
+    text: (
+      <p>
+        Accepting makes this version the plan you train to: the version accepted before it is superseded and stays in
+        the history, and the plan snapshot for your phone is written again when the server is set up to write one.
+        Rejecting keeps the current plan and files this version as rejected. Nothing else accepts a version: Claude
+        proposes, and only these buttons, or the command in Claude Code, decide.
+      </p>
+    ),
+  })
+  return (
+    <>
+      <div className={styles.buttons}>
+        <button type="button" className={styles.accept} disabled={pending !== null} onClick={() => run('accept')}>
+          {pending === 'accept' ? 'Accepting…' : 'Accept'}
+        </button>
+        <button type="button" className={styles.reject} disabled={pending !== null} onClick={() => run('reject')}>
+          {pending === 'reject' ? 'Rejecting…' : 'Reject'}
+        </button>
+        {about.mark}
+      </div>
+      {error !== null && (
+        <p className={styles.decideError} role="alert">
+          {error}
+        </p>
+      )}
+      {about.text}
+    </>
   )
 }
 
@@ -96,7 +156,7 @@ export function ProposalPanel({ entry, goalId, archives }: ProposalPanelProps) {
  */
 function Command({ text }: { text: string }) {
   return (
-    <code className={`mono ${styles.command}`}>
+    <code className={styles.command}>
       {text.split(' ').map((word, i) => (
         <Fragment key={i}>
           {i > 0 && ' '}

@@ -33,12 +33,11 @@ PEAK_WINDOW_S = 10
 
 
 def peak_hr(grid: pd.DataFrame) -> float | None:
-    """Highest mean over ``PEAK_WINDOW_S`` consecutive unpaused seconds with a heart rate."""
+    """Highest mean over ``PEAK_WINDOW_S`` consecutive seconds with a heart rate."""
     if len(grid) < PEAK_WINDOW_S:
         return None
-    hr = grid["hr_bpm"].to_numpy(dtype=np.float64).copy()
-    hr[grid["paused"].to_numpy(dtype=bool)] = np.nan
-    means = pd.Series(hr).rolling(PEAK_WINDOW_S, min_periods=PEAK_WINDOW_S).mean().dropna()
+    hr = grid["hr_bpm"]
+    means = hr.rolling(PEAK_WINDOW_S, min_periods=PEAK_WINDOW_S).mean().dropna()
     if means.empty:
         return None
     return float(means.max())
@@ -97,12 +96,11 @@ def trimp_weights(hr: np.ndarray, rest_bpm: float, max_bpm: float) -> np.ndarray
 
 def _usable(grid: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     hr = grid["hr_bpm"].to_numpy(dtype=np.float64)
-    mask = ~np.isnan(hr) & ~grid["paused"].to_numpy(dtype=bool)
-    return hr, mask
+    return hr, ~np.isnan(hr)
 
 
 def run_trimp(grid: pd.DataFrame, rest_bpm: float, max_bpm: float) -> float | None:
-    """Sum over unpaused seconds with a heart rate; None when there are none."""
+    """Sum over the seconds with a heart rate; None when there are none."""
     hr, mask = _usable(grid)
     if not mask.any():
         return None

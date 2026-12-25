@@ -1,11 +1,13 @@
+import { useId, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
+  NO_VALUE,
   calendarDayOfDate,
   calendarDayOfLocalDate,
   dayMonthLabel,
   dayOfMonthLabel,
   distance,
-  distanceKm,
   duration,
   localCalendarDay,
   outcomeLabel,
@@ -16,13 +18,10 @@ import {
 } from '../../format'
 import { SessionProfile } from '../../charts/SessionProfile'
 import type { SessionProfileOptions } from '../../charts/sessionProfileMath'
-import { DESKTOP_OR_PRINT_QUERY, useMediaQuery } from '../../views/useMediaQuery'
-import { PlanCard } from './PlanCard'
-import { ProgressDashes } from './ProgressDashes'
+import { About } from '../About'
+import { Card } from '../Card'
 import { sessionDistance, weekDistance } from './planDistance'
-import type { DashState } from './ProgressDashes'
 import {
-  RUNS_LOADING,
   calendarWeeks,
   countedRuns,
   isDone,
@@ -35,19 +34,17 @@ import {
   profileBasis,
   sessionStates,
   sessionTarget,
+  stateVerdict,
   weeklyDistance,
 } from './planMath'
-import type {
-  ActivitySummary,
-  OtherSportKind,
-  CalendarDay,
-  CalendarWeek,
-  Outcome,
-  PlanVersion,
-  Session,
-  SessionState,
-} from './planMath'
-import { KIND_MARK, OTHER_SLOT_KEY, SLOT_KEY, VERDICT_GLYPH, kindSlotClass, otherSlotClass } from './sessionMarks'
+import type { ActivitySummary, CalendarDay, CalendarWeek, Outcome, PlanVersion, Session, SessionState } from './planMath'
+import { runOfPlanned } from './planProgressMath'
+import { exceptionsFor, explainedRules } from './planRules'
+import type { RuleException } from './planRules'
+import { RuleExceptions, RuleReasons } from './RuleReasons'
+import { KIND_MARK, OTHER_SLOT_KEY, SLOT_KEY, kindSlotClass, otherSlotClass } from './sessionMarks'
+import { SessionMark } from './SessionMark'
+import { VerdictGlyph } from './VerdictGlyph'
 import styles from './PlanCalendar.module.css'
 
 export interface PlanCalendarProps {
@@ -66,49 +63,55 @@ export interface PlanCalendarProps {
   /** Why the runs could not be loaded, stated above a calendar drawn without them. */
   runsError?: string | null
   /**
-   * The runs have not arrived yet. Said above the calendar, because a plan
+   * The runs have not arrived yet. Said on the title's line, because a plan
    * drawn without its runs otherwise reads as nothing done; the sessions
    * are drawn meanwhile, since they do not wait on the runs.
    */
   runsLoading?: boolean
+  /** The Monday of the week the URL names, opened when it is folded. */
+  openWeek?: string
+  /** The session the URL names, whose week is opened when it is folded. */
+  openSession?: string
+  /** A week was opened or folded by the reader: its Monday, and which. */
+  onToggleWeek?: (startDate: string, open: boolean) => void
   /** Opens a session's detail; every planned session is a button that calls it with its id. */
   onOpenSession: (id: string) => void
 }
 
 const NO_OTHERS = new Map<number, ActivitySummary[]>()
 
-/** Monday first, as the plan's weeks run. */
-const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+const DAYS_PER_WEEK = 7
+
+/** How many weeks stand open: this one and the next. */
+const OPEN_WEEKS = 2
 
 const CHANGED = 'Changed in this proposal'
 
 /**
- * The plan as a calendar, beside the runs done: weeks as rows, Monday to
- * Sunday, each day with its planned session, every run on it and Claude's
- * verdict on the session once it has passed.
+ * The plan as a calendar, beside the runs done: a list of weeks with this
+ * week and the next open and the final one as a row. The weeks before them
+ * and the weeks between are behind one row each, `Weeks 3 to 18`
+ * (`WeekGroup`), unless that is a single week. Every week but the open two
+ * is one row that opens: its number, phase, dates and distance over its
+ * sessions by title, or over its focus while it is not written out. What is
+ * out of the ordinary is never folded: a closed row says which session was
+ * missed, moved, cut short, replaced or changed by the proposal, and any
+ * training rule the week breaks on purpose. A closed group counts its missed
+ * sessions, its sessions changed by the proposal and its rules broken on
+ * purpose. On paper every week prints open, in no group.
  *
+ * An open week lists the days that hold a session, a run or another sport.
  * The runs are filed by the athlete's local calendar day. A running
  * session with a run on its day, or one that did it a day early or late,
  * is done until Claude's outcome says otherwise (`sessionStates`): its
- * block is filled in its kind's dark ink with a tick and the run inside
- * it, so a done session reads at a glance. A past session with no run and
- * no outcome is missed: no fill, a dashed edge, its title struck and the
- * word. A run no session counts, one on a rest day for one, is a chip
- * under the day's sessions. An activity of another sport, the gym, a ride
- * or tennis, is a smaller card under those, tinted blue for cardio and
- * orange for the gym, with its sport and one or two figures: it counts
- * toward no session, distance or load.
- *
- * Each week opens the way Runna's week card does: its dates, its number
- * and phase, a dash per session, filled once Claude has judged it run, and
- * the sessions and distance as counts. A session is a block tinted in its
- * kind with the kind's bar down its side.
- *
- * On a phone the seven columns do not fit, so the grid becomes a list of
- * the days that have a session or a run, grouped by week, each day a row
- * with its weekday and date in a narrow column. The two are two DOM trees
- * rather than one restyled, because a table's semantics are what make the
- * grid readable by row and column and are wrong for a list.
+ * block is filled in its kind's deep colour with a tick and the run in place
+ * of its target. A past session with no run and no outcome is missed: no
+ * fill, a dashed edge, its title struck and the word. A run no session
+ * counts, one on a rest day for one, is a chip under the day's sessions.
+ * An activity of another sport, the gym, a ride or tennis, is a smaller
+ * card under those: it counts toward no session, distance or load.
  */
 export function PlanCalendar({
   version,
@@ -118,49 +121,100 @@ export function PlanCalendar({
   today,
   runsError = null,
   runsLoading = false,
+  openWeek,
+  openSession,
+  onToggleWeek,
   onOpenSession,
 }: PlanCalendarProps) {
-  const desktop = useMediaQuery(DESKTOP_OR_PRINT_QUERY)
   const weeks = calendarWeeks(version, runsByDay, othersByDay)
+  if (weeks.length === 0) return null
   const runsKnown = !runsLoading && runsError === null
   const runM = new Map(runsKnown ? weeklyDistance(version, runsByDay, today).map((w) => [w.startDate, w.runM]) : [])
   const states = sessionStates(version, runsKnown ? runsByDay : null, today)
   const todayDay = calendarDayOfLocalDate(today)
-  const profile = profileBasis(version)
-  const next = nextSessionId(weeks, states, todayDay)
   const counted = countedBySession(version, states, runsByDay)
-  const countedIds = new Set([...counted.values()].flat().map((r) => r.activity_id))
-  const shared = { weeks, runM, states, counted, countedIds, changed, todayDay, onOpenSession, profile, next }
+  const shared: Shared = {
+    states,
+    counted,
+    countedIds: new Set([...counted.values()].flat().map((r) => r.activity_id)),
+    changed,
+    todayDay,
+    onOpenSession,
+    profile: profileBasis(version),
+    next: nextSessionId(weeks, states, todayDay),
+  }
+  // Before the plan begins there is no this week, and its first two are open.
+  const current = weeks.filter((w) => calendarDayOfDate(w.week.start_date) + DAYS_PER_WEEK > todayDay).slice(0, OPEN_WEEKS)
+  const firstOutline = weeks.find((w) => w.days.length === 0)
+  const named = new Set(
+    weeks
+      .filter((w) => w.week.start_date === openWeek || (openSession !== undefined && holdsSession(w, openSession)))
+      .map((w) => w.week.start_date),
+  )
+  const weekItem = (w: CalendarWeek) => {
+    const start = w.week.start_date
+    const exceptions = exceptionsFor(version, start)
+    const rules = explainedRules(w.week.rules, exceptions)
+    const props = { week: w, runM: runM.get(start) ?? null, rules, exceptions, shared }
+    return (
+      <li key={start}>
+        {w === firstOutline && (
+          <p className={styles.outlineNote}>Sessions are written out when the week comes within three weeks.</p>
+        )}
+        <div className={styles.week} data-week={w.number}>
+          {current.includes(w) ? (
+            <OpenWeek {...props} />
+          ) : (
+            <FoldedWeek
+              {...props}
+              named={named.has(start)}
+              onToggle={(open) => onToggleWeek?.(start, open)}
+            />
+          )}
+        </div>
+      </li>
+    )
+  }
   return (
-    <PlanCard title="Calendar">
+    <Card
+      title="Calendar"
+      aside={
+        // Always there, so the title is not redrawn when the runs arrive.
+        <span className={styles.loading} role="status">
+          {runsLoading ? 'Loading the runs' : ''}
+        </span>
+      }
+    >
       {runsError !== null && (
         <p role="alert" className={styles.error}>
           Could not load the runs: {runsError}
         </p>
       )}
-      {runsLoading && (
-        <p className={styles.loading} role="status">
-          {RUNS_LOADING}
-        </p>
-      )}
-      {desktop ? <Grid {...shared} /> : <DayList {...shared} />}
-      <Legend
-        showChanged={changed.size > 0}
-        showMissed={[...states.values()].some(isMissed)}
-        otherKinds={new Set([...othersByDay.values()].flat().map(otherSportKind))}
-      />
-    </PlanCard>
+      <ol className={styles.weeks}>
+        {weekSections(weeks, current).map((section) =>
+          section.group === null ? (
+            section.weeks.map(weekItem)
+          ) : (
+            <li key={section.group}>
+              <WeekGroup
+                weeks={section.weeks}
+                rulesBroken={section.weeks.reduce((n, w) => n + exceptionsFor(version, w.week.start_date).length, 0)}
+                shared={shared}
+                named={section.weeks.some((w) => named.has(w.week.start_date))}
+              >
+                {section.weeks.map(weekItem)}
+              </WeekGroup>
+            </li>
+          ),
+        )}
+      </ol>
+      <Legend weeks={weeks} shared={shared} />
+    </Card>
   )
 }
 
-interface LayoutProps {
-  weeks: CalendarWeek[]
-  /**
-   * From `weeklyDistance`: the distance run in each week by its start date,
-   * null for a week not begun. Empty while the runs are loading or failed,
-   * since a week whose runs have not arrived would read as nothing run.
-   */
-  runM: Map<string, number | null>
+/** What every week's sessions and days are drawn from. */
+interface Shared {
   /** From `sessionStates`: each session done, missed, judged or still to come. */
   states: Map<string, SessionState>
   /** From `countedBySession`: the runs each session counts, wherever their day. */
@@ -170,9 +224,9 @@ interface LayoutProps {
   changed: Set<string>
   todayDay: number
   onOpenSession: (id: string) => void
-  /** The plan's basis for the sessions' mini profiles, so a week's sessions share one scale. */
+  /** The plan's basis for the sessions' mini profiles, so every session shares one scale. */
   profile: SessionProfileOptions
-  /** From `nextSessionId`: the session to run next, its week's current dash. */
+  /** From `nextSessionId`: the session to run next. */
   next: string | null
 }
 
@@ -192,8 +246,8 @@ function countedBySession(
 
 /**
  * The next session to run: the first one on or after today, rest days
- * aside, that Claude has not judged and no run has done yet. Its dash is
- * the week's current one, so the dashes say where in the plan today stands.
+ * aside, that Claude has not judged and no run has done yet. Its block says
+ * `Next`, so the calendar says where in the plan today stands.
  */
 function nextSessionId(weeks: CalendarWeek[], states: Map<string, SessionState>, todayDay: number): string | null {
   for (const w of weeks) {
@@ -223,379 +277,406 @@ function isEmptyDay(day: CalendarDay, countedIds: Set<string>): boolean {
   return day.sessions.length === 0 && chipRuns(day, countedIds).length === 0 && day.others.length === 0
 }
 
-/**
- * Which weekdays, Monday first, hold a session, a chip run or another sport in some
- * written week. The grid gives these the width and shrinks the rest to
- * their dates, once across the whole plan so every week's days stay in line.
- */
-function busyWeekdays(weeks: CalendarWeek[], countedIds: Set<string>): boolean[] {
-  return WEEKDAY_HEADERS.map((_, i) =>
-    weeks.some((w) => {
-      const d = w.days[i]
-      return d !== undefined && !isEmptyDay(d, countedIds)
-    }),
-  )
-}
-
-function Grid({ weeks, runM, states, counted, countedIds, changed, todayDay, onOpenSession, profile, next }: LayoutProps) {
-  const firstDay = weeks[0]?.days[0]?.day
-  const busy = busyWeekdays(weeks, countedIds)
-  // A plan with nothing on any day yet keeps seven equal columns.
-  const sized = busy.some((b) => b)
-  return (
-    <table className={styles.grid}>
-      <caption className={styles.hidden}>The plan by week, Monday to Sunday, with the runs done each day</caption>
-      <thead>
-        <tr>
-          <td className={styles.corner} />
-          {WEEKDAY_HEADERS.map((d, i) => (
-            <th
-              key={d}
-              scope="col"
-              className={sized && busy[i] !== true ? `${styles.weekday} ${styles.restColumn}` : styles.weekday}
-            >
-              {d}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {weeks.map((w) => (
-          <tr key={w.week.start_date} className={styles.gridWeek}>
-            <th scope="row" className={styles.weekHead}>
-              <WeekSummary week={w} runM={runM.get(w.week.start_date) ?? null} states={states} next={next} />
-            </th>
-            {w.days.length === 0 ? (
-              <td colSpan={7} className={styles.outlineCell}>
-                <OutlineWeek week={w} countedIds={countedIds} />
-              </td>
-            ) : (
-              w.days.map((d, i) => (
-                <td
-                  key={d.day}
-                  className={[
-                    styles.day,
-                    sized && busy[i] !== true ? styles.restDay : null,
-                    d.day === todayDay ? styles.today : null,
-                    isEmptyDay(d, countedIds) ? styles.empty : null,
-                  ]
-                    .filter((c) => c !== null)
-                    .join(' ')}
-                  aria-current={d.day === todayDay ? 'date' : undefined}
-                >
-                  <time dateTime={isoDateOfDay(d.day)} className={styles.date}>
-                    <DateNumber day={d.day} withMonth={d.day === firstDay} />
-                    <span className={styles.hidden}>{weekdayDayMonthNear(d.day, todayDay)}</span>
-                  </time>
-                  <DayContents
-                    day={d}
-                    todayDay={todayDay}
-                    states={states}
-                    counted={counted}
-                    countedIds={countedIds}
-                    changed={changed}
-                    onOpenSession={onOpenSession}
-                    profile={profile}
-                  />
-                </td>
-              ))
-            )}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  )
-}
-
-function DayList({ weeks, runM, states, counted, countedIds, changed, todayDay, onOpenSession, profile, next }: LayoutProps) {
-  return (
-    <ol className={styles.weeks}>
-      {weeks.map((w) => {
-        const days = w.days.filter((d) => !isEmptyDay(d, countedIds) || d.day === todayDay)
-        return (
-          <li key={w.week.start_date} className={styles.listWeek}>
-            <WeekSummary
-              week={w}
-              runM={runM.get(w.week.start_date) ?? null}
-              states={states}
-              next={next}
-              heading
-            />
-            {w.days.length === 0 ? (
-              <div className={styles.listOutline}>
-                <OutlineWeek week={w} countedIds={countedIds} />
-              </div>
-            ) : (
-              <ol className={styles.days}>
-                {days.map((d) => {
-                  const isToday = d.day === todayDay
-                  return (
-                    <li
-                      key={d.day}
-                      className={isToday ? `${styles.listDay} ${styles.today}` : styles.listDay}
-                      aria-current={isToday ? 'date' : undefined}
-                    >
-                      <p className={styles.dayColumn}>
-                        {/* The disc alone would say today by shape only; the word says it outright. */}
-                        {isToday && <strong className={styles.todayWord}>Today</strong>}
-                        <span aria-hidden="true" className={styles.weekdayShort}>
-                          {weekdayShort(d.day)}
-                        </span>
-                        <DateNumber day={d.day} withMonth={false} />
-                        <time dateTime={isoDateOfDay(d.day)} className={styles.hidden}>
-                          {weekdayDayMonthNear(d.day, todayDay)}
-                        </time>
-                      </p>
-                      <div className={styles.dayBody}>
-                        <DayContents
-                          day={d}
-                          todayDay={todayDay}
-                          states={states}
-                          counted={counted}
-                          countedIds={countedIds}
-                          changed={changed}
-                          onOpenSession={onOpenSession}
-                          profile={profile}
-                          verbose
-                        />
-                        {isEmptyDay(d, countedIds) && (
-                          <p className={styles.nothing}>Nothing planned.</p>
-                        )}
-                      </div>
-                    </li>
-                  )
-                })}
-              </ol>
-            )}
-          </li>
-        )
-      })}
-    </ol>
-  )
+function holdsSession(week: CalendarWeek, id: string): boolean {
+  return week.days.some((d) => d.sessions.some((s) => s.id === id))
 }
 
 /** `Tue`, from a day number; day 0, 1 January 1970, was a Thursday. */
 function weekdayShort(day: number): string {
-  return WEEKDAY_HEADERS[(((day + 3) % 7) + 7) % 7] ?? ''
+  return WEEKDAYS[(((day + 3) % 7) + 7) % 7] ?? ''
 }
 
 /**
- * A day's date as the calendar draws it, big, with its month set small
- * beside it where `dayOfMonthLabel` gives one: the 1st, and any day asked.
- * Hidden from a screen reader, which reads the full date beside it.
+ * `16-22 Nov`, or `30 Nov - 6 Dec` across a month's end: a week's span, as
+ * Runna heads a week, or the span through the week that starts on `lastStartDate`.
  */
-function DateNumber({ day, withMonth }: { day: number; withMonth: boolean }) {
-  const [number, month] = dayOfMonthLabel(day, withMonth).split(' ')
-  return (
-    <span aria-hidden="true" className={styles.dateNumber}>
-      <span className={styles.dateDigits}>{number}</span>
-      {month !== undefined && <span className={styles.dateMonth}>{month}</span>}
-    </span>
-  )
-}
-
-/** `16-22 Nov`, or `30 Nov - 6 Dec` across a month's end: a week's span, as Runna heads a week. */
-function weekRange(startDate: string): string {
+function weekRange(startDate: string, lastStartDate = startDate): string {
   const start = calendarDayOfDate(startDate)
   const [startDay = '', startMonth = ''] = dayMonthLabel(start).split(' ')
-  const end = dayMonthLabel(start + 6)
+  const end = dayMonthLabel(calendarDayOfDate(lastStartDate) + 6)
   return end.endsWith(startMonth) ? `${startDay}-${end}` : `${dayMonthLabel(start)} - ${end}`
 }
 
-/** A session that counts toward a week's dashes: anything but a rest day. */
-function counts(session: Session): boolean {
-  return session.kind !== 'rest'
+/** Weeks drawn on their own, or behind one row: those before this week, or between the next and the final one. */
+interface WeekSection {
+  group: 'before' | 'between' | null
+  weeks: CalendarWeek[]
 }
 
-interface WeekSummaryProps {
+/**
+ * The calendar's weeks in date order, with `current`, this week and the
+ * next, and the final week in sight and the rest in groups. A group of one
+ * week would take the row the week itself takes, so that week stands alone.
+ * Once the plan is over there is no current week, and every week before the
+ * final one is behind one row.
+ */
+function weekSections(weeks: CalendarWeek[], current: CalendarWeek[]): WeekSection[] {
+  const last = weeks.length - 1
+  const from = current[0] === undefined ? last : weeks.indexOf(current[0])
+  const to = Math.min(from + current.length, last)
+  const sections: WeekSection[] = [
+    { group: 'before', weeks: weeks.slice(0, from) },
+    { group: null, weeks: weeks.slice(from, to) },
+    { group: 'between', weeks: weeks.slice(to, last) },
+    { group: null, weeks: weeks.slice(last) },
+  ]
+  return sections.map((s) => (s.weeks.length > 1 ? s : { ...s, group: null }))
+}
+
+/**
+ * Several folded weeks behind one row, `Weeks 3 to 18` and their dates: a
+ * press shows the weeks' own rows, each still opening on its own. A closed
+ * row counts the missed sessions, the sessions changed by the proposal and
+ * the rules broken on purpose in its weeks. It opens when the URL names a
+ * week in it or a session of one, and stays as the reader leaves it after.
+ */
+function WeekGroup({
+  weeks,
+  rulesBroken,
+  shared,
+  named,
+  children,
+}: {
+  /** Two or more, in date order. */
+  weeks: CalendarWeek[]
+  rulesBroken: number
+  shared: Shared
+  named: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(named)
+  const [wasNamed, setWasNamed] = useState(named)
+  const bodyId = useId()
+  if (named !== wasNamed) {
+    setWasNamed(named)
+    if (named) setOpen(true)
+  }
+  const first = weeks[0]
+  const last = weeks.at(-1)
+  if (first === undefined || last === undefined) return null
+  const sessions = weeks.flatMap((w) => w.days.flatMap((d) => d.sessions))
+  const missed = sessions.filter((s) => isMissed(shared.states.get(s.id))).length
+  const changed = sessions.filter((s) => shared.changed.has(s.id)).length
+  const words = [
+    changed > 0 ? `${String(changed)} ${CHANGED.toLowerCase()}` : null,
+    rulesBroken > 0 ? `${String(rulesBroken)} ${rulesBroken === 1 ? 'rule' : 'rules'} broken on purpose` : null,
+  ].filter((w) => w !== null)
+  return (
+    <div className={`${styles.week} ${styles.group}`}>
+      <div className={styles.row}>
+        <h3 className={styles.heading}>
+          <button
+            type="button"
+            className={styles.toggle}
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => {
+              setOpen(!open)
+            }}
+          >
+            <span className={styles.weekNumber}>
+              Weeks {first.number} to {last.number}
+            </span>{' '}
+            <span className={styles.range}>{weekRange(first.week.start_date, last.week.start_date)}</span>
+          </button>
+        </h3>
+        {/* On the dates' line, which is there without it, so nothing moves when the runs arrive. */}
+        {!open && missed > 0 && <p className={styles.distance}>{missed} missed</p>}
+        {!open && words.length > 0 && <p className={styles.peek}>{words.join(', ')}</p>}
+      </div>
+      <div id={bodyId} className={styles.body} hidden={!open}>
+        <ol className={styles.grouped}>{children}</ol>
+      </div>
+    </div>
+  )
+}
+
+interface WeekProps {
   week: CalendarWeek
+  /**
+   * From `weeklyDistance`: the distance run in the week, null for a week not
+   * begun, and while the runs are loading or failed, since a week whose runs
+   * have not arrived would read as nothing run.
+   */
   runM: number | null
-  states: Map<string, SessionState>
-  /** The session to run next, drawn as the current dash in its week. */
-  next: string | null
-  /** The phone list heads each week with an `h3`; the grid's row header has none. */
-  heading?: boolean
+  /** The training rules that shape the week, by id; empty for a plan written before the rules. */
+  rules: readonly string[]
+  /** The rules the week breaks on purpose, never folded. */
+  exceptions: readonly RuleException[]
+  shared: Shared
 }
 
 /**
- * A week's head, Runna's week card: its dates, `Week 3` with its phase, a
- * dash per session filled once it is run, the next one to run in dim ink
- * so the plan always shows where today stands, and the sessions run and the
- * distance as counts. The distance is the plan's for a week not begun, or
- * while the runs are unknown, and run against planned once it has, as the
- * weekly distance chart has it.
- * An outline week has no sessions yet, so it has no dashes and no count.
+ * This week or the next: its head and its days, always open. Why it looks
+ * as it does is behind the mark at the head's end.
  */
-function WeekSummary({ week, runM, states, next, heading = false }: WeekSummaryProps) {
-  const sessions = week.days.flatMap((d) => d.sessions).filter(counts)
-  const done = sessions.filter((s) => isDone(states.get(s.id))).length
-  const dashes: DashState[] = sessions.map((s) => {
-    if (isDone(states.get(s.id))) return 'done'
-    return s.id === next ? 'current' : 'todo'
-  })
-  const upcoming = sessions.find((s) => s.id === next)
-  const label = `Week ${String(week.number)}: ${String(done)} of ${String(sessions.length)} sessions run`
-  const planned = distance(weekDistance(week.week), 0)
-  const Title = heading ? 'h3' : 'p'
-  return (
-    <div className={styles.summary}>
-      <p className={styles.range}>{weekRange(week.week.start_date)}</p>
-      <Title className={styles.weekTitle}>
-        <span className={styles.weekNumber}>Week {week.number}</span>{' '}
-        <span className={styles.phase}>{phaseLabel(week.week.phase)}</span>
-      </Title>
-      {sessions.length > 0 && (
-        <ProgressDashes
-          items={dashes}
-          label={upcoming === undefined ? label : `${label}, ${upcoming.title} next`}
-          className={styles.dashes}
-        />
-      )}
-      <p className={styles.counts}>
-        {sessions.length > 0 && (
-          <span className={styles.count}>
-            <span className={styles.countLabel}>Sessions</span>{' '}
-            <span className={styles.countValue}>
-              {done}/{sessions.length}
-            </span>
-          </span>
-        )}{' '}
-        <span className={styles.count}>
-          <span className={styles.countLabel}>Distance</span>{' '}
-          <span className={styles.countValue}>{runM === null ? planned : `${distanceKm(runM, 1)}/${planned}`}</span>
-        </span>
-      </p>
-    </div>
-  )
-}
-
-/**
- * A week not yet written out: its focus, why it has no days, and any run
- * already done in it that no session counts, and any other sport, which a
- * plan left unrevised past the week's start would otherwise hide.
- */
-function OutlineWeek({ week, countedIds }: { week: CalendarWeek; countedIds: Set<string> }) {
-  const runs = week.outlineRuns.filter((r) => !countedIds.has(r.activity_id))
-  const others = week.outlineOthers
-  return (
-    <div className={styles.outline}>
-      <p className={styles.focus}>{week.week.focus}</p>
-      <p className={styles.outlineNote}>Sessions are written out when the week comes within three weeks.</p>
-      {runs.length + others.length > 0 && (
-        <ul className={styles.outlineRuns}>
-          {runs.map((r) => (
-            <li key={r.activity_id}>
-              <RunLink run={r} />
-            </li>
-          ))}
-          {others.map((a) => (
-            <li key={a.activity_id}>
-              <OtherLink activity={a} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-interface DayContentsProps {
-  day: CalendarDay
-  todayDay: number
-  states: Map<string, SessionState>
-  counted: Map<string, ActivitySummary[]>
-  countedIds: Set<string>
-  changed: Set<string>
-  onOpenSession: (id: string) => void
-  profile: SessionProfileOptions
-  /** The phone list's room: a verdict's word is shown, but `done`'s, not only the glyph. */
-  verbose?: boolean
-}
-
-/**
- * A day's sessions, then its `chipRuns`, then its other sports. A run a
- * done session counts is drawn inside that session's block and opened
- * from its detail, so it is not drawn twice.
- */
-function DayContents({
-  day,
-  todayDay,
-  states,
-  counted,
-  countedIds,
-  changed,
-  onOpenSession,
-  profile,
-  verbose = false,
-}: DayContentsProps) {
+function OpenWeek({ week, runM, rules, exceptions, shared }: WeekProps) {
   return (
     <>
-      {day.sessions.map((s) => (
-        <SessionBlock
-          key={s.id}
-          session={s}
-          dateLabel={weekdayDayMonthNear(day.day, todayDay)}
-          state={states.get(s.id) ?? { state: 'upcoming' }}
-          runs={counted.get(s.id) ?? []}
-          changed={changed.has(s.id)}
-          onOpen={onOpenSession}
-          profile={profile}
-          verbose={verbose}
-        />
-      ))}
-      {chipRuns(day, countedIds).map((r) => (
-        <RunLink key={r.activity_id} run={r} />
-      ))}
-      {day.others.map((a) => (
-        <OtherLink key={a.activity_id} activity={a} />
-      ))}
+      <div className={styles.row}>
+        <h3 className={styles.heading}>
+          <WeekName week={week} runM={runM} todayDay={shared.todayDay} />
+        </h3>
+        <WeekDistance week={week} runM={runM} />
+      </div>
+      {rules.length > 0 && (
+        <div className={styles.corner}>
+          <About name={whyWeek(week)}>
+            <RuleReasons ids={rules} />
+          </About>
+        </div>
+      )}
+      {exceptions.length > 0 && <RuleExceptions exceptions={exceptions} />}
+      {week.days.length === 0 && <p className={styles.focus}>{week.week.focus}</p>}
+      <WeekContents week={week} shared={shared} />
     </>
   )
 }
 
-interface SessionBlockProps {
-  session: Session
-  /** The day for a screen reader, which reaches the button out of its cell: `Tuesday 17 November`. */
-  dateLabel: string
-  state: SessionState
-  /** From `countedRuns`: the runs the block counts, drawn inside it, on its day or the one before or after. */
-  runs: ActivitySummary[]
-  changed: boolean
-  onOpen: (id: string) => void
-  profile: SessionProfileOptions
-  verbose: boolean
+/**
+ * Any other week, past or later: one row that opens. The heading's button
+ * covers the row. A week the URL names, or whose session it names, opens
+ * when it is named and stays as the reader leaves it after.
+ */
+function FoldedWeek({
+  week,
+  runM,
+  rules,
+  exceptions,
+  shared,
+  named,
+  onToggle,
+}: WeekProps & { named: boolean; onToggle: (open: boolean) => void }) {
+  const [open, setOpen] = useState(named)
+  const [wasNamed, setWasNamed] = useState(named)
+  const bodyId = useId()
+  if (named !== wasNamed) {
+    setWasNamed(named)
+    if (named) setOpen(true)
+  }
+  const outline = week.days.length === 0
+  // An outline week holds nothing more unless it was run in or rules shape it.
+  const opens = !outline || rules.length > 0 || outlineActivities(week, shared).length > 0
+  return (
+    <>
+      <div className={styles.row}>
+        <h3 className={styles.heading}>
+          {opens ? (
+            <button
+              type="button"
+              className={styles.toggle}
+              aria-expanded={open}
+              aria-controls={bodyId}
+              onClick={() => {
+                setOpen(!open)
+                onToggle(!open)
+              }}
+            >
+              <WeekName week={week} runM={runM} todayDay={shared.todayDay} />
+            </button>
+          ) : (
+            <WeekName week={week} runM={runM} todayDay={shared.todayDay} />
+          )}
+        </h3>
+        <WeekDistance week={week} runM={runM} />
+        {outline ? (
+          <p className={styles.peek}>{week.week.focus}</p>
+        ) : (
+          <SessionTitles week={week} shared={shared} hidden={open} />
+        )}
+      </div>
+      {exceptions.length > 0 && <RuleExceptions exceptions={exceptions} />}
+      {opens && (
+        <div id={bodyId} className={styles.body} hidden={!open}>
+          <WeekContents week={week} shared={shared} />
+          {rules.length > 0 && (
+            <div className={styles.why}>
+              {/* An outline week opened by hand has little but its rules to show, so they stand in the open. */}
+              {outline ? (
+                <>
+                  <p className={styles.whyName}>{whyWeek(week)}</p>
+                  <RuleReasons ids={rules} />
+                </>
+              ) : (
+                <About name={whyWeek(week)} beside={<span className={styles.whyName}>{whyWeek(week)}</span>}>
+                  <RuleReasons ids={rules} />
+                </About>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * `Week 3`, its phase in a pill and its dates, which name the week. The
+ * dates keep the room of the distance that ends their line, so the two wrap
+ * under the name together; a week begun keeps it before its runs are in.
+ */
+function WeekName({ week, runM, todayDay }: { week: CalendarWeek; runM: number | null; todayDay: number }) {
+  const planned = weekDistance(week.week)
+  const begun = calendarDayOfDate(week.week.start_date) <= todayDay
+  return (
+    <>
+      <span className={styles.weekNumber}>Week {week.number}</span>{' '}
+      <span className={styles.phase}>{phaseLabel(week.week.phase)}</span>{' '}
+      <span className={styles.range} data-room={runOfPlanned(runM ?? (begun ? planned : null), planned) ?? NO_VALUE}>
+        {weekRange(week.week.start_date)}
+      </span>
+    </>
+  )
+}
+
+/** The week's planned distance, and once it has begun the distance run against it, `8.4 of 30.0 km`. */
+function WeekDistance({ week, runM }: { week: CalendarWeek; runM: number | null }) {
+  return (
+    <p className={styles.distance}>
+      <span className={styles.hidden}>Distance</span> {runOfPlanned(runM, weekDistance(week.week)) ?? NO_VALUE}
+    </p>
+  )
+}
+
+/** The name of what explains a week: the training rules that shape it. */
+function whyWeek(week: CalendarWeek): string {
+  return `Why week ${String(week.number)} looks like this`
+}
+
+/**
+ * A folded week's sessions: each its kind's colour and its title, with a
+ * word for one that did not go as planned, so nothing out of the ordinary
+ * waits behind the fold. A rest day is listed only when it has such a word. Left out while the week is open and
+ * on paper, where the blocks say the same.
+ */
+function SessionTitles({ week, shared, hidden }: { week: CalendarWeek; shared: Shared; hidden: boolean }) {
+  const sessions = week.days
+    .flatMap((d) => d.sessions)
+    .map((session) => ({ session, words: foldedWords(session, shared) }))
+    .filter(({ session, words }) => counts(session) || words.length > 0)
+  return (
+    <ul className={`${styles.peek} ${styles.titles}`} hidden={hidden}>
+      {sessions.map(({ session, words }) => (
+        <li key={session.id}>
+          <span aria-hidden="true" className={`${kindSlotClass(session.kind)} ${styles.titleMark}`} />
+          {session.title}
+          {words.length > 0 && <strong className={styles.titleWord}> {words.join(', ')}</strong>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** What a folded week says of a session beyond its title: `missed`, `run on 23 Nov`, `changed in this proposal`. */
+function foldedWords(session: Session, { states, counted, changed }: Shared): string[] {
+  const state = states.get(session.id)
+  const words: string[] = []
+  if (isMissed(state)) words.push('missed')
+  else if (state?.state === 'judged' && state.outcome.verdict !== 'done') words.push(state.outcome.verdict)
+  else {
+    const day = otherDay(session, counted.get(session.id) ?? [])
+    if (day !== null) words.push(`run on ${dayMonthLabel(day)}`)
+  }
+  if (changed.has(session.id)) words.push(CHANGED.toLowerCase())
+  return words
+}
+
+/** A session to run: anything but a rest day. */
+function counts(session: Session): boolean {
+  return session.kind !== 'rest'
+}
+
+/**
+ * What an outline week has had done in it: the runs no session counts and
+ * the other sports, which a plan left unrevised past the week's start would
+ * otherwise hide.
+ */
+function outlineActivities(week: CalendarWeek, { countedIds }: Shared): ReactNode[] {
+  return [
+    ...week.outlineRuns
+      .filter((r) => !countedIds.has(r.activity_id))
+      .map((r) => <RunLink key={r.activity_id} run={r} />),
+    ...week.outlineOthers.map((a) => <OtherLink key={a.activity_id} activity={a} />),
+  ]
+}
+
+/** An open week's days with something on them, or what an outline week has had done in it. */
+function WeekContents({ week, shared }: { week: CalendarWeek; shared: Shared }) {
+  if (week.days.length === 0) {
+    const done = outlineActivities(week, shared)
+    return done.length === 0 ? null : <div className={styles.outlineDone}>{done}</div>
+  }
+  return (
+    <ol className={styles.days}>
+      {week.days
+        .filter((d) => !isEmptyDay(d, shared.countedIds))
+        .map((d) => {
+          const isToday = d.day === shared.todayDay
+          return (
+            <li
+              key={d.day}
+              className={isToday ? `${styles.day} ${styles.today}` : styles.day}
+              aria-current={isToday ? 'date' : undefined}
+            >
+              <time dateTime={isoDateOfDay(d.day)} className={styles.date}>
+                {/* The disc alone would say today by shape only; the word says it outright. */}
+                <span aria-hidden="true" className={styles.weekday}>
+                  {isToday ? 'Today' : weekdayShort(d.day)}
+                </span>
+                <span aria-hidden="true" className={styles.dateDigits}>
+                  {dayOfMonthLabel(d.day)}
+                </span>
+                <span className={styles.hidden}>{weekdayDayMonthNear(d.day, shared.todayDay)}</span>
+              </time>
+              <div className={styles.dayBody}>
+                {d.sessions.map((s) => (
+                  <SessionBlock key={s.id} session={s} day={d.day} shared={shared} />
+                ))}
+                {chipRuns(d, shared.countedIds).map((r) => (
+                  <RunLink key={r.activity_id} run={r} />
+                ))}
+                {d.others.map((a) => (
+                  <OtherLink key={a.activity_id} activity={a} />
+                ))}
+              </div>
+            </li>
+          )
+        })}
+    </ol>
+  )
 }
 
 /**
  * A planned session as Runna's workout block: tinted in its kind, with the
  * kind's bar down its side, its title bold, and under it its distance and
- * pace with its workout profile as a sparkline, beside them on a phone and
- * under them in the grid; a verdict's glyph sits in the corner. A
- * session the proposal changes has a dashed outline, which reads without
- * colour, and says so to a screen reader.
+ * pace beside its workout profile as a sparkline, or over it where the two
+ * do not fit on a line. A session the proposal changes has a dashed
+ * outline, which reads without colour, and says so to a screen reader.
  *
- * A done session is filled in its kind's dark ink rather than tinted, with
- * the run it counts inside it, `Run 12.3 km · 1:13:44`, and a tick, or
- * Claude's verdict's glyph once judged; a missed one loses its fill, its
- * edge dashed and its title struck, and says `Missed`. Each state is also
- * said in words, so none rests on the fill alone.
+ * A done session is filled in its kind's deep colour rather than tinted, with
+ * the run it counts where its target stood, `Run 12.3 km · 1:13:44`, so the
+ * block keeps its height when the runs arrive, and a tick, or Claude's
+ * verdict's glyph once judged; a missed one loses its fill, its edge dashed
+ * and its title struck, and says `Missed`. The session to run next says
+ * `Next`. Each state is also said in words, so none rests on the fill alone.
  *
  * The whole block is a native button that opens the session's detail, so
  * Enter and Space open it as a click does and a screen reader's name for
  * it starts with the day and the title. `data-session-id` is how the
  * detail gives focus back to it on closing.
  *
- * On a phone a judged session says its verdict's word under the profile
- * only when it is not `done`: the tick and the run's figures already say
- * a done session, and the block stays short. The note is not on the block
- * on a phone, and only the verdict's tooltip on a desktop; the session's
- * detail, which the block opens, holds it whole.
+ * A verdict says its word only when it is not `done`: the tick and the
+ * run's figures already say a done session. Claude's note is the verdict's
+ * tooltip; the session's detail, which the block opens, holds it whole.
  */
-function SessionBlock({ session, dateLabel, state, runs, changed, onOpen, profile, verbose }: SessionBlockProps) {
-  const target = blockTarget(session)
-  const outcome = state.state === 'judged' ? state.outcome : undefined
+function SessionBlock({ session, day, shared }: { session: Session; day: number; shared: Shared }) {
+  const state = shared.states.get(session.id)
+  const runs = shared.counted.get(session.id) ?? []
+  const changed = shared.changed.has(session.id)
+  const verdict = state?.state === 'judged' ? state.outcome : null
   const done = isDone(state)
   const missed = isMissed(state)
+  const text = runs.length > 0 ? ranSummary(session, runs) : blockTarget(session)
   const classes = [
     styles.session,
     kindSlotClass(session.kind),
@@ -603,33 +684,31 @@ function SessionBlock({ session, dateLabel, state, runs, changed, onOpen, profil
     done ? styles.done : KIND_MARK.tint,
     missed ? styles.missed : null,
     changed ? styles.changed : null,
-    outcome !== undefined || done ? styles.judged : null,
   ]
-  const card = classes.filter((c) => c !== null && c !== '').join(' ')
   return (
     <button
       type="button"
-      className={card}
+      className={classes.filter((c) => c !== null && c !== '').join(' ')}
       data-session-id={session.id}
-      onClick={() => onOpen(session.id)}
+      title={verdict === null || verdict.note === '' ? undefined : verdict.note}
+      onClick={() => shared.onOpenSession(session.id)}
     >
       {/* The spaces between the parts are text nodes, which the flex
           layout ignores and a screen reader's name for the button keeps. */}
-      <span className={styles.hidden}>
-        {dateLabel}, {sessionKindLabel(session.kind)}:
+      <span className={styles.titleLine}>
+        <span className={styles.hidden}>
+          {weekdayDayMonthNear(day, shared.todayDay)}, {sessionKindLabel(session.kind)}:
+        </span>{' '}
+        <span className={styles.title}>{session.title}</span>{' '}
+        <SessionMark verdict={stateVerdict(state)} next={session.id === shared.next} glyphClass={styles.glyph} />
       </span>{' '}
-      <span className={styles.title}>{session.title}</span>{' '}
       <span className={styles.detail}>
-        {target !== null && <span className={styles.target}>{target}</span>}
+        {text !== null && <span className={runs.length > 0 ? styles.ran : styles.target}>{text}</span>}{' '}
         <span className={styles.profile}>
-          <SessionProfile session={session} size="mini" {...profile} />
+          <SessionProfile session={session} size="mini" {...shared.profile} />
         </span>
       </span>
-      {runs.length > 0 && <> <span className={styles.ranLine}>{ranSummary(session, runs)}</span></>}
-      {state.state === 'ran' && <> <RanMark /></>}
-      {state.state === 'missed' && <> <span className={styles.missedWord}>Missed</span></>}
-      {outcome !== undefined && <> <Verdict outcome={outcome} verbose={verbose} /></>}
-      {changed && <> <span className={verbose ? styles.changedNote : styles.hidden}>{CHANGED}</span></>}
+      {changed && <span className={styles.hidden}> {CHANGED}</span>}
     </button>
   )
 }
@@ -652,52 +731,26 @@ function blockTarget(session: Session): string | null {
  * What a done block says of the run it counts: `Run 12.3 km · 1:13:44`,
  * with its day for a run on the day before or after, `Run 12 Feb 9.4 km ·
  * 56:40`, or for several runs on the day their count and summed distance.
+ * The time is `session_time_s`, as in the session's dialog.
  */
 function ranSummary(session: Session, runs: ActivitySummary[]): string {
   const [run] = runs
   if (runs.length === 1 && run !== undefined) {
-    const time = run.moving_time_s
-    const day = localCalendarDay(run.start_time_utc, run.utc_offset_s)
-    const on = day === calendarDayOfDate(session.date) ? '' : ` ${dayMonthLabel(day)}`
+    const time = run.session_time_s
+    const day = otherDay(session, runs)
+    const on = day === null ? '' : ` ${dayMonthLabel(day)}`
     return `Run${on} ${distance(run.distance_m, 1)}${time === null ? '' : ` · ${duration(time)}`}`
   }
   const total = runs.reduce((sum, r) => sum + (r.distance_m ?? 0), 0)
   return `${String(runs.length)} runs · ${distance(total, 1)}`
 }
 
-/**
- * A session done by a run on its day, or one moved to it, that Claude has
- * not judged yet: a tick in the corner's disc, and `Done` for a screen
- * reader, the same word Claude's own verdict would give it.
- */
-function RanMark() {
-  return (
-    <span className={styles.verdict}>
-      <span aria-hidden="true" className={styles.glyph}>
-        {VERDICT_GLYPH.done}
-      </span>
-      <span className={styles.hidden}>{outcomeLabel('done')}</span>
-    </span>
-  )
-}
-
-/**
- * Claude's verdict: its glyph in a disc in the block's corner, as Runna
- * ticks a workout done, and on a phone its word under the profile. The
- * note is the verdict's `title`. On a phone the word shows only when it
- * is not `done`, whose tick says it; a screen reader reads the word
- * either way, and the glyph is hidden from it.
- */
-function Verdict({ outcome, verbose }: { outcome: Outcome; verbose: boolean }) {
-  const label = outcomeLabel(outcome.verdict)
-  return (
-    <span className={styles.verdict} title={outcome.note === '' ? undefined : outcome.note}>
-      <span aria-hidden="true" className={styles.glyph}>
-        {VERDICT_GLYPH[outcome.verdict]}
-      </span>
-      <span className={verbose && outcome.verdict !== 'done' ? styles.verdictWord : styles.hidden}>{label}</span>
-    </span>
-  )
+/** The day of the one run a session counts when it is not the session's own, else null. */
+function otherDay(session: Session, runs: ActivitySummary[]): number | null {
+  const [run] = runs
+  if (runs.length !== 1 || run === undefined) return null
+  const day = localCalendarDay(run.start_time_utc, run.utc_offset_s)
+  return day === calendarDayOfDate(session.date) ? null : day
 }
 
 function RunLink({ run }: { run: ActivitySummary }) {
@@ -729,58 +782,46 @@ function OtherLink({ activity }: { activity: ActivitySummary }) {
   )
 }
 
-/** What the colours, the fills, the glyphs and the dashed outlines mean. */
-function Legend({
-  showChanged,
-  showMissed,
-  otherKinds,
-}: {
-  showChanged: boolean
-  showMissed: boolean
-  /** The kinds of other sport the calendar draws, each keyed only when drawn. */
-  otherKinds: Set<OtherSportKind>
-}) {
+/**
+ * What the colours, the fills, the glyphs and the dashed outlines mean,
+ * each only when the calendar draws one.
+ */
+function Legend({ weeks, shared }: { weeks: CalendarWeek[]; shared: Shared }) {
+  const sessions = weeks.flatMap((w) => w.days.flatMap((d) => d.sessions))
+  const slots = new Set(sessions.map((s) => kindSlotClass(s.kind)))
+  const otherKinds = new Set(
+    weeks.flatMap((w) => [...w.outlineOthers, ...w.days.flatMap((d) => d.others)]).map(otherSportKind),
+  )
+  const states = sessions.map((s) => shared.states.get(s.id))
+  const verdicts = new Set(states.flatMap((s) => (s?.state === 'judged' ? [s.outcome.verdict] : [])))
+  const swatch = (key: string, className: string, label: string) => (
+    <li key={key} className={styles.legendItem}>
+      <span aria-hidden="true" className={className} />
+      {label}
+    </li>
+  )
+  const glyph = (verdict: Outcome['verdict']) => (
+    <li key={verdict} className={styles.legendItem}>
+      <VerdictGlyph verdict={verdict} className={styles.glyph} />
+      {outcomeLabel(verdict)}
+    </li>
+  )
   return (
     <ul className={styles.legend} aria-label="Key">
-      {SLOT_KEY.map(({ slot, label }) => (
-        <li key={label} className={styles.legendKind}>
-          <span aria-hidden="true" className={`${KIND_MARK.swatch} ${slot} ${styles.swatch}`} />
-          {label}
-        </li>
-      ))}
-      <li className={styles.legendKind}>
-        <span aria-hidden="true" className={`${kindSlotClass('easy')} ${styles.swatch} ${styles.swatchDone}`} />
-        Filled: run
-      </li>
-      {OTHER_SLOT_KEY.filter(({ kind }) => otherKinds.has(kind)).map(({ kind, label }) => (
-        <li key={kind} className={styles.legendKind}>
-          <span aria-hidden="true" className={`${KIND_MARK.swatch} ${otherSlotClass(kind)} ${styles.swatch}`} />
-          {label}
-        </li>
-      ))}
-      {showMissed && (
-        <li className={styles.legendKind}>
-          <span aria-hidden="true" className={`${kindSlotClass('easy')} ${styles.swatch} ${styles.swatchMissed}`} />
-          Missed
-        </li>
+      {SLOT_KEY.filter(({ slot }) => slots.has(slot)).map(({ slot, label }) =>
+        swatch(label, `${KIND_MARK.swatch} ${slot} ${styles.swatch}`, label),
       )}
-      <li className={styles.legendVerdicts}>
-        {(Object.keys(VERDICT_GLYPH) as Outcome['verdict'][]).map((v) => (
-          <span key={v} className={styles.legendVerdict}>
-            <span aria-hidden="true" className={styles.glyph}>
-              {VERDICT_GLYPH[v]}
-            </span>{' '}
-            {outcomeLabel(v)}
-          </span>
-        ))}
-      </li>
-      {showChanged && (
-        <li className={styles.legendKind}>
-          <span aria-hidden="true" className={`${styles.swatch} ${styles.swatchChanged}`} />
-          {CHANGED}
-        </li>
+      {OTHER_SLOT_KEY.filter(({ kind }) => otherKinds.has(kind)).map(({ kind, label }) =>
+        swatch(kind, `${KIND_MARK.swatch} ${otherSlotClass(kind)} ${styles.swatch}`, label),
       )}
-      <li className={styles.legendNote}>Paces per kilometre</li>
+      {states.some(isDone) && swatch('filled', `${kindSlotClass('easy')} ${styles.swatchDone}`, 'Filled: run')}
+      {states.some((s) => s?.state === 'ran' || (s?.state === 'judged' && s.outcome.verdict === 'done')) && glyph('done')}
+      {states.some(isMissed) && swatch('missed', `${kindSlotClass('easy')} ${styles.swatchMissed}`, 'Missed')}
+      {(['partial', 'moved', 'replaced'] as const).filter((v) => verdicts.has(v)).map(glyph)}
+      {sessions.some((s) => shared.changed.has(s.id)) && swatch('changed', styles.swatchChanged ?? '', CHANGED)}
+      {sessions.some((s) => s.steps.some((step) => step.role === 'work' && step.speed != null)) && (
+        <li className={styles.legendNote}>Paces per kilometre</li>
+      )}
     </ul>
   )
 }

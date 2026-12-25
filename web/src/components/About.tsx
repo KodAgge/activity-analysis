@@ -1,53 +1,109 @@
 import type { ReactNode } from 'react'
 import styles from './About.module.css'
+import { useAbout } from './useAbout'
 
 export interface AboutProps {
   /**
-   * The disclosure's name, which is also its accessible name: `What this
-   * measures` by default, or what the folded text answers, such as `What
-   * counts, and why`.
+   * What the mark is called to a screen reader, and the explanation's
+   * heading in the long PDF: `What this measures` by default, or what the
+   * text answers, such as `What counts, and why`.
    */
-  summary?: string
+  name?: string
+  /** The label it explains. The mark follows its last word and never wraps away from it. */
+  beside?: ReactNode
   /** The explanation, as paragraphs or a definition list. */
   children: ReactNode
-  /** Placement from the caller, added to the disclosure's own class. */
+  /** Placement from the caller, for a mark that stands on its own. */
   className?: string
 }
 
 /**
- * The explanation behind a chart, card or list, folded away: a native
- * `<details>`, closed by default, under a dim `i` and its name.
+ * The information mark, a small `i` in a ring, and the pop-up behind it:
+ * the app's one place for an explanation. It stands by the title or the
+ * figure it explains, opens as `usePopup` says, and moves nothing.
  *
- * Every view folds its explanations into this one control, asked for by
- * the maintainer on 2026-12-06 because explanations a reader does not need
- * at first glance were bloating every page, read mostly on a phone. A
- * native disclosure opens by a tap, by Enter or Space on the focused
- * summary, and with no script at all, so the plan snapshot opened offline
- * folds and opens the same way; the summary's text is its accessible name,
- * the `i` being decoration.
+ * **What goes in it** is what a reader does not need at every look: what a
+ * number is and how it is computed, what it covers, how far it can be
+ * trusted, what to take from it and when it was made. The maintainer asked
+ * for this on 2026-12-25 to clear the pages of standing text.
  *
- * **What may not go in here** is anything that makes the number beside it
- * honest - a caveat about how to read it now, a population it is defined
- * over, an empty state or an error - and titles, headline numbers, keys and
- * a caption saying what the block covers. Those stay in the open, and
- * `docs/reference/frontend.md` lists them. What folds is the teaching:
- * how a number is computed, the method behind it, what a reader should
- * take from it.
+ * **What may not go in it** is anything about this reader's data being
+ * missing, wrong, old or failed to load, an instruction to stop, a verdict,
+ * a chart's key, a control, or a list to work through. The first five stay
+ * in the open; the last two fold in place instead, as `Why this verdict`
+ * does. `docs/reference/frontend.md` lists them, and the two the maintainer
+ * put behind the mark all the same.
  *
- * On paper it prints as the screen has it, except in the Plan view's long
- * PDF, `With every session`, which prints every explanation open, as it
- * prints the assessment's reasoning.
+ * **One mark to a place.** A title or figure with two things to explain has
+ * them in one pop-up, the one about today's figure first.
+ *
+ * On paper there is no mark. The Plan view's long PDF prints every
+ * explanation; every other print leaves them out.
  */
-export function About({ summary = 'What this measures', children, className }: AboutProps) {
+export function About({ name, beside, children, className }: AboutProps) {
+  const { mark, text } = useAbout({ name, text: children, className })
   return (
-    <details className={className === undefined ? styles.about : `${styles.about} ${className}`}>
-      <summary className={styles.summary}>
-        <span className={styles.icon} aria-hidden="true">
-          i
-        </span>
-        {summary}
-      </summary>
-      <div className={styles.body}>{children}</div>
-    </details>
+    <>
+      {beside === undefined ? mark : <Marked mark={mark}>{beside}</Marked>}
+      {text}
+    </>
+  )
+}
+
+/**
+ * A heading with its mark after it. The mark is beside the heading element
+ * rather than in it, so the heading's own name is the title alone.
+ */
+export function MarkedHeading({
+  level: Heading = 'h2',
+  id,
+  className,
+  mark,
+  children,
+}: HeadingProps & { mark: ReactNode }) {
+  if (mark === null) {
+    return (
+      <Heading id={id} className={className}>
+        {children}
+      </Heading>
+    )
+  }
+  const line = styles[Heading]
+  return (
+    <div className={className === undefined ? line : `${line} ${className}`}>
+      <Marked mark={mark}>
+        <Heading id={id}>{children}</Heading>
+      </Marked>
+    </div>
+  )
+}
+
+interface HeadingProps {
+  level?: 'h2' | 'h3' | 'h4'
+  id?: string
+  className?: string
+  children: ReactNode
+}
+
+/** A heading with what explains its block behind a mark, or the bare heading where `text` is null. */
+export function AboutHeading({ name, text, ...heading }: HeadingProps & { name?: string; text: ReactNode }) {
+  const about = useAbout({ name, text })
+  return (
+    <>
+      <MarkedHeading {...heading} mark={about.mark} />
+      {about.text}
+    </>
+  )
+}
+
+/** A title or label with its mark after its last word; the title alone where there is no mark. */
+export function Marked({ mark, children }: { mark: ReactNode; children: ReactNode }) {
+  if (mark === null) return children
+  // Not a `<span>`, which may not hold a heading.
+  return (
+    <div className={styles.marked}>
+      {children}
+      {mark}
+    </div>
   )
 }

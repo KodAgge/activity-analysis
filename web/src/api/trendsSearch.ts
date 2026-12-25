@@ -2,9 +2,18 @@ import { deepEqual } from '@tanstack/react-router'
 import { resolvePeriodFields, seedCustom, type Period } from './period'
 
 /**
- * The `/trends` search params: the period the charts are drawn over.
+ * The Trends page's tabs past the first, as the URL names them. Fitness, the
+ * first, is the absence of `tab`, so an old link, written before the page
+ * had tabs, still lands on it: `/trends#decoupling` names a card that is there.
+ */
+export const TRENDS_TABS = ['race-times', 'load'] as const
+export type TrendsTab = (typeof TRENDS_TABS)[number]
+
+/**
+ * The `/trends` search params: the tab shown and the period the charts of
+ * all three are drawn over.
  *
- * Absent means the last 12 months, so a bare `/trends` needs no redirect
+ * An absent period means the last 12 months, so a bare `/trends` needs no redirect
  * and a `/trends#decoupling` link from the activity page keeps its hash.
  * All time is therefore written out as `period=all`, the one view in the
  * application whose default is not the whole history: a trend line over
@@ -17,7 +26,20 @@ export interface TrendsSearch {
   /** Only meaningful, and only kept, with `period: 'custom'`. */
   from?: string
   to?: string
+  /**
+   * The tab shown, absent for Fitness. An unknown name, `fitness` written
+   * out included, is dropped, so the redirect leaves one URL per tab.
+   */
+  tab?: TrendsTab
 }
+
+/**
+ * `TrendsSearch` as the router is told of it, without its tab. The router
+ * types a relative link's search as every route's in one, so a second
+ * `tab` beside the Plan's would widen the type the Plan's own links are
+ * written against. The tab itself passes through at run time.
+ */
+export type TrendsRouteSearch = Omit<TrendsSearch, 'tab'>
 
 export const DEFAULT_TRENDS_PERIOD: Period = 'last_12_months'
 
@@ -30,8 +52,10 @@ export const DEFAULT_TRENDS_PERIOD: Period = 'last_12_months'
  */
 export function validateTrendsSearch(search: Record<string, unknown>): TrendsSearch {
   const fields = resolvePeriodFields(search.period, search.from, search.to, DEFAULT_TRENDS_PERIOD)
-  if (fields.period === DEFAULT_TRENDS_PERIOD) return {}
-  const result: TrendsSearch = { period: fields.period }
+  const tab = TRENDS_TABS.find((t) => t === search.tab)
+  const result: TrendsSearch = tab === undefined ? {} : { tab }
+  if (fields.period === DEFAULT_TRENDS_PERIOD) return result
+  result.period = fields.period
   if (fields.from !== undefined) result.from = fields.from
   if (fields.to !== undefined) result.to = fields.to
   return result
@@ -49,7 +73,7 @@ export function trendsSearchRedirectTarget(raw: Record<string, unknown>): Trends
  * `period=custom` would validate back to the default and the select would
  * refuse the choice.
  */
-export function applyTrendsSearchChange(search: TrendsSearch, change: TrendsSearch, today: string): TrendsSearch {
+export function applyTrendsSearchChange(search: TrendsSearch, change: TrendsSearch, today: string): TrendsRouteSearch {
   const next: TrendsSearch = { ...search, ...change }
   const current = search.period ?? DEFAULT_TRENDS_PERIOD
   if (change.period === 'custom' && current !== 'custom' && change.from === undefined && change.to === undefined) {

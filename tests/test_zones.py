@@ -56,10 +56,10 @@ def test_above_the_last_boundary_is_the_top_zone() -> None:
     assert frame.loc[frame["zone_index"] == 6, "seconds_s"].iloc[0] == pytest.approx(1.0)
 
 
-def test_paused_seconds_are_not_counted() -> None:
-    # The athlete was standing still. Those seconds are not training in zone 1.
+def test_heart_rate_recorded_while_standing_still_is_counted() -> None:
+    # As the watch counts it. A stop in the recording has no heart rate.
     frame = zone_time(_grid([150.0] * 10, paused=[False] * 5 + [True] * 5), BOUNDARIES)
-    assert frame["seconds_s"].sum() == pytest.approx(5.0)
+    assert frame["seconds_s"].sum() == pytest.approx(10.0)
 
 
 def test_seconds_without_a_heart_rate_are_not_counted() -> None:

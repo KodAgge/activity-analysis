@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   applySearchChange,
   groupsFor,
@@ -28,9 +28,13 @@ import {
   type BarMeasure,
 } from '../charts/histogramMath'
 import { Absent } from '../components/Absent'
+import { Card, CardStack, CardStackHead, CardSurface } from '../components/Card'
+import { Checkbox } from '../components/Checkbox'
+import { SelectField } from '../components/Field'
 import { PeriodPicker } from '../components/PeriodPicker'
 import { Row, RowList } from '../components/RowList'
 import { Segmented } from '../components/Segmented'
+import { Status } from '../components/Status'
 import { formatLocalShort } from '../format'
 import styles from './Distributions.module.css'
 
@@ -41,7 +45,7 @@ const COMPARE_OPTIONS: readonly { value: Compare; label: string }[] = [
   { value: 'none', label: 'Nothing' },
   { value: 'periods', label: 'Two periods' },
   { value: 'days', label: 'Weekdays and weekends' },
-  { value: 'surface', label: 'Outdoor and treadmill' },
+  { value: 'surface', label: 'Road, track and treadmill' },
   { value: 'years', label: 'Each year' },
 ]
 
@@ -60,11 +64,11 @@ const DAYS_OPTIONS: readonly { value: Days; label: string }[] = [
 /**
  * One variable at a time, bucketed into a histogram over every run: how
  * far, how fast, when, and how that compares across two periods, weekdays
- * and weekends, outdoor and treadmill, or calendar years.
+ * and weekends, road, track and treadmill, or calendar years.
  * `docs/reference/frontend.md`, "Distributions", describes the view.
  *
- * The whole state is the URL's, read loosely and re-validated here for the
- * reason `views/Progression.tsx` gives. Every control navigates with
+ * The whole state is the URL's, read loosely and re-validated here because
+ * the router merges the validated search back over the raw one. Every control navigates with
  * `replace` through `applySearchChange`, which holds the two rules the
  * validator cannot apply because they depend on the previous search:
  * changing the variable clears the bucket, and comparing two periods from
@@ -99,11 +103,11 @@ export function Distributions() {
   const groups = useMemo(
     () =>
       groupsFor(
-        { variable: variable.id, period, from, to, days, treadmill, compare, vs, vs_from: vsFrom, vs_to: vsTo },
+        { variable: search.variable, period, from, to, days, treadmill, compare, vs, vs_from: vsFrom, vs_to: vsTo },
         runs,
         today,
       ),
-    [variable.id, period, from, to, days, treadmill, compare, vs, vsFrom, vsTo, runs, today],
+    [search.variable, period, from, to, days, treadmill, compare, vs, vsFrom, vsTo, runs, today],
   )
 
   const drawn = useMemo(
@@ -124,9 +128,15 @@ export function Distributions() {
   const selectedKey = selectedBucket?.key ?? null
 
   function update(change: Partial<DistributionSearch>): void {
-    // `to: '.'` is this route wherever it is mounted, for the reason
-    // `views/Progression.tsx` gives.
-    void navigate({ to: '.', search: applySearchChange(search, change, today), replace: true, resetScroll: false })
+    // `to: '.'` is this route wherever it is mounted. The change is applied to the router's
+    // search, not this render's: leaving a date field for another control
+    // can navigate twice before the view renders again.
+    void navigate({
+      to: '.',
+      search: (prev: Record<string, unknown>) => applySearchChange(validateDistributionSearch(prev), change, today),
+      replace: true,
+      resetScroll: false,
+    })
   }
 
   function onSelect(key: string): void {
@@ -135,120 +145,113 @@ export function Distributions() {
     update({ bucket: key === selectedKey ? undefined : key })
   }
 
-  const header = (
-    <header className={styles.head}>
-      <h1>Distributions</h1>
-      {query.isSuccess && runs.length > 0 && (
-        <div className={styles.controls}>
-          <label className={styles.field}>
-            Variable
-            <select
-              value={variable.id}
-              onChange={(event) => update({ variable: event.target.value as VariableId })}
-            >
-              {VARIABLES.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label(referenceMps)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={styles.field}>
-            Compare
-            <select value={compare} onChange={(event) => update({ compare: event.target.value as Compare })}>
-              {COMPARE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+  const controls = (
+    <CardSurface>
+      <div className={styles.controls}>
+        <SelectField
+          label="Variable"
+          value={variable.id}
+          onChange={(event) => update({ variable: event.target.value as VariableId })}
+        >
+          {VARIABLES.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label(referenceMps)}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Compare"
+          value={compare}
+          onChange={(event) => update({ compare: event.target.value as Compare })}
+        >
+          {COMPARE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </SelectField>
+        <PeriodPicker
+          className={styles.period}
+          label="Period"
+          period={period ?? 'all'}
+          bounds={{ from, to }}
+          years={yearsIn(runs)}
+          onPeriod={(next) => update({ period: next })}
+          onBounds={(next) => update({ from: next.from, to: next.to })}
+        />
+        {compare === 'periods' && (
           <PeriodPicker
-            label="Period"
-            period={period ?? 'all'}
-            bounds={{ from, to }}
+            className={styles.period}
+            label="Against"
+            period={vs ?? 'previous_12_months'}
+            bounds={{ from: vsFrom, to: vsTo }}
             years={yearsIn(runs)}
-            onPeriod={(next) => update({ period: next })}
-            onBounds={(next) => update({ from: next.from, to: next.to })}
+            onPeriod={(next) => update({ vs: next })}
+            onBounds={(next) => update({ vs_from: next.from, vs_to: next.to })}
           />
-          {compare === 'periods' && (
-            <PeriodPicker
-              label="Against"
-              period={vs ?? 'previous_12_months'}
-              bounds={{ from: vsFrom, to: vsTo }}
-              years={yearsIn(runs)}
-              onPeriod={(next) => update({ vs: next })}
-              onBounds={(next) => update({ vs_from: next.from, vs_to: next.to })}
-            />
-          )}
-          <Segmented
-            legend="Bars"
-            options={MEASURE_OPTIONS}
-            value={measure}
-            onChange={(next) => update({ measure: next })}
-          />
-          {/* Disabled while it is what the comparison splits on, with its
-              URL value kept, so ending the comparison restores it. */}
-          <Segmented
-            legend="Days"
-            options={DAYS_OPTIONS}
-            value={days ?? 'all'}
-            onChange={(next) => update({ days: next })}
-            disabled={compare === 'days'}
-          />
-          <label className={styles.toggle}>
-            <input
-              className={styles.toggleInput}
-              type="checkbox"
-              checked={treadmill !== 'exclude'}
-              disabled={compare === 'surface'}
-              onChange={(event) => update({ treadmill: event.target.checked ? 'include' : 'exclude' })}
-            />
-            Include treadmill runs
-          </label>
-        </div>
-      )}
-    </header>
+        )}
+        <Checkbox
+          label="Include treadmill runs"
+          checked={treadmill !== 'exclude'}
+          disabled={compare === 'surface'}
+          onChange={(checked) => update({ treadmill: checked ? 'include' : 'exclude' })}
+        />
+        <Segmented
+          legend="Bars"
+          options={MEASURE_OPTIONS}
+          value={measure}
+          onChange={(next) => update({ measure: next })}
+        />
+        {/* Disabled while it is what the comparison splits on, with its
+            URL value kept, so ending the comparison restores it. */}
+        <Segmented
+          legend="Days"
+          options={DAYS_OPTIONS}
+          value={days ?? 'all'}
+          onChange={(next) => update({ days: next })}
+          disabled={compare === 'days'}
+        />
+      </div>
+    </CardSurface>
   )
 
-  if (query.isPending) {
-    return (
-      <div className={styles.distributions}>
-        {header}
-        <p className={styles.status}>Loading the runs…</p>
-      </div>
-    )
-  }
+  // Before there are runs to draw there is nothing to control either: the
+  // title, and the state's own line under it.
+  const statePage = (state: ReactNode) => (
+    <CardStack>
+      <CardStackHead>
+        <h1>Distributions</h1>
+        {state}
+      </CardStackHead>
+    </CardStack>
+  )
+
+  if (query.isPending) return statePage(<Status>Loading the runs…</Status>)
 
   if (query.isError) {
-    return (
-      <div className={styles.distributions}>
-        {header}
-        <p role="alert" className={styles.status}>
-          Could not load the runs: {describeApiError(query.error)}
-        </p>
-      </div>
+    return statePage(
+      <Status failed>
+        Could not load the runs: {describeApiError(query.error)}
+      </Status>,
     )
   }
 
   if (runs.length === 0) {
-    return (
-      <div className={styles.distributions}>
-        {header}
-        <Absent reason="No runs are stored yet, so there is nothing to bucket." />
-      </div>
-    )
+    return statePage(<Absent reason="No runs are stored yet, so there is nothing to bucket." />)
   }
 
   const noValues = drawn.every((d) => d.tally.counted === 0)
   const medianText = (median: number | null) => (median === null ? null : variable.formatValue(median))
-  // Small multiples carry each year's count on their own head; the caption
+  // More than two groups are small multiples, since one chart overlays two
+  // at most.
+  const asMultiples = compare === 'years' || compare === 'surface'
+  // Small multiples carry each group's count on their own head; the caption
   // carries them only when there are no charts to head.
   const groupParts =
-    compare === 'years' && !noValues
+    asMultiples && !noValues
       ? []
       : drawn.map((d) => `${groupCaption(compare === 'none' ? null : d.group.label, d.tally, medianText(d.median))}.`)
-  const caption = [variableCaption(variable, referenceMps, measure, comparing), ...groupParts].join(' ')
+  const caption = [variableCaption(variable, measure, comparing), ...groupParts].join(' ')
   const barNoun = comparing ? `share of ${measureNoun(measure)}` : measureNoun(measure)
 
   const chart = (() => {
@@ -261,24 +264,30 @@ export function Distributions() {
         />
       )
     }
-    if (compare === 'years') {
+    if (asMultiples) {
       return (
         <div className={styles.multiples}>
-          {drawn.map((d, i) => (
-            <div key={d.group.key} className={styles.multiple}>
-              <p className={styles.multipleHead}>{groupCaption(d.group.label, d.tally, medianText(d.median))}</p>
-              <Histogram
-                buckets={buckets}
-                series={perGroup[i] ?? [{ label: d.group.label, values: [], medianAt: null, n: 0 }]}
-                formatValue={formatValue}
-                selectedKey={selectedKey}
-                onSelect={onSelect}
-                label={`${variableLabel}, ${d.group.label}`}
-                compact
-                yMax={yMax}
-              />
-            </div>
-          ))}
+          {drawn.map((d, i) =>
+            d.group.runs.length === 0 ? (
+              <p key={d.group.key} className={styles.multipleHead}>
+                {d.group.label}: no runs
+              </p>
+            ) : (
+              <div key={d.group.key} className={styles.multiple}>
+                <p className={styles.multipleHead}>{groupCaption(d.group.label, d.tally, medianText(d.median))}</p>
+                <Histogram
+                  buckets={buckets}
+                  series={perGroup[i] ?? [{ label: d.group.label, values: [], medianAt: null, n: 0 }]}
+                  formatValue={formatValue}
+                  selectedKey={selectedKey}
+                  onSelect={onSelect}
+                  label={`${variableLabel}, ${d.group.label}`}
+                  compact
+                  yMax={yMax}
+                />
+              </div>
+            ),
+          )}
         </div>
       )
     }
@@ -300,10 +309,28 @@ export function Distributions() {
   const showCaveat = !noValues && (compare === 'periods' || compare === 'years') && caveatTarget !== undefined
 
   return (
-    <div className={styles.distributions}>
-      {header}
-      <section className={styles.chartBlock} aria-label={variableLabel}>
-        <p className={styles.caption}>{caption}</p>
+    <CardStack>
+      <CardStackHead>
+        <h1>Distributions</h1>
+      </CardStackHead>
+      {controls}
+      <Card
+        title={variableLabel}
+        note={caption}
+        about={
+          compare === 'surface' && (
+            <>
+              <p>
+                A track run is one whose GPS trace covers at least 400 m of a 400 m track that some run has circled. Its
+                distance is the watch&apos;s own, which usually reads a little long on a track, so its pace reads a
+                little fast.
+              </p>
+              <p>Road is every other outdoor run, trails included, and so is an outdoor run with no GPS.</p>
+            </>
+          )
+        }
+        aboutName="How the surfaces are told apart"
+      >
         {chart}
         {showCaveat && (
           <p className={styles.caveat}>
@@ -315,35 +342,37 @@ export function Distributions() {
             holds the pace fixed.
           </p>
         )}
-      </section>
+      </Card>
       {selectedBucket !== undefined && !noValues && (
         <div className={styles.lists}>
           {drawn.map((d) => {
             const inBucket = bucketRuns(variable, buckets, selectedBucket.key, d.group.runs)
             return (
-              <RowList key={d.group.key} title={bucketListTitle(variable, selectedBucket, d.group.label)}>
-                {inBucket.length === 0 ? (
-                  <Row label="No runs in this bucket" value="" />
-                ) : (
-                  inBucket.map((run) => {
-                    const { value, meta } = bucketRowParts(variable, run)
-                    return (
-                      <Row
-                        key={run.activity_id}
-                        label={formatLocalShort(run.start_time_utc, run.utc_offset_s)}
-                        value={value}
-                        meta={meta}
-                        link={{ to: '/activities/$activityId', params: { activityId: run.activity_id } }}
-                      />
-                    )
-                  })
-                )}
-              </RowList>
+              <CardSurface key={d.group.key} className={styles.list}>
+                <RowList title={bucketListTitle(variable, selectedBucket, d.group.label)}>
+                  {inBucket.length === 0 ? (
+                    <Row label="No runs in this bucket" value="" />
+                  ) : (
+                    inBucket.map((run) => {
+                      const { value, meta } = bucketRowParts(variable, run)
+                      return (
+                        <Row
+                          key={run.activity_id}
+                          label={formatLocalShort(run.start_time_utc, run.utc_offset_s)}
+                          value={value}
+                          meta={meta}
+                          link={{ to: '/activities/$activityId', params: { activityId: run.activity_id } }}
+                        />
+                      )
+                    })
+                  )}
+                </RowList>
+              </CardSurface>
             )
           })}
         </div>
       )}
-    </div>
+    </CardStack>
   )
 }
 

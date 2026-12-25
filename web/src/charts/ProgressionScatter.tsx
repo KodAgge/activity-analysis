@@ -18,17 +18,18 @@ import {
   DATE_LABEL_DY,
   DEFAULT_PLOT_HEIGHT,
   DEFAULT_PLOT_WIDTH,
-  FASTER_LABEL_DY,
+  FASTER_LABEL_Y,
   LADDER_LABEL_DY,
   PREDICTION_BAND_ALPHA,
   PREDICTION_COLOR_VAR,
-  SLOWER_LABEL_Y,
+  SLOWER_LABEL_DY,
   ageGradeBandLines,
   bandPolygon,
   bandRuns,
   breakAtGaps,
   diamondPath,
   inPaintOrder,
+  placeBandLabels,
   pointStyle,
   readoutFlipsBelow,
   scatterLayout,
@@ -56,8 +57,8 @@ interface DistanceSource {
   kind?: 'distance'
   /**
    * `Progression.items`, verbatim: every effort at one distance, with the
-   * analysis layer's own eligibility and record flags. Every one sets the
-   * date span; one `progressionMath.withinRecordRange` leaves out gets no
+   * analysis layer's own eligibility and record flags. One that does not
+   * count is drawn hollow. Every one sets the date span; one `progressionMath.withinRecordRange` leaves out gets no
    * mark and does not stretch the ladder.
    */
   points: ProgressionPoint[]
@@ -82,11 +83,11 @@ interface RouteSource {
   kind: 'route'
   /** `RouteDetail.runs`, verbatim: the analysis layer's own direction, eligibility and record flags. */
   runs: RouteRun[]
+  /** Draw the ineligible runs too. They are real runs, so hiding them by default would misrepresent training volume. */
+  showIneligible: boolean
 }
 
 export type ProgressionScatterProps = (DistanceSource | RouteSource) & {
-  /** Draw the ineligible efforts too. They are real runs; hiding a third of the points by default would misrepresent training volume. */
-  showIneligible: boolean
   ariaLabel: string
 }
 
@@ -103,8 +104,8 @@ export type MarkShape = 'circle' | 'diamond'
 interface ReadoutRow {
   label: string
   value: string
-  /** Set in the mono utility, which a number wants and a place name does not. */
-  mono: boolean
+  /** Set in the equal-width figures, which a number wants and a place name does not. */
+  figures: boolean
 }
 
 /**
@@ -115,7 +116,7 @@ interface ReadoutRow {
  *
  * `valueS` is the ladder's own value: an elapsed time for an effort, a pace
  * in seconds per kilometre for a route run. Both are seconds and both are
- * faster-when-smaller, so the one inverted duration axis serves both.
+ * faster-when-smaller, so the one duration axis serves both.
  */
 interface ScatterPoint {
   id: string
@@ -178,14 +179,14 @@ function fromEffort(p: ProgressionPoint, distanceM: number, inRange: boolean): S
     note,
     direction: null,
     rows: [
-      { label: 'Time', value: duration(p.elapsed_time_s), mono: true },
+      { label: 'Time', value: duration(p.elapsed_time_s), figures: true },
       // Presentation arithmetic, not a metric: the API stores speed and
       // never pace, and `format.pace` is where the reciprocal is taken - the
-      // same line `views/Records.tsx` has.
-      { label: 'Pace', value: pace(distanceM / p.elapsed_time_s), mono: true },
-      { label: 'Heart rate', value: heartRate(p.avg_hr_bpm), mono: true },
-      { label: 'Where', value: p.locality ?? NO_VALUE, mono: false },
-      ...(grade === null ? [] : [{ label: 'Age grade', value: ageGradePercent(grade.grade), mono: true }]),
+      // same line the ladder on Records has.
+      { label: 'Pace', value: pace(distanceM / p.elapsed_time_s), figures: true },
+      { label: 'Heart rate', value: heartRate(p.avg_hr_bpm), figures: true },
+      { label: 'Where', value: p.locality ?? NO_VALUE, figures: false },
+      ...(grade === null ? [] : [{ label: 'Age grade', value: ageGradePercent(grade.grade), figures: true }]),
     ],
     label: `${when}, ${duration(p.elapsed_time_s)}${graded}${statusLabel(p.is_record, p.is_eligible, p.ineligible_reason, note)}`,
     standard: grade === null ? null : { standardS: grade.standard_s, grade: grade.grade },
@@ -216,9 +217,9 @@ function fromRun(r: RouteRun): ScatterPoint {
     note: null,
     direction: r.direction,
     rows: [
-      { label: 'Pace', value: pace(r.speed_mps), mono: true },
-      { label: 'Distance', value: distance(r.distance_m), mono: true },
-      { label: 'Direction', value: DIRECTION_LABEL[r.direction], mono: false },
+      { label: 'Pace', value: pace(r.speed_mps), figures: true },
+      { label: 'Distance', value: distance(r.distance_m), figures: true },
+      { label: 'Direction', value: DIRECTION_LABEL[r.direction], figures: false },
     ],
     label: `${when}, ${pace(r.speed_mps)}, ${DIRECTION_LABEL[r.direction]}${statusLabel(r.is_record, r.eligible, r.ineligible_reason)}`,
     standard: null,
@@ -231,23 +232,15 @@ const PREDICTION_LINES = [
   { model: 'best_efforts', field: 'best_efforts_s', color: `var(${PREDICTION_COLOR_VAR.best_efforts})` },
   { model: 'ordinary_runs', field: 'ordinary_runs_s', color: `var(${PREDICTION_COLOR_VAR.ordinary_runs})` },
 ] as const
-/** How far an age-grade band's label sits in from the plot's left edge and above its line, px. */
-const BAND_LABEL_DX = 4
-const BAND_LABEL_DY = 4
 
 /** A prediction run its neighbours do not join; `PlanTrajectory`'s lone run is the same size. */
 const PREDICTION_DOT_RADIUS_PX = 2.5
 
-/** The words the empty state uses, per kind. */
+/** The words the empty state uses. */
 const ABSENCE = {
-  distance: {
-    none: 'No efforts were returned for this distance.',
-    allIneligible: 'Every effort at this distance is ineligible. Show ineligible efforts to see them.',
-  },
-  route: {
-    none: 'No runs were returned for this route.',
-    allIneligible: 'Every run on this route is ineligible. Show ineligible runs to see them.',
-  },
+  noEfforts: 'No efforts were returned for this distance.',
+  noRuns: 'No runs were returned for this route.',
+  allIneligible: 'Every run on this route is ineligible. Show ineligible runs to see them.',
 } as const
 
 /*
@@ -309,7 +302,7 @@ const MARK: Record<
   PointStyle,
   { r: number; fill: string; fillOpacity?: number; stroke: string; strokeWidth: number; strokeOpacity?: number }
 > = {
-  record: { r: 6, fill: 'var(--accent)', stroke: 'var(--page)', strokeWidth: 2 },
+  record: { r: 6, fill: 'var(--accent)', stroke: 'var(--surface)', strokeWidth: 2 },
   eligible: { r: 3, fill: 'var(--series-4)', fillOpacity: 0.7, stroke: 'none', strokeWidth: 0 },
   ineligible: { r: 3, fill: 'none', stroke: 'var(--ink-dim)', strokeWidth: 1, strokeOpacity: 0.7 },
 }
@@ -395,10 +388,10 @@ function Mark({
  * that end and **pinned to the plot's own edge**, rather than centred on the
  * tick. Two things fall out of that and both are wanted.
  *
- * The label cannot escape into the page gutter or slide under the time
+ * The label cannot escape into the card's padding or slide under the time
  * ladder, which centring it on a tick near the edge did.
  *
- * And the ladder starts on the page gutter, which is where every other left
+ * And the ladder starts on the card's text edge, which is where every other left
  * edge on this screen starts. A blind critic counted five left edges on the
  * screen and named the year labels as the one outlier: the first tick on the
  * real 5 km axis is 1 January 2024, which lands 13 px inside a 305 px plot,
@@ -420,18 +413,15 @@ const DATE_LABEL_HALF_PX = 25
  *
  * **One component for both, by construction.** The two kinds are converted
  * to one `ScatterPoint` shape at the top and nothing below that line knows
- * which it is drawing, apart from the direction key a route adds under the
+ * which it is drawing, apart from the direction key a route adds over the
  * panel. A route plots pace, `1000 / speed_mps` seconds per kilometre, on
- * the same inverted duration axis: its ladder reads `5:00` where the
- * distance chart's reads `25:00`, and `FASTER` is still at the bottom.
+ * the same duration axis: its ladder reads `5:00` where the distance
+ * chart's reads `25:00`, and `Faster` is still at the top.
  *
- * **The time axis is inverted: a faster effort sits lower.** See
- * `progressionMath.scatterLayout`. The chart says so itself, in the ladder
- * column: `SLOWER` above the top tick and `FASTER` below the bottom one, the
- * second in full ink where the first is dim. Those two words are the only
- * thing on the panel that tells a reader which direction is an improvement,
- * so do not remove them to tidy the axis - the descending staircase is only
- * legible as progress once the direction is known.
+ * **A faster effort sits higher.** See `progressionMath.scatterLayout`. The
+ * chart says so itself, in the ladder column: `Faster` above the top tick in
+ * full ink and `Slower` below the bottom one, dim. The ladder's numbers fall
+ * as they climb, so do not remove the two words to tidy the axis.
  *
  * Nothing here decides what a record is or which effort is eligible: both
  * come from the analysis layer as `is_record` and `is_eligible`, because
@@ -451,7 +441,7 @@ const DATE_LABEL_HALF_PX = 25
  * to a chart that is not uPlot.
  */
 export function ProgressionScatter(props: ProgressionScatterProps) {
-  const { showIneligible, ariaLabel } = props
+  const { ariaLabel } = props
   const kind = props.kind ?? 'distance'
   // Keyed on the array the caller passed, and the distance, rather than on
   // `props`, which is new on every render. Narrowed on `props.kind` inside,
@@ -473,6 +463,7 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   const [readoutWidthPx, setReadoutWidthPx] = useState(0)
   const [readoutHeightPx, setReadoutHeightPx] = useState(0)
 
+  const showIneligible = props.kind !== 'route' || props.showIneligible
   const visible = useMemo(() => (showIneligible ? all : all.filter((p) => p.eligible)), [all, showIneligible])
   // Every visible effort sets the date span, so the predictions and the
   // staircase reach the newest one; only the efforts in range are marked
@@ -609,7 +600,7 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
   }, [hoveredId])
 
   if (!isDrawn) {
-    return <Absent reason={all.length === 0 ? ABSENCE[kind].none : ABSENCE[kind].allIneligible} />
+    return <Absent reason={all.length > 0 ? ABSENCE.allIneligible : kind === 'route' ? ABSENCE.noRuns : ABSENCE.noEfforts} />
   }
 
   const dateTicks = dateAxisSplits(layout.xDomain[0], layout.xDomain[1], layout.plot.width)
@@ -628,10 +619,41 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
     ]
   })
   const painted = inPaintOrder(drawn, (d) => d.style)
+  const bandLabels = placeBandLabels(
+    bands.map((gradeBand) => ({
+      text: `Age grade ${String(Math.round(gradeBand.grade * 100))}%, ${gradeBand.name.toLowerCase()}`,
+      line: gradeBand.steps.map((q) => ({ x: layout.x(q.t), y: layout.y(q.v) })),
+    })),
+    layout.plot,
+    [
+      stair,
+      ...lines.flatMap((line) => line.runs.map((run) => run.map((q) => ({ x: layout.x(q.t), y: layout.y(q.v) })))),
+      ...layout.timeTicks.map((s) => [layout.plot.left, layout.plot.right].map((x) => ({ x, y: layout.y(s) }))),
+    ],
+    drawn.map(({ cx, cy }) => ({ x: cx, y: cy })),
+  )
   const hovered = hoveredId === null ? undefined : drawn.find((d) => d.point.id === hoveredId)
 
   return (
     <>
+      {/*
+       * The direction key, over the panel rather than inside `.wrap`, whose
+       * height is stated and must not be moved by its content. It lives here
+       * rather than in the view because the diamond is this chart's encoding:
+       * a route chart without its key would draw a shape nothing names.
+       */}
+      {kind === 'route' && (
+        <ul className={styles.directionKey} aria-label="Directions">
+          <li className={styles.directionKeyItem}>
+            <ProgressionMark style="eligible" shape="circle" />
+            {DIRECTION_LABEL.forward}
+          </li>
+          <li className={styles.directionKeyItem}>
+            <ProgressionMark style="eligible" shape="diamond" />
+            {DIRECTION_LABEL.reverse}
+          </li>
+        </ul>
+      )}
       <div className={styles.wrap} ref={wrapRef}>
         <svg
           className={styles.svg}
@@ -652,43 +674,37 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
                 y2={layout.y(s)}
               />
               {/* Right-aligned on the panel's own right edge, which is the
-                  page's right gutter - so the ladder ends where every other
-                  line on the page ends and the times stack on their colons.
+                  card's right text edge - so the ladder ends where every other
+                  line on the card ends and the times stack on their colons.
                   `VolumeBars` does the same with uPlot's `alignTo: 2`. */}
               <text className={styles.axisLabel} x={width} y={layout.y(s) + LADDER_LABEL_DY} textAnchor="end">
                 {duration(s)}
               </text>
             </g>
           ))}
-          <text className={styles.directionSlower} x={width} y={SLOWER_LABEL_Y} textAnchor="end">
-            SLOWER
+          <text className={styles.directionFaster} x={width} y={FASTER_LABEL_Y} textAnchor="end">
+            Faster
           </text>
           <text
-            className={styles.directionFaster}
+            className={styles.directionSlower}
             x={width}
-            y={layout.plot.bottom + FASTER_LABEL_DY}
+            y={layout.plot.bottom + SLOWER_LABEL_DY}
             textAnchor="end"
           >
-            FASTER
+            Slower
           </text>
           {/*
            * The age-grade bands, under every mark: reference lines, not data.
-           * Each is labelled at its left end with its percentage and its
-           * conventional name, since a dashed line with no words on it
-           * would read as one more prediction.
+           * Each is labelled with what it is, below, so the key needs no
+           * entry for it.
            */}
           {bands.map((gradeBand) => {
-            const first = gradeBand.steps[0]
-            if (first === undefined) return null
             return (
               <g key={`band${String(gradeBand.grade)}`} data-testid="age-grade-band" data-grade={gradeBand.grade}>
                 <polyline
                   className={styles.bandLine}
                   points={gradeBand.steps.map((q) => `${String(layout.x(q.t))},${String(layout.y(q.v))}`).join(' ')}
                 />
-                <text className={styles.bandLabel} x={layout.plot.left + BAND_LABEL_DX} y={layout.y(first.v) - BAND_LABEL_DY}>
-                  {`${String(Math.round(gradeBand.grade * 100))}% ${gradeBand.name.toLowerCase()}`}
-                </text>
               </g>
             )
           })}
@@ -739,8 +755,8 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
            *
            * **This was a real rendering fault, not a z-order preference.**
            * Drawn before the points, the line was erased wherever a mark's
-           * ring or fill crossed it - and both are `--page`, the panel's own
-           * background, so the breaks looked like gaps in the line rather
+           * ring or fill crossed it - and both were `--page`, the panel's own
+           * ground then, so the breaks looked like gaps in the line rather
            * than like something in front of it. Measured on the round-2
            * capture at 3x: 76 columns of the staircase's 906-column span held
            * no accent pixel at all, in runs of up to 24, and sampling inside
@@ -803,6 +819,12 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
               points={stair.map((p) => `${String(p.x)},${String(p.y)}`).join(' ')}
             />
           )}
+          {/* Over the lines and clear of the marks, where the line has a stretch with room for it. */}
+          {bandLabels.map((label) => (
+            <text key={label.text} className={styles.bandLabel} x={label.left} y={label.baseline}>
+              {label.text}
+            </text>
+          ))}
         </svg>
         {hovered !== undefined && (
           <div
@@ -839,7 +861,7 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
             {hovered.point.rows.map((row) => (
               <p key={row.label} className={styles.readoutRow}>
                 <span>{row.label}</span>
-                <span className={row.mono ? 'mono' : undefined}>{row.value}</span>
+                <span className={row.figures ? 'figures' : undefined}>{row.value}</span>
               </p>
             ))}
             {hovered.point.record && <p className={`${styles.readoutRow} ${styles.readoutRecord}`}>Record</p>}
@@ -852,24 +874,6 @@ export function ProgressionScatter(props: ProgressionScatterProps) {
           </div>
         )}
       </div>
-      {/*
-       * The direction key, under the panel rather than inside `.wrap`, whose
-       * height is stated and must not be moved by its content. It lives here
-       * rather than in the view because the diamond is this chart's encoding:
-       * a route chart without its key would draw a shape nothing names.
-       */}
-      {kind === 'route' && (
-        <ul className={styles.directionKey} aria-label="Directions">
-          <li className={styles.directionKeyItem}>
-            <ProgressionMark style="eligible" shape="circle" />
-            {DIRECTION_LABEL.forward}
-          </li>
-          <li className={styles.directionKeyItem}>
-            <ProgressionMark style="eligible" shape="diamond" />
-            {DIRECTION_LABEL.reverse}
-          </li>
-        </ul>
-      )}
     </>
   )
 }

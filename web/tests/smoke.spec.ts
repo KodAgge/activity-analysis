@@ -1,7 +1,7 @@
 import type { ElementHandle, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { containsNearZeroSpeed, paceAxisSplits, paceTick, paceYRange } from '../src/charts/streamPanelMath'
-import { calendarDate, distance, distanceKeyLabel, weeks as weeksLabel } from '../src/format'
+import { distance, distanceKeyLabel, measureText, weeksMeasure } from '../src/format'
 import { arcCalls, fillTextCalls, installCanvasSpy } from './canvasSpy'
 import { API_ORIGIN } from './e2eServers'
 
@@ -26,8 +26,8 @@ const TRENDS_ALL_TIME = '/trends?period=all'
  * test:e2e` runs all seven tests against the real API server and the real
  * Vite dev server. Two assertions did not survive first contact with a real
  * browser - both were defects in the test, not in the application; see the
- * fixes and their comments at "the overview renders its stat rail with real
- * numbers" and "the weekly history marks the weeks with no run" below - and
+ * fix and its comment at "the weekly history marks the weeks with no run"
+ * below - and
  * every other assertion, canvas-reading ones included, is now something
  * that has actually been seen to pass rather than reasoned about from the
  * source that produced the pixels.
@@ -54,7 +54,7 @@ const TRENDS_ALL_TIME = '/trends?period=all'
  * below are the exception: they name runs of the committed fixtures,
  * `data/examples`, which the suite's store is ingested from (see
  * `playwright.config.ts`) and which do not move, so pinning their reference
- * values (the 5-rep pattern, the 4:12 split, the 4:00 top tick) is safe.
+ * values (the 5-rep pattern, the 4:09 split, the 4:00 top tick) is safe.
  */
 
 /** `6116b2e90f551a6c`, 2026-08-25: the one interval session both highlighted tests use - 14 recorded laps, pattern `-WRWRWRWRWR---`, 5 reps. */
@@ -197,8 +197,11 @@ async function openFilters(page: Page): Promise<void> {
   await expect(page.getByLabel('Sport')).toBeVisible()
 }
 
+/** The heading over the Overview's chart of every week on record. */
+const FULL_HISTORY = /^Since \d{4}, with the/
+
 /** A chart's `<section>`, located by the heading it is titled with. */
-function chartSection(page: Page, heading: string) {
+function chartSection(page: Page, heading: string | RegExp) {
   return page.locator('section').filter({ has: page.getByRole('heading', { name: heading }) })
 }
 
@@ -232,11 +235,13 @@ interface Box {
  * one lookup rather than one per test precisely so a fourth instance
  * cannot be written.
  */
-async function plotArea(page: Page, heading: string): Promise<Box> {
+async function plotArea(page: Page, heading: string | RegExp): Promise<Box> {
   const over = chartSection(page, heading).locator('.u-over')
   await over.waitFor()
+  // A raw mouse move does not scroll, and a chart can start below the window.
+  await over.scrollIntoViewIfNeeded()
   const box = await over.boundingBox()
-  if (box === null) throw new Error(`the chart headed "${heading}" has no plot area`)
+  if (box === null) throw new Error(`the chart headed "${String(heading)}" has no plot area`)
   return box
 }
 
@@ -249,62 +254,18 @@ function alongPlot(plot: Box, fraction: number): { x: number; y: number } {
   }
 }
 
-test('the overview renders its stat rail with real numbers', async ({ page, request }) => {
+test('the overview shows the figures the API gives', async ({ page, request }) => {
   const overview = await (await request.get('/api/overview')).json()
-  const weeks = overview.weeks as { period_start: string; runs: number; distance_m: number }[]
-  const thisWeek = weeks.at(-1)
-  const lastFourWeeks = weeks.slice(-4)
-  const lastFourDistanceM = lastFourWeeks.reduce((sum, week) => sum + week.distance_m, 0)
-
   await page.goto('/')
 
-  // Each stat is one `<dt>` inside a wrapping `<div>` (`StatRail.tsx`'s
-  // `Stat`), followed by one `<dd>` holding the value and, when the stat
-  // carries one, a second `<dd>` holding the detail - `following-sibling`
-  // rather than a child selector because the `<dt>` and its `<dd>`s are
-  // siblings, not nested. A single helper for the whole group, rather than
-  // one for the value alone, is what keeps this from repeating the exact
-  // bug this test used to have: the value locator used to be reused,
-  // unexamined, for the detail assertion below, because both look like
-  // "the text after this label" until you check which element each actually
-  // lives in.
-  const statGroup = (label: string) => page.locator('dt', { hasText: label }).locator('xpath=following-sibling::dd')
-  const statValue = (label: string) => statGroup(label).first()
-  const statDetail = (label: string) => statGroup(label).nth(1)
-
-  // `distance(...)`, not a hand-reconstructed `` `${distanceKm(...)} km` ``:
-  // an earlier version of this assertion recomputed StatRail's own
-  // unit-composition expression on the expectation side, so a component
-  // that regressed to that exact bug (I3: the bare `– km` staple) would
-  // reconstruct the identical bug here and the two would still match. This
-  // way there is one composition, not two independently written copies of
-  // it, so a wiring bug - the component reading the wrong field, say -
-  // still fails this the same way it always did, from the real API
-  // response's own numbers. The null-guard branch `distance` itself covers
-  // is not exercised here regardless of which form this assertion takes:
-  // the current week in a live store is always a real, dense-series entry
-  // with a numeric `distance_m`, never null - `format/index.test.ts` and
-  // `StatRail.test.tsx` are what actually pin that branch.
-  await expect(statValue('This week')).toHaveText(distance(thisWeek?.distance_m ?? null))
-  await expect(statValue('Last 4 weeks')).toHaveText(
-    distance(lastFourWeeks.length > 0 ? lastFourDistanceM : null),
-  )
-  await expect(statValue('Current streak')).toHaveText(weeksLabel(overview.streak.current_weeks as number))
-  await expect(statValue('Longest streak')).toHaveText(weeksLabel(overview.streak.longest_weeks as number))
-  if (overview.streak.longest_ended_week !== null) {
-    await expect(statDetail('Longest streak')).toHaveText(
-      `through ${calendarDate(overview.streak.longest_ended_week as string)}`,
-    )
-  }
-  await expect(statValue('Consistency')).toHaveText(
-    `${String(overview.consistency.weeks_with_a_run)} of ${String(overview.consistency.weeks_considered)}`,
-  )
-  // `Consistency`'s detail is a static caption (`StatRail.tsx` never varies
-  // it), but it is still a second `<dd>` this test's own helper can now
-  // reach, and the earlier bug class here was exactly an assertion that
-  // silently checked the wrong element - covering the one other stat that
-  // always renders a detail costs one line.
-  await expect(statDetail('Consistency')).toHaveText('weeks with a run')
+  // The `<dt>` and its `<dd>`s are siblings: the value first, then the detail.
+  const value = (label: string) => page.locator('dt', { hasText: label }).locator('xpath=following-sibling::dd').first()
+  await expect(value('This week')).toHaveText(distance(overview.weeks.at(-1).distance_m as number, 1))
+  await expect(value('Last 4 weeks')).toHaveText(distance(overview.last_four_weeks.distance_m as number, 1))
+  await expect(value('Streak')).toHaveText(measureText(weeksMeasure(overview.streak.current_weeks as number)))
+  const { weeks_with_a_run: ran, weeks_considered: considered } = overview.consistency as Record<string, number>
+  await page.getByRole('button', { name: 'About Streak' }).hover()
+  await expect(page.getByText(`You ran in ${String(ran)} of the last ${String(considered)} weeks.`)).toBeVisible()
 })
 
 test('the weekly history marks the weeks with no run', async ({ page, request }) => {
@@ -324,11 +285,9 @@ test('the weekly history marks the weeks with no run', async ({ page, request })
   await installCanvasSpy(page)
   await page.goto('/')
 
-  // Scoped to the "Full history" section specifically, not "Last 12 weeks" -
-  // both charts pass `markEmpty`, but only the full series is what this
-  // test's premise is about.
+  // The card's one canvas, the chart that passes `markEmpty`.
   const fullHistorySection = page.locator('section', {
-    has: page.getByRole('heading', { name: 'Full history' }),
+    has: page.getByRole('heading', { name: FULL_HISTORY }),
   })
   const fullHistoryCanvas = fullHistorySection.locator('canvas')
   await expect(fullHistoryCanvas).toBeVisible()
@@ -380,12 +339,12 @@ test('the weekly history marks the weeks with no run', async ({ page, request })
   // necessarily the mark with the largest x. When the current week (the
   // last index) is itself empty, as it is on the fixtures' store from the
   // week after their last run on, its mark should sit at the chart's
-  // right-hand edge; a store with a run this week has no mark there, which
+  // right-hand edge, before the axis' own gutter; a store with a run this week has no mark there, which
   // is why this half of the test is conditional.
   if (emptyIndices.at(-1) === weeks.length - 1) {
     const canvasWidth = await fullHistoryCanvas.evaluate((el) => (el as HTMLCanvasElement).width)
     const rightmostMarkX = Math.max(...marks.map((mark) => mark.x))
-    expect(rightmostMarkX).toBeGreaterThan(canvasWidth * 0.9)
+    expect(rightmostMarkX).toBeGreaterThan(canvasWidth * 0.85)
   }
 })
 
@@ -465,17 +424,15 @@ test('an interval session leads with its recorded laps', async ({ page }) => {
   // carries an `intervals` effort tag, not because of a manual-lap count -
   // 9 of this activity's 14 laps are `distance`-triggered reps, and the
   // 5 `manual` laps are the recoveries between them.
-  const lapsTab = page.getByRole('tab', { name: /^Laps/ })
-  await expect(lapsTab).toHaveText('Laps · 5 reps')
-  await expect(lapsTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('radio', { name: 'Laps · 5 reps' })).toBeChecked()
 
-  // lap_index 2, the first `R` in `-WRWRWRWRWR---`: avg_speed_mps 3.963,
-  // which is 4:12/km - read positionally off `rep_pattern`, never
+  // lap_index 2, the first `R` in `-WRWRWRWRWR---`: its moving pace,
+  // which is 4:09/km - read positionally off `rep_pattern`, never
   // re-derived from lap speed or cadence (see splitsMath.ts and
   // docs/reference/frontend.md's "Traps").
   const firstRepRow = page.locator('tr[data-role="rep"]').first()
   await expect(firstRepRow).toContainText('Rep 1')
-  await expect(firstRepRow).toContainText('4:12/km')
+  await expect(firstRepRow).toContainText('4:09/km')
 })
 
 test('the pace panel does not spend its height on a standstill', async ({ page, request }) => {
@@ -506,9 +463,7 @@ test('the pace panel does not spend its height on a standstill', async ({ page, 
   await installCanvasSpy(page)
   await openActivityDetailByClicking(page, INTERVAL_ACTIVITY_ID, INTERVAL_ACTIVITY_LOCAL_DATE)
 
-  const paceCanvas = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Pace', exact: true }) })
+  const paceCanvas = page.getByRole('region', { name: 'Pace', exact: true })
     .locator('canvas')
   await expect(paceCanvas).toBeVisible()
   // See the equivalent wait in "the weekly history marks the weeks with no
@@ -520,15 +475,8 @@ test('the pace panel does not spend its height on a standstill', async ({ page, 
 
   // Narrowed to the y-axis's own tick labels, which are `m:ss` strings.
   //
-  // Two other pieces of text share this canvas and neither is a tick. The
-  // average's value used to be drawn here as `avg 6:01/km` and is now
-  // rendered in the panel's heading instead, in the DOM - see the
-  // dashed-average test above. The axis labels added on 2026-09-03 (`min/km`
-  // on the y axis, `Elapsed time` on the x) *are* drawn on canvas, by
-  // uPlot's own axis renderer, and `min/km` sits at the very top of the
-  // y-axis gutter - above every tick. Selecting on the tick's own shape
-  // rather than excluding today's known non-ticks means a third such label
-  // cannot silently become "the topmost tick" the way this one just did.
+  // Selecting on the tick's own shape means another label drawn on this
+  // canvas cannot silently become "the topmost tick".
   //
   // This panel is also subject to the resize double-draw described in "the
   // weekly history marks the weeks with no run" above: measured directly,
@@ -545,7 +493,7 @@ test('the pace panel does not spend its height on a standstill', async ({ page, 
   const labels = (await fillTextCalls(canvasHandle)).filter((call) => /^\d+:\d\d$/.test(call.text))
   expect(labels.length).toBeGreaterThan(0)
   // The topmost tick is whichever label has the smallest canvas y - y grows
-  // downward, and a left-side y-axis's labels sit within the plot's
+  // downward, and the y-axis's labels sit within the plot's
   // vertical span, strictly above the bottom-side x-axis's own row. No
   // assumption about uPlot's internal text alignment is needed beyond that.
   const topmost = labels.reduce((min, call) => (call.y < min.y ? call : min))
@@ -555,46 +503,28 @@ test('the pace panel does not spend its height on a standstill', async ({ page, 
   expect(topmost.text).toBe('4:00')
 })
 
-test('every stream chart is titled and its axes are labelled', async ({ page }) => {
+test('every stream chart is titled, with its unit beside it or on its axis', async ({ page }) => {
   await installCanvasSpy(page)
-  // The maintainer's item: "the graphs in the activities don't have titles,
-  // or axis labels". Before this every chart section carried an `aria-label` and no
-  // visible heading, and uPlot's `axis.label` was unset on all six axes.
   await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
   await page.getByRole('heading', { name: 'Splits' }).waitFor()
 
-  for (const title of ['Pace', 'Heart rate', 'Cadence', 'Elevation']) {
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  for (const [title, figure] of [
+    ['Pace', /^average \d+:\d\d\/km$/],
+    ['Heart rate', /^average \d+ bpm$/],
+    ['Cadence', /^average \d+ spm$/],
+    ['Elevation', /^\d+ m up$/],
+  ] as const) {
+    const panel = page.getByRole('region', { name: title, exact: true })
+    await expect(panel.getByRole('heading', { name: title, exact: true })).toBeVisible()
+    await expect(panel.getByText(figure)).toBeVisible()
   }
 
-  // The axis labels are canvas text, so they are read back off the drawing
-  // calls rather than the DOM - the same technique the pace-axis test uses.
-  const paceSection = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Pace', exact: true }) })
-  const canvas = paceSection.locator('canvas')
-  await expect(canvas).toHaveCount(1)
-  const handle = await canvas.elementHandle()
-  if (handle === null) throw new Error('the pace panel drew no canvas')
-
-  const drawn = (await fillTextCalls(handle as ElementHandle<HTMLCanvasElement>)).map((call) => call.text)
-  // The unit on the y axis. `min/km` is the one unit that is not the stored
-  // one: the axis is linear in speed and only its tick labels are pace.
-  expect(drawn).toContain('min/km')
-
-  // The quantity on the x axis. Beside the pinned desktop map the four
-  // panels share one time axis and only the bottom one draws it (see
-  // `activityMoment.spec.ts`), so it is read off the elevation panel.
-  const elevationCanvas = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Elevation', exact: true }) })
-    .locator('canvas')
-  const elevationHandle = await elevationCanvas.elementHandle()
-  if (elevationHandle === null) throw new Error('the elevation panel drew no canvas')
-  const elevationDrawn = (await fillTextCalls(elevationHandle as ElementHandle<HTMLCanvasElement>)).map(
-    (call) => call.text,
-  )
-  expect(elevationDrawn).toContain('Elapsed time')
+  // The height an elevation tick stands at is said with its unit, since the
+  // heading's figure is the ascent and not a height.
+  const canvas = page.getByRole('region', { name: 'Elevation', exact: true }).locator('canvas')
+  const handle = (await canvas.elementHandle()) as ElementHandle<HTMLCanvasElement>
+  const drawn = (await fillTextCalls(handle)).map((call) => call.text)
+  expect(drawn.some((text) => /^-?\d+ m$/.test(text))).toBe(true)
 })
 
 test('the average is a dashed line with its value beside the chart, not printed over the trace', async ({ page }) => {
@@ -603,9 +533,7 @@ test('the average is a dashed line with its value beside the chart, not printed 
   // label used to be drawn inside the plot two pixels above the line, where
   // it collided with the trace on any run finishing near its own average.
   await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
-  const paceSection = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Pace', exact: true }) })
+  const paceSection = page.getByRole('region', { name: 'Pace', exact: true })
   await paceSection.locator('canvas').waitFor()
 
   // The value is in the DOM, where a canvas stroke cannot reach it. 6:40/km
@@ -621,25 +549,12 @@ test('the average is a dashed line with its value beside the chart, not printed 
   expect(drawn.filter((text) => text.startsWith('avg '))).toHaveLength(0)
 })
 
-/**
- * A desktop window tall enough for the activity view's stream plots to be
- * their full 120px, the plot of the 200px panel the pace-axis tests below
- * were written against.
- *
- * Beside the pinned map the panels are compressed to fit four on one
- * screen (`views/ActivityDetail.module.css`'s `.pinned`), which at the
- * default 1280x720 leaves the pace plot 60px and a thinner ladder than the
- * one these tests pin. The plots are full height from a 960px window up.
- */
-const FULL_HEIGHT_PANELS = { width: 1280, height: 1200 }
-
 test('the pace axis labels never collide, and step evenly', async ({ page }) => {
   await installCanvasSpy(page)
   // The maintainer's item: "numbers shouldn't overlap". The cause is the
   // reciprocal - the axis is linear in speed and the labels are round
   // paces, so equal pace steps converge towards the slow end however good
   // the step is.
-  await page.setViewportSize(FULL_HEIGHT_PANELS)
   await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
 
   const paceLabels = await paceAxisLabels(page)
@@ -681,15 +596,15 @@ async function paceLabelGapsCss(page: Page, labels: { y: number }[]): Promise<nu
 
 /** The pace panel's y-axis tick labels, sorted down the axis. */
 async function paceAxisLabels(page: Page): Promise<{ text: string; x: number; y: number }[]> {
-  const paceSection = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Pace', exact: true }) })
+  const paceSection = page.getByRole('region', { name: 'Pace', exact: true })
   await paceSection.locator('canvas').waitFor()
   const handle = await paceSection.locator('canvas').elementHandle()
   if (handle === null) throw new Error('the pace panel drew no canvas')
   const ratio = await page.evaluate(() => window.devicePixelRatio)
+  // The scale is on the right, the time labels of a charted axis on the left of it.
+  const width = await (handle as ElementHandle<HTMLCanvasElement>).evaluate((el) => el.width)
   return (await fillTextCalls(handle as ElementHandle<HTMLCanvasElement>))
-    .filter((call) => /^\d+:\d\d$/.test(call.text) && call.x < 60 * ratio)
+    .filter((call) => /^\d+:\d\d$/.test(call.text) && call.x > width - 80 * ratio)
     .sort((a, b) => a.y - b.y)
 }
 
@@ -703,8 +618,7 @@ test.describe('on a HiDPI display', () => {
     // tightest 11.4 CSS px gap arrived at the thinning as 22.8, cleared the
     // 14px threshold, and nothing was thinned - while on screen the bottom
     // two labels overlapped exactly as the maintainer reported.
-    await page.setViewportSize(FULL_HEIGHT_PANELS)
-    await installCanvasSpy(page)
+      await installCanvasSpy(page)
     await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
 
     const paceLabels = await paceAxisLabels(page)
@@ -719,7 +633,8 @@ test('a splits table separates its laps by pace instead of drawing eight identic
   // cell - a 9.9-point spread nobody can read.
   await page.goto(`/activities/${REFERENCE_ACTIVITY}`)
   await page.getByRole('heading', { name: 'Splits' }).waitFor()
-  await page.getByRole('tab', { name: /^Per km/ }).click()
+  // The radio is visually hidden, so the reader clicks its label.
+  await page.getByText(/^Per km/).click()
 
   const bars = page.locator('tbody [data-testid="pace-bar"]')
   await expect(bars.first()).toBeVisible()
@@ -757,25 +672,18 @@ test('the zone distribution reads as rows with real durations, not a stretched b
   const zones = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Time in zone' }) })
   await zones.getByRole('table').waitFor()
 
-  // Six rows from the device's seven zones, each with its own boundary
-  // range and duration. The band above the last boundary is not drawn: the
-  // boundaries run to 207 against a configured maximum of 207, so it means
-  // "above your own maximum" and held 0 s across all 223 activities with
-  // zone data in the real export.
-  await expect(zones.locator('tbody tr')).toHaveCount(6)
-  await expect(zones.locator('tr[data-zone="6"]')).toHaveCount(0)
+  // A row for each zone the run spent time in, with its own boundary range
+  // and duration. Zone 5 it never reached, which the title's mark says; the band
+  // above the last boundary means "above your own maximum", and is not one.
+  await expect(zones.locator('tbody tr')).toHaveCount(5)
+  await zones.getByRole('button', { name: 'About the zones' }).hover()
+  await expect(zones.getByText(/^Nothing in Z5\./)).toBeVisible()
   await expect(zones.getByText('Z6')).toHaveCount(0)
   await expect(zones.locator('tr[data-zone="3"]')).toContainText('145-166')
   await expect(zones.locator('tr[data-zone="3"]')).toContainText('33:59')
 
-  // **And this is not "hide an empty zone".** Zone 5 is empty on this
-  // activity too and still reads as a zero, not as "none" - the maintainer's
-  // annotation - because a run that never reached 186 bpm is a measurement
-  // the reader should see. Only the unreachable band goes.
-  await expect(zones.locator('tr[data-zone="5"]')).toContainText('0:00')
-
   // No SVG, so nothing can be non-uniformly scaled.
-  await expect(zones.locator('svg')).toHaveCount(0)
+  await expect(zones.getByRole('table').locator('svg')).toHaveCount(0)
 
   // The numbers right-align, which is what makes their tabular figures pay
   // off down a column. Declared unqualified (`.time`, `.share`), these lost
@@ -800,7 +708,6 @@ test('the overview draws time in zone over time, grouped by the week, month or y
 
   await expect(zones.getByRole('radio', { name: 'Month' })).toBeChecked()
   await expect(zones.getByRole('radio', { name: '%' })).toBeChecked()
-  await expect(zones.getByText("Each zone's share of the time per month, the lowest zone at the bottom")).toBeVisible()
   // Zones 0 to 5, each keyed with its range; never the band above the maximum.
   const legend = zones.getByRole('list', { name: 'Zones' })
   await expect(legend.getByRole('listitem')).toHaveCount(6)
@@ -810,12 +717,12 @@ test('the overview draws time in zone over time, grouped by the week, month or y
   // The radios are visually hidden, so the reader clicks their labels.
   await zones.getByText('Time', { exact: true }).click()
   await expect(page).toHaveURL(/[?&]zoneScale=time/)
-  await expect(zones.getByText('Per month, the lowest zone at the bottom')).toBeVisible()
+  await expect(zones.getByRole('heading', { name: 'Time in zone per month' })).toBeVisible()
 
   await zones.getByText('Week', { exact: true }).click()
   await expect(page).toHaveURL(/[?&]zones=week/)
   await expect(page).toHaveURL(/[?&]zoneScale=time/)
-  await expect(zones.getByText('Per week, the lowest zone at the bottom')).toBeVisible()
+  await expect(zones.getByRole('heading', { name: 'Time in zone per week' })).toBeVisible()
 
   // The fixtures all fall in one year, so the yearly series is one period,
   // which is drawn as a stacked bar rather than as nothing.
@@ -824,6 +731,8 @@ test('the overview draws time in zone over time, grouped by the week, month or y
   await expect(zones.getByRole('img')).toHaveAccessibleName(/over 1 year/)
   // The readout every chart without one of its own shares, `ChartReadout`:
   // the year, each zone top first with its time and share, and the total.
+  // A raw mouse move does not scroll, and the chart can start below the window.
+  await zones.locator('.u-over').scrollIntoViewIfNeeded()
   const plot = await zones.locator('.u-over').boundingBox()
   if (plot === null) throw new Error('no plot')
   await page.mouse.move(plot.x + plot.width / 2, plot.y + plot.height / 2)
@@ -842,9 +751,10 @@ test('the overview draws time in zone over time, grouped by the week, month or y
 test('the overview\'s time in zone buttons keep the page where it is', async ({ page }) => {
   // The router scrolls to the top on every navigation unless told not to,
   // and these buttons sit a screen down the page: each press threw the
-  // reader back to the top until 2026-12-10.
+  // reader back to the top until 2026-12-10. A window short enough to scroll.
+  await page.setViewportSize({ width: 1280, height: 600 })
   await page.goto('/')
-  const heading = page.getByRole('heading', { name: 'Time in zone', exact: true })
+  const heading = page.getByRole('heading', { name: /^Time in zone/ })
   const zones = page.locator('section').filter({ has: heading })
   await zones.locator('canvas').first().waitFor()
   await heading.evaluate((node) => {
@@ -942,20 +852,20 @@ test('hovering a weekly bar reports that week, without resizing the chart', asyn
   // asserts the chart's height is unmoved after a hover sweep, which is the
   // half of that contract jsdom cannot check.
   await page.goto('/')
-  const chart = chartSection(page, 'Last 12 weeks').locator('canvas')
+  const chart = chartSection(page, FULL_HISTORY).locator('canvas')
   await chart.waitFor()
 
   const before = await chart.evaluate((el) => el.getBoundingClientRect().height)
-  const plot = await plotArea(page, 'Last 12 weeks')
+  const plot = await plotArea(page, FULL_HISTORY)
 
   const first = alongPlot(plot, 0.6)
   await page.mouse.move(first.x, first.y)
   // By its own test id, not by the "moving" line: that line renders only
-  // for a period that had runs, and some of the current twelve weeks are
-  // weeks off, so keying on it is a timebomb that fires when a zero-run
-  // week next reaches whichever index the pointer lands on as the window
-  // rolls forward - a calendar-dependent failure in a test about the
-  // chart's height. The test id exists in every state.
+  // for a period that had runs, and the full history holds weeks off, so
+  // keying on it is a timebomb that fires when a zero-run week next reaches
+  // whichever index the pointer lands on as the history grows - a
+  // calendar-dependent failure in a test about the chart's height.
+  // The test id exists in every state.
   const readout = page.getByTestId('volume-readout')
   await expect(readout).toBeVisible()
 
@@ -980,7 +890,7 @@ test('the hover readout sits on the bar it describes, and never leaves the panel
   // pointer with no clamp, half of it hung outside the panel at either end
   // of the chart, into a `.chart` that sets no `overflow`.
   await page.goto('/')
-  const panel = chartSection(page, 'Last 12 weeks').locator('canvas')
+  const panel = chartSection(page, FULL_HISTORY).locator('canvas')
   await panel.waitFor()
 
   const box = await panel.boundingBox()
@@ -990,7 +900,7 @@ test('the hover readout sits on the bar it describes, and never leaves the panel
   // canvas box the panel's own bounds are measured against - see
   // `plotArea`, which is where that distinction is written down. The inset
   // it exists for is the very thing the offset half of this test is about.
-  const plot = await plotArea(page, 'Last 12 weeks')
+  const plot = await plotArea(page, FULL_HISTORY)
 
   /** The readout's box after moving the pointer `fraction` across the plot, in page coordinates. */
   const readoutAt = async (fraction: number): Promise<{ left: number; right: number; centre: number }> => {
@@ -998,9 +908,8 @@ test('the hover readout sits on the bar it describes, and never leaves the panel
     await page.mouse.move(point.x, point.y)
     // Located by its own test id rather than by the "moving" line it used
     // to be keyed on. That line only renders for a period that had runs,
-    // and the clamp assertions below hover the first and *last* bars - some
-    // of the current twelve weeks are weeks off, so keying on it made the
-    // right-edge assertion unreachable rather than failing.
+    // and the clamp assertions below hover the first and *last* bars -
+    // either of which can be a week off, so keying on it made the right-edge assertion unreachable rather than failing.
     const readout = page.getByTestId('volume-readout')
     await expect(readout).toBeVisible()
     const rect = await readout.boundingBox()
@@ -1096,7 +1005,7 @@ test('the application never scrolls sideways on a phone-width viewport', async (
   // a `.chart` with no `overflow`, which at this width is enough to widen
   // the document itself.
   await page.goto('/')
-  const plot = await plotArea(page, 'Last 12 weeks')
+  const plot = await plotArea(page, FULL_HISTORY)
   const readout = page.getByTestId('volume-readout')
 
   for (const fraction of [0, 0.5, 1]) {
@@ -1205,18 +1114,13 @@ test('the records view names a record per distance, with the jump-flagged effort
   // rendered 400 m record against the store's fastest *eligible* effort
   // rather than its fastest effort.
   const records = (await (await request.get('/api/records')).json()) as {
-    items: { distance_key: string; elapsed_time_s: number; effort_count: number }[]
+    items: { distance_key: string }[]
   }
   test.skip(records.items.length === 0, 'the store holds no eligible best efforts')
 
   await page.goto('/records')
   await page.getByRole('heading', { name: 'Records', level: 1 }).waitFor()
 
-  // The ladder is a grouped inset list now, not a table: an `<ol>` under
-  // its own uppercase band, because six equal columns is not a phone row
-  // and the old table hid heart rate off the right edge behind an
-  // `overflow-x` wrapper. `<ol>` rather than `<ul>` because the order is
-  // data, which is what the next assertion checks.
   const rows = page
     .locator('section')
     .filter({ has: page.getByRole('heading', { name: 'Best efforts' }) })
@@ -1229,14 +1133,7 @@ test('the records view names a record per distance, with the jump-flagged effort
   // over the store's keys, and this way the assertion also pins that a key
   // the label table does not list (the real export held nineteen against
   // the analysis layer's nine) still renders as something rather than nothing.
-  //
-  // The label is the first child of the row's own link, which is the one
-  // thing about this row that is the same at both widths: above 60rem the
-  // row flattens to a single line, but only `grid-template-areas` changes -
-  // the DOM order, and so the reading order and the accessible name, are
-  // identical. A first *line* of rendered text would not have been, and
-  // this project runs its browser suite at desktop width.
-  const renderedLabels = await rows.locator(':scope > * > *:first-child').allInnerTexts()
+  const renderedLabels = await rows.locator(':scope > button > *:first-child').allInnerTexts()
   expect(renderedLabels).toEqual(records.items.map((item) => distanceKeyLabel(item.distance_key)))
 
   // A pace beside every time, which is what makes the ladder comparable.
@@ -1249,31 +1146,23 @@ test('the records view names a record per distance, with the jump-flagged effort
   // the store, rather than leaving a reader to distrust it. The page names
   // what the flag is defined on, an advance in the recorded distance, and
   // names no cause - see "The flag names no cause" in docs/reference/frontend.md.
-  // The rule is folded into the page's "What counts, and why", one tap away.
+  // The rule is behind the page's "What counts, and why", one hover away.
   const rule = page.getByText(/Best efforts are elapsed time/)
   await expect(rule).toBeHidden()
-  await page.locator('summary', { hasText: 'What counts, and why' }).click()
+  await page.getByRole('button', { name: 'What counts, and why' }).hover()
   await expect(rule).toBeVisible()
   await expect(rule).toContainText(/jump in the recorded distance/i)
 })
 
-test('a record links to the activity that set it', async ({ page }) => {
+test('a record opens its chart, which links to the activity that set it', async ({ page }) => {
   await page.goto('/records')
+  const row = page.getByRole('button', { name: /^10 km/ })
+  await row.click()
+  await expect(row).toHaveAttribute('aria-expanded', 'true')
+  await expect(page).toHaveURL(/[?&]distance=10k/)
 
-  // The whole row is the link, which is what the chevron on it means: a
-  // 64 dp slot whose only hit target is a date string looks tappable and is
-  // not. So this is the row's own link rather than a link inside a cell.
-  const link = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Best efforts' }) })
-    .getByRole('listitem')
-    .first()
-    .getByRole('link')
-  await link.waitFor()
-  const href = await link.getAttribute('href')
-  expect(href).toMatch(/^\/activities\/[0-9a-f]{16}$/)
-
-  await link.click()
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { name: '10 km over time' }) })
+  await card.locator('p').first().getByRole('link').click()
   await expect(page.getByRole('heading', { name: 'Splits' })).toBeVisible()
 })
 
@@ -1465,10 +1354,7 @@ test('a trend chart labels a band that contains every mark it draws', async ({ p
   await installCanvasSpy(page)
   await page.goto(TRENDS_ALL_TIME)
 
-  const chart = page
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Heart rate at the reference paces' }) })
-    .locator('canvas')
+  const chart = page.getByRole('img', { name: 'Heart rate at the reference paces' }).locator('canvas')
   await expect(chart).toBeVisible()
   // The same ResizeObserver settling wait the other canvas tests take; see
   // "the weekly history marks the weeks with no run" above.

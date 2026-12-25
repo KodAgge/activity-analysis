@@ -1,17 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
-import { HOVER_CLOSE_GRACE_MS, Tag } from './Tag'
-import styles from './Tag.module.css'
+import { Tag } from './Tag'
+import { HOVER_CLOSE_GRACE_MS, HOVER_OPEN_DELAY_MS } from './usePopup'
 
 type ActivityTag = components['schemas']['ActivityTag']
-
-/** A class the stylesheet defines, which Vitest's module proxy names after the key. */
-function css(key: 'reason' | 'reasonVisible'): string {
-  const name = styles[key]
-  if (name === undefined) throw new Error(`Tag.module.css has no .${key}`)
-  return name
-}
 
 function effortTag(overrides: Partial<ActivityTag> = {}): ActivityTag {
   return {
@@ -37,14 +30,15 @@ function longRunFlag(overrides: Partial<ActivityTag> = {}): ActivityTag {
   }
 }
 
-/**
- * The grace period past which a `pointerLeave` with no following
- * `pointerEnter` (on either the badge or the popover) actually hides the
- * popover - see `Tag.tsx`'s own `HOVER_CLOSE_GRACE_MS` doc. Fake timers
- * because the real one is long enough to slow the suite for no reason,
- * and because the "does not close" tests need to prove nothing fires
- * even after real time has clearly passed.
- */
+/** A mouse coming to rest on the badge, for as long as it takes to open. */
+function hover(button: HTMLElement) {
+  fireEvent.pointerEnter(button, { pointerType: 'mouse' })
+  act(() => {
+    vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS)
+  })
+}
+
+/** Past the grace a pop-up outlives the pointer by. */
 function advancePastHoverGrace() {
   act(() => {
     vi.advanceTimersByTime(HOVER_CLOSE_GRACE_MS + 50)
@@ -53,7 +47,7 @@ function advancePastHoverGrace() {
 
 /**
  * Past the pointer-focus fallback's own same-task self-expiry
- * (`setTimeout(..., 0)` in `Tag.tsx`'s `handlePointerDown`) - jsdom
+ * (`setTimeout(..., 0)` in `usePopup.ts`) - jsdom
  * answers `false` to `CSS.supports('selector(:focus-visible)')`, so every
  * test in this file exercises that fallback rather than the real
  * `:focus-visible` branch, which only a live browser can.
@@ -86,8 +80,7 @@ describe('Tag', () => {
     render(<Tag tags={[effortTag()]} />)
 
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
-    expect(reason).toHaveClass(css('reason'))
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('shows the reason while the badge is hovered, and hides it again once the hover-close grace period has passed', () => {
@@ -96,14 +89,14 @@ describe('Tag', () => {
     const button = screen.getByRole('button', { name: 'Steady' })
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
 
-    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    hover(button)
+    expect(reason).toBeVisible()
 
     fireEvent.pointerLeave(button, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible')) // still open - within the grace period
+    expect(reason).toBeVisible() // still open - within the grace period
 
     advancePastHoverGrace()
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('shows the reason on keyboard focus (Tab, with no pointer interaction beforehand)', () => {
@@ -113,10 +106,10 @@ describe('Tag', () => {
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
 
     fireEvent.focus(button)
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
 
     fireEvent.blur(button)
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('does not leave the reason open once the pointer leaves after a mouse click - a click-caused focus is not keyboard focus', () => {
@@ -127,17 +120,17 @@ describe('Tag', () => {
 
     // A real click fires in this order: the pointer arrives (hover), then
     // `pointerdown`, then `focus`, then eventually the pointer leaves.
-    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible')) // shown for the hover so far, same as any other hover
+    hover(button)
+    expect(reason).toBeVisible() // shown for the hover so far, same as any other hover
 
     fireEvent.pointerDown(button, { pointerType: 'mouse' })
     fireEvent.focus(button)
-    expect(reason).toHaveClass(css('reasonVisible')) // still just the hover holding it open
+    expect(reason).toBeVisible() // still just the hover holding it open
 
     fireEvent.pointerLeave(button, { pointerType: 'mouse' })
     advancePastHoverGrace()
     // If the click's `focus` had set `focused`, this would still be open.
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('shows a later, genuinely separate keyboard focus after a lone pointerdown that no focus or blur ever followed', () => {
@@ -148,13 +141,13 @@ describe('Tag', () => {
 
     // A pointerdown whose click never actually reaches this exact
     // button - no `focus`, no `blur` - so nothing here ever consumes
-    // `pointerFocusRef`. Reported: an earlier version left the ref stuck
-    // `true`, and the Tab below found it still set and swallowed itself.
+    // the remembered press. Reported: an earlier version left it standing,
+    // and the Tab below found it still set and swallowed itself.
     fireEvent.pointerDown(button, { pointerType: 'mouse' })
     advancePastPointerFocusExpiry()
 
     fireEvent.focus(button)
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
   })
 
   it('shows a later keyboard focus after a press that drags off the badge and releases elsewhere', () => {
@@ -174,7 +167,7 @@ describe('Tag', () => {
     advancePastPointerFocusExpiry()
 
     fireEvent.focus(button)
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
   })
 
   it('toggles open on a touch tap, and closes on a second one', () => {
@@ -184,10 +177,10 @@ describe('Tag', () => {
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
 
     fireEvent.pointerUp(button, { pointerType: 'touch' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
 
     fireEvent.pointerUp(button, { pointerType: 'touch' })
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it("closes on a second touch tap despite the tap's compatibility mouse events, and on Escape", () => {
@@ -208,19 +201,19 @@ describe('Tag', () => {
       fireEvent.mouseEnter(button)
       fireEvent.mouseDown(button)
       fireEvent.mouseUp(button)
-      fireEvent.click(button)
+      fireEvent.click(button, { detail: 1 })
     }
 
     tap()
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
 
     tap()
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
 
     tap()
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('ignores a mouse pointerup - only a touch tap toggles the open state', () => {
@@ -230,7 +223,7 @@ describe('Tag', () => {
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
 
     fireEvent.pointerUp(button, { pointerType: 'mouse' })
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('closes a tapped-open reason on Escape', () => {
@@ -240,10 +233,10 @@ describe('Tag', () => {
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
 
     fireEvent.pointerUp(button, { pointerType: 'touch' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
 
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('closes a reason shown by keyboard focus on Escape, without moving focus off the button (WCAG 1.4.13 Dismissible)', () => {
@@ -258,17 +251,17 @@ describe('Tag', () => {
     // exactly what this test needs to observe to prove Escape didn't move
     // it either.
     act(() => button.focus())
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
     expect(button).toHaveFocus()
 
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
     expect(button).toHaveFocus() // still focused - Escape hid the popover, not the button
 
     // Blurring and refocusing is a fresh interaction, so it shows again.
     act(() => button.blur())
     act(() => button.focus())
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
   })
 
   it('closes a reason shown by hover on Escape, and shows it again on a later hover (WCAG 1.4.13 Dismissible)', () => {
@@ -277,18 +270,18 @@ describe('Tag', () => {
     const button = screen.getByRole('button', { name: 'Steady' })
     const reason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
 
-    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    hover(button)
+    expect(reason).toBeVisible()
 
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
 
     // A genuinely fresh hover - the pointer actually leaves for longer
     // than the grace period, not a jitter within it - clears `dismissed`.
     fireEvent.pointerLeave(button, { pointerType: 'mouse' })
     advancePastHoverGrace()
-    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    hover(button)
+    expect(reason).toBeVisible()
   })
 
   it('lets the pointer move from the badge onto the popover without it closing, so a long reason can be read (WCAG 1.4.13 Hoverable)', () => {
@@ -297,22 +290,22 @@ describe('Tag', () => {
     const button = screen.getByRole('button', { name: 'Long run' })
     const reason = screen.getByText('12.0 km, in the top decile of the last 90 days (threshold 11.5 km over 20 runs)')
 
-    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    hover(button)
+    expect(reason).toBeVisible()
 
     // The pointer leaves the badge and arrives on the popover itself,
     // faster than the grace period - the realistic case this exists for.
     fireEvent.pointerLeave(button, { pointerType: 'mouse' })
     fireEvent.pointerEnter(reason, { pointerType: 'mouse' })
     advancePastHoverGrace() // the leave's own timeout, if not cancelled, would have fired by now
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
 
     // Leaving the popover too, with the badge not re-entered, closes it
     // once the grace period passes.
     fireEvent.pointerLeave(reason, { pointerType: 'mouse' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
     advancePastHoverGrace()
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
   it('closes a tapped-open reason on a tap elsewhere', () => {
@@ -328,24 +321,40 @@ describe('Tag', () => {
     const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
 
     fireEvent.pointerUp(button, { pointerType: 'touch' })
-    expect(reason).toHaveClass(css('reasonVisible'))
+    expect(reason).toBeVisible()
 
     fireEvent.pointerDown(elsewhere)
-    expect(reason).not.toHaveClass(css('reasonVisible'))
+    expect(reason).not.toBeVisible()
   })
 
-  it("keeps two badges' reasons independent", () => {
-    render(<Tag tags={[effortTag(), longRunFlag()]} />)
+  it('opens nothing for a mouse that only passes over the badge', () => {
+    render(<Tag tags={[effortTag()]} />)
+    const button = screen.getByRole('button', { name: 'Steady' })
 
-    const effortButton = screen.getByRole('button', { name: 'Steady' })
+    fireEvent.pointerEnter(button, { pointerType: 'mouse' })
+    act(() => {
+      vi.advanceTimersByTime(HOVER_OPEN_DELAY_MS - 1)
+    })
+    fireEvent.pointerLeave(button, { pointerType: 'mouse' })
+    advancePastHoverGrace()
+
+    expect(screen.getByRole('tooltip', { hidden: true })).not.toBeVisible()
+  })
+
+  it('has one reason open at a time: opening another closes the first', () => {
+    render(<Tag tags={[effortTag(), longRunFlag()]} />)
     const effortReason = screen.getByText('median heart rate 161 bpm, 77.7% of max, no recorded reps')
     const flagReason = screen.getByText(
       '12.0 km, in the top decile of the last 90 days (threshold 11.5 km over 20 runs)',
     )
 
-    fireEvent.pointerEnter(effortButton, { pointerType: 'mouse' })
-    expect(effortReason).toHaveClass(css('reasonVisible'))
-    expect(flagReason).not.toHaveClass(css('reasonVisible'))
+    act(() => screen.getByRole('button', { name: 'Steady' }).focus())
+    expect(effortReason).toBeVisible()
+    expect(flagReason).not.toBeVisible()
+
+    hover(screen.getByRole('button', { name: 'Long run' }))
+    expect(effortReason).not.toBeVisible()
+    expect(flagReason).toBeVisible()
   })
 
   it('renders the effort tag and every flag on one row', () => {
@@ -355,8 +364,17 @@ describe('Tag', () => {
     expect(screen.getByRole('button', { name: 'Long run' })).toBeInTheDocument()
   })
 
-  it('renders nothing when there is no effort tag and no flag', () => {
-    const { container } = render(<Tag tags={[]} />)
+  it('puts the record badge before the other flags, and draws the row for a caveat alone', () => {
+    const record = longRunFlag({ tag: 'pr', distance_key: '10k', reason: '10k in 57:39' })
+    const { rerender } = render(<Tag tags={[record, longRunFlag()]} prDistanceKeys={['10k']} />)
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['PR 10k', 'Long run'])
+
+    rerender(<Tag tags={[]}>Treadmill</Tag>)
+    expect(screen.getByText('Treadmill')).toBeInTheDocument()
+  })
+
+  it('renders nothing when there is no effort tag, no flag, no record and no other badge', () => {
+    const { container } = render(<Tag tags={[]}>{false}{false}</Tag>)
 
     expect(container).toBeEmptyDOMElement()
   })

@@ -1,8 +1,9 @@
 """The athlete's own log: niggles, injuries, and how hard each run felt.
 
 Written by ``activity-analysis log`` into ``data/athlete_log.json``, which the
-``/training-plan`` skill fills at each revision, and a run's effort also by
-the app, through ``PUT`` and ``DELETE /api/activities/{id}/effort``. Read as a
+``/training-plan`` skill fills at each revision, by the planning chat's log
+tools (``planner/tools.py``), and a run's effort also by the app, through
+``PUT`` and ``DELETE /api/activities/{id}/effort``. Read as a
 file by ``plan context``, ``GET /api/athlete-log`` and ``GET /api/efforts``,
 never through DuckDB.
 

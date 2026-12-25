@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import type { Theme } from '../../theme/theme'
+import { rawToken, THEMES, tokenReader } from '../../theme/tokenFile'
 import { KIND_MARK, kindSlotClass, otherSlotClass } from './sessionMarks'
 
 /*
@@ -15,13 +17,12 @@ import { KIND_MARK, kindSlotClass, otherSlotClass } from './sessionMarks'
  */
 const HERE = join(fileURLToPath(import.meta.url), '..')
 const CSS = readFileSync(join(HERE, 'sessionMarks.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-const TOKENS = readFileSync(join(HERE, '..', '..', 'theme', 'tokens.css'), 'utf8')
 
 type Rgb = readonly [number, number, number]
 
-function token(name: string): Rgb {
-  const hex = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(TOKENS)?.[1]
-  if (hex === undefined) throw new Error(`no --${name} in tokens.css`)
+type Token = (name: string) => Rgb
+
+function tokenRgb(hex: string): Rgb {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as unknown as Rgb
 }
 
@@ -32,15 +33,30 @@ function slotToken(slot: string): string {
   return name
 }
 
-/** A derived property's mix: `color-mix(in srgb, var(--a) N%, var(--b))`. */
-function mixOf(property: string): { a: string; percent: number; b: string } {
-  const match = new RegExp(
-    `${property}:\\s*color-mix\\(in srgb, var\\(--([a-z0-9-]+)\\) (\\d+(?:\\.\\d+)?)%, var\\(--([a-z0-9-]+)\\)\\)`,
-  ).exec(CSS)
-  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) {
+/** A theme's colour tokens, through the token one stands for: `--done-text: var(--ink)` is `--ink`. */
+function tokensOf(theme: Theme): Token {
+  const read = tokenReader(theme)
+  const token: Token = (name) => {
+    const alias = /^var\(--([a-z0-9-]+)\)$/.exec(rawToken(theme, name))?.[1]
+    return alias === undefined ? tokenRgb(read(name)) : token(alias)
+  }
+  return token
+}
+
+/** A derived property's mix: `color-mix(in srgb, var(--a) N%, var(--b))`, whose share may be a token of the theme's. */
+function mixOf(theme: Theme, property: string): { a: string; percent: number; b: string } {
+  const [value, ...others] = [...CSS.matchAll(new RegExp(`${property}:\\s*([^;]+);`, 'g'))].map((m) => m[1] ?? '')
+  if (value === undefined || others.length > 0) throw new Error(`${property} is not declared exactly once`)
+  const match =
+    /^color-mix\(\s*in srgb,\s*var\(--([a-z0-9-]+)\)\s+(?:var\(--([a-z0-9-]+)\)|(\d+(?:\.\d+)?%)),\s*var\(--([a-z0-9-]+)\)\s*\)$/.exec(
+      value.trim(),
+    )
+  const [, a, shareToken, written, b] = match ?? []
+  const share = shareToken === undefined ? written : rawToken(theme, shareToken)
+  if (a === undefined || b === undefined || share === undefined || !/^\d+(?:\.\d+)?%$/.test(share)) {
     throw new Error(`no color-mix for ${property}`)
   }
-  return { a: match[1], percent: Number(match[2]), b: match[3] }
+  return { a, percent: Number.parseFloat(share), b }
 }
 
 function mix(a: Rgb, b: Rgb, percent: number): Rgb {
@@ -62,32 +78,44 @@ function contrast(x: Rgb, y: Rgb): number {
 }
 
 /** Resolve a derived property for one slot: `--kind` is the slot's colour, anything else a token. */
-function derived(property: string, kind: Rgb): Rgb {
-  const { a, percent, b } = mixOf(property)
+function derived(theme: Theme, property: string, kind: Rgb): Rgb {
+  const { a, percent, b } = mixOf(theme, property)
+  const token = tokensOf(theme)
   const colour = (name: string) => (name === 'kind' ? kind : token(name))
   return mix(colour(a), colour(b), percent)
 }
 
 const SLOTS = ['slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'neutral', 'otherCardio', 'otherStrength'] as const
 
-describe('the kind treatments', () => {
+describe.each(THEMES)('the kind treatments, %s', (theme) => {
+  const token = tokensOf(theme)
+
   for (const slot of SLOTS) {
     const kind = token(slotToken(slot))
-    const tint = derived('--kind-tint', kind)
+    const tint = derived(theme, '--kind-tint', kind)
 
     it(`keeps text on the ${slot} tint at 4.5:1 or more`, () => {
       expect(contrast(token('ink'), tint)).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(derived('--kind-tint-dim', kind), tint)).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(derived('--kind-ink', kind), tint)).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(derived('--kind-ink', kind), token('raised'))).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(derived(theme, '--kind-tint-dim', kind), tint)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(derived(theme, '--kind-ink', kind), tint)).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(derived(theme, '--kind-ink', kind), token('raised'))).toBeGreaterThanOrEqual(4.5)
     })
   }
 
-  it('needs its own dim text on a tint, since --ink-dim falls under 4.5:1 there', () => {
-    const intervals = derived('--kind-tint', token(slotToken('slot1')))
-    expect(contrast(token('ink-dim'), intervals)).toBeLessThan(4.5)
+  it('fills a done session deep, its text, target line and tick readable and the fill apart from a planned one', () => {
+    for (const slot of ['slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'neutral']) {
+      const kind = token(slotToken(slot))
+      const fill = derived(theme, '--kind-done', kind)
+      const text = token('done-text')
+      expect(luminance(fill), `${slot} is the darker of the two`).toBeLessThan(luminance(text))
+      expect(contrast(text, fill), `text and tick on ${slot}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(mix(text, fill, 86), fill), `target on ${slot}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(fill, derived(theme, '--kind-tint', kind)), `${slot} done and planned`).toBeGreaterThanOrEqual(1.4)
+    }
   })
+})
 
+describe('the kind marks', () => {
   it('names a class for each treatment and a slot for each kind', () => {
     expect(KIND_MARK.bar).not.toBe('')
     expect(KIND_MARK.swatch).not.toBe('')

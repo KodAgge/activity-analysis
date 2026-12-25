@@ -22,8 +22,8 @@ from activity_analysis.analysis.trimp import (
 REST, MAX = 45.0, 191.0
 
 
-def grid(hr: list[float], paused: list[bool] | None = None) -> pd.DataFrame:
-    return pd.DataFrame({"hr_bpm": hr, "paused": paused or [False] * len(hr)})
+def grid(hr: list[float]) -> pd.DataFrame:
+    return pd.DataFrame({"hr_bpm": hr})
 
 
 def test_trimp_of_a_constant_heart_rate_matches_the_closed_form() -> None:
@@ -46,14 +46,13 @@ def test_heart_rate_is_clipped_to_the_reserve() -> None:
     assert trimp_weights(np.array([40.0]), REST, MAX)[0] == 0.0
 
 
-def test_paused_and_missing_seconds_count_nothing() -> None:
-    mixed = grid([150.0, 150.0, np.nan, 150.0], [False, True, False, False])
+def test_missing_seconds_count_nothing() -> None:
+    mixed = grid([150.0, np.nan, 150.0])
     assert run_trimp(mixed, REST, MAX) == pytest.approx(run_trimp(grid([150.0] * 2), REST, MAX))
 
 
 def test_a_run_without_heart_rate_has_no_trimp() -> None:
     assert run_trimp(grid([np.nan] * 5), REST, MAX) is None
-    assert run_trimp(grid([150.0] * 5, [True] * 5), REST, MAX) is None
 
 
 def test_trimp_by_zone_sums_to_the_run_and_puts_a_boundary_second_in_the_zone_it_opens() -> None:
@@ -72,8 +71,9 @@ def test_peak_is_the_highest_ten_second_mean() -> None:
     hr[300] = 230.0
     assert peak_hr(grid(hr)) == pytest.approx(158.0)
     assert peak_hr(grid([150.0] * 9)) is None
-    assert peak_hr(grid([150.0] * 20, [i == 5 for i in range(20)])) == pytest.approx(150.0)
-    assert peak_hr(grid([150.0] * 10, [i == 5 for i in range(10)])) is None
+    gap = [150.0] * 5 + [np.nan]
+    assert peak_hr(grid(gap + [150.0] * 14)) == pytest.approx(150.0)
+    assert peak_hr(grid(gap + [150.0] * 4)) is None
 
 
 def test_rest_is_the_median_of_the_trailing_28_days() -> None:

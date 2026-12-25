@@ -48,7 +48,7 @@ const DENSE_WEEKS = 16
 const LABEL_PAD_PX = 8
 
 /**
- * The plan at a glance, inside its header: Runna's row of week dashes,
+ * The plan at a glance, on `ThePlan`'s card: Runna's row of week dashes,
  * one per week of the plan, in groups by phase, read as three lines.
  *
  * 1. **Names.** A phase is named once, over the first group of that
@@ -65,8 +65,10 @@ const LABEL_PAD_PX = 8
  *    one dark point to read to even before any week is done.
  * 3. **Labels.** Each mark's label sits under it, anchored at its mark:
  *    reading rightward from it, or leftward where that would collide or
- *    run off the row, or else on a line of its own (`placeLabels`). Every
- *    label is drawn; none is left to a key.
+ *    run off the row, or else on a line of its own (`placeLabels`). The
+ *    checkpoints are placed first and in date order, so their lines read
+ *    down in the order of their marks. Every label is drawn; none is left
+ *    to a key.
  *
  * A group grows with its phase's days, so a phase twice as long is twice
  * as wide, and a mark sits at its day's place along the row: its fraction
@@ -87,7 +89,7 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
   // and again whenever the panel's width changes or the web font arrives,
   // which sets them wider or narrower than the fallback. The outcome is
   // marked on the elements themselves (`data-cut`, `data-anchor`,
-  // `--lane`), which React does not manage, so placing them renders
+  // `--lane`, `--nudge`, `--room`), which React does not manage, so placing them renders
   // nothing again. jsdom lays nothing out and reports every width as 0, so
   // there every name shows and every label reads rightward on one line.
   useLayoutEffect(() => {
@@ -199,10 +201,13 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
     .sort((x, y) => Number(y.current) - Number(x.current) || y.b.endDay - y.b.startDay - (x.b.endDay - x.b.startDay) || x.i - y.i)
     .forEach(({ b }, rank) => nameRank.set(b, rank))
 
-  const checkpointMarks = checkpoints.map((c) => {
-    const day = calendarDayOfDate(c.date)
-    return { key: c.sessionId, day, text: checkpointLabel(c.kind, c.targetDistanceM, c.targetS) }
-  })
+  const checkpointMarks = checkpoints
+    .map((c) => ({
+      key: c.sessionId,
+      day: calendarDayOfDate(c.date),
+      text: checkpointLabel(c),
+    }))
+    .sort((a, b) => a.day - b.day)
 
   const sessionWords: string[] = []
   if (weekMarks !== null) {
@@ -226,7 +231,7 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
       return `${b.phase}, ${weeks}, ${dayMonthLabel(b.startDay)} to ${dayMonthLabel(b.endDay - 1)}`
     }),
     ...checkpoints.map(
-      (c) => `checkpoint ${dayMonthLabel(calendarDayOfDate(c.date))}, ${checkpointLabel(c.kind, c.targetDistanceM, c.targetS)}`,
+      (c) => `checkpoint ${dayMonthLabel(calendarDayOfDate(c.date))}, ${checkpointLabel(c)}`,
     ),
     ...sessionWords,
     `race ${dayMonthLabel(raceDay)}`,
@@ -282,6 +287,13 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
           <span className={`${styles.anchor} ${styles.raceAnchor}`} data-label="race" data-anchor="end">
             <span className={`${styles.label} ${styles.raceLabel}`}>Race {dayMonthLabel(raceDay)}</span>
           </span>
+          {checkpointMarks.map((m) => (
+            <span key={m.key} className={styles.anchor} data-label="checkpoint" style={placeOf(m.day)}>
+              <span className={`${styles.label} ${styles.checkpointLabel}`}>
+                <span className={styles.checkpointName}>{m.text}</span> <span className={styles.labelDate}>{dayMonthLabel(m.day)}</span>
+              </span>
+            </span>
+          ))}
           {today !== null && (
             <span className={`${styles.anchor} ${styles.tickAnchor}`} data-label="today" style={placeOf(today)}>
               <span className={styles.label}>
@@ -296,13 +308,6 @@ export function PlanPhases({ bands, span, today, checkpoints, raceDate, progress
               </span>
             </span>
           )}
-          {[...checkpointMarks].reverse().map((m) => (
-            <span key={m.key} className={styles.anchor} data-label="checkpoint" style={placeOf(m.day)}>
-              <span className={styles.label}>
-                <span>{m.text}</span> <span className={styles.labelDate}>{dayMonthLabel(m.day)}</span>
-              </span>
-            </span>
-          ))}
         </div>
       </div>
     </div>
@@ -402,39 +407,59 @@ function placeNames(strip: HTMLElement) {
 
 /**
  * Lays each mark's label under its mark, in the order the labels are
- * written: the race's, fixed at the row's end, then today's, then the
- * checkpoints from the race back, so the nearest the race keeps the first
- * line. Each tries the first line rightward, then leftward, then the next
+ * written: the race's, fixed at the row's end, then the checkpoints' by
+ * date, none on a line above the one before it, then today's. Each
+ * tries the first line rightward, then leftward, then the next
  * line, until it is clear of every label placed on that line and inside
- * the row. The row of labels is as tall as its lines (`--lanes`).
+ * the row. One too long to read either way from its mark is pushed in from
+ * the row's end on a line of its own, and one starting a few pixels before
+ * the row's start is pushed in there (`--nudge`), so none leaves the row.
+ * A checkpoint's name wider than the whole row is cut short before its date
+ * (`--room`), and is whole in the text alternative.
+ * The row of labels is as tall as its lines (`--lanes`).
  */
 function placeLabels(strip: HTMLElement) {
   const row = strip.querySelector<HTMLElement>('[data-labels]')
   if (row === null) return
   const right = strip.clientWidth
+  row.style.setProperty('--room', `${String(right)}px`)
   const lanes: Span[][] = []
+  let checkpointLane = 0
   const spanOf = (anchor: HTMLElement): Span => {
     const text = anchor.firstElementChild as HTMLElement | null
     const from = anchor.offsetLeft + (text?.offsetLeft ?? 0)
     return [from, from + (text?.offsetWidth ?? 0)]
   }
+  const nudge = (anchor: HTMLElement, px: number) => {
+    anchor.style.setProperty('--nudge', `${String(px)}px`)
+  }
   for (const anchor of Array.from(row.querySelectorAll<HTMLElement>('[data-label]'))) {
     const fixed = anchor.dataset.label === 'race'
-    let lane = 0
+    const checkpoint = anchor.dataset.label === 'checkpoint'
+    let lane = checkpoint ? checkpointLane : 0
     for (;; lane += 1) {
       const taken = lanes[lane] ?? []
       const sides = fixed ? ['end'] : ['start', 'end']
       const side = sides.find((s) => {
         anchor.dataset.anchor = s
+        nudge(anchor, 0)
+        const [from] = spanOf(anchor)
+        if (!fixed && from < 0 && from >= -LABEL_PAD_PX) nudge(anchor, -from)
         const span = spanOf(anchor)
-        return (fixed || (span[0] >= -LABEL_PAD_PX && span[1] <= right + 0.5)) && clearOf(span, taken)
+        return (fixed || (span[0] >= 0 && span[1] <= right + 0.5)) && clearOf(span, taken)
       })
       // A line no label is on yet takes it however it reads.
       if (side !== undefined || lane >= lanes.length) {
-        if (side === undefined) anchor.dataset.anchor = sides[0] ?? 'start'
+        if (side === undefined) {
+          anchor.dataset.anchor = 'start'
+          nudge(anchor, 0)
+          const [from, to] = spanOf(anchor)
+          nudge(anchor, Math.max(Math.min(0, right - to), -from))
+        }
         break
       }
     }
+    if (checkpoint) checkpointLane = lane
     anchor.style.setProperty('--lane', String(lane))
     lanes[lane] = [...(lanes[lane] ?? []), spanOf(anchor)]
   }

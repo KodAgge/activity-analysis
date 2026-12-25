@@ -1,7 +1,7 @@
 /*
  * A segmented control: joined radio segments, `Segmented.tsx`. Moved out
- * of `Distributions.module.css` when the Plan view's accumulated card took
- * one too. `min-inline-size: 0` because a fieldset's default is
+ * of `Distributions.module.css` when the Plan view
+ * took one too. `min-inline-size: 0` because a fieldset's default is
  * `min-content`, which would refuse to narrow.
  */
 .segmented {
@@ -24,6 +24,8 @@
 }
 
 .segments {
+  /* The chosen segment's `z-index` stays inside the group. */
+  isolation: isolate;
   display: flex;
 }
 
@@ -35,6 +37,7 @@
 /* Hidden but focusable, so the arrow keys still drive the group natively. */
 .segmentInput {
   position: absolute;
+  inset-inline-start: 50%;
   width: 1px;
   height: 1px;
   margin: -1px;
@@ -46,14 +49,24 @@
 }
 
 .segmentBody {
-  display: block;
-  padding: var(--space-2) var(--space-3);
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
   border: 1px solid var(--border);
   color: var(--ink);
   font-size: var(--text-small);
   line-height: var(--leading-tight);
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* The touch area, `--touch-target` tall. */
+.segmentBody::before {
+  content: '';
+  position: absolute;
+  inset: var(--touch-inset) -1px;
 }
 
 .segment + .segment .segmentBody {
@@ -68,17 +81,15 @@
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
-/* The chosen segment, marked as Progression marks its chosen pill: accent
-   ink, an inset accent ring and an accent tint, none of which resizes it.
-   `--segmented-accent` swaps the accent where it means something else, as
-   on the Plan view, where a colour says a session kind. */
+/* The chosen segment, marked as `Pills` marks its own: accent ink, an inset
+   accent ring and an accent tint, none of which resizes it. Above its
+   neighbours, so its ring is not overdrawn. */
 .segmentInput:checked + .segmentBody {
-  --chosen: var(--segmented-accent, var(--accent));
-  position: relative;
-  border-color: var(--chosen);
-  box-shadow: inset 0 0 0 1px var(--chosen);
-  background: color-mix(in srgb, var(--chosen) 8%, var(--raised));
-  color: var(--chosen);
+  z-index: 1;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+  color: var(--accent);
 }
 
 .segmentInput:focus-visible + .segmentBody {

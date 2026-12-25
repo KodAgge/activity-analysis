@@ -30,9 +30,15 @@
  * same draft with a ten kilometre goal, so `/plan` has to choose between the
  * active goal and another goal's proposal, as it does when the athlete is
  * training to one race and has been proposed the next.
+ *
+ * The server runs the planning chat, `serve --planner`, against a stand-in
+ * for the Claude API on a free local port (`fakeMessagesApi` below), named
+ * to the SDK by `ANTHROPIC_BASE_URL` with a made-up key, so the chat runs
+ * end to end and no request leaves the machine.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -49,7 +55,7 @@ const ARCHIVE = fileURLToPath(new URL('../tests/fixtures/basemap-z0.pmtiles', im
 /** The archive's own header bounds, which hold every fixture run: west, south, east, north. */
 const AREA_BOX = [14.05, 57.7, 14.3, 57.85]
 const FONT_STACKS = ['Noto Sans Regular', 'Noto Sans Medium', 'Noto Sans Italic', 'Noto Sans Devanagari Regular v1']
-const FLAVOURS = ['light', 'grayscale']
+const FLAVOURS = ['light', 'grayscale', 'dark', 'black']
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   'base64',
@@ -130,10 +136,75 @@ writeFileSync(
   )}\n`,
 )
 
-const server = spawn('uv', ['run', 'activity-analysis', 'serve', '--root', root, '--port', port], {
+/** The usage every fake reply reports: about $0.03 at Claude Opus 5.5's list prices. */
+const FAKE_USAGE = { input_tokens: 5000, output_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+
+/**
+ * A stand-in for `POST /v1/messages`, streaming two scripted replies: to
+ * the athlete's message, a line of text and a call of `get_context` for
+ * the freshness section, a read that writes nothing to the shared store;
+ * to that call's result, a reply quoting the newest run's date from it.
+ * `planner.spec.ts` drives it.
+ */
+function fakeMessagesApi() {
+  return createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      const { messages } = JSON.parse(body)
+      const last = messages.at(-1).content
+      const result = Array.isArray(last) ? last.find((block) => block.type === 'tool_result') : undefined
+      const blocks =
+        result === undefined
+          ? [
+              { type: 'text', text: 'Reading your training first.' },
+              { type: 'tool_use', id: 'toolu_e2e', name: 'get_context', input: { pointer: '/freshness' } },
+            ]
+          : [{ type: 'text', text: `Your newest run is from ${JSON.parse(result.content).newest_run_local_date}.` }]
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      const send = (event) => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+      send({
+        type: 'message_start',
+        message: {
+          id: 'msg_e2e',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-opus-5-5',
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: FAKE_USAGE,
+        },
+      })
+      blocks.forEach((block, index) => {
+        if (block.type === 'text') {
+          send({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } })
+          send({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: block.text } })
+        } else {
+          send({ type: 'content_block_start', index, content_block: { ...block, input: {} } })
+          send({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } })
+        }
+        send({ type: 'content_block_stop', index })
+      })
+      const stop = blocks.some((block) => block.type === 'tool_use') ? 'tool_use' : 'end_turn'
+      send({ type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: FAKE_USAGE.output_tokens } })
+      send({ type: 'message_stop' })
+      response.end()
+    })
+  })
+}
+
+const fake = fakeMessagesApi()
+await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve))
+const FAKE_API = `http://127.0.0.1:${String(fake.address().port)}`
+
+const server = spawn('uv', ['run', 'activity-analysis', 'serve', '--planner', '--root', root, '--port', port], {
   cwd: PROJECT_ROOT,
   stdio: 'inherit',
-  env: ENV,
+  env: { ...ENV, ANTHROPIC_API_KEY: 'e2e-not-a-real-key', ANTHROPIC_BASE_URL: FAKE_API },
 })
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.kill(signal))
-server.on('exit', (code, signal) => process.exit(code ?? (signal === null ? 1 : 0)))
+server.on('exit', (code, signal) => {
+  fake.close()
+  process.exit(code ?? (signal === null ? 1 : 0))
+})

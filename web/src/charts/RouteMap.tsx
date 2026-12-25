@@ -1,10 +1,8 @@
 import { MapLibreMap, Marker, type LngLatBoundsLike, type PaddingOptions } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import type { components } from '../api/schema'
-import { buildStyle, type MapFlavour } from './basemapStyle'
-import { cssVar } from './cssVar'
+import { basemapFlavour, buildStyle, flavourOptions, type MapFlavour } from './basemapStyle'
 import { ensureMapGlobals } from './maplibreGlobals'
 import { readMapFlavour, writeMapFlavour } from './mapStylePreference'
 import { pieceColour, type RoutePace } from './paceColour'
@@ -12,6 +10,8 @@ import { IDENTITY, ReplayCanvas, type ReplayPath } from './replayCanvas'
 import { Route } from './Route'
 import { mapScaleBar, PAD_FRACTION, routeBounds, routePanelRatio, toRuns } from './routeMath'
 import { ScaleBar } from './ScaleBar'
+import type { Theme } from '../theme/theme'
+import { useCssVar, useTheme } from '../theme/useTheme'
 import styles from './RouteMap.module.css'
 
 type BasemapArea = components['schemas']['BasemapArea']
@@ -21,6 +21,8 @@ export interface RouteMapProps {
   lon: (number | null)[]
   area: BasemapArea
   attribution: string
+  /** The sprite sheets the store has, `GET /api/basemap`'s `sprites`. */
+  sprites: readonly string[]
   /** The route coloured by pace, in place of the single accent line - see paceColour.ts. */
   pace?: RoutePace
   /**
@@ -92,6 +94,7 @@ interface Shown {
   areaId: string
   attribution: string
   pace: RoutePace | undefined
+  theme: Theme
   status: Status
 }
 
@@ -126,11 +129,6 @@ function isTileError(event: object): boolean {
   return 'tile' in event && event.tile !== undefined && event.tile !== null
 }
 
-const FLAVOURS: { value: MapFlavour; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'grayscale', label: 'Grey' },
-]
-
 /**
  * The route over a basemap: the default export of a lazily loaded chunk,
  * so MapLibre is downloaded only when a covered route is first shown.
@@ -162,7 +160,9 @@ const FLAVOURS: { value: MapFlavour; label: string }[] = [
  *   `TileManager` fires `new ErrorEvent(err, {tile})`, and the event gains
  *   `sourceId` as it bubbles up to the map. See `isTileError`.
  */
-export default function RouteMap({ lat, lon, area, attribution, pace, moment, replayHead }: RouteMapProps) {
+export default function RouteMap({ lat, lon, area, attribution, sprites, pace, moment, replayHead }: RouteMapProps) {
+  const theme = useTheme()
+  const cssVar = useCssVar()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   // The moment's own marker, built lazily - see the effect below - and torn
@@ -198,11 +198,12 @@ export default function RouteMap({ lat, lon, area, attribution, pace, moment, re
     areaId: area.id,
     attribution,
     pace,
+    theme,
     status: 'loading',
   }))
   const [scale, setScale] = useState({ metres: 0, fraction: 0 })
 
-  // A different route, area or pace is a different map, which starts out
+  // A different route, area, pace or theme is a different map, which starts out
   // loading again: adjusted during render, React's pattern for state that
   // follows a prop, so a map that failed for one route does not stay
   // failed for the next and a loaded one does not hide the next route's
@@ -217,10 +218,11 @@ export default function RouteMap({ lat, lon, area, attribution, pace, moment, re
     shown.lon !== lon ||
     shown.areaId !== area.id ||
     shown.attribution !== attribution ||
-    shown.pace !== pace
+    shown.pace !== pace ||
+    shown.theme !== theme
   ) {
     status = 'loading'
-    setShown({ lat, lon, areaId: area.id, attribution, pace, status })
+    setShown({ lat, lon, areaId: area.id, attribution, pace, theme, status })
   }
   const ready = status === 'ready'
 
@@ -308,7 +310,7 @@ export default function RouteMap({ lat, lon, area, attribution, pace, moment, re
       const height = container.clientHeight
       const m = new MapLibreMap({
         container,
-        style: buildStyle(area.id, flavourRef.current, window.location.origin, attribution),
+        style: buildStyle(area.id, basemapFlavour(flavourRef.current, theme), window.location.origin, attribution, sprites),
         bounds: lngLatBounds,
         fitBoundsOptions: { padding: fitPadding(width, height) },
         interactive: false,
@@ -403,7 +405,7 @@ export default function RouteMap({ lat, lon, area, attribution, pace, moment, re
       setStatus('failed')
     }
     return dispose
-  }, [lat, lon, area.id, attribution, pace])
+  }, [lat, lon, area.id, attribution, sprites, pace, theme, cssVar])
 
   // The moment's marker: kept out of the build effect above so a pointer
   // move never tears down and rebuilds the map. Built lazily, on the first
@@ -454,11 +456,14 @@ export default function RouteMap({ lat, lon, area, attribution, pace, moment, re
     // The new style has no route layers until its `style.load`, and a
     // `setLayoutProperty` before then would throw, the style not loaded.
     if (replayRef.current !== null) replayRef.current.styleReady = false
-    mapRef.current?.setStyle(buildStyle(area.id, next, window.location.origin, attribution), { diff: false })
+    mapRef.current?.setStyle(
+      buildStyle(area.id, basemapFlavour(next, theme), window.location.origin, attribution, sprites),
+      { diff: false },
+    )
   }
 
   return (
-    <div className={styles.wrap} style={{ aspectRatio: String(panelRatio), '--route-ratio': String(panelRatio) } as CSSProperties}>
+    <div className={styles.wrap} style={{ aspectRatio: String(panelRatio) }}>
       <div
         className={styles.underlay}
         data-testid="route-underlay"
@@ -480,7 +485,7 @@ export default function RouteMap({ lat, lon, area, attribution, pace, moment, re
         <>
           <div className={styles.label} role="img" aria-label="Route map" />
           <div className={styles.switch} role="radiogroup" aria-label="Map style">
-            {FLAVOURS.map((f) => (
+            {flavourOptions(theme).map((f) => (
               <label key={f.value} className={styles.segment}>
                 <input
                   type="radio"

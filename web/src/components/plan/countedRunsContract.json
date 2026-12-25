@@ -3,16 +3,28 @@
   "cases": [
     {
       "name": "A session run the day after, on a day with no session, counts that run",
-      "how": "Thursday's 3080 s threshold has no run on its day; Friday has no running session and a run of 3400 s moving, 10% over, within 25%. Saturday's long run has no run on its day or beside it that is free.",
+      "how": "Thursday's 3080 s threshold has no run on its day; Friday has no running session and a run of 3400 s, 10% over, within 25%. Saturday's long run has no run on its day or beside it that is free.",
       "sessions": [
         { "id": "thu-tempo", "date": "2027-02-11", "kind": "threshold", "title": "Threshold", "description": "", "planned_duration_s": 3080, "steps": [] },
         { "id": "sat-long", "date": "2027-02-13", "kind": "long", "title": "Long run", "description": "", "planned_duration_s": 6320, "steps": [] }
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9400, "moving_time_s": 3400 }
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9400, "session_time_s": 3400 }
       ],
       "counted": { "thu-tempo": ["fri"], "sat-long": [] }
+    },
+    {
+      "name": "An interval session run late counts its run by the time that includes the recorded rests",
+      "how": "Thursday's intervals plan 2580 s, their standing rests included. Friday's run took 2520 s, 2% under; its moving time of 1800 s, 30% under, leaves the rests out and is not the time compared.",
+      "sessions": [
+        { "id": "thu-reps", "date": "2027-02-11", "kind": "intervals", "title": "Intervals", "description": "", "planned_duration_s": 2580, "steps": [] }
+      ],
+      "outcomes": [],
+      "runs": [
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 6500, "moving_time_s": 1800, "session_time_s": 2520 }
+      ],
+      "counted": { "thu-reps": ["fri"] }
     },
     {
       "name": "A session run late keeps its run though the next session's length is nearer",
@@ -23,7 +35,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 }
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3100 }
       ],
       "counted": { "thu-tempo": ["fri"], "sat-easy": [] }
     },
@@ -36,7 +48,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3300 }
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3300 }
       ],
       "counted": { "wed-rest": [], "thu-easy": ["wed"] }
     },
@@ -48,7 +60,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 6500, "moving_time_s": 2400 }
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 6500, "session_time_s": 2400 }
       ],
       "counted": { "thu-long": [] }
     },
@@ -61,7 +73,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 }
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3100 }
       ],
       "counted": { "thu-tempo": [], "fri-easy": ["fri"] }
     },
@@ -73,7 +85,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "sat", "start_time_utc": "2027-02-13T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3080 }
+        { "activity_id": "sat", "start_time_utc": "2027-02-13T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3080 }
       ],
       "counted": { "thu-tempo": [] }
     },
@@ -85,7 +97,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 9000 }
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "session_time_s": 9000 }
       ],
       "counted": { "thu-easy": ["fri"] }
     },
@@ -97,7 +109,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 3000 }
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "session_time_s": 3000 }
       ],
       "counted": { "thu-easy": [] }
     },
@@ -110,7 +122,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 11000, "moving_time_s": 4000 }
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 11000, "session_time_s": 4000 }
       ],
       "counted": { "tue-easy": [], "thu-long": ["wed"] }
     },
@@ -123,7 +135,7 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 3000 }
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "session_time_s": 3000 }
       ],
       "counted": { "tue-easy": ["wed"], "thu-easy": [] }
     },
@@ -135,8 +147,8 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 },
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9400, "moving_time_s": 3400 }
+        { "activity_id": "wed", "start_time_utc": "2027-02-10T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3100 },
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9400, "session_time_s": 3400 }
       ],
       "counted": { "thu-tempo": ["fri"] }
     },
@@ -148,8 +160,8 @@
       ],
       "outcomes": [],
       "runs": [
-        { "activity_id": "fri-am", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 10000, "moving_time_s": 3600 },
-        { "activity_id": "fri-pm", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3200 }
+        { "activity_id": "fri-am", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 10000, "session_time_s": 3600 },
+        { "activity_id": "fri-pm", "start_time_utc": "2027-02-12T17:30:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3200 }
       ],
       "counted": { "thu-tempo": ["fri-pm"] }
     },
@@ -166,8 +178,8 @@
         { "session_id": "thu-tempo", "verdict": "replaced", "activity_ids": ["fri"], "note": "" }
       ],
       "runs": [
-        { "activity_id": "mon", "start_time_utc": "2027-02-08T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "moving_time_s": 3000 },
-        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "moving_time_s": 3100 }
+        { "activity_id": "mon", "start_time_utc": "2027-02-08T07:00:00Z", "utc_offset_s": 3600, "distance_m": 8500, "session_time_s": 3000 },
+        { "activity_id": "fri", "start_time_utc": "2027-02-12T07:00:00Z", "utc_offset_s": 3600, "distance_m": 9000, "session_time_s": 3100 }
       ],
       "counted": { "tue-easy": [], "thu-tempo": ["fri"], "sat-easy": [] }
     }

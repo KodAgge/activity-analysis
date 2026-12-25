@@ -1,17 +1,19 @@
 """Training load: each day's TRIMP, smoothed into fitness, fatigue and form.
 
-A run's TRIMP comes from ``trimp.run_trimp``. The daily series sums it per
-local day and carries two exponentially weighted averages of it, the 42 day
-``ctl`` (fitness) and the 7 day ``atl`` (fatigue), with ``form`` their
-difference. A day with no run is a zero, so both decay across rest. Running
-distance rides beside them, because TRIMP measures the heart and not the
-legs. The weekly series means the daily values over each week, which removes
-the sawtooth a few runs a week cut into ``atl`` and ``form``.
+A session's TRIMP, a run's or other cardio's, comes from ``trimp.run_trimp``.
+The daily series sums it per local day, keeps the runs' part beside the sum
+because a training plan plans running alone, and carries two exponentially
+weighted averages of it, the 42 day ``ctl`` (fitness) and the 7 day ``atl``
+(fatigue), with ``form`` their difference. A day with neither is a zero, so
+both decay across rest. Running distance rides beside them, because TRIMP
+measures the heart and not the legs. The weekly series means the daily values
+over each week, which removes the sawtooth a few runs a week cut into ``atl``
+and ``form``.
 
 The stored series ends at the last loaded day. ``decay_to`` carries it on to
 a given day with no training, as the closed form of the last day's values,
 for the API and the plan context to append; every day it gives assumes no
-training, so it understates fatigue when a run since has not been loaded.
+training, so it understates fatigue when a session since has not been loaded.
 
 The heart-rate histogram keeps seconds at each whole bpm so that the
 estimated zones can be recomputed under different boundaries without reading
@@ -37,14 +39,22 @@ from activity_analysis.models import (
 ATL_TAU_DAYS = 7.0
 CTL_TAU_DAYS = 42.0
 
+#: The weekly columns the daily series gives. ``trimp_estimated`` is summed
+#: from the runs instead, by ``weekly_estimated``.
+_WEEK_COLUMNS = [
+    f.name
+    for f in TRAINING_LOAD_WEEKLY_SCHEMA
+    if f.name not in ("trimp_estimated", "analysis_version")
+]
+
 
 def hr_histogram(grid: pd.DataFrame) -> pd.DataFrame:
-    """Seconds at each whole bpm. Paused and heart-rate-less seconds are excluded.
+    """Seconds at each whole bpm, over every second with a heart rate.
 
-    This is the same exclusion ``zone_time`` makes. Each grid row is one second.
+    The seconds ``zone_time`` counts. Each grid row is one second.
     """
     hr = grid["hr_bpm"].to_numpy(dtype=np.float64)
-    usable = ~np.isnan(hr) & ~grid["paused"].to_numpy(dtype=bool)
+    usable = ~np.isnan(hr)
     rounded = np.rint(hr[usable]).astype(np.int16)
     values, counts = np.unique(rounded, return_counts=True)
     return pd.DataFrame({"hr_bpm": values.astype(np.int16), "seconds_s": counts.astype(np.float64)})
@@ -73,29 +83,35 @@ def carry_on(ctl: float, atl: float, trimp: np.ndarray) -> tuple[np.ndarray, np.
     return _ewma(trimp, CTL_TAU_DAYS, ctl), _ewma(trimp, ATL_TAU_DAYS, atl)
 
 
-def daily_series(runs: pd.DataFrame) -> pd.DataFrame:
-    """One row per day from the first run's day to the last's.
+def daily_series(sessions: pd.DataFrame) -> pd.DataFrame:
+    """One row per day from the first session's day to the last's.
 
-    ``runs`` has ``local_date``, ``trimp`` (nullable) and ``distance_m``. A null
-    TRIMP counts nothing but the run's distance still counts. ``ctl`` and
-    ``atl`` are the 42 and 7 day averages of the day's TRIMP, ``form`` is
-    ``ctl - atl`` and ``distance_7d_m`` sums the 7 days ending that day.
+    ``sessions`` are the runs and the other cardio, with ``local_date``,
+    ``trimp`` (nullable), ``trimp_running``, the same for a run and 0 for other
+    cardio, and ``distance_m``, 0 for other cardio. A null TRIMP counts nothing
+    but the run's distance still counts. ``ctl`` and ``atl`` are the 42 and 7
+    day averages of the day's whole TRIMP, ``form`` is ``ctl - atl`` and
+    ``distance_7d_m`` sums the 7 days ending that day.
     """
     columns = [f.name for f in TRAINING_SERIES_SCHEMA if f.name != "analysis_version"]
-    if runs.empty:
+    if sessions.empty:
         return empty_frame(TRAINING_SERIES_SCHEMA)[columns]
-    dates = pd.to_datetime(runs["local_date"])
+    dates = pd.to_datetime(sessions["local_date"])
     days = pd.date_range(dates.min(), dates.max(), freq="D")
-    trimp = runs["trimp"].astype("float64").groupby(dates).sum().reindex(days, fill_value=0.0)
-    distance = (
-        runs["distance_m"].astype("float64").groupby(dates).sum().reindex(days, fill_value=0.0)
-    )
+
+    def per_day(column: str) -> pd.Series:
+        values = sessions[column].astype("float64")
+        return values.groupby(dates).sum().reindex(days, fill_value=0.0)
+
+    trimp = per_day("trimp")
+    distance = per_day("distance_m")
     ctl = _ewma(trimp.to_numpy(), CTL_TAU_DAYS)
     atl = _ewma(trimp.to_numpy(), ATL_TAU_DAYS)
     return pd.DataFrame(
         {
             "local_date": [d.date() for d in days],
             "trimp": trimp.to_numpy(),
+            "trimp_running": per_day("trimp_running").to_numpy(),
             "ctl": ctl,
             "atl": atl,
             "form": ctl - atl,
@@ -108,15 +124,15 @@ def daily_series(runs: pd.DataFrame) -> pd.DataFrame:
 
 def weekly_series(daily: pd.DataFrame) -> pd.DataFrame:
     """One row per ISO week of the daily series, with the means over its days."""
-    columns = [f.name for f in TRAINING_LOAD_WEEKLY_SCHEMA if f.name != "analysis_version"]
     if daily.empty:
-        return empty_frame(TRAINING_LOAD_WEEKLY_SCHEMA)[columns]
+        return empty_frame(TRAINING_LOAD_WEEKLY_SCHEMA)[_WEEK_COLUMNS]
     weeks = daily["local_date"].map(week_start)
     grouped = daily.groupby(weeks)
     out = pd.DataFrame(
         {
             "days": grouped.size().astype("int32"),
             "trimp": grouped["trimp"].sum(),
+            "trimp_running": grouped["trimp_running"].sum(),
             "ctl_mean": grouped["ctl"].mean(),
             "atl_mean": grouped["atl"].mean(),
             "form_mean": grouped["form"].mean(),
@@ -124,7 +140,16 @@ def weekly_series(daily: pd.DataFrame) -> pd.DataFrame:
         }
     )
     out.index.name = "week_start"
-    return out.reset_index()[columns]
+    return out.reset_index()[_WEEK_COLUMNS]
+
+
+def weekly_estimated(runs: pd.DataFrame) -> pd.Series:
+    """The TRIMP counted at an estimated heart rate per ISO week, by its Monday.
+
+    ``runs`` has ``local_date`` and ``trimp_estimated``, null on a run without
+    a TRIMP, which adds nothing.
+    """
+    return runs["trimp_estimated"].groupby(runs["local_date"].map(week_start)).sum()
 
 
 #: How many stored days before the last one the decay reads: the 7-day
@@ -136,7 +161,7 @@ DECAY_TAIL_DAYS = 6
 class Decayed:
     """The days after the stored series' last day, assuming no training on them.
 
-    ``days`` has the daily series' columns. ``weeks`` has the weekly series'
+    ``days`` has the daily series' columns. ``weeks`` has ``weekly_series``'s
     columns plus ``decayed_days``, for every week holding a decayed day: the
     last stored day's week, its means taken again over its stored and its
     decayed days, and every week after it.
@@ -172,15 +197,11 @@ def decay_to(tail: pd.DataFrame, through: date) -> Decayed:
     ``docs/reference/math/threshold-and-load.md`` has why.
     """
     day_columns = [f.name for f in TRAINING_SERIES_SCHEMA if f.name != "analysis_version"]
-    week_columns = [
-        *(f.name for f in TRAINING_LOAD_WEEKLY_SCHEMA if f.name != "analysis_version"),
-        "decayed_days",
-    ]
     empty = Decayed(
         days=empty_frame(TRAINING_SERIES_SCHEMA)[day_columns],
-        weeks=empty_frame(TRAINING_LOAD_WEEKLY_SCHEMA)
-        .drop(columns="analysis_version")
-        .assign(decayed_days=pd.Series(dtype="int32")),
+        weeks=empty_frame(TRAINING_LOAD_WEEKLY_SCHEMA)[_WEEK_COLUMNS].assign(
+            decayed_days=pd.Series(dtype="int32")
+        ),
     )
     if tail.empty:
         return empty
@@ -205,6 +226,7 @@ def decay_to(tail: pd.DataFrame, through: date) -> Decayed:
         {
             "local_date": dates,
             "trimp": np.zeros(count),
+            "trimp_running": np.zeros(count),
             "ctl": ctl,
             "atl": atl,
             "form": ctl - atl,
@@ -220,13 +242,13 @@ def decay_to(tail: pd.DataFrame, through: date) -> Decayed:
     weeks = weekly_series(pd.concat([stored_week[day_columns], days], ignore_index=True))
     decayed_per_week = pd.Series([week_start(d) for d in dates]).value_counts()
     weeks["decayed_days"] = weeks["week_start"].map(decayed_per_week).astype("int32")
-    return Decayed(days=days, weeks=weeks[week_columns])
+    return Decayed(days=days, weeks=weeks)
 
 
 def decay_warning(measured_through: date) -> str:
     """The plain warning every consumer of a decayed day passes on."""
     return (
-        f"The days after {measured_through.isoformat()}, the last loaded run's day, "
-        "assume no training: fitness, fatigue and form decay through them, and fatigue "
-        "is understated if a run since then has not been loaded."
+        f"The days after {measured_through.isoformat()}, the day of the last loaded run or "
+        "other cardio, assume no training: fitness, fatigue and form decay through them, "
+        "and fatigue is understated if a session since then has not been loaded."
     )

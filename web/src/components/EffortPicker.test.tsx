@@ -80,7 +80,7 @@ describe('EffortPicker', () => {
     expect(value(3)).toBeDisabled()
 
     answer(jsonResult(effort(6, 'heavy legs')))
-    expect(await screen.findByRole('status')).toHaveTextContent('Saved')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'))
     expect(client.getQueryData(['/api/efforts'])).toEqual({ items: [effort(6, 'heavy legs')] })
     // Marked stale, so whatever shows the efforts reads them again from the server.
     await waitFor(() => expect(client.getQueryState(['/api/efforts'])?.isInvalidated).toBe(true))

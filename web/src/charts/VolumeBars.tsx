@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import uPlot from 'uplot'
-import { distance, duration, shortCalendarDate, shortCalendarMonth } from '../format'
+import { distance, duration, shortCalendarMonth } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { fillBarPath } from './barPath'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
 import { UPlot } from './UPlot'
 import {
   barGeometry,
@@ -16,6 +16,7 @@ import {
   volumeScale,
   type VolumeBucket,
 } from './volumeBarsMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './VolumeBars.module.css'
 
 export interface VolumePeriod {
@@ -25,7 +26,7 @@ export interface VolumePeriod {
   moving_time_s: number
 }
 
-export type VolumeMetric = 'distance' | 'moving_time' | 'runs'
+export type VolumeMetric = 'distance' | 'runs'
 
 export interface VolumeBarsProps {
   /**
@@ -52,26 +53,6 @@ export interface VolumeBarsProps {
    */
   markEmpty?: boolean
   /**
-   * How the x axis labels a tick. `dayMonth` (the default) is `4 Aug`,
-   * which is right for the twelve-week chart, where every tick is inside
-   * one or two months and the year is never in doubt.
-   *
-   * `monthYear` is `Aug 2026`, for the full-history strip: 148 weekly bars
-   * of bare day and month repeat the same twelve names over three years
-   * without saying which year one of them is. It is opt-in rather than
-   * chosen from `bucket`, because both charts are weekly and it is the
-   * span rather than the bucket that decides which form reads.
-   */
-  axisLabel?: 'dayMonth' | 'monthYear'
-  /**
-   * Draw at the strip height rather than the full chart height. For a
-   * series long enough that the bars are a texture rather than twelve
-   * individually readable quantities - the Overview's full history is 148
-   * weeks - where the same height as the hero chart claims the same
-   * importance.
-   */
-  compact?: boolean
-  /**
    * Draw a trailing average of the metric as a line over the bars: the mean
    * of each period and the `window - 1` before it, up to `lastIndex`, the
    * last period the store knows about. See `trailingMean` and
@@ -84,8 +65,6 @@ function metricValue(period: VolumePeriod, metric: VolumeMetric): number {
   switch (metric) {
     case 'distance':
       return period.distance_m
-    case 'moving_time':
-      return period.moving_time_s
     case 'runs':
       return period.runs
   }
@@ -95,8 +74,6 @@ function formatMetricTick(value: number, metric: VolumeMetric): string {
   switch (metric) {
     case 'distance':
       return distance(value, 0)
-    case 'moving_time':
-      return duration(value)
     case 'runs':
       return String(Math.round(value))
   }
@@ -109,9 +86,7 @@ function formatMetricTick(value: number, metric: VolumeMetric): string {
 function formatMetricAverage(value: number, metric: VolumeMetric): string {
   switch (metric) {
     case 'distance':
-      return distance(value)
-    case 'moving_time':
-      return duration(value)
+      return distance(value, 1)
     case 'runs':
       return value.toFixed(1)
   }
@@ -119,7 +94,6 @@ function formatMetricAverage(value: number, metric: VolumeMetric): string {
 
 const METRIC_LABEL: Record<VolumeMetric, string> = {
   distance: 'Distance',
-  moving_time: 'Moving time',
   runs: 'Runs',
 }
 
@@ -147,7 +121,7 @@ const BAR_MIN_HEIGHT_PX = 2
 const BAR_RADIUS_FACTOR = 0.18
 
 /**
- * The trend line, in CSS pixels. The halo is the page colour drawn under
+ * The trend line, in CSS pixels. The halo is the ground's colour drawn under
  * it, so where the line crosses a bar it reads as one line passing in front
  * rather than as ink merging into the bar's edge.
  */
@@ -158,17 +132,17 @@ const TREND_HALO_PX = 5
 const RULE_WIDTH_PX = 1
 
 /**
- * The panel's height in CSS pixels, full and `compact`: `--chart-height`
- * (11rem) and `--chart-strip` (7rem) in `theme/tokens.css` at the 16px root,
- * which are what size the box around the canvas.
+ * The panel's height in CSS pixels: `--chart-small` (7rem) in
+ * `theme/tokens.css` at the 16px root, which is what sizes the box around
+ * the canvas.
  *
- * These must agree with those tokens, for the reason `CHART_HEIGHT_PX` in
- * `TrendChart.tsx` gives: the box's height is imposed from outside and never
- * content-sized, and the ResizeObserver only corrects a mismatch after the
- * first paint, so a canvas constructed at any other height draws one frame
- * at the wrong size. `VolumeBars.test.tsx` pins both to the tokens file.
+ * It must agree with that token, for the reason `UPlot.tsx` gives: the
+ * box's height is imposed from outside and never content-sized, and the
+ * ResizeObserver only corrects a mismatch after the first paint, so a canvas
+ * constructed at any other height draws one frame at the wrong size.
+ * `VolumeBars.test.tsx` pins it to the tokens file.
  */
-const VOLUME_BARS_HEIGHT_PX = { full: 176, compact: 112 } as const
+const VOLUME_BARS_HEIGHT_PX = CHART_HEIGHT_PX.small
 
 /**
  * uPlot draws its axis labels on a canvas, so it needs a CSS font string
@@ -184,7 +158,7 @@ const AXIS_LABEL_HALF_PX = 8
 
 /**
  * The right-hand label column, so the ladder's own right edge lands on the
- * page's right gutter rather than short of it. Measured on a 412px render
+ * card's right text edge rather than short of it. Measured on a 412px render
  * at 3x: the widest tick this chart emits, "60 km", is 90 device px and
  * the axis gap another 18, so 36 CSS px is what the labels need and 40 is
  * that with a step of slack for a three-digit kilometre. Mirrored as
@@ -193,7 +167,7 @@ const AXIS_LABEL_HALF_PX = 8
  */
 const Y_AXIS_SIZE_PX = 40
 
-/** Room for one line of month-and-day labels under the plot. */
+/** Room for one line of month-and-year labels under the plot. */
 const X_AXIS_SIZE_PX = 22
 
 /** At most this many x-axis labels, however long the series. See
@@ -243,8 +217,6 @@ export function VolumeBars({
   metric,
   bucket,
   markEmpty = false,
-  axisLabel = 'dayMonth',
-  compact = false,
   trend,
 }: VolumeBarsProps) {
   const [hover, setHover] = useState<HoverState | null>(null)
@@ -271,10 +243,10 @@ export function VolumeBars({
     [periods, metric, trendWindow, trendLastIndex],
   )
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     const ink = cssVar('--ink')
-    const page = cssVar('--page')
     const grid = cssVar('--chart-rule')
     const accent = cssVar('--accent')
     const seriesColor = cssVar('--series-1')
@@ -285,12 +257,12 @@ export function VolumeBars({
 
     return {
       width: 600,
-      height: compact ? VOLUME_BARS_HEIGHT_PX.compact : VOLUME_BARS_HEIGHT_PX.full,
+      height: VOLUME_BARS_HEIGHT_PX,
       // Left is zero on purpose: the plot's left edge is then the chart
-      // element's left edge, which is the page gutter, which is where the
+      // element's left edge, which is the card's text edge, which is where the
       // title and every stat above it start. The y axis takes its room on
       // the *right* instead (see below), so the one thing inset from the
-      // page gutter is the label column, exactly as the reference has it.
+      // card's text edge is the label column, exactly as the reference has it.
       // Top is the half-height of a y-axis label, so the topmost rule's
       // label is not sliced by the canvas edge.
       padding: [AXIS_LABEL_HALF_PX, 0, 0, 0],
@@ -341,17 +313,16 @@ export function VolumeBars({
           values: (_u, splits) =>
             splits.map((s) => {
               const period = periods[Math.round(s)]
-              if (period === undefined) return ''
-              return axisLabel === 'monthYear'
-                ? shortCalendarMonth(period.period_start)
-                : shortCalendarDate(period.period_start)
+              // Month and year: 148 weekly bars of bare day and month repeat
+              // the same twelve names without saying which year one of them is.
+              return period === undefined ? '' : shortCalendarMonth(period.period_start)
             }),
         },
         {
           // Side 1 is the right-hand edge. The reference puts its "40 km /
           // 20 km / 0 km" ladder outside the plot on the right, where the
-          // labels' own right edge is the page's right gutter - so both
-          // page edges are honoured and neither the plot nor the text is
+          // labels' own right edge is the card's right text edge - so both
+          // card edges are honoured and neither the plot nor the text is
           // inset from one of them.
           side: 1,
           stroke: inkDim,
@@ -360,7 +331,7 @@ export function VolumeBars({
           // `align: 2` right-aligns the tick text and `alignTo: 2` measures
           // it from the *outer* edge of the axis column rather than from
           // the plot bound, so with a zero gap the three labels' right
-          // edges stack on the page gutter and "0", "20" and "40" line up
+          // edges stack on the card's text edge and "0", "20" and "40" line up
           // on their units. Left-aligned they staggered, because "0 km" is
           // narrower than "40 km".
           align: 2,
@@ -465,7 +436,7 @@ export function VolumeBars({
               })
               ctx.lineJoin = 'round'
               ctx.lineCap = 'round'
-              ctx.strokeStyle = page
+              ctx.strokeStyle = cssVar('--surface', u.root)
               ctx.lineWidth = TREND_HALO_PX * ratio
               ctx.stroke()
               ctx.strokeStyle = ink
@@ -509,7 +480,7 @@ export function VolumeBars({
     // lifetime, so it is not a dependency: including it would not change
     // when this memo recomputes, and `options` identity is the recreation
     // key for the whole chart (see UPlot.tsx).
-  }, [periods, metric, markEmpty, axisLabel, compact, trendValues])
+  }, [cssVar, periods, metric, markEmpty, trendValues])
 
   const hoveredPeriod = hover === null ? undefined : periods[hover.index]
   const hoveredTrend = hover === null || trendValues === null ? null : (trendValues[hover.index] ?? null)
@@ -529,7 +500,7 @@ export function VolumeBars({
   }, [hoveredPeriod])
 
   return (
-    <div className={compact ? `${styles.chart} ${styles.compact}` : styles.chart}>
+    <div className={styles.chart}>
       <UPlot data={data} options={options} />
       {hover !== null && hoveredPeriod !== undefined && (
         <div
@@ -554,8 +525,7 @@ export function VolumeBars({
           // browser suite used to locate it by its "moving" line, which
           // only renders for a period that had runs - so the clamp
           // assertion, which hovers the *last* bar, silently found nothing
-          // whenever that bar was a week off. Two of the current twelve
-          // are.
+          // whenever that bar was a week off.
           data-testid="volume-readout"
         >
           <p className={styles.readoutWhen}>{bucketHeading(bucket, hoveredPeriod.period_start)}</p>
@@ -564,20 +534,20 @@ export function VolumeBars({
           ) : (
             <>
               <p className={styles.readoutRow}>
-                <span className="mono">{distance(hoveredPeriod.distance_m)}</span>
+                <span className="figures">{distance(hoveredPeriod.distance_m, 1)}</span>
               </p>
               <p className={styles.readoutRow}>
-                <span className="mono">{duration(hoveredPeriod.moving_time_s)}</span> moving
+                <span className="figures">{duration(hoveredPeriod.moving_time_s)}</span> moving
               </p>
               <p className={styles.readoutRow}>
-                <span className="mono">{hoveredPeriod.runs}</span>{' '}
+                <span className="figures">{hoveredPeriod.runs}</span>{' '}
                 {hoveredPeriod.runs === 1 ? 'run' : 'runs'}
               </p>
             </>
           )}
           {hoveredTrend !== null && trendWindow !== undefined && (
             <p className={styles.readoutRow}>
-              <span className="mono">{formatMetricAverage(hoveredTrend, metric)}</span>{' '}
+              <span className="figures">{formatMetricAverage(hoveredTrend, metric)}</span>{' '}
               {trendWindow}-{bucket} average
             </p>
           )}

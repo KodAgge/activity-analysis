@@ -1,19 +1,52 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { components } from '../api/schema'
+import type { ProgressionScatterProps } from '../charts/ProgressionScatter'
 import { NO_VALUE } from '../format'
+import { DESKTOP_OR_PRINT_QUERY } from './useMediaQuery'
 import { Records } from './Records'
 import { errorResult, jsonResult } from '../testFixtures'
+import { explanationOf } from '../testAbout'
 
 type Record_ = components['schemas']['Record']
 type RouteSummary = components['schemas']['RouteSummary']
 type Athlete = components['schemas']['Athlete']
 type SeasonBest = components['schemas']['SeasonBest']
+type Progression = components['schemas']['Progression']
+type ProgressionPoint = components['schemas']['ProgressionPoint']
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }))
+const { getMock, scatterCalls } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  scatterCalls: [] as ProgressionScatterProps[],
+}))
 vi.mock('../api/client', () => ({ api: { GET: getMock } }))
+
+/** Stubbed, so this file checks what the page hands the chart; `ProgressionScatter.test.tsx` checks how it is drawn. */
+vi.mock('../charts/ProgressionScatter', () => ({
+  ProgressionScatter: (props: ProgressionScatterProps) => {
+    scatterCalls.push(props)
+    return <div role="img" aria-label={props.ariaLabel} />
+  },
+  ProgressionMark: () => <span />,
+}))
+
+/** The props of the chart's last render, narrowed to the distance kind this page draws. */
+function lastScatter(): Exclude<ProgressionScatterProps, { kind: 'route' }> {
+  const call = scatterCalls.at(-1)
+  if (call === undefined || call.kind === 'route') throw new Error('no distance was drawn')
+  return call
+}
+
+/** The page at desktop width, where the open distance has a card of its own. */
+function atDesktopWidth(): void {
+  const real = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...real(query),
+    matches: query === DESKTOP_OR_PRINT_QUERY,
+  }))
+}
 
 /** The `/api/records` shape, with synthetic values: an even 5:00/km 5 km. */
 function recordFixture(overrides: Partial<Record_> = {}): Record_ {
@@ -22,11 +55,11 @@ function recordFixture(overrides: Partial<Record_> = {}): Record_ {
     distance_m: 5000,
     elapsed_time_s: 1500,
     avg_hr_bpm: 160.0,
-    effort_count: 155,
     activity_id: 'fastest',
     start_time_utc: '2025-10-12T16:00:00Z',
     utc_offset_s: 7200,
     name: 'Run',
+    is_uncorrected_track: false,
     age_grade: null,
     ...overrides,
   }
@@ -67,21 +100,83 @@ function seasonFixture(overrides: Partial<SeasonBest> = {}): SeasonBest {
     distance_m: 5000,
     elapsed_time_s: 1500,
     avg_hr_bpm: 160.0,
-    effort_count: 64,
     is_record: false,
     activity_id: 'season-best',
     start_time_utc: '2025-10-12T16:00:00Z',
     utc_offset_s: 7200,
     name: 'Run',
+    is_uncorrected_track: false,
     age_grade: null,
     ...overrides,
   }
 }
 
+function point(overrides: Partial<ProgressionPoint> = {}): ProgressionPoint {
+  return {
+    activity_id: 'fastest',
+    start_time_utc: '2025-10-12T16:00:00Z',
+    utc_offset_s: 7200,
+    name: 'Run',
+    elapsed_time_s: 1500,
+    avg_hr_bpm: 160.0,
+    locality: 'Jönköping',
+    is_eligible: true,
+    is_record: true,
+    ineligible_reason: null,
+    contains_jump: false,
+    age_grade: null,
+    ...overrides,
+  }
+}
+
+/** `/api/progression/{distance_key}` for one distance, its counts taken from its points. */
+function progression(distanceKey: string, distanceM: number, items: ProgressionPoint[] = [point()]): Progression {
+  return {
+    distance_key: distanceKey,
+    distance_m: distanceM,
+    effort_count: items.length,
+    eligible_count: items.filter((p) => p.is_eligible).length,
+    record_count: items.filter((p) => p.is_record).length,
+    items,
+  }
+}
+
+const HISTORY = [
+  {
+    activity_id: 'fastest',
+    start_time_utc: '2025-10-12T16:00:00Z',
+    utc_offset_s: 7200,
+    best_efforts_vdot: 50,
+    best_efforts_s: 1500,
+    best_efforts_low_s: null,
+    best_efforts_high_s: null,
+    ordinary_runs_s: 1600,
+  },
+]
+
+/** The chart's two endpoints over whatever `mockRecords` answers: a distance not given is a 404. */
+function mockChart(progressions: Progression[], history: 'ok' | 'pending' | 'error' = 'ok'): void {
+  const others = getMock.getMockImplementation()
+  getMock.mockImplementation((path: string, init?: { params?: { path?: { distance_key?: string } } }) => {
+    if (path === '/api/progression/{distance_key}') {
+      const key = init?.params?.path?.distance_key ?? ''
+      const found = progressions.find((p) => p.distance_key === key)
+      return Promise.resolve(found === undefined ? errorResult(`no efforts at ${key}`) : jsonResult(found))
+    }
+    if (path === '/api/predictions/history') {
+      if (history === 'pending') return new Promise(() => undefined)
+      return Promise.resolve(
+        history === 'error' ? errorResult('the series is not built', 500) : jsonResult({ distance_m: 5000, points: HISTORY }),
+      )
+    }
+    return others?.(path) as unknown
+  })
+}
+
 /**
  * `/api/records` answers `items`; `/api/routes` answers `routes`, none by
  * default; `/api/athlete` is unmocked unless given; `/api/records/seasons`
- * answers `seasons`, none by default.
+ * answers `seasons`, none by default. Every distance has one effort to draw.
  */
 function mockRecords(
   items: Record_[],
@@ -89,7 +184,10 @@ function mockRecords(
   athlete?: Athlete,
   seasons: SeasonBest[] = [],
 ): void {
-  getMock.mockImplementation((path: string) => {
+  getMock.mockImplementation((path: string, init?: { params?: { path?: { distance_key?: string } } }) => {
+    if (path === '/api/progression/{distance_key}') {
+      return Promise.resolve(jsonResult(progression(init?.params?.path?.distance_key ?? '', 5000)))
+    }
     if (path === '/api/records') return Promise.resolve(jsonResult({ items }))
     if (path === '/api/records/seasons') return Promise.resolve(jsonResult({ items: seasons }))
     if (path === '/api/routes') return Promise.resolve(jsonResult(routes))
@@ -133,9 +231,37 @@ function renderRecords(initialPath = '/') {
 
 beforeEach(() => {
   getMock.mockReset()
+  scatterCalls.length = 0
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('Records', () => {
+  it('says which records are a track run at the watch\'s own distance, on both ladders', async () => {
+    mockRecords(
+      [recordFixture({ is_uncorrected_track: true }), recordFixture({ distance_key: '10k', distance_m: 10000 })],
+      [],
+      KNOWN_ATHLETE,
+      [seasonFixture({ is_uncorrected_track: true, is_record: true })],
+    )
+    renderRecords()
+
+    expect(await screen.findAllByTitle('Run on a track, at the distance the watch recorded')).toHaveLength(1)
+    expect(screen.getByText(/marks a time from a track run/)).toHaveTextContent('a saved lane counts after the next recompute')
+    fireEvent.click(await screen.findByRole('radio', { name: '2025' }))
+    expect(await screen.findByText('PR')).toBeInTheDocument()
+    expect(await findRow('5 km')).toHaveTextContent('Track, watch distance')
+  })
+
+  it('does not explain the mark where no record carries it', async () => {
+    mockRecords([recordFixture()], [], KNOWN_ATHLETE)
+    renderRecords()
+    await screen.findByText('Best efforts')
+    expect(screen.queryByText(/Track, watch distance/)).toBeNull()
+  })
+
   it("closes a graded record's meta with its age grade, and the band's name once it has one", async () => {
     mockRecords(
       [
@@ -158,8 +284,7 @@ describe('Records', () => {
     expect(await screen.findByText('Age grade 61.3%, local class')).toBeInTheDocument()
     expect(screen.getByText('Age grade 52.8%')).toBeInTheDocument()
     // 400 m is no column of the tables, so its row says nothing about it.
-    const rows = screen.getAllByRole('listitem')
-    expect(within(rows[2] as HTMLElement).queryByText(/Age grade/)).toBeNull()
+    expect(within(await findRow('400 m')).queryByText(/Age grade/)).toBeNull()
   })
 
   it('says what the age grades were read against and where it came from', async () => {
@@ -186,108 +311,28 @@ describe('Records', () => {
     expect(screen.getByText(/activity-analysis athlete --sex female\|male --birth-date YYYY-MM-DD/)).toBeInTheDocument()
   })
 
-  it('shows each distance with its own time, pace, heart rate and attempt count', async () => {
+  it('shows each distance with its own time, pace, day and heart rate', async () => {
     mockRecords([recordFixture()])
     renderRecords()
 
-    const row = await screen.findByRole('listitem')
     // 1500 s is 25:00, and 5000 m in that time is 5:00/km.
-    expect(within(row).getByText('25:00')).toBeInTheDocument()
-    expect(within(row).getByText('5:00/km')).toBeInTheDocument()
-    expect(within(row).getByText('160 bpm')).toBeInTheDocument()
-    // The count says what it counts: an unlabelled 155 beside a 160 bpm is
-    // two numbers the reader has to tell apart by guessing.
-    expect(within(row).getByText('best of 155')).toBeInTheDocument()
+    expect((await findRow('5 km')).textContent).toBe('5 km25:0012 Oct 2025160 bpm5:00/km')
   })
 
-  it('shows the metres behind each key, so `1mi` and `half` are not codes to know', async () => {
-    mockRecords([
-      recordFixture({ distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 450 }),
-      recordFixture({ distance_key: 'half', distance_m: 21097.5, elapsed_time_s: 7200 }),
-    ])
-    renderRecords()
-
-    await screen.findByText('1 mile')
-    expect(screen.getByText('Half marathon')).toBeInTheDocument()
-    expect(screen.getByText('1.61 km')).toBeInTheDocument()
-    expect(screen.getByText('21.10 km')).toBeInTheDocument()
-  })
-
-  it('leaves the metres off a row whose own label already states them', async () => {
-    // The first meta fragment is the most-scanned position in the second
-    // line, and on twelve of the nineteen keys in the real store it was the
-    // label again in another unit - "5 km" over "5.00 km", "400 m" over
-    // "0.40 km". The fact is kept where it is a fact and dropped where it is
-    // an echo; the row above pins the keeping.
-    mockRecords([
-      recordFixture({ distance_key: '5k', distance_m: 5000 }),
-      recordFixture({ distance_key: '400m', distance_m: 400, elapsed_time_s: 96 }),
-    ])
-    renderRecords()
-
-    await screen.findByText('5 km')
-    expect(screen.queryByText('5.00 km')).toBeNull()
-    expect(screen.getByText('400 m')).toBeInTheDocument()
-    expect(screen.queryByText('0.40 km')).toBeNull()
-    // Everything else in the line survives, and the run that is left starts
-    // with the date rather than with a leading separator.
-    const row = screen.getAllByRole('listitem')[0] as HTMLElement
-    expect(row.textContent).toBe('5 km25:0012 Oct 2025·160 bpm·best of 1555:00/km')
-  })
-
-  it('renders a distance key the label table does not list rather than dropping the row', async () => {
-    // Not hypothetical: the live derived store holds nineteen keys where
-    // `analysis/best_efforts.py` now defines nine, so ten of the rows on the
-    // real page go through `distanceKeyLabel`'s fallback. `25k` parses to
-    // "25 km", which states the distance, so the metres are the echo again;
-    // a key that parses to nothing keeps them, which is the shape that needs
-    // them most.
-    mockRecords([
-      recordFixture({ distance_key: '25k', distance_m: 25000, elapsed_time_s: 9000 }),
-      recordFixture({ distance_key: 'parkrun', distance_m: 5000, elapsed_time_s: 1500 }),
-    ])
-    renderRecords()
-
-    expect(await screen.findByText('25 km')).toBeInTheDocument()
-    expect(screen.queryByText('25.00 km')).toBeNull()
-    expect(screen.getByText('parkrun')).toBeInTheDocument()
-    expect(screen.getByText('5.00 km')).toBeInTheDocument()
-  })
-
-  it('renders the rows in the order the endpoint sent them, shortest distance first', async () => {
+  it('keeps the rows in the order the endpoint sent them, a key the label table does not list included', async () => {
     // The API orders by distance; this view must not re-sort by time, which
     // is a different sequence whenever an effort spans a long pause.
     mockRecords([
       recordFixture({ distance_key: '400m', distance_m: 400, elapsed_time_s: 2000 }),
       recordFixture({ distance_key: '5k', distance_m: 5000, elapsed_time_s: 1400 }),
+      recordFixture({ distance_key: 'parkrun', distance_m: 5000, elapsed_time_s: 1500 }),
       recordFixture({ distance_key: '10k', distance_m: 10000, elapsed_time_s: 3000 }),
     ])
+    atDesktopWidth()
     renderRecords()
 
-    await screen.findByText('400 m')
-    const rows = screen.getAllByRole('listitem')
-    const expected = ['400 m', '5 km', '10 km']
-    expect(rows).toHaveLength(expected.length)
-    expected.forEach((label, index) => {
-      const row = rows[index]
-      expect(row).toBeDefined()
-      expect(within(row as HTMLElement).getByText(label)).toBeInTheDocument()
-    })
-  })
-
-  it('makes the whole row the link to the activity that set it', async () => {
-    mockRecords([recordFixture({ activity_id: 'abc123abc123abc1' })])
-    renderRecords()
-
-    const link = await screen.findByRole('link')
-    expect(link).toHaveAttribute('href', '/activities/abc123abc123abc1')
-    // The row's own content is the link's accessible name, so every part of
-    // it reaches a screen reader through the one target a thumb aims at.
-    expect(link).toHaveTextContent('5 km')
-    expect(link).toHaveTextContent('25:00')
-    // Set on, in the athlete's own local wall clock: 16:00 UTC at +2 is the
-    // 12th locally as well as in UTC, and the day is what this row states.
-    expect(link).toHaveTextContent('12 Oct 2025')
+    await findRow('400 m')
+    expect(rowNames()).toEqual(['400 m', '5 km', 'parkrun', '10 km'])
   })
 
   it('flags a record whose activity recorded no offset rather than assuming home', async () => {
@@ -299,13 +344,11 @@ describe('Records', () => {
     expect(await screen.findByText('12 Oct 2025 UTC')).toBeInTheDocument()
   })
 
-  it('renders a null heart rate as the no-value glyph, never a zero', async () => {
+  it('leaves out a heart rate the run did not record', async () => {
     mockRecords([recordFixture({ avg_hr_bpm: null })])
     renderRecords()
 
-    const row = await screen.findByRole('listitem')
-    expect(within(row).queryByText('0 bpm')).toBeNull()
-    expect(within(row).getByText(NO_VALUE)).toBeInTheDocument()
+    expect((await findRow('5 km')).textContent).toBe('5 km25:0012 Oct 20255:00/km')
   })
 
   it('states the absence rather than drawing an empty list when there are no records', async () => {
@@ -315,39 +358,52 @@ describe('Records', () => {
     expect(await screen.findByText(/No records yet/i)).toBeInTheDocument()
     expect(screen.getByRole('note')).toBeInTheDocument()
     expect(screen.queryByRole('list')).toBeNull()
+
+    // A distance with efforts but none that count: its chart carries the rule.
+    cleanupAndRender('/?distance=10k')
+    const card = await findGroup('10 km over time')
+    expect(explanationOf('What counts, and why', card)).toHaveTextContent('Best efforts are elapsed time')
+    expect(screen.getByText(/No records yet/i)).toBeInTheDocument()
   })
 
   it('names the eligibility rule rather than leaving the numbers unexplained', async () => {
-    // On the real store the fastest 400 m effort takes under a third of the
-    // page's 400 m record, and a reader who found that out elsewhere
-    // deserves to know why rather than distrusting the page.
     mockRecords([recordFixture()])
     renderRecords()
 
-    await screen.findByText('5 km')
-    // The page names what the flag is defined on, an advance in the
-    // recorded distance, and names no cause. Examined on a real half
-    // marathon: the position advanced steadily through the flagged moment
-    // and the speed channel never moved, while the odometer gained nearly
-    // five times the speed channel's reading in one second. The rule is
-    // right; the old wording asserted a cause, and asserting the opposite
-    // would be the same mistake - see `views/Records.tsx`.
+    await findRow('5 km')
+    // The words name what the flag is defined on and no cause, which is open:
+    // see `EffortRules`.
     expect(screen.getByText(/jump in the recorded distance/i)).toBeInTheDocument()
     expect(screen.queryByText(/GPS jump/i)).toBeNull()
-    expect(screen.getByText(/Treadmill/i)).toBeInTheDocument()
+    expect(screen.getByText(/treadmill run does not count/i)).toBeInTheDocument()
     expect(screen.getByText(/span their pauses/i)).toBeInTheDocument()
   })
 
-  it('renders the failure as an alert when the request fails', async () => {
+  it('renders the failure as an alert, and draws no chart that could not be opened from it', async () => {
     getMock.mockResolvedValue(errorResult('DuckDB: file not found', 503))
+    atDesktopWidth()
     renderRecords()
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/file not found/)
+    expect(await screen.findByText(/^Could not load the records: .*file not found/)).toHaveAttribute('role', 'alert')
+    expect(screen.queryByRole('heading', { name: '5 km over time' })).toBeNull()
   })
 })
 
-/** The `<section>` a `RowList` band names, found by its `<h2>`. */
+/** The button that opens a distance, found by the label it starts with. */
+async function findRow(label: string): Promise<HTMLElement> {
+  await screen.findAllByText(label)
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('button[aria-expanded]'))
+  const found = rows.find((button) => button.firstChild?.textContent?.startsWith(label))
+  if (found === undefined) throw new Error(`no row for ${label}`)
+  return found
+}
+
+/** Every distance row's name, in the order drawn. */
+function rowNames(): (string | null | undefined)[] {
+  return Array.from(document.querySelectorAll('ol button[aria-expanded]'), (button) => button.firstChild?.textContent)
+}
+
+/** The card a title heads, found by its `<h2>`. */
 async function findGroup(title: string): Promise<HTMLElement> {
   const heading = await screen.findByRole('heading', { level: 2, name: title })
   const group = heading.closest('section')
@@ -355,12 +411,12 @@ async function findGroup(title: string): Promise<HTMLElement> {
   return group
 }
 
-describe('Records, the Routes section', () => {
+describe('Records, the routes', () => {
   it('lists each route by name with its run count, record pace and record date', async () => {
     mockRecords([recordFixture()], [routeFixture()])
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     const row = within(routes).getByRole('listitem')
     expect(within(row).getByText('Jönköping 7.5 km')).toBeInTheDocument()
     expect(within(row).getByText('27 runs')).toBeInTheDocument()
@@ -379,7 +435,7 @@ describe('Records, the Routes section', () => {
     )
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     expect(within(routes).getByText('8 Jun 2025')).toBeInTheDocument()
   })
 
@@ -387,15 +443,28 @@ describe('Records, the Routes section', () => {
     mockRecords([recordFixture()], [routeFixture({ record_utc_offset_s: null })])
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     expect(within(routes).getByText('7 Jun 2025 UTC')).toBeInTheDocument()
+  })
+
+  it('draws the first five routes and the rest on request', async () => {
+    mockRecords(
+      [recordFixture()],
+      Array.from({ length: 7 }, (_, i) => routeFixture({ route_id: String(i), name: `Route ${String(i)}` })),
+    )
+    renderRecords()
+
+    const routes = await findGroup('Routes, best pace')
+    expect(within(routes).getAllByRole('link')).toHaveLength(5)
+    fireEvent.click(within(routes).getByRole('button', { name: '2 more routes' }))
+    expect(within(routes).getAllByRole('link')).toHaveLength(7)
   })
 
   it('makes each route row the link to that route', async () => {
     mockRecords([recordFixture()], [routeFixture({ route_id: 'feedbeeffeedbeef' })])
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     const link = within(routes).getByRole('link')
     expect(link).toHaveAttribute('href', '/routes/feedbeeffeedbeef')
     expect(link).toHaveTextContent('Jönköping 7.5 km')
@@ -413,7 +482,7 @@ describe('Records, the Routes section', () => {
     )
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     const names = within(routes)
       .getAllByRole('listitem')
       .map((row) => row.querySelector('a')?.getAttribute('href'))
@@ -434,7 +503,7 @@ describe('Records, the Routes section', () => {
     )
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     const row = within(routes).getByRole('listitem')
     expect(within(row).getByText(NO_VALUE)).toBeInTheDocument()
     expect(within(row).queryByText(/UTC/)).toBeNull()
@@ -445,8 +514,8 @@ describe('Records, the Routes section', () => {
     mockRecords([recordFixture()], [])
     renderRecords()
 
-    await screen.findByText('5 km')
-    expect(screen.queryByRole('heading', { name: 'Routes' })).toBeNull()
+    await findRow('5 km')
+    expect(screen.queryByRole('heading', { name: 'Routes, best pace' })).toBeNull()
   })
 
   it('still lists the routes when there is no distance record', async () => {
@@ -455,7 +524,7 @@ describe('Records, the Routes section', () => {
     mockRecords([], [routeFixture()])
     renderRecords()
 
-    const routes = await findGroup('Routes')
+    const routes = await findGroup('Routes, best pace')
     expect(within(routes).getByText('Jönköping 7.5 km')).toBeInTheDocument()
     expect(screen.getByText(/No records yet/i)).toBeInTheDocument()
   })
@@ -468,17 +537,17 @@ describe('Records, the Routes section', () => {
     })
     renderRecords()
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/routes table missing/)
-    expect(screen.getByText('5 km')).toBeInTheDocument()
+    expect(await screen.findByText(/^Could not load the routes: .*routes table missing/)).toBeInTheDocument()
+    expect(await findRow('5 km')).toBeInTheDocument()
   })
 })
 
 describe('Records, the season bests', () => {
   /** The 2022 to 2024 history of one distance: 2023 slower than 2022, 2024 the record. */
   const MILE_SEASONS = [
-    seasonFixture({ year: 2024, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 420, is_record: true, activity_id: 'mile-2024', start_time_utc: '2024-05-04T08:00:00Z', effort_count: 30 }),
-    seasonFixture({ year: 2023, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 480, activity_id: 'mile-2023', start_time_utc: '2023-05-04T08:00:00Z', effort_count: 10 }),
-    seasonFixture({ year: 2022, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 450, activity_id: 'mile-2022', start_time_utc: '2022-05-04T08:00:00Z', effort_count: 1 }),
+    seasonFixture({ year: 2024, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 420, is_record: true, activity_id: 'mile-2024', start_time_utc: '2024-05-04T08:00:00Z' }),
+    seasonFixture({ year: 2023, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 480, activity_id: 'mile-2023', start_time_utc: '2023-05-04T08:00:00Z' }),
+    seasonFixture({ year: 2022, distance_key: '1mi', distance_m: 1609.344, elapsed_time_s: 450, activity_id: 'mile-2022', start_time_utc: '2022-05-04T08:00:00Z' }),
   ]
 
   it('offers All time and each year holding a season best, most recent first', async () => {
@@ -499,20 +568,19 @@ describe('Records, the season bests', () => {
     expect(screen.getByRole('heading', { name: 'Best efforts' })).toBeInTheDocument()
   })
 
-  it("shows the chosen year's best at each distance, with its own count, linking to its run", async () => {
+  it("shows the chosen year's best at each distance, linking to its run", async () => {
     mockRecords([recordFixture({ elapsed_time_s: 1380 })], [], undefined, [
-      seasonFixture({ year: 2025, elapsed_time_s: 1440, effort_count: 60, activity_id: 'five-2025' }),
-      seasonFixture({ year: 2024, elapsed_time_s: 1500, effort_count: 40, activity_id: 'five-2024' }),
+      seasonFixture({ year: 2025, elapsed_time_s: 1440, activity_id: 'five-2025' }),
+      seasonFixture({ year: 2024, elapsed_time_s: 1500, activity_id: 'five-2024' }),
     ])
     const { router } = renderRecords('/?year=2025')
 
+    const row = await findRow('5 km')
     const group = await findGroup('Season bests 2025')
-    const row = within(group).getByRole('listitem')
     // 1440 s is 24:00, against 2024's 25:00: a minute faster.
     expect(within(row).getByText('24:00')).toBeInTheDocument()
-    expect(within(row).getByText('best of 60')).toBeInTheDocument()
     expect(within(row).getByText('1:00 faster than 2024')).toBeInTheDocument()
-    expect(within(row).getByRole('link')).toHaveAttribute('href', '/activities/five-2025')
+    expect(within(group).getByRole('link', { name: 'See the run on 12 Oct 2025' })).toHaveAttribute('href', '/activities/five-2025')
     expect(screen.getByRole('radio', { name: '2025' })).toBeChecked()
     expect(screen.queryByRole('heading', { name: 'Best efforts' })).toBeNull()
     expect(router.state.location.search).toEqual({ year: 2025 })
@@ -522,6 +590,7 @@ describe('Records, the season bests', () => {
     mockRecords([recordFixture()], [], undefined, MILE_SEASONS)
     renderRecords('/?year=2023')
 
+    await findRow('1 mile')
     const group = await findGroup('Season bests 2023')
     // 480 s against 450 s: 30 s slower.
     expect(within(group).getByText('0:30 slower than 2022')).toBeInTheDocument()
@@ -532,9 +601,11 @@ describe('Records, the season bests', () => {
     mockRecords([recordFixture()], [], undefined, MILE_SEASONS)
     renderRecords('/?year=2024')
 
+    await findRow('1 mile')
     const group = await findGroup('Season bests 2024')
     expect(within(group).getByTitle('All-time record')).toHaveTextContent('PR')
     cleanupAndRender('/?year=2022')
+    await findRow('1 mile')
     const first = await findGroup('Season bests 2022')
     expect(within(first).queryByText(/than 20/)).toBeNull()
   })
@@ -545,18 +616,20 @@ describe('Records, the season bests', () => {
 
     fireEvent.click(await screen.findByRole('radio', { name: '2025' }))
     expect(await findGroup('Season bests 2025')).toBeInTheDocument()
-    expect(router.state.location.search).toEqual({ year: 2025 })
+    expect(router.state.location.search).toEqual({ year: 2025, distance: '5k' })
 
     fireEvent.click(screen.getByRole('radio', { name: 'All time' }))
     expect(await findGroup('Best efforts')).toBeInTheDocument()
-    expect(router.state.location.search).toEqual({})
+    expect(router.state.location.search).toEqual({ distance: '5k' })
   })
 
   it('states a year the store holds no season best in rather than drawing an empty list', async () => {
     mockRecords([recordFixture()], [], undefined, [seasonFixture({ year: 2025 })])
-    renderRecords('/?year=2019')
+    renderRecords('/?year=2019&distance=10k')
 
     expect(await screen.findByText('No season bests in 2019')).toBeInTheDocument()
+    const card = await findGroup('10 km over time')
+    expect(explanationOf('What counts, and why', card)).toHaveTextContent('Best efforts are elapsed time')
   })
 
   it('keeps the all-time ladder when the season bests fail, saying so', async () => {
@@ -568,7 +641,7 @@ describe('Records, the season bests', () => {
     renderRecords()
 
     expect(await screen.findByText(/Could not load the season bests: .*seasons broke/)).toBeInTheDocument()
-    expect(screen.getByText('25:00')).toBeInTheDocument()
+    expect(await findRow('5 km')).toHaveTextContent('25:00')
     expect(screen.queryByRole('group', { name: 'Period' })).toBeNull()
   })
 
@@ -583,32 +656,186 @@ describe('Records, the season bests', () => {
     expect(await screen.findByText(/Could not load the season bests: .*seasons broke/)).toBeInTheDocument()
     const group = await findGroup('Best efforts')
     expect(within(group).getByText('25:00')).toBeInTheDocument()
-    expect(screen.queryByText(/A season best is the fastest eligible effort/)).toBeNull()
+    expect(screen.queryByText(/A season best is the fastest effort that counts/)).toBeNull()
     expect(screen.queryByText('Loading the season bests…')).toBeNull()
   })
 
-  it('folds the eligibility rule, the season best and the age grade into one closed disclosure', async () => {
+  it('puts the eligibility rule, the season best and the age grade behind one mark', async () => {
     mockRecords([recordFixture()], [], KNOWN_ATHLETE, [seasonFixture({ year: 2025 })])
     renderRecords('/?year=2025')
 
-    const season = await screen.findByText(/A season best is the fastest eligible effort/)
-    const about = season.closest('details')
-    expect(about).not.toBeNull()
-    expect(about).not.toHaveAttribute('open')
-    expect(season).not.toBeVisible()
-    expect(about?.querySelector('summary')).toHaveTextContent('What counts, and why')
-    expect(screen.getByText(/Best efforts are elapsed time and span their pauses/).closest('details')).toBe(about)
-    expect((await screen.findByText(/Age grades compare a time/)).closest('details')).toBe(about)
+    await screen.findByText(/A season best is the fastest effort that counts/)
+    await screen.findByText(/Age grades compare a time/)
+    const about = explanationOf('What counts, and why')
+    expect(about).toHaveTextContent('A season best is the fastest effort that counts')
+    expect(about).toHaveTextContent('Best efforts are elapsed time and span their pauses')
+    expect(about).toHaveTextContent('Age grades compare a time')
   })
 
   it('explains what a season best is only while one is shown', async () => {
     mockRecords([recordFixture()], [], undefined, [seasonFixture({ year: 2025 })])
     renderRecords('/?year=2025')
 
-    expect(await screen.findByText(/A season best is the fastest eligible effort/)).toBeInTheDocument()
+    expect(await screen.findByText(/A season best is the fastest effort that counts/)).toBeInTheDocument()
     cleanupAndRender('/')
     await findGroup('Best efforts')
-    expect(screen.queryByText(/A season best is the fastest eligible effort/)).toBeNull()
+    expect(screen.queryByText(/A season best is the fastest effort that counts/)).toBeNull()
+  })
+})
+
+describe('Records, the open distance', () => {
+  const FIVE = recordFixture()
+  const HALF = recordFixture({ distance_key: 'half', distance_m: 21097.5, elapsed_time_s: 6300, activity_id: 'half-run' })
+  const TWO = recordFixture({ distance_key: '2k', distance_m: 2000, elapsed_time_s: 540 })
+
+  it('opens 5 km under its row, and another distance on a tap, keeping it in the URL', async () => {
+    mockRecords([FIVE, HALF])
+    mockChart([progression('5k', 5000), progression('half', 21097.5, [point({ activity_id: 'half-run' })])])
+    const { router } = renderRecords()
+
+    await screen.findByRole('img', { name: 'Every effort at 5 km over time' })
+    const five = await findRow('5 km')
+    expect(five).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById(five.getAttribute('aria-controls') ?? '')).toContainElement(screen.getByRole('img'))
+
+    fireEvent.click(await findRow('Half marathon'))
+    await screen.findByRole('img', { name: 'Every effort at Half marathon over time' })
+    expect(await findRow('5 km')).toHaveAttribute('aria-expanded', 'false')
+    expect(router.state.location.search).toEqual({ distance: 'half' })
+    expect(lastScatter().distanceM).toBe(21097.5)
+    // Its name does not say how far it is, as `5 km` does.
+    expect(screen.getByText(/Half marathon is 21\.10 km\./)).toBeInTheDocument()
+
+    // A second tap closes it, which a reload and the way back both keep.
+    fireEvent.click(await findRow('Half marathon'))
+    await waitFor(() => expect(screen.queryByRole('img')).toBeNull())
+    expect(router.state.location.search).toEqual({ distance: 'none' })
+    expect(screen.getByRole('button', { name: 'What counts, and why' })).toBeInTheDocument()
+
+    fireEvent.click(await findRow('5 km'))
+    await waitFor(() => expect(router.state.location.search).toEqual({ distance: '5k' }))
+  })
+
+  it('opens the shortest distance where no run has reached 5 km', async () => {
+    mockRecords([TWO])
+    mockChart([progression('2k', 2000)])
+    renderRecords()
+    expect(await screen.findByRole('img', { name: 'Every effort at 2 km over time' })).toBeInTheDocument()
+  })
+
+  it('keeps the open distance when the period changes', async () => {
+    mockRecords([TWO, FIVE], [], undefined, [seasonFixture({ distance_key: '2k', distance_m: 2000, elapsed_time_s: 540 })])
+    mockChart([progression('2k', 2000), progression('5k', 5000)])
+    // Open as the default, which the URL does not name.
+    const { router } = renderRecords()
+    await screen.findByRole('img', { name: 'Every effort at 5 km over time' })
+    fireEvent.click(await screen.findByRole('radio', { name: '2025' }))
+    await waitFor(() => expect(router.state.location.search).toEqual({ year: 2025, distance: '5k' }))
+    // 2025 holds no 5 km, so the ladder has no row to open it under.
+    expect(await findGroup('5 km over time')).toBeInTheDocument()
+    expect(await findRow('2 km')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('gives a desktop the chart in a card of its own, saying the best run it leads to', async () => {
+    mockRecords([FIVE, TWO])
+    mockChart([progression('5k', 5000)])
+    atDesktopWidth()
+    renderRecords()
+
+    const card = await findGroup('5 km over time')
+    expect(await within(card).findByRole('img')).toBeInTheDocument()
+    expect(within(card).getByText(/^25:00 on/)).toHaveTextContent('25:00 on 12 Oct 2025, 5:00/km')
+    expect(within(card).getByRole('link')).toHaveAttribute('href', '/activities/fastest')
+    // Every row is in sight, with nothing to unfold.
+    expect(rowNames()).toEqual(['5 km', '2 km'])
+    expect(screen.queryByRole('button', { name: /more distance/ })).toBeNull()
+  })
+
+  it('folds the distances few people race on a phone, unfolded where one of them is open', async () => {
+    mockRecords([TWO, FIVE])
+    mockChart([progression('5k', 5000), progression('2k', 2000)])
+    renderRecords()
+    const more = await screen.findByRole('button', { name: '1 more distance, 2 km' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    expect(await findRow('2 km')).not.toBeVisible()
+    fireEvent.click(more)
+    expect(await findRow('2 km')).toBeVisible()
+
+    cleanupAndRender('/?distance=2k')
+    expect(await screen.findByRole('button', { name: '1 more distance, 2 km' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('states a distance no run has covered in a card of its own, rather than drawing an empty chart', async () => {
+    mockRecords([FIVE])
+    mockChart([])
+    renderRecords('/?distance=marathon')
+    const card = await findGroup('Marathon over time')
+    expect(await within(card).findByRole('note')).toHaveTextContent('No efforts yet')
+    expect(screen.queryByRole('img')).toBeNull()
+    // The rule is by the chart's title alone, never by the ladder's too.
+    expect(screen.getAllByRole('button', { name: 'What counts, and why' })).toHaveLength(1)
+  })
+
+  it('hands the chart every effort, and counts those it draws none of', async () => {
+    const items = [
+      point({ activity_id: 'record' }),
+      // 30 s/km slower than the record to the second, so still drawn.
+      point({ activity_id: 'edge', elapsed_time_s: 1650, is_record: false }),
+      point({ activity_id: 'slow', elapsed_time_s: 1651, is_record: false }),
+      point({ activity_id: 'treadmill', elapsed_time_s: 1200, is_record: false, is_eligible: false, ineligible_reason: 'treadmill' }),
+    ]
+    mockRecords([FIVE])
+    mockChart([progression('5k', 5000, items)])
+    renderRecords()
+    await screen.findByRole('img')
+    expect(lastScatter().points).toEqual(items)
+    expect(lastScatter().ageGradeBands).toBe(true)
+    expect(explanationOf('What counts, and why')).toHaveTextContent(/^4 efforts, 3 count, 1 was a record\. 1 slow one is not drawn\./)
+  })
+
+  it('asks for the predicted times at the distance in metres and keys both lines', async () => {
+    mockRecords([FIVE])
+    mockChart([progression('5k', 5000)])
+    renderRecords()
+    await waitFor(() => expect(scatterCalls.at(-1)).toMatchObject({ predictions: HISTORY }))
+    expect(getMock).toHaveBeenCalledWith('/api/predictions/history', { params: { query: { distance_m: 5000 } } })
+    // This history carries no range, so the key promises none.
+    expect(screen.getByRole('list', { name: 'Predicted time' })).toHaveTextContent('Best-efforts prediction' + 'Ordinary runs')
+  })
+
+  it('draws and keys no predicted time under 1 km', async () => {
+    mockRecords([recordFixture({ distance_key: '400m', distance_m: 400, elapsed_time_s: 96 })])
+    mockChart([progression('400m', 400)])
+    renderRecords('/?distance=400m')
+    await screen.findByRole('img')
+    expect(lastScatter().predictions).toBeUndefined()
+    expect(screen.queryByRole('list', { name: 'Predicted time' })).toBeNull()
+    expect(getMock).not.toHaveBeenCalledWith('/api/predictions/history', expect.anything())
+  })
+
+  it.each([
+    ['pending', 'status', 'Loading the predicted times'],
+    ['error', 'alert', 'Could not load the predicted times'],
+  ] as const)('says the predicted times are %s while the efforts are drawn', async (history, role, text) => {
+    mockRecords([FIVE], [], KNOWN_ATHLETE)
+    mockChart([progression('5k', 5000)], history)
+    renderRecords()
+    await screen.findByRole('img')
+    expect(await screen.findByRole(role)).toHaveTextContent(text)
+  })
+
+  it('renders a failed chart as an alert under a ladder that still answers', async () => {
+    mockRecords([FIVE], [], KNOWN_ATHLETE)
+    getMock.mockImplementation(
+      ((others) => (path: string) =>
+        path === '/api/progression/{distance_key}' ? Promise.resolve(errorResult('store locked', 503)) : others?.(path))(
+        getMock.getMockImplementation(),
+      ),
+    )
+    renderRecords()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Could not load the efforts: .*store locked/)
+    expect(await findRow('5 km')).toHaveTextContent('25:00')
+    expect(screen.getByRole('button', { name: 'What counts, and why' })).toBeInTheDocument()
   })
 })
 

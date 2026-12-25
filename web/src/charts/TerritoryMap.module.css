@@ -13,10 +13,11 @@
 }
 
 /* MapLibre's own stylesheet gives this element `position: relative` and
-   `overflow: hidden`; it only has to fill the panel. */
+   `overflow: hidden`, and in a build it loads after this one; it only has
+   to fill the panel. */
 .canvas {
-  position: absolute;
-  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .pending {
@@ -157,7 +158,7 @@
   display: none;
 }
 
-/* The scale's label, haloed in the panel's own white as the basemap haloes
+/* The scale's label, haloed in `--raised` as the basemap haloes
    its names, so a place name under it does not run into it. */
 .wrap :global([data-testid='scale-bar']) > span:first-child {
   text-shadow:

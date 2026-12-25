@@ -8,12 +8,13 @@ import type { components } from '../api/schema'
 import { ProgressionMark, ProgressionScatter } from '../charts/ProgressionScatter'
 import { hasRoute } from '../charts/routeMath'
 import { Absent } from '../components/Absent'
-import { About } from '../components/About'
 import { BackControl } from '../components/BackControl'
+import { Checkbox } from '../components/Checkbox'
 import { RouteHero } from '../components/RouteHero'
 import { Section } from '../components/Section'
 import { Stat, StatGroup } from '../components/Stat'
-import { distanceMeasure, pace, runCount, shortLocalDate } from '../format'
+import { Status } from '../components/Status'
+import { distanceMeasure, paceMeasure, runCount, shortLocalDate, wholeNumber } from '../format'
 import styles from './RouteDetail.module.css'
 
 type RouteDetailResponse = components['schemas']['RouteDetail']
@@ -44,11 +45,11 @@ const BACK_TO_RECORDS = 'Back to Records'
  * is the route's, so a later run moving the medoid cannot flip it.
  *
  * The chart is `ProgressionScatter` in its `route` form: pace per run over
- * time on the progression chart's own axis, faster lower, the records
+ * time on the axis Records draws a distance on, faster higher, the records
  * joined by the best-so-far staircase, and a reverse run drawn as a
  * diamond with the chart's own Forward/Reverse key. This view adds the
- * record/eligible/ineligible key and the toggle under it, as
- * `views/Progression.tsx` does, and never a second direction key. The
+ * record/eligible/ineligible key and the toggle under it, and never a
+ * second direction key. The
  * chart's ladder labels are bare `m:ss`, so the section's caption says the
  * axis is pace per km.
  *
@@ -64,14 +65,31 @@ export function RouteDetail() {
 
   // The page's own wording, apart from the hero's `Loading the map…`, so a
   // reader can tell which of the two is still in flight.
-  if (routeQuery.isPending) return <p>Loading the route…</p>
+  if (routeQuery.isPending) return <RouteState><Status>Loading the route…</Status></RouteState>
 
   if (routeQuery.isError) {
     if (isNotFoundError(routeQuery.error)) return <UnknownRoute reason={describeApiError(routeQuery.error)} />
-    return <p role="alert">Could not load this route: {describeApiError(routeQuery.error)}</p>
+    return (
+      <RouteState>
+        <Status failed>Could not load this route: {describeApiError(routeQuery.error)}</Status>
+      </RouteState>
+    )
   }
 
   return <RouteBody detail={routeQuery.data} />
+}
+
+/** The page while it has no route to name: the way back, a title and one line. */
+function RouteState({ children }: { children: ReactNode }) {
+  return (
+    <div className={styles.route}>
+      <header className={styles.header}>
+        <BackControl floating={false} fallbackTo="/records" fallbackLabel={BACK_TO_RECORDS} />
+        <h1>Route</h1>
+        {children}
+      </header>
+    </div>
+  )
 }
 
 /**
@@ -174,8 +192,8 @@ function RouteBody({ detail }: { detail: RouteDetailResponse }) {
           </p>
         )}
         <StatGroup>
-          <Stat label="Record pace" share="half" value={pace(route.record_speed_mps)} detail={recordDay} />
-          <Stat label="Median distance" share="half" value={distanceMeasure(route.median_distance_m)} />
+          <Stat label="Record pace" icon="pace" share="half" value={paceMeasure(route.record_speed_mps)} detail={recordDay} />
+          <Stat label="Median distance" icon="distance" share="half" value={distanceMeasure(route.median_distance_m)} />
         </StatGroup>
       </header>
 
@@ -188,19 +206,25 @@ function RouteBody({ detail }: { detail: RouteDetailResponse }) {
 
       <Section
         title="Every run"
-        note={`Pace per km. Faster is lower, so improvement descends. ${runCount(runs.length)}, ${String(
+        note={`Pace per km, fastest at the top. ${runCount(runs.length)}, ${wholeNumber(
           eligibleCount,
-        )} eligible, ${String(recordCount)} ${recordCount === 1 ? 'record' : 'records'}.`}
+        )} eligible, ${wholeNumber(recordCount)} ${recordCount === 1 ? 'record' : 'records'}.`}
+        about={
+          <p>
+            Pace is the run&apos;s elapsed time over its recorded distance, pauses included. A record is a
+            run faster than every eligible run before it on this route, the first eligible run included. An
+            ineligible run - one recorded as GPX, one with a jump in the recorded distance that the
+            watch&apos;s measured speed does not confirm to within 1% or has no measured speed to check, or
+            one not known to be free of jumps - is drawn, but never sets a record and never becomes the pace
+            a later run has to beat; its readout gives the reason. Forward and Reverse are relative to the first run on the
+            route, and a route that doubles back on itself marks every run Forward.
+          </p>
+        }
+        aboutName="What counts, and why"
         divided
       >
-        <ProgressionScatter
-          kind="route"
-          runs={runs}
-          showIneligible={showIneligible}
-          ariaLabel={`${route.name}, pace per run`}
-        />
         <div className={styles.key}>
-          {/* Colour only: the chart's own key, directly above, names the
+          {/* Colour only: the chart's own key, directly below, names the
               two shapes, so this one draws every swatch as a circle. */}
           <ul className={styles.legend} aria-label="Point styles">
             <li className={styles.legendItem}>
@@ -216,27 +240,14 @@ function RouteBody({ detail }: { detail: RouteDetailResponse }) {
               Ineligible
             </li>
           </ul>
-          <label className={styles.toggle}>
-            <input
-              className={styles.toggleInput}
-              type="checkbox"
-              checked={showIneligible}
-              onChange={(event) => setShowIneligible(event.target.checked)}
-            />
-            Show ineligible runs
-          </label>
+          <Checkbox label="Show ineligible runs" checked={showIneligible} onChange={setShowIneligible} />
         </div>
-        <About summary="What counts, and why" className={styles.footnote}>
-          <p>
-            Pace is the run&apos;s elapsed time over its recorded distance, pauses included. A record is a
-            run faster than every eligible run before it on this route, the first eligible run included. An
-            ineligible run - one recorded as GPX, one with a jump in the recorded distance that the
-            watch&apos;s measured speed does not confirm to within 1% or has no measured speed to check, or
-            one not known to be free of jumps - is drawn, but never sets a record and never becomes the pace
-            a later run has to beat; its readout gives the reason. Forward and Reverse are relative to the first run on the
-            route, and a route that doubles back on itself marks every run Forward.
-          </p>
-        </About>
+        <ProgressionScatter
+          kind="route"
+          runs={runs}
+          showIneligible={showIneligible}
+          ariaLabel={`${route.name}, pace per run`}
+        />
       </Section>
     </div>
   )

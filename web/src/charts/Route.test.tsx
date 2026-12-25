@@ -313,8 +313,10 @@ describe('Route', () => {
       vi.restoreAllMocks()
     })
 
-    const traceStrokes = (container: HTMLElement) =>
-      Array.from(container.querySelectorAll('svg[role="img"] polyline')).map((p) => (p as SVGPolylineElement).style.stroke)
+    const strokes = (container: HTMLElement, groups: string) =>
+      Array.from(container.querySelectorAll(`svg[role="img"] > ${groups} polyline`)).map((p) => (p as SVGPolylineElement).style.stroke)
+    // What the screen shows; the stylesheet hides a `data-print-only` group there.
+    const traceStrokes = (container: HTMLElement) => strokes(container, 'g:not([data-print-only])')
     const canvasColours = (container: HTMLElement) => {
       const canvas = container.querySelector('canvas')
       if (canvas === null) throw new Error('no replay canvas')
@@ -324,6 +326,8 @@ describe('Route', () => {
     it('shows the outline on the trace and draws the pieces the head has passed on the canvas', () => {
       const { container } = render(<Route lat={lat} lon={lon} pace={pace} replayHead={4} />)
       expect(traceStrokes(container)).toEqual(['var(--pace-map-outline)'])
+      // Paper gets the whole coloured line instead, through the replay.
+      expect(strokes(container, 'g:not([data-screen-only])')).toEqual(['rgb(17, 17, 17)', 'rgb(34, 34, 34)', 'rgb(51, 51, 51)'])
       expect(canvasColours(container)).toEqual(['#111111', '#222222'])
     })
 

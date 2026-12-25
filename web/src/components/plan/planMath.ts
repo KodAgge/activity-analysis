@@ -17,6 +17,8 @@ import { SMOOTHING_WINDOW_DAYS } from '../../charts/progressionMath'
 import { planEasySpeed, planProfileScale } from '../../charts/sessionProfileMath'
 import type { SessionProfileOptions } from '../../charts/sessionProfileMath'
 import { isRunningSession, sessionDistance, weekDistance } from './planDistance'
+import { exceptionsFor, sessionExceptions } from './planRules'
+import type { RuleException } from './planRules'
 
 /**
  * The pure logic behind the Plan view, kept apart from its components for
@@ -145,8 +147,9 @@ function sessionsById(version: PlanVersion): Map<string, Session> {
 
 /**
  * Ids of sessions a proposal changes: edited ones, added ones and removed
- * ones. Empty without an accepted version, since a first proposal has
- * nothing to differ from.
+ * ones. The training rules a session names are no part of the training, so a
+ * change of those alone is none. Empty without an accepted version, since a
+ * first proposal has nothing to differ from.
  */
 export function changedSessionIds(accepted: PlanVersion | null, pending: PlanVersion): Set<string> {
   const changed = new Set<string>()
@@ -155,7 +158,7 @@ export function changedSessionIds(accepted: PlanVersion | null, pending: PlanVer
   const after = sessionsById(pending)
   for (const [id, s] of after) {
     const old = before.get(id)
-    if (old === undefined || !sameValue(old, s)) changed.add(id)
+    if (old === undefined || !sameValue({ ...old, rules: [] }, { ...s, rules: [] })) changed.add(id)
   }
   for (const id of before.keys()) if (!after.has(id)) changed.add(id)
   return changed
@@ -243,6 +246,17 @@ export function outcomeBySession(version: PlanVersion): Map<string, Outcome> {
 }
 
 /**
+ * The days a plan covers, from its first week's Monday through its last
+ * week's Sunday, which may lie after the race. Every total, of what was
+ * planned and of what was run, covers these days. Null with no weeks.
+ */
+export function planBounds(version: PlanVersion): { firstDay: number; lastDay: number } | null {
+  if (version.weeks.length === 0) return null
+  const starts = version.weeks.map((w) => calendarDayOfDate(w.start_date))
+  return { firstDay: Math.min(...starts), lastDay: Math.max(...starts) + 6 }
+}
+
+/**
  * Planned against run distance per plan week, in date order as the
  * calendar numbers them. `runM` is null for a week
  * that starts after today: zero would read as a missed week rather than
@@ -278,6 +292,8 @@ export interface SessionEntry {
    * session's own scale without it.
    */
   profile?: SessionProfileOptions
+  /** The week's exceptions to the training rules this session follows. */
+  exceptions?: RuleException[]
 }
 
 /** One plan's basis for drawing its sessions' profiles: see `SessionEntry.profile`. */
@@ -292,7 +308,15 @@ export function profileBasis(version: PlanVersion): SessionProfileOptions {
  */
 export function sessionEntries(version: PlanVersion): SessionEntry[] {
   const profile = profileBasis(version)
-  const entries = version.weeks.flatMap((w) => w.sessions.map((session) => ({ session, phase: w.phase, profile })))
+  const entries = version.weeks.flatMap((w) => {
+    const week = exceptionsFor(version, w.start_date)
+    return w.sessions.map((session) => ({
+      session,
+      phase: w.phase,
+      profile,
+      exceptions: sessionExceptions(session, week),
+    }))
+  })
   return entries
     .map((entry, i) => ({ entry, i, day: calendarDayOfDate(entry.session.date) }))
     .sort((a, b) => a.day - b.day || a.i - b.i)
@@ -309,6 +333,8 @@ export function sessionEntry(version: PlanVersion, id: string | undefined): Sess
 export interface WeekEntry {
   week: Week
   sessions: SessionEntry[]
+  /** The training rules the week breaks on purpose, each with its reason. */
+  exceptions?: RuleException[]
 }
 
 /**
@@ -332,7 +358,9 @@ export function nextWeek(version: PlanVersion, today: Date): WeekEntry | null {
     const day = calendarDayOfDate(e.session.date)
     return day >= start && day < start + 7
   })
-  return sessions.length === 0 ? null : { week, sessions }
+  return sessions.length === 0
+    ? null
+    : { week, sessions, exceptions: exceptionsFor(version, week.start_date) }
 }
 
 /**
@@ -356,7 +384,7 @@ export function nextSession(
 }
 
 /**
- * Where a session stands against what was run, as the calendar, the week's
+ * Where a session stands against what was run, as the calendar, the header's
  * counts, the next session and the detail draw it.
  *
  * - `judged`: Claude has recorded an outcome, whichever verdict, and that
@@ -440,10 +468,14 @@ function lengthMiss(planned: number | null | undefined, actual: number | null | 
   return Math.abs(actual / planned - 1)
 }
 
-/** How far a run is from a session's planned time, else its planned distance; null with neither. */
+/**
+ * How far a run is from a session's planned time, else its planned distance;
+ * null with neither. The time is `session_time_s`, which counts a rest stood
+ * with the watch recording, as the planned time does.
+ */
 function sessionMiss(session: Session, run: ActivitySummary): number | null {
   if (session.planned_duration_s !== null && session.planned_duration_s !== undefined) {
-    return lengthMiss(session.planned_duration_s, run.moving_time_s)
+    return lengthMiss(session.planned_duration_s, run.session_time_s)
   }
   return lengthMiss(sessionDistance(session), run.distance_m)
 }
@@ -510,6 +542,13 @@ export function isMissed(state: SessionState | undefined): boolean {
   return state.state === 'judged' && state.outcome.verdict === 'missed'
 }
 
+/** The verdict a session is marked with: Claude's, else done or missed by its runs, null while it is still to come. */
+export function stateVerdict(state: SessionState | undefined): Outcome['verdict'] | null {
+  if (state?.state === 'judged') return state.outcome.verdict
+  if (isDone(state)) return 'done'
+  return isMissed(state) ? 'missed' : null
+}
+
 /**
  * The runs a done session counts, for the calendar to fold into its block
  * rather than leave as chips under it: a `ran` session's runs on its day,
@@ -532,7 +571,7 @@ export function daysToRace(raceDate: string, today: Date): number {
 
 /**
  * The shown version's expected predicted time at the goal distance, the
- * trajectory's dotted line, oldest first: a first point at `data_through`,
+ * trajectory's expected trend, oldest first: a first point at `data_through`,
  * then `expected_prediction`, each week's `expected_vdot` the server
  * inverted at its last day or the race.
  *
@@ -568,9 +607,8 @@ export function expectedLine(
 /**
  * The best-efforts series' newest time: the newest history point's
  * best-efforts value, null when that point has none. It is the row
- * `/api/predictions` serves, so the header's "Predicted today", the
- * trajectory's "Latest prediction" and the Trends table cannot name two
- * numbers; an older point's value does not stand in.
+ * `/api/predictions` serves, so the trajectory's "Trend" and the
+ * trend in the Trends table cannot name two numbers; an older point's value does not stand in.
  */
 export function latestBestEffortsS(history: PredictionHistoryPoint[]): number | null {
   return history.at(-1)?.best_efforts_s ?? null
@@ -615,11 +653,13 @@ export interface CheckpointSession {
   sessionId: string
   date: string
   kind: Session['kind']
+  title: string
   /**
    * The distance the target is for. A time trial's, and a race's with steps,
-   * is its work step's: the session's own distance also holds the warm-up and
-   * cool-down. Null for such a session without a single work step of one
-   * repeat with a distance, and for a session with no planned distance.
+   * is its work steps', one or several run on end as a trial paced in parts
+   * is: the session's own distance also holds the warm-up and cool-down.
+   * Null where that work is broken up, repeated or without a distance, and
+   * for a session with no planned distance.
    */
   targetDistanceM: number | null
   description: string
@@ -629,9 +669,14 @@ export interface CheckpointSession {
 /** The distance a checkpoint's target is at: see `CheckpointSession.targetDistanceM`. */
 function targetDistance(s: Session): number | null {
   if (s.kind !== 'time_trial' && !(s.kind === 'race' && s.steps.length > 0)) return sessionDistance(s)
-  const work = s.steps.filter((step) => step.role === 'work')
-  const only = work.length === 1 ? work[0] : undefined
-  return only !== undefined && only.repeat === 1 ? (only.distance_m ?? null) : null
+  const isWork = s.steps.map((step) => step.role === 'work')
+  const effort = s.steps.slice(isWork.indexOf(true), isWork.lastIndexOf(true) + 1)
+  let total = 0
+  for (const { role, repeat, distance_m: distanceM } of effort) {
+    if (role !== 'work' || repeat !== 1 || distanceM == null) return null
+    total += distanceM
+  }
+  return total === 0 ? null : total
 }
 
 /**
@@ -651,6 +696,7 @@ export function checkpointSessions(version: PlanVersion): CheckpointSession[] {
           sessionId: s.id,
           date: s.date,
           kind: s.kind,
+          title: s.title,
           targetDistanceM: targetDistance(s),
           description: c.description,
           targetS: c.target_time_s ?? null,
@@ -661,10 +707,10 @@ export function checkpointSessions(version: PlanVersion): CheckpointSession[] {
 }
 
 /**
- * The date of the time trial the header points at, or null when no
+ * The date of the time trial a missing estimate points at, or null when no
  * checkpoint names one the version has yet to judge. A plan with no
  * estimate schedules a trial, and the revision after it sets the estimate
- * from its result, so the header names the first trial dated today or
+ * from its result, so the page names the first trial dated today or
  * later; once every trial has passed and no revision has followed, the
  * latest one. A trial on or before the version's `data_through` is left
  * out: the version was written knowing how it went, and kept no estimate.
@@ -711,9 +757,8 @@ export function isoDateOfDay(day: number): string {
  * exclusive. Null for a version with no weeks, which has no runs to show.
  */
 export function planSpan(version: PlanVersion): { from: string; to: string } | null {
-  if (version.weeks.length === 0) return null
-  const starts = version.weeks.map((w) => calendarDayOfDate(w.start_date))
-  return { from: isoDateOfDay(Math.min(...starts)), to: isoDateOfDay(Math.max(...starts) + 7) }
+  const bounds = planBounds(version)
+  return bounds === null ? null : { from: isoDateOfDay(bounds.firstDay), to: isoDateOfDay(bounds.lastDay + 1) }
 }
 
 /** One day of a detailed calendar week: what was planned on it and what was run. */
@@ -781,7 +826,8 @@ export function calendarWeeks(
 }
 
 /**
- * What a calendar cell says under a session's title: the first work
+ * What a calendar block says under a session's title when
+ * `planDistance.sessionDistance` has no distance for it: the first work
  * step's pace range, else that step's length, else the session's own
  * planned distance or duration, else nothing, as for a rest day.
  */

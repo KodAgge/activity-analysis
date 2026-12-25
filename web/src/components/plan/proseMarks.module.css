@@ -1,7 +1,7 @@
 /*
  * Claude's prose on the plan's verdict cards (the assessment, a proposal's
  * reasons), set as Runna sets its insight cards: each block's label a
- * small uppercase eyebrow in dim ink rather than a bold run-in word, and
+ * small eyebrow in dim ink rather than a bold run-in word, and
  * lists without an indented bullet, a small round mark in the text's own
  * colour hung in the margin. Added beside `PlanProse`'s own class, so it
  * only restyles: `PlanProse` keeps the structure.
@@ -11,9 +11,7 @@
   color: var(--ink-dim);
   font-size: var(--text-label);
   font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
   line-height: var(--leading-tight);
-  text-transform: uppercase;
 }
 
 .marked ul {

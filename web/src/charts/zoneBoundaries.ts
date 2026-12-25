@@ -1,4 +1,5 @@
-import { NO_VALUE } from '../format'
+import { NO_VALUE, orList } from '../format'
+import type { ZoneBucket } from './ZoneBar'
 
 /** One zone's bpm edges, in the shape `ZoneBar`'s `buckets` prop expects. */
 export interface ZoneEdge {
@@ -74,4 +75,34 @@ export function zoneEdgesLabel(edge: { low_bpm?: number | null; high_bpm?: numbe
   if (low === null) return `below ${String(high)}`
   if (high === null) return `${String(low)}+`
   return `${String(low)}-${String(high)}`
+}
+
+/**
+ * True for the open-ended band above the last configured boundary: it has a
+ * floor and no ceiling, which is what "everything at or above the last
+ * boundary" looks like in a bucket. Zone 0 is open-ended at the *other* end
+ * - a ceiling and no floor - and is an ordinary reachable zone that real
+ * runs do spend time in, so the two are told apart by which edge is missing
+ * rather than by index.
+ */
+function isAboveConfiguredRange(bucket: ZoneBucket): boolean {
+  const low = bucket.low_bpm ?? null
+  const high = bucket.high_bpm ?? null
+  // Only while it is empty: with a profile whose top boundary is below the
+  // maximum the band is reachable, and time measured in it is drawn.
+  return low !== null && high === null && bucket.seconds_s === 0
+}
+
+/**
+ * What one activity's zone rows leave out, for the mark by their title: the
+ * zones it spent no time in, since zero seconds is a measurement, and which
+ * limits the rows are read on. The band above the configured range is not a
+ * zone the athlete can be in, so an empty one is not named.
+ */
+export function zoneNote(buckets: readonly ZoneBucket[]): string {
+  const empty = buckets
+    .filter((bucket) => bucket.seconds_s === 0 && !isAboveConfiguredRange(bucket))
+    .sort((a, b) => a.zone_index - b.zone_index)
+    .map((bucket) => `Z${String(bucket.zone_index)}`)
+  return `${empty.length > 0 ? `Nothing in ${orList(empty)}. ` : ''}Limits as recorded for this activity.`
 }

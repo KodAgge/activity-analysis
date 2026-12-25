@@ -30,8 +30,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 /* Name, value and an optional third column shared by every row, so the
@@ -39,6 +37,10 @@
 .grid {
   display: grid;
   grid-template-columns: auto auto;
+  /* As wide as its rows on one line, up to the panel, where a value wraps. */
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
   column-gap: var(--space-3);
   color: var(--ink-dim);
   font-size: var(--text-small);
@@ -65,13 +67,14 @@
 .value {
   color: var(--ink);
   font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
   text-align: right;
+  white-space: normal;
 }
 
 /* The same value restated, such as a share of the total, so dim. */
 .extra {
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
   text-align: right;
 }
 

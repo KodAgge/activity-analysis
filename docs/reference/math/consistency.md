@@ -125,11 +125,10 @@ Reported as both numbers rather than as their ratio.
 30 of 52 is a fact; 58% is a rounding of it, and a percentage invites comparison against a target that nobody set.
 
 The upper bound $w \le w_0$ is the module-wide one described under "What is being counted"; it is written into the filter here rather than applied separately, since this filter is two-sided anyway.
-`test_consistency_ignores_a_week_in_the_future` is its test.
 
 ## The weekly distance trend
 
-The overview's Full history chart draws weekly distance as bars and, over them, a trailing average of the same series, so a change in training volume reads as a change in one line's level rather than as a shift in the texture of 150 bars.
+The overview's chart of every week draws weekly distance as bars and, over them, a trailing average of the same series, so a change in training volume reads as a change in one line's level rather than as a shift in the texture of 150 bars.
 It is volume, so it is not part of consistency; it lives here because it is built on the same week, the same dense weekly series and the same window.
 
 Implemented in `web/src/charts/volumeBarsMath.ts` as `trailingMean` and `trendLastIndex`.

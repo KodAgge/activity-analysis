@@ -2,24 +2,30 @@ import type { components } from '../../api/schema'
 import {
   calendarDayOfDate,
   calendarDayOfLocalDate,
-  dateOfCalendarDay,
   dayMonthLabel,
-  localCalendarDay,
   zoneOf,
 } from '../../format'
-import { breakAtGaps, splitAtNulls } from '../../charts/progressionMath'
-import { latestCompleteWeek } from '../../charts/trainingLoadMath'
+import { latestMeasuredDay } from '../../charts/trainingLoadMath'
 import { zoneBands, type ZoneBands } from '../../charts/zoneMixMath'
-import type { PlanVersion, PredictionHistoryPoint } from './planMath'
+import { planBounds } from './planMath'
+import type { PlanVersion } from './planMath'
 
 /**
  * The arithmetic behind the Plan view's TRIMP load, zone mix, ceiling and
- * outlook charts. Pure, like `planMath.ts`; runs are filed by their
+ * fitness charts. Pure, like `planMath.ts`; runs are filed by their
  * `local_date`, which the API has already made a local calendar date.
  */
 
 export type RunLoad = components['schemas']['RunLoad']
 export { zoneOf }
+
+/**
+ * Whether a loaded session is a run. The rest are other cardio: tennis, a
+ * ride, HIIT. A plan plans running alone, so only runs are held against it.
+ */
+export function isRunLoad(load: RunLoad): boolean {
+  return load.sport === 'running'
+}
 
 /** The load and zone mix charts' line for a version written before plans carried zone minutes. */
 export const PREDATES_HR_PLANNING = 'This version predates heart-rate planning.'
@@ -76,51 +82,60 @@ interface WeekRuns {
   start: string
   startDay: number
   runs: RunLoad[]
+  others: RunLoad[]
   begun: boolean
   week: PlanVersion['weeks'][number]
 }
 
-function filedByWeek(plan: PlanVersion, runs: RunLoad[], today: Date): WeekRuns[] {
+function filedByWeek(plan: PlanVersion, loads: RunLoad[], today: Date): WeekRuns[] {
   const todayDay = calendarDayOfLocalDate(today)
   return [...plan.weeks]
     .sort((a, b) => calendarDayOfDate(a.start_date) - calendarDayOfDate(b.start_date))
     .map((week) => {
       const startDay = calendarDayOfDate(week.start_date)
+      const inWeek = loads.filter((r) => {
+        const d = calendarDayOfDate(r.local_date)
+        return d >= startDay && d < startDay + 7
+      })
       return {
         start: week.start_date,
         startDay,
         week,
         begun: startDay <= todayDay,
-        runs: runs.filter((r) => {
-          const d = calendarDayOfDate(r.local_date)
-          return d >= startDay && d < startDay + 7
-        }),
+        runs: inWeek.filter(isRunLoad),
+        others: inWeek.filter((r) => !isRunLoad(r)),
       }
     })
 }
 
+/** The sessions' summed TRIMP, or null when there are some and none has heart rate: unknown rather than effortless. */
+function summedTrimp(loads: readonly RunLoad[]): number | null {
+  const loaded = loads.flatMap((r) => (r.trimp === null ? [] : [r.trimp]))
+  return loads.length > 0 && loaded.length === 0 ? null : loaded.reduce((sum, t) => sum + t, 0)
+}
+
 /**
- * Planned against the TRIMP of runs and HIIT sessions per plan week, as
- * Python's `weekly_load` has it. `planned` is null for a week without zone minutes, in a version
+ * Planned against the TRIMP of the runs per plan week, `trimp_running` in
+ * Python's `weekly_load`, with the TRIMP of the week's other cardio beside
+ * them: a plan plans running, so tennis is not running done ahead of it.
+ * `planned` is null for a week without zone minutes, in a version
  * without the `trimp_per_minute` stamp, or with minutes in a zone the stamp
  * has no value for. `run` is null for a week that has not begun by `today`,
- * and for a begun week whose runs all lack heart rate, which is unknown
- * rather than effortless; a begun week without runs is 0.
+ * and for a begun week whose runs all lack heart rate; a begun week without
+ * runs is 0. `other` has the same rule for the other cardio. Both are null
+ * while `loads` is, before the load request has answered.
  */
 export function weeklyLoad(
   plan: PlanVersion,
-  runs: RunLoad[],
+  loads: RunLoad[] | null,
   today: Date,
-): { start: string; planned: number | null; run: number | null }[] {
-  return filedByWeek(plan, runs, today).map(({ start, week, runs: rs, begun }) => {
-    const loaded = rs.flatMap((r) => (r.trimp === null ? [] : [r.trimp]))
-    const unknown = rs.length > 0 && loaded.length === 0
-    return {
-      start,
-      planned: weekPlannedTrimp(plan, week),
-      run: !begun || unknown ? null : loaded.reduce((sum, t) => sum + t, 0),
-    }
-  })
+): { start: string; planned: number | null; run: number | null; other: number | null }[] {
+  return filedByWeek(plan, loads ?? [], today).map(({ start, week, runs, others, begun }) => ({
+    start,
+    planned: weekPlannedTrimp(plan, week),
+    run: loads !== null && begun ? summedTrimp(runs) : null,
+    other: loads !== null && begun ? summedTrimp(others) : null,
+  }))
 }
 
 /**
@@ -128,14 +143,14 @@ export function weeklyLoad(
  * `run` is null for a week not begun and for a begun week whose runs all
  * lack estimated zones (no heart rate, or before the first threshold
  * estimate), and zeros for a begun week without runs. Python's
- * `weekly_load` has the same rule for its `zone_minutes`.
+ * `weekly_load` has the same rule for its `zone_minutes_running`.
  */
 export function weeklyZoneMix(
   plan: PlanVersion,
-  runs: RunLoad[],
+  loads: RunLoad[],
   today: Date,
 ): { start: string; planned: Triple | null; run: Triple | null }[] {
-  return filedByWeek(plan, runs, today).map(({ start, week, runs: rs, begun }) => {
+  return filedByWeek(plan, loads, today).map(({ start, week, runs: rs, begun }) => {
     const zoned = rs.filter((r) => r.zone_seconds.length > 0)
     let run: Triple | null = null
     if (begun && (rs.length === 0 || zoned.length > 0)) {
@@ -149,6 +164,29 @@ export function weeklyZoneMix(
       run,
     }
   })
+}
+
+/**
+ * Why no run is drawn when no run of the plan so far could be
+ * weighed, by its TRIMP or by its zone minutes; null when one could, or
+ * when nothing was run.
+ */
+export function unweighedText(
+  plan: PlanVersion,
+  loads: readonly RunLoad[],
+  todayDay: number,
+  measure: 'load' | 'zones',
+): string | null {
+  const bounds = planBounds(plan)
+  if (bounds === null) return null
+  const counted = loads.filter(isRunLoad).filter((r) => {
+    const day = calendarDayOfDate(r.local_date)
+    return day >= bounds.firstDay && day <= Math.min(todayDay, bounds.lastDay)
+  })
+  const heartRate = counted.some((r) => r.trimp !== null)
+  const weighed = measure === 'load' ? heartRate : counted.some((r) => r.zone_seconds.length > 0)
+  if (counted.length === 0 || weighed) return null
+  return `No run so far has ${heartRate ? 'heart-rate zones' : 'heart rate'}, so no ${measure === 'load' ? 'running load is' : 'zones are'} drawn.`
 }
 
 /**
@@ -167,47 +205,8 @@ export function ceilingShare(run: RunLoad, ceilingBpm: number): number | null {
   return all === 0 ? null : under / all
 }
 
-/** An ISO date from a day number. */
-function isoOfDay(day: number): string {
-  return dateOfCalendarDay(day).toISOString().slice(0, 10)
-}
-
-/**
- * The expected VO2max outlook and the measured one. Expected: each week
- * of `version` that carries a stamp, at its Sunday, the last week at the
- * race date. Measured: the best-efforts series from `measuredFrom`
- * (`planMath.measuredFrom`) to the race day,
- * one point per run on the run's local day, the line the trajectory draws
- * as a time, in runs broken where a run has no value or runs are more than
- * six weeks apart, as the trajectory breaks it.
- */
-export function outlookSeries(
-  version: PlanVersion,
-  history: PredictionHistoryPoint[],
-  measuredFrom: string,
-): {
-  expected: { date: string; vdot: number; garmin: number | null }[]
-  measured: { date: string; vdot: number }[][]
-  targetVdot: number | null
-} {
-  const weeks = [...version.weeks].sort((a, b) => calendarDayOfDate(a.start_date) - calendarDayOfDate(b.start_date))
-  const last = weeks.length - 1
-  const expected = weeks.flatMap((w, i) => {
-    if (w.expected_vdot == null) return []
-    const date = i === last ? version.goal.race_date : isoOfDay(calendarDayOfDate(w.start_date) + 6)
-    return [{ date, vdot: w.expected_vdot, garmin: w.expected_garmin_vo2max ?? null }]
-  })
-  const from = calendarDayOfDate(measuredFrom)
-  const raceDay = calendarDayOfDate(version.goal.race_date)
-  const days = history.flatMap((p) => {
-    const day = localCalendarDay(p.start_time_utc, p.utc_offset_s)
-    return day < from || day > raceDay ? [] : [{ t: day, v: p.best_efforts_vdot }]
-  })
-  const measured = splitAtNulls(breakAtGaps(days)).map((run) => run.map((q) => ({ date: isoOfDay(q.t), vdot: q.v })))
-  return { expected, measured, targetVdot: version.provenance.target_vdot ?? null }
-}
-
 type LoadWeek = components['schemas']['LoadWeek']
+type LoadDay = components['schemas']['LoadDay']
 type LoadPoint = components['schemas']['LoadPoint']
 
 /**
@@ -223,41 +222,24 @@ export function sessionTrimp(runs: readonly { activity_id: string }[], runLoads:
   return loads.length === 0 ? null : loads.reduce((sum, t) => sum + t, 0)
 }
 
-/** The newest whole measured week's means, as the fitness chart's stat row states them. */
-export interface LatestLoad {
-  weekStart: string
-  ctl: number
-  atl: number
-  form: number
+/**
+ * Where the athlete's load stands: the newest measured day on or before
+ * `raceDay`, never one only decayed to, or null when none was measured.
+ */
+export function newestLoadDay(days: readonly LoadDay[], raceDay: number): LoadPoint | null {
+  return latestMeasuredDay(days.filter((d) => calendarDayOfDate(d.local_date) <= raceDay)) ?? null
 }
 
-/**
- * Where the athlete's load stands: the newest whole week of `weeks` whose
- * last day is on or before `measuredThrough`, the last loaded run's day,
- * as Trends' figures pick it (`trainingLoadMath.latestCompleteWeek`).
- * A week in progress has the means of its days so far, so it is never the
- * one stated. Null when no whole week was measured.
- */
-export function latestLoad(weeks: readonly LoadWeek[], measuredThrough: string | null): LatestLoad | null {
-  if (measuredThrough === null) return null
-  const week = latestCompleteWeek(weeks, measuredThrough)
-  return week === undefined
-    ? null
-    : { weekStart: week.week_start, ctl: week.ctl_mean, atl: week.atl_mean, form: week.form_mean }
-}
+/** Where today falls in a plan: in one of its weeks, by that week's `start_date`, or outside them all. */
+export type PlanMoment = { kind: 'before' } | { kind: 'week'; start: string } | { kind: 'after' }
 
-/**
- * The plan week holding `today`, by its `start_date`, or null when today
- * falls outside the plan's weeks. The weekly load states this week's TRIMP
- * against its plan.
- */
-export function currentWeekStart(plan: PlanVersion, today: Date): string | null {
+/** `PlanMoment` for `today`, which picks the one figure each weekly view leads with. */
+export function planMoment(plan: PlanVersion, today: Date): PlanMoment {
   const todayDay = calendarDayOfLocalDate(today)
-  const week = plan.weeks.find((w) => {
-    const start = calendarDayOfDate(w.start_date)
-    return start <= todayDay && todayDay < start + 7
-  })
-  return week?.start_date ?? null
+  const starts = plan.weeks.map((w) => ({ start: w.start_date, day: calendarDayOfDate(w.start_date) }))
+  const week = starts.find(({ day }) => day <= todayDay && todayDay < day + 7)
+  if (week !== undefined) return { kind: 'week', start: week.start }
+  return starts.some(({ day }) => day <= todayDay) ? { kind: 'after' } : { kind: 'before' }
 }
 
 /** How far before the plan's first week the fitness chart reaches: one fitness time constant. */
@@ -310,7 +292,6 @@ export function fitnessSeries(
 ): {
   expected: FitnessWeek[]
   measured: FitnessWeek[]
-  start: LoadPoint | null
   raceMorning: LoadPoint | null
   bridgedFrom: string[]
   firstDay: number
@@ -340,7 +321,6 @@ export function fitnessSeries(
   return {
     expected,
     measured,
-    start: stamp?.start ?? null,
     raceMorning: stamp?.race_morning ?? null,
     bridgedFrom: stamp?.bridged_from ?? [],
     firstDay,

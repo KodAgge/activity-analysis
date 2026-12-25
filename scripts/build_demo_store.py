@@ -43,7 +43,7 @@ import pandas as pd
 
 from activity_analysis import athlete_log
 from activity_analysis.analysis.consistency import week_start
-from activity_analysis.analysis.fitness import vdot
+from activity_analysis.analysis.fitness import time_for_vdot, vdot
 from activity_analysis.analysis.pipeline import RecomputeResult, recompute
 from activity_analysis.analysis.resample import GAP_STOP, find_gaps
 from activity_analysis.config import INGEST_VERSION, Paths
@@ -67,6 +67,7 @@ from activity_analysis.plan.context import build_context
 from activity_analysis.plan.models import (
     Assessment,
     ChangeEntry,
+    Checkpoint,
     Citation,
     Constraints,
     Goal,
@@ -74,11 +75,13 @@ from activity_analysis.plan.models import (
     Outcome,
     PlanDraft,
     PlanVersion,
+    RuleException,
     SpeedRange,
     Step,
     Week,
 )
 from activity_analysis.plan.models import Session as PlanSession
+from activity_analysis.plan.rule_checks import check_rules
 from activity_analysis.plan.store import PlanStore
 from activity_analysis.store.db import connect
 from activity_analysis.store.writer import (
@@ -149,13 +152,18 @@ SLOWEST_SPEED_FRACTION = 0.90
 #: under the 9:00/km reclassification and enters the efficiency fit, whose walk
 #: filter is 8:00/km, 2.083 m/s.
 MIN_RUN_SPEED_MPS = 2.15
-#: Race speeds at full fitness, m/s: 21:06 for 5 km, 44:48 for 10 km and
-#: 1:41:02 for the half marathon. Set well away from the records of the
-#: athlete whose runs the fixtures are, so the demo's records do not read as
-#: that athlete's.
-RACE_SPEED_MPS = {"race_5k": 3.95, "race_10k": 3.72, "race_half": 3.48}
+#: Interval sessions run at this fraction of the fixture's speed, so that their
+#: repetitions predict about the race times the races below run.
+INTERVAL_SPEED_FACTOR = 0.85
+#: Race speeds at full fitness, m/s: 25:38 for 5 km, 53:05 for 10 km and
+#: 1:59:36 for the half marathon. Set so that the races agree with the plan's
+#: 52:00 goal, ``DEMO_TARGET_TIME_S``; the 2026-08-25 fixture then holds the
+#: records from 1 km to 5 km.
+RACE_SPEED_MPS = {"race_5k": 3.25, "race_10k": 3.14, "race_half": 2.94}
 RACE_DISTANCE_M = {"race_5k": 5030.0, "race_10k": 10030.0, "race_half": 21150.0}
-RACE_HR_BONUS_BPM = {"race_5k": 9.0, "race_10k": 2.0, "race_half": 0.0}
+#: Heart rate over what the speed model gives, for the hard sessions: the model
+#: is fitted to easy running and would leave them short of a hard effort.
+HARD_HR_BONUS_BPM = {"race_5k": 25.0, "race_10k": 15.0, "race_half": 12.0, "intervals": 9.0}
 #: A race sits near threshold from the first kilometre, so its heart rate
 #: swings this fraction of the fixture's around the fixture's median.
 RACE_HR_SPREAD = 0.6
@@ -400,7 +408,9 @@ def _segments(
     if kind == "medium":
         return [Segment("23", _scale_for(tracks["23"], fitness, rng, factor=1.0))], True
     if kind == "intervals":
-        return [Segment("25", _scale_for(tracks["25"], fitness, rng, factor=0.99))], True
+        return [
+            Segment("25", _scale_for(tracks["25"], fitness, rng, factor=INTERVAL_SPEED_FACTOR))
+        ], True
     if kind == "long":
         loops = _long_loops(fitness, ultra_build, rng)
         return [
@@ -519,6 +529,10 @@ def plan_sessions(
             # No long run in a race week.
             plan = {d: "easy" if k == "long" else k for d, k in plan.items()}
         plan.update(week_events)
+        if monday == end_monday and plan and min(plan) > end.weekday():
+            # The week holding ``end`` has a run done by then: the Overview opens on
+            # that week, and Christmas week's one run may fall after ``end``.
+            plan[min(1, end.weekday())] = plan.pop(min(plan))
 
         for weekday in sorted(plan):
             day = monday + timedelta(days=weekday)
@@ -597,7 +611,7 @@ def render(session: Session, tracks: dict[str, Track], rng: np.random.Generator)
     day_hr = float(rng.normal(0.0, 2.0))
     day_cadence = float(rng.normal(0.0, 1.0))
     hr_offset = HR_FITNESS_SPAN_BPM * (1.0 - min(session.fitness, 1.0)) + day_hr
-    hr_offset += RACE_HR_BONUS_BPM.get(session.kind, 0.0)
+    hr_offset += HARD_HR_BONUS_BPM.get(session.kind, 0.0)
     cadence_offset = -CADENCE_FITNESS_SPAN_SPM * (1.0 - min(session.fitness, 1.0)) + day_cadence
 
     t_end = 0.0
@@ -938,6 +952,8 @@ def write_device_vo2max(paths: Paths, scratch: Path, rng: np.random.Generator) -
 
 DEMO_GOAL_ID = "demo-10k"
 DEMO_DISTANCE_M = 10_000.0
+#: 52:00, a made-up goal near what the demo's runs predict on a full history.
+DEMO_TARGET_TIME_S = 52 * 60.0
 #: The plan starts this many whole weeks before the week holding ``--end``, so its
 #: calendar shows runs done as well as sessions to come.
 PLAN_WEEKS_BEFORE = 2
@@ -947,9 +963,31 @@ MIN_WEEKS = PLAN_WEEKS_BEFORE + 2
 PLAN_WEEKS = 10
 #: Weeks written session by session, counted from the first; the race week is too.
 PLAN_DETAILED_WEEKS = 4
-#: The long run in the plan's fourth week; it grows 1 km a week either side.
-PLAN_LONG_RUN_M = 18_000.0
+#: The long run by week, counted from the first. Weeks 3 and 7 are the lighter ones
+#: the ``recovery-week`` rule asks for after three building weeks.
+PLAN_LONG_RUNS_M = (14e3, 15e3, 15e3, 12e3, 14e3, 15e3, 16e3, 13e3, 11e3)
+PLAN_LIGHT_WEEKS = (3, 7)
+#: What an outline week plans in all, long run included.
+PLAN_OUTLINE_M = {4: 50e3, 5: 51.5e3, 6: 53e3, 7: 43e3, 8: 34e3}
 PLAN_EASY_RUN_M = 8000.0
+PLAN_LIGHT_EASY_RUN_M = 6000.0
+#: The race week's easy runs by weekday: about 70% less than the biggest week.
+PLAN_RACE_WEEK_M = {1: 6000.0, 3: 5000.0, 5: 4000.0}
+#: The checkpoint, a time trial in place of the first light week's intervals.
+PLAN_TRIAL_WEEK = 3
+PLAN_TRIAL_M = 5000.0
+#: Why the plan breaks a training rule: its first weeks hold the runs the
+#: generator drew, which follow no rule. Read by the athlete.
+PLAN_EXCEPTIONS = {
+    "single-run": "The runs of the last month were short, and this distance was routine before.",
+    "week-distance": "The weeks before were light, and this distance was routine before them.",
+    "week-load": "The weeks before were light, and this load was routine before them.",
+    "long-run-share": "Few runs fit in this week, so the long run is most of it.",
+    "hard-sessions": "The hard runs were already done when this version was written.",
+    "easy-share": "The hard runs were already done when this version was written.",
+    "recovery-week": "The weeks before held few runs, so a lighter one is not needed yet.",
+    "taper-10k": "The biggest week was an unusual one, so the taper is set from a normal week.",
+}
 PLAN_INTERVALS_RUN_M = 9000.0
 #: Runs at least this long count as the week's long run.
 LONG_RUN_FROM_M = 14_000.0
@@ -1062,6 +1100,20 @@ def _plan_session(day: date, kind: str, distance_m: float, facts: _PlanFacts) ->
             f"- {INTERVAL_REPS} x {INTERVAL_REP_M:g} m a little faster than race pace\n"
             f"- {INTERVAL_RECOVERY_S:g} s jog between\n\nCool-down:\n- {_km(cooldown)} easy"
         )
+    elif kind == "time_trial":
+        cooldown = 2000.0
+        trial_s = time_for_vdot(distance_m, vdot(DEMO_DISTANCE_M, facts.estimate_s))
+        steps = [
+            Step(role="warmup", distance_m=WARMUP_M, heart_rate=easy_hr),
+            Step(role="work", distance_m=distance_m),
+            Step(role="cooldown", distance_m=cooldown, heart_rate=easy_hr),
+        ]
+        duration = (WARMUP_M + cooldown) / facts.easy_mps + trial_s
+        title = f"{_km(distance_m)} time trial"
+        description = (
+            f"Warm-up:\n- {_km(WARMUP_M)} easy with four strides\n\nMain set:\n"
+            f"- {_km(distance_m)} all out, even pace\n\nCool-down:\n- {_km(cooldown)} easy"
+        )
     elif kind == "race":
         steps = [
             Step(role="warmup", distance_m=WARMUP_M, heart_rate=easy_hr),
@@ -1081,13 +1133,14 @@ def _plan_session(day: date, kind: str, distance_m: float, facts: _PlanFacts) ->
             f"Feel:\n- {'3-4/10, relaxed all the way' if kind == 'long' else '3/10, chatty'}"
         )
     return PlanSession(
-        id=f"{day.isoformat()}-{kind}",
+        id=f"{day.isoformat()}-{kind.replace('_', '-')}",
         date=day,
         kind=kind,  # type: ignore[arg-type]
         title=title,
         description=description,
         planned_duration_s=round(duration),
         steps=steps,
+        rules=PLAN_SESSION_RULES.get(kind, []),
     )
 
 
@@ -1099,7 +1152,7 @@ def _zone_minutes(sessions: list[PlanSession], facts: _PlanFacts) -> list[float]
         if s.kind == "intervals":
             work = INTERVAL_REPS * INTERVAL_REP_M / (facts.race_mps * 1.04) / 60.0
             minutes += [0.5 * (total - work), 0.5 * (total - work), 0.0, 0.5 * work, 0.5 * work]
-        elif s.kind == "race":
+        elif s.kind in ("race", "time_trial"):
             race_m = sum(st.distance_m or 0.0 for st in s.steps if st.role == "work")
             race = race_m / facts.race_mps / 60.0
             race = min(race, total)
@@ -1112,11 +1165,29 @@ def _zone_minutes(sessions: list[PlanSession], facts: _PlanFacts) -> list[float]
 def _phase(n: int) -> tuple[str, str]:
     if n < 3:
         return "base", "Easy volume under the ceiling, one interval session a week"
+    if n == PLAN_TRIAL_WEEK:
+        return "base", "A lighter week with a time trial to check the estimate"
     if n < 6:
         return "build", "Longer long runs and intervals at race pace"
+    if n in PLAN_LIGHT_WEEKS:
+        return "sharpen", "A lighter week before the last push"
     if n < 8:
         return "sharpen", "Race-pace work, volume held"
     return "taper", "Less volume, the same intensity, arrive fresh"
+
+
+PLAN_SESSION_RULES = {
+    "long": ["single-run", "long-run-10k"],
+    "intervals": ["main-session-10k", "hard-sessions"],
+    "time_trial": ["checkpoint-10k", "test-noise"],
+}
+
+
+def _week_rules(n: int, phase: str) -> list[str]:
+    """The training rules that shape week ``n``."""
+    if phase == "taper":
+        return ["taper-10k"]
+    return ["recovery-week"] if n in PLAN_LIGHT_WEEKS else ["week-distance", "easy-share"]
 
 
 LOAD_NOTES = {
@@ -1149,7 +1220,7 @@ def demo_plan_draft(
     distance = DEMO_DISTANCE_M
     start = week_start(end) - timedelta(weeks=PLAN_WEEKS_BEFORE)
     race_day = start + timedelta(weeks=PLAN_WEEKS, days=-1)
-    target = round(facts.estimate_s * 0.975 / 30.0) * 30.0
+    target = DEMO_TARGET_TIME_S
     weeks: list[Week] = []
     for n in range(PLAN_WEEKS):
         monday = start + timedelta(weeks=n)
@@ -1180,17 +1251,20 @@ def demo_plan_draft(
                 if n == PLAN_WEEKS - 1:
                     if offset == 6:
                         sessions.append(_plan_session(day, "race", distance, facts))
-                    elif offset in (1, 3):
-                        sessions.append(_plan_session(day, "easy", 5000.0, facts))
+                    elif offset in PLAN_RACE_WEEK_M:
+                        length = PLAN_RACE_WEEK_M[offset]
+                        sessions.append(_plan_session(day, "easy", length, facts))
                     continue
-                long_m = PLAN_LONG_RUN_M + 1000.0 * (n - 3) + long_extra_m
+                if n == PLAN_TRIAL_WEEK and kind == "intervals":
+                    sessions.append(_plan_session(day, "time_trial", PLAN_TRIAL_M, facts))
+                    continue
                 length = {
                     "intervals": PLAN_INTERVALS_RUN_M,
-                    "easy": PLAN_EASY_RUN_M,
-                    "long": long_m,
+                    "easy": PLAN_LIGHT_EASY_RUN_M if n in PLAN_LIGHT_WEEKS else PLAN_EASY_RUN_M,
+                    "long": PLAN_LONG_RUNS_M[n] + long_extra_m,
                 }[kind]
                 sessions.append(_plan_session(day, kind, length, facts))
-        planned = 40_000.0 if phase == "taper" else 52_000.0 + 1500.0 * (n - 4)
+        planned = 0.0 if detailed else PLAN_OUTLINE_M[n]
         zone_minutes = (
             _zone_minutes(sessions, facts)
             if detailed
@@ -1203,7 +1277,10 @@ def demo_plan_draft(
                 start_date=monday,
                 phase=phase,
                 focus=focus,
-                planned_distance_m=None if detailed else round(planned, -2),
+                planned_distance_m=None if detailed else planned,
+                long_run_m=None if detailed else PLAN_LONG_RUNS_M[n] + long_extra_m,
+                hard_sessions=None if detailed else 1,
+                rules=_week_rules(n, phase),
                 detailed=detailed,
                 sessions=sessions,
                 planned_zone_minutes=zone_minutes,
@@ -1216,7 +1293,6 @@ def demo_plan_draft(
                 load_note=LOAD_NOTES[phase] if detailed else None,
             )
         )
-    gap = facts.estimate_s - target
     return PlanDraft(
         goal=Goal(
             goal_id=DEMO_GOAL_ID,
@@ -1227,18 +1303,68 @@ def demo_plan_draft(
         ),
         constraints=Constraints(runs_per_week=PLAN_RUNS_PER_WEEK),
         assessment=Assessment(
-            summary=(
-                f"Verdict:\n- The target is possible\n- {gap:.0f} s under the current estimate"
-                "\n\nWhere you stand:\n- Recent best efforts put 10 km a little over the target"
-                "\n- Ten weeks of steady training close a gap of this size"
-            ),
+            summary=_assessment_summary(facts.estimate_s - target, "unlikely"),
             estimate_s=facts.estimate_s,
             estimate_reasoning=("Estimate:\n- The best-efforts prediction at 10 km"),
-            verdict="possible",
+            verdict="unlikely",
             citations=facts.citations,
+            rules=["verdict", "improvement", "length-10k", "easy-share"],
         ),
         weeks=weeks,
+        checkpoints=[
+            Checkpoint(
+                session_id=s.id,
+                description=(
+                    "A 5 km time trial. Within 3% of the target the goal stands; slower than that, "
+                    "the next version looks at it again."
+                ),
+                target_time_s=round(
+                    time_for_vdot(PLAN_TRIAL_M, vdot(DEMO_DISTANCE_M, facts.estimate_s))
+                ),
+            )
+            for week in weeks
+            for s in week.sessions
+            if s.kind == "time_trial"
+        ],
     )
+
+
+def _assessment_summary(gap_s: float, verdict: str) -> str:
+    side, other = ("under", "over") if gap_s >= 0 else ("over", "under")
+    return (
+        f"Verdict:\n- The target is {verdict}\n- {abs(gap_s):.0f} s {side} the current estimate"
+        f"\n\nWhere you stand:\n- Recent best efforts put 10 km {other} the target"
+        "\n- The plan expects a gain of about 3% by race day"
+    )
+
+
+def _hold_to_rules(
+    draft: PlanDraft, context: dict[str, Any], *, previous: PlanVersion | None = None
+) -> None:
+    """Give ``draft`` the verdict the rules allow and a reason for every rule it breaks.
+
+    The verdict is written into the summary too. An ended week keeps the
+    exceptions ``previous`` gave it, as ``propose`` demands.
+    """
+    newest = context["freshness"]["newest_run_local_date"]
+    through = None if newest is None else date.fromisoformat(str(newest))
+    if previous is not None and through is not None:
+        draft.rule_exceptions = [
+            e
+            for e in previous.rule_exceptions
+            if e.week_start is not None and e.week_start + timedelta(days=6) <= through
+        ]
+    report = check_rules(draft, previous=previous, context=context, data_through=through)
+    if report.verdict is not None:
+        draft.assessment.verdict = report.verdict.allowed
+        assert draft.assessment.estimate_s is not None
+        draft.assessment.summary = _assessment_summary(
+            draft.assessment.estimate_s - draft.goal.target_time_s, report.verdict.allowed
+        )
+    draft.rule_exceptions += [
+        RuleException(rule=b.rule, week_start=b.week, reason=PLAN_EXCEPTIONS[b.rule])
+        for b in report.breaches
+    ]
 
 
 #: The demo's body entries: days before ``--end``, site, status and severity.
@@ -1319,7 +1445,10 @@ def write_demo_plan(paths: Paths, end: date) -> PlanVersion:
         before = build_context(con, today=first_day, store=store, log=log)
     facts = _plan_facts(before, DEMO_DISTANCE_M)
     first = demo_plan_draft(facts, end=end, runs=runs, long_extra_m=0.0)
-    store.propose(first, before, now=datetime.combine(first_day, datetime.min.time(), UTC))
+    _hold_to_rules(first, before)
+    accepted = store.propose(
+        first, before, now=datetime.combine(first_day, datetime.min.time(), UTC)
+    )
     store.accept(DEMO_GOAL_ID)
 
     with connect(paths) as con:
@@ -1357,6 +1486,7 @@ def write_demo_plan(paths: Paths, end: date) -> PlanVersion:
             session_ids=later_long,
         )
     ]
+    _hold_to_rules(revised, now_context, previous=accepted)
     version = store.propose(
         revised, now_context, now=datetime.combine(end, datetime.min.time(), UTC)
     )

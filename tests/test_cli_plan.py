@@ -34,7 +34,7 @@ def _write(tmp_path: Path, draft: PlanDraft, store: Paths) -> Path:
     """``draft`` on disk with every week's ``expected_vdot`` where check 21 wants it.
 
     A curve starts at the store's best-efforts series value, so a draft written
-    against the ingested fixtures follows that value rather than the 48.0 the
+    against the ingested fixtures follows that value rather than the 37.0 the
     synthetic draft carries.
     """
     series = read_fitness_series(store).sort_values(["start_time_utc", "activity_id"])
@@ -78,6 +78,7 @@ def test_context_prints_json_with_every_section(ingested_store: Paths) -> None:
         "predictions",
         "records",
         "fitness_now",
+        "fitness_peak",
         "trends",
         "plan",
         "athlete_log",
@@ -199,7 +200,19 @@ def test_check_prints_the_plan_and_stores_nothing(ingested_store: Paths, tmp_pat
     assert result.exit_code == 0, result.stderr
     assert f"Goal {GOAL_ID}" in result.stdout
     assert "The draft passes and nothing was stored." in result.stdout
+    assert "Verdict by the rules: unlikely. The goal needs VDOT" in result.stdout
     assert not ingested_store.plans_dir.exists()
+
+
+def test_check_refuses_a_verdict_more_hopeful_than_the_rules_give(
+    ingested_store: Paths, tmp_path: Path
+) -> None:
+    data = _draft().model_dump(mode="json")
+    data["assessment"]["verdict"] = "likely"
+    path = _write(tmp_path, PlanDraft.model_validate(data), ingested_store)
+    result = _invoke(ingested_store, "plan", "check", str(path), "--today", TODAY)
+    assert result.exit_code == 1
+    assert "the verdict is likely, more hopeful than the rule allows" in result.stderr
 
 
 def test_check_refuses_what_propose_refuses(ingested_store: Paths, tmp_path: Path) -> None:

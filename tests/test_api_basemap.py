@@ -23,22 +23,29 @@ def basemap_client(tmp_path: Path) -> Iterator[TestClient]:
     glyphs = paths.basemap_assets_dir / "fonts" / "Noto Sans Regular"
     glyphs.mkdir(parents=True)
     (glyphs / "0-255.pbf").write_bytes(b"glyphs")
+    sprites = paths.basemap_assets_dir / "sprites" / "v4"
+    sprites.mkdir(parents=True)
+    for name in ("light.json", "light@2x.json", "light.png", "dark.json", "dark.png"):
+        (sprites / name).write_bytes(b"{}")
     (tmp_path / "secret.txt").write_text("not an asset")
     write_manifest(paths, Manifest(areas=(AREA,)))
     with TestClient(create_app(paths), base_url="http://localhost") as client:
         yield client
 
 
-def test_the_manifest_lists_areas_and_attribution(basemap_client: TestClient):
+def test_the_manifest_lists_areas_attribution_and_sprites(basemap_client: TestClient):
     body = basemap_client.get("/api/basemap").json()
     assert body["areas"] == [
         {"id": AREA.id, "west": 14.79, "south": 56.83, "east": 14.97, "north": 56.94}
     ]
     assert "OpenStreetMap" in body["attribution"]
+    assert body["sprites"] == ["dark", "light"]
 
 
 def test_a_store_without_a_basemap_lists_no_areas(empty_api_client: TestClient):
-    assert empty_api_client.get("/api/basemap").json()["areas"] == []
+    body = empty_api_client.get("/api/basemap").json()
+    assert body["areas"] == []
+    assert body["sprites"] == []
 
 
 def test_an_archive_is_served_by_range_and_left_uncompressed(basemap_client: TestClient):

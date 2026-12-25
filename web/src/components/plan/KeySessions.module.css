@@ -1,0 +1,194 @@
+/*
+ * The Key sessions card, `KeySessions.tsx`: a table whose rows are This
+ * week's session rows (`sessionRow.module.css`), with a quiet line under
+ * the title, then the pace, the target and what was run.
+ */
+.goalPace {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+/* A stopwatch, a pace's icon. */
+.goalPaceIcon {
+  width: 18px;
+  height: 18px;
+  margin-right: var(--space-1);
+  vertical-align: -0.2em;
+}
+
+.goalPace strong {
+  color: var(--ink);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+:where(.table) :is(th, td) {
+  padding: 0;
+  font-weight: var(--weight-regular);
+  text-align: left;
+}
+
+.table thead th {
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.table .figure {
+  padding-left: var(--space-3);
+  font-variant-numeric: proportional-nums;
+  text-align: right;
+}
+
+.table td.figure {
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.table thead th {
+  padding-bottom: var(--space-2);
+}
+
+.cell {
+  composes: ruled pad from './sessionRow.module.css';
+
+  vertical-align: baseline;
+}
+
+.row {
+  composes: row from './sessionRow.module.css';
+}
+
+/* The last cell, whose chevron stands at the row's end. */
+.chevron {
+  composes: chevron from './sessionRow.module.css';
+}
+
+/* The figures end short of the chevron, the race's too, which opens nothing while no session is written for it. */
+.table .end {
+  padding-right: calc(0.5rem + var(--space-3));
+}
+
+.name {
+  composes: name from './sessionRow.module.css';
+}
+
+.title {
+  composes: title from './sessionRow.module.css';
+
+  display: block;
+  /* Not `anywhere`, which lets the table squeeze the column to less than a word. */
+  overflow-wrap: break-word;
+}
+
+/* The title opens the session: a row of text, not a boxed button. Not
+   positioned, so its press area and its ground are the row's. */
+.open {
+  composes: ground from './sessionRow.module.css';
+
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+}
+
+.open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.detail {
+  display: block;
+  margin-top: calc(var(--space-1) / 2);
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
+.missed {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+/* What was run; a dash is as light as the other columns'. */
+.ran {
+  font-weight: var(--weight-bold);
+}
+
+/* As small as the calendar key's, to sit in a line of label text. */
+.detail .glyph {
+  width: 1rem;
+  height: 1rem;
+  font-size: var(--text-tab);
+  vertical-align: middle;
+}
+
+/* Each range a session's steps ask for on its own line. */
+.range {
+  display: block;
+}
+
+/* Read out, not shown. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* On a wide card the figures stand in even columns rather than against the edge. */
+@container plan-cards (min-width: 48rem) {
+  .table .figure {
+    width: 14%;
+  }
+}
+
+/* A phone: closer figures, so a title and the line under it keep one line each. */
+@media (max-width: 26rem) {
+  .table .figure {
+    padding-left: var(--space-2);
+  }
+
+  .table .end {
+    padding-right: calc(0.5rem + var(--space-2));
+  }
+}
+
+/* The narrowest phones: room for `Threshold` or `5 km time trial` on one line
+   beside three figures, which leaves none for the chevron; the row still opens. */
+@media (max-width: 22rem) {
+  .title {
+    font-size: var(--text-small);
+  }
+
+  .table .end {
+    padding-right: 0;
+  }
+
+  .chevron::after {
+    display: none;
+  }
+}
+
+@media print {
+  .table tr {
+    break-inside: avoid;
+  }
+
+  .table .end {
+    padding-right: 0;
+  }
+}

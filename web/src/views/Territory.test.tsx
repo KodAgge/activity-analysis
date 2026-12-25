@@ -13,6 +13,7 @@ import type { TerritoryMapProps } from '../charts/TerritoryMap'
 import type { TerritoryGrowthProps } from '../charts/TerritoryGrowth'
 import { Territory } from './Territory'
 import { errorResult, jsonResult } from '../testFixtures'
+import { explanationOf } from '../testAbout'
 
 type TerritoryResponse = components['schemas']['Territory']
 type TerritoryRegion = components['schemas']['TerritoryRegion']
@@ -103,7 +104,7 @@ function payload(overrides: Partial<TerritoryResponse> = {}): TerritoryResponse 
 
 const BASEMAP: Basemap = {
   areas: [{ id: 'west', west: 13.7, south: 57.7, east: 14.0, north: 57.85 }],
-  attribution: 'OSM',
+  attribution: 'OSM', sprites: ['light', 'grayscale', 'dark', 'black'],
 }
 
 function mockApi(territory: TerritoryResponse | 'fail', basemap: Basemap | 'fail' = BASEMAP): void {
@@ -182,11 +183,10 @@ describe('Territory', () => {
     const map = mapCalls.at(-1)
     expect(map?.areas).toEqual(BASEMAP.areas)
     expect(map?.attribution).toBe('OSM')
-    // Each place's pill names its ground too, shown beside the map on a desktop.
-    expect(screen.getByRole('radio', { name: 'Jönköping 3.50 km²' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Jönköping' })).toBeChecked()
   })
 
-  it("names the place under the map, with its runs, the local days of its first and last claim, and its ground out of the whole", async () => {
+  it("names the place, with its runs, the local days of its first and last claim, and its ground out of the whole", async () => {
     mockApi(payload())
     renderTerritory()
     await screen.findByTestId('territory-map')
@@ -202,22 +202,23 @@ describe('Territory', () => {
     expect(section).toHaveTextContent('3.50 km²of 4.75 km²')
   })
 
-  it('on a phone, leads with the map, its place named under it, and the total after both', async () => {
+  it('on a phone, leads with the title and its place, then the map, and the total after both', async () => {
     mockApi(payload())
     renderTerritory()
     const map = await screen.findByTestId('territory-map')
     const place = screen.getByRole('heading', { level: 2, name: 'Jönköping, Sweden' })
     const title = screen.getByRole('heading', { level: 1, name: 'Territory' })
     const follows = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
-    expect(follows(map, place)).toBe(true)
-    expect(follows(place, title)).toBe(true)
+    expect(follows(title, place)).toBe(true)
+    expect(follows(place, map)).toBe(true)
+    expect(follows(map, screen.getByText('4.75'))).toBe(true)
     expect(screen.getByRole('region', { name: 'Jönköping, Sweden' })).toContainElement(map)
   })
 
   it('moves to another place through the picker, and keeps it in the URL', async () => {
     mockApi(payload())
     const { router } = renderTerritory()
-    fireEvent.click(await screen.findByRole('radio', { name: /^Lakeside / }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^Lakeside/ }))
     await waitFor(() => expect(router.state.location.search).toEqual({ region: 'lks' }))
     await waitFor(() => expect(mapCalls.at(-1)?.region.region_id).toBe('lks'))
     // One claim: the day once, not a range from it to itself.
@@ -251,7 +252,8 @@ describe('Territory', () => {
     expect(growthCalls.at(-1)?.markedRegionId).toBe('jkp')
     const heading = screen.getByRole('heading', { level: 2, name: 'Growth' })
     // The key is on the heading's line, beside it rather than inside it.
-    expect(heading.parentElement?.contains(screen.getByText('2 runs in Jönköping'))).toBe(true)
+    expect(heading).not.toHaveTextContent('2 runs')
+    expect(heading.parentElement?.parentElement?.parentElement?.contains(screen.getByText('2 runs in Jönköping'))).toBe(true)
   })
 
   it('opens the place of a step the growth chart is clicked on', async () => {
@@ -296,11 +298,12 @@ describe('Territory', () => {
       expect(follows(map, growthHeading)).toBe(true)
       expect(follows(growthHeading, growth)).toBe(true)
       expect(screen.getAllByTestId('territory-growth')).toHaveLength(1)
-      // Titled one way at both widths: a Section heading with its note,
+      // Titled one way at both widths: a Section heading with its mark,
       // not an uppercase eyebrow.
-      expect(screen.getByText(/since 10 Mar 2024\.$/)).toBeInTheDocument()
+      expect(explanationOf('About Growth')).toHaveTextContent(/since 10 Mar 2024\.$/)
+      expect(explanationOf('About Places').textContent).toBe('Largest first, each with the ground it holds.')
       expect(screen.queryByText(/^Growth since/)).not.toBeInTheDocument()
-      expect(screen.getAllByText('What counts, and why')).toHaveLength(1)
+      expect(screen.getAllByRole('button', { name: 'What counts, and why' })).toHaveLength(1)
     })
 
     it('lists every place with its ground, and gives the chosen one its country, runs and days', async () => {

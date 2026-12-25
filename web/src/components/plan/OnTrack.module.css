@@ -1,0 +1,181 @@
+/*
+ * The verdict card: two rows of figures, Claude's verdict on its scale with the
+ * first point in words, what makes them uncertain, and a row to open for
+ * the reasons.
+ */
+.track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  line-height: var(--leading-body);
+}
+
+/* The figures on one line in equal columns, a 390 px phone's included; two
+   to a line on a narrower card. */
+.figures {
+  container-type: inline-size;
+}
+
+.columns {
+  display: grid;
+  gap: var(--space-4);
+  --stat-columns: repeat(3, minmax(0, 1fr));
+  /* Narrow, so `Chance of 52:00` and its mark keep to one line from a 412 px phone up. */
+  --stat-column-gap: var(--space-1);
+}
+
+/* A row of two figures: the last takes the empty third column too,
+   so its label and mark keep to one line on a phone. */
+.columns > dl > :last-child:nth-child(2) {
+  grid-column: 2 / -1;
+}
+
+@container (max-width: 19rem) {
+  .columns {
+    --stat-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A name under each dash, in the dashes' own columns and gap; the
+   verdict's step in bold ink, the others dim, so the step reads without
+   the fill. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.steps > :nth-child(2) {
+  text-align: center;
+}
+
+.steps > :nth-child(3) {
+  text-align: right;
+}
+
+.stepOn {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+
+.point,
+.note {
+  margin: 0;
+}
+
+.note {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+}
+
+.odds {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.odds > h3 {
+  margin: 0;
+}
+
+.dim {
+  color: var(--ink-dim);
+}
+
+.cited {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
+/* The disclosure as a row of its own under a hairline. */
+.why {
+  composes: ruled last from './Fold.module.css';
+}
+
+.summary {
+  composes: summary from './Fold.module.css';
+}
+
+/* What opens: the rest of the summary and the reasoning, each block kept
+   whole. */
+.body {
+  padding-top: var(--space-4);
+}
+
+.body > * + * {
+  margin-top: var(--space-4);
+}
+
+.body p {
+  margin-bottom: 0;
+}
+
+.body .prose {
+  display: block;
+}
+
+.prose > div {
+  break-inside: avoid;
+}
+
+.prose > div + div {
+  margin-top: var(--space-4);
+}
+
+/*
+ * The long PDF carries the reasoning although the disclosure is closed on
+ * screen; the short one prints the disclosure as the screen has it.
+ * Chromium hides a closed `<details>`'s body through its
+ * `::details-content` slot, so styling the children cannot show them: the
+ * slot itself is made visible. The summary's chevron goes, as there is
+ * nothing to open on paper.
+ */
+@media print {
+  :global(:root[data-plan-print='full']) .why::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+
+  :global(:root[data-plan-print='full']) .summary::after {
+    display: none;
+  }
+}
+
+/* On paper every figure stands on one row, so the week PDF keeps to two pages. */
+@media print {
+  .columns {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: var(--space-2);
+  }
+
+  .columns > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  .columns > dl ~ dl {
+    --stat-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* On paper the scale stays whole, and the reasoning's name with its text. */
+@media print {
+  .feasibility,
+  .odds {
+    break-inside: avoid;
+  }
+
+  .summary {
+    break-after: avoid;
+  }
+}
+
+/* The week PDF has the figures and the verdict, not what argues for it. */
+@media print {
+  :global(:root[data-plan-print='week']) .why {
+    display: none;
+  }
+}

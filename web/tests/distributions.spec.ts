@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { VARIABLES } from '../src/charts/distributionVariables'
+import { resizeSettled } from './resize'
 
 /**
  * The browser suite for `/distributions`.
@@ -107,17 +108,18 @@ async function tabLabels(page: Page): Promise<{ text: string; scrollWidth: numbe
     )
 }
 
-for (const width of [360, 390, 412]) {
-  test.describe(`the tab bar at ${String(width)}px`, () => {
-    test.use({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true })
+test.describe('the tab bar on a phone', () => {
+  test.use({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true })
 
-    // The current tab's label is set bold, which is wider, so More is
-    // measured while current, on both of the views behind it here.
-    for (const path of ['/distributions?variable=distance', '/progression']) {
-      test(`shows all five labels in full on ${path}`, async ({ page }) => {
-        await page.goto(path)
-        await page.getByRole('heading', { level: 1 }).waitFor()
-        await page.waitForLoadState('networkidle')
+  // The current tab's label is set bold, which is wider, so More is
+  // measured while current, on both of the views behind it here.
+  for (const path of ['/distributions?variable=distance', '/territory']) {
+    test(`shows all five labels in full on ${path}`, async ({ page }) => {
+      await page.goto(path)
+      await page.getByRole('heading', { level: 1 }).waitFor()
+      await page.waitForLoadState('networkidle')
+      for (const width of [360, 390, 412]) {
+        await resizeSettled(page, { width, height: 800 })
         const labels = await tabLabels(page)
         expect(labels.map((label) => label.text)).toEqual(['Overview', 'Activities', 'Records', 'Trends', 'More'])
         for (const label of labels) {
@@ -125,31 +127,40 @@ for (const width of [360, 390, 412]) {
             label.clientWidth,
           )
         }
-      })
-    }
-  })
-}
+      }
+    })
+  }
+})
 
-for (const width of [360, 412]) {
-  test.describe(`at phone width ${String(width)}px`, () => {
-    test.use({ viewport: { width, height: 915 }, hasTouch: true, isMobile: true })
+test.describe('at phone widths', () => {
+  test.use({ viewport: { width: 360, height: 915 }, hasTouch: true, isMobile: true })
 
-    test('no variable and no comparison scrolls the page sideways, and the segmented rows stay on one line', async ({
-      page,
-    }) => {
-      test.skip((await distributionRuns(page)).length === 0, NEEDS_RUNS)
-      // Nineteen settled page loads, about 1.5 s each on this machine.
-      test.setTimeout(120_000)
+  test('no variable and no comparison scrolls the page sideways, and the segmented rows stay on one line', async ({
+    page,
+  }) => {
+    test.skip((await distributionRuns(page)).length === 0, NEEDS_RUNS)
 
-      const pages = [
-        ...VARIABLES.map((v) => `/distributions?variable=${v.id}`),
-        // The comparisons add controls, and `periods` adds a whole second period picker.
-        ...['periods', 'days', 'surface', 'years'].map((c) => `/distributions?variable=cadence_at_reference&compare=${c}`),
-      ]
-      for (const path of pages) {
-        await openSettled(page, path)
+    await openSettled(page, '/distributions?variable=distance')
+    const states = [
+      ...VARIABLES.map((v) => ({ variable: v.id, compare: 'none' })),
+      // The comparisons add controls, and `periods` adds a whole second period picker.
+      ...['periods', 'days', 'surface', 'years'].map((compare) => ({ variable: 'cadence_at_reference', compare })),
+    ]
+    for (const { variable, compare } of states) {
+      const state = `variable=${variable}, compare=${compare}`
+      await page.getByRole('combobox', { name: 'Variable' }).selectOption(variable)
+      await page.getByRole('combobox', { name: 'Compare' }).selectOption(compare)
+      await expect.poll(() => new URL(page.url()).searchParams.get('variable')).toBe(variable)
+      await expect.poll(() => new URL(page.url()).searchParams.get('compare') ?? 'none').toBe(compare)
+      // Choosing `periods` narrows the period to the last 12 months, and every later state would keep it.
+      await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('all')
+      await expect.poll(() => new URL(page.url()).searchParams.get('period')).toBeNull()
+
+      for (const width of [360, 412]) {
+        await resizeSettled(page, { width, height: 915 })
+        await expect(page.getByRole('listbox').locator('canvas').first(), `${state} draws a chart`).toBeVisible()
         const overflow = await documentOverflow(page)
-        expect(overflow.scrollWidth, `${path} scrolls sideways at ${String(width)}px`).toBeLessThanOrEqual(overflow.clientWidth)
+        expect(overflow.scrollWidth, `${state} scrolls sideways at ${String(width)}px`).toBeLessThanOrEqual(overflow.clientWidth)
 
         // A wrapped segmented control reads as two controls. Each segment's
         // top edge, measured, has to agree with the first one's.
@@ -158,13 +169,13 @@ for (const width of [360, 412]) {
             .getByRole('group', { name: legend })
             .locator('label')
             .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)))
-          expect(tops.length, `${legend} has segments on ${path}`).toBeGreaterThan(1)
-          expect(new Set(tops).size, `${legend} wrapped onto a second line on ${path}`).toBe(1)
+          expect(tops.length, `${legend} has segments on ${state}`).toBeGreaterThan(1)
+          expect(new Set(tops).size, `${legend} wrapped onto a second line on ${state} at ${String(width)}px`).toBe(1)
         }
       }
-    })
+    }
   })
-}
+})
 
 test.describe('at phone width', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true })
@@ -222,11 +233,6 @@ test('compare=years draws one chart per year the payload holds', async ({ page }
   // One per year, oldest first, each named for its year.
   const names = await charts.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? ''))
   expect(names).toEqual(years.map((year) => `Distance, ${String(year)}`))
-})
-
-test('a bare /distributions redirects to the default variable', async ({ page }) => {
-  await page.goto('/distributions')
-  await page.waitForURL('**/distributions?variable=distance')
 })
 
 test('the state chosen through the controls lives in the URL and survives a reload', async ({ page }) => {

@@ -174,6 +174,11 @@ def test_the_plan_was_revised_and_accepted(two_builds: tuple[Paths, Paths, Any])
     assert {o.session_id for o in revised.outcomes} == {s.id for s in past}
     assert all(o.verdict == "done" and set(o.activity_ids) <= stored for o in revised.outcomes)
     assert revised.changes and revised.changes[0].session_ids
+    # Only the weeks built around the generated runs break a training rule; the
+    # ones the script plans, from its fourth on, keep them all.
+    planned = {w.start_date for w in revised.weeks[3:]}
+    assert revised.rule_exceptions
+    assert not any(e.week_start is None or e.week_start in planned for e in revised.rule_exceptions)
 
 
 def test_refuses_a_root_that_already_holds_a_store(script: ModuleType, tmp_path: Path) -> None:

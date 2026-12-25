@@ -86,21 +86,6 @@ describe('growthSeries', () => {
     expect(series.y).toEqual([0.25, 1.5])
   })
 
-  it('holds an x that local time would move backwards, so the axis stays ascending and the total never dips', () => {
-    // UTC order: A at 10:00Z in UTC-5 (05:00 local), then B at 11:00Z in
-    // UTC+9 (20:00 local). Then C at 12:00Z in UTC-8, 04:00 local - before B.
-    const series = growthSeries([
-      point('2024-03-01T10:00:00Z', -5 * 3600, 1_000_000),
-      point('2024-03-01T11:00:00Z', 9 * 3600, 2_000_000),
-      point('2024-03-01T12:00:00Z', -8 * 3600, 3_000_000),
-    ])
-    const day = 19783
-    expect(series.x[0]).toBeCloseTo(day + 5 / 24, 9)
-    expect(series.x[1]).toBeCloseTo(day + 20 / 24, 9)
-    expect(series.x[2]).toBeCloseTo(day + 20 / 24, 9)
-    expect(series.y).toEqual([1, 2, 3])
-  })
-
   it('is empty for no claims', () => {
     expect(growthSeries([])).toEqual({ x: [], y: [] })
   })

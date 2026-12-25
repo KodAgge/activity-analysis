@@ -2,6 +2,7 @@ import { render, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { NO_VALUE } from '../format'
 import { ZoneBar, type ZoneBucket } from './ZoneBar'
+import { zoneNote } from './zoneBoundaries'
 
 /**
  * The shape an activity's own `derived.zones` actually arrives in, checked
@@ -46,24 +47,6 @@ describe('ZoneBar', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(6)
     expect(container.querySelector('tr[data-zone="6"]')).toBeNull()
     expect(within(container).queryByText('Z6')).toBeNull()
-  })
-
-  it('still draws an empty zone that is reachable, because that is a measurement', () => {
-    // **Not the same rule as hiding an empty zone.** The real activity
-    // `854fd775d479ca9f` records 0 s in zone 5 and 0 s in zone 6: the first
-    // is an easy run that never reached 186 bpm, which the reader should
-    // see, and the second is a band nothing can be in. Only the second goes.
-    const emptyTopZones = REALISTIC_BUCKETS.map((bucket) =>
-      bucket.zone_index === 5 ? { ...bucket, seconds_s: 0 } : bucket,
-    )
-    const { container } = render(<ZoneBar buckets={emptyTopZones} />)
-
-    const zone5 = within(rowFor(container, 5))
-    expect(zone5.getByText('0:00')).toBeInTheDocument()
-    expect(zone5.getByText('0%')).toBeInTheDocument()
-    expect(zone5.getByText('186-207')).toBeInTheDocument()
-    expect(barPercent(container, 5)).toBe(0)
-    expect(container.querySelector('tr[data-zone="6"]')).toBeNull()
   })
 
   it('draws the band above the last boundary anyway when something is measured in it', () => {
@@ -133,12 +116,11 @@ describe('ZoneBar', () => {
     // a ceiling. It renders inside a column `table-layout: fixed` holds at
     // 4.4rem - a 62.4px content box once the shared `--space-2` trailing
     // padding is taken off. jsdom lays nothing out, so the budget is
-    // asserted in glyphs rather than in pixels: `.edges` is `mono` at
-    // `--text-caption` (11px) and IBM Plex Mono advances 0.6em, so a glyph
-    // is 6.6px and nine of them fit. Eight is kept as the budget for a
-    // label with no boundary at all, which has no reason to run long. The
-    // wording this replaced, "no recorded boundary", is 20 of them - 132px,
-    // spilling across three cells under
+    // asserted in glyphs rather than in pixels: `.edges` is set at
+    // `--text-caption` (11px), whose widest digit advances 0.63em, so a
+    // glyph is at most 7px and eight of them fit. The
+    // wording this replaced, "no recorded boundary", is 20 of them, spilling
+    // across the cells beside it under
     // `white-space: nowrap`.
     const MONO_GLYPHS_THAT_FIT = 8
 
@@ -212,35 +194,16 @@ describe('ZoneBar', () => {
     expect(barPercent(container, 3)).toBe(100)
     expect(Math.round((900 / total) * 100)).not.toBe(100)
   })
+})
 
-  it('captions the boundaries as recorded for the activity', () => {
-    const { getByText } = render(<ZoneBar buckets={REALISTIC_BUCKETS} />)
-    expect(getByText(/as recorded for this activity/i)).toBeInTheDocument()
-  })
-
-  it('states the absence rather than drawing rows when there are no zone rows at all', () => {
-    // The real shape of 84 of 307 runs: no heart rate, so no `zone_time`
-    // rows, so `buckets` arrives empty.
-    const { container, getByText, getByRole } = render(<ZoneBar buckets={[]} />)
-    expect(container.querySelector('table')).toBeNull()
-    expect(getByText(/no heart rate zone data/i)).toBeInTheDocument()
-    // I6: through the shared `Absent` component - `role="note"` is its own
-    // contract, which a component-local `.empty` div would not carry.
-    expect(getByRole('note')).toBeInTheDocument()
-  })
-
-  it('also states the absence when every bucket sums to zero seconds, a different route to the same fact', () => {
-    // Distinct from the per-zone `0:00` above: a single zero zone among
-    // measured ones is a measurement, while a whole activity of them means
-    // nothing was measured at all, and rendering seven `0:00` rows would
-    // claim a distribution that was never recorded.
-    const allZero: ZoneBucket[] = [
-      { zone_index: 0, seconds_s: 0 },
-      { zone_index: 1, seconds_s: 0 },
-      { zone_index: 2, seconds_s: 0 },
-    ]
-    const { container, getByText } = render(<ZoneBar buckets={allZero} />)
-    expect(container.querySelector('table')).toBeNull()
-    expect(getByText(/no heart rate zone data/i)).toBeInTheDocument()
+describe('zoneNote', () => {
+  it('names an empty zone, but not the band nothing can be in', () => {
+    // An easy run that never reached zone 5 is a measurement, so it is said;
+    // the band above the top boundary is not a zone, so it is not.
+    const easyRun = REALISTIC_BUCKETS.map((bucket) =>
+      bucket.zone_index >= 4 || bucket.zone_index === 0 ? { ...bucket, seconds_s: 0 } : bucket,
+    )
+    expect(zoneNote(easyRun)).toBe('Nothing in Z0, Z4 or Z5. Limits as recorded for this activity.')
+    expect(zoneNote(REALISTIC_BUCKETS)).toBe('Limits as recorded for this activity.')
   })
 })

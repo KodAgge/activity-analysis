@@ -1,24 +1,23 @@
 /*
- * The plan's chart cards, laid out inside their `PlanCard`s and side by
- * side in `PlanGrid` pairs (`views/Plan.tsx`).
+ * The plan's chart cards, laid out inside their `Card`s, two of them side
+ * by side (`.pair` in `views/Plan.module.css`).
  *
  * Every chart card has one anatomy, Runna's chart card's: title, note,
- * stat row, plot, key, and the folded explanation under them when the card
- * has one. Each card spans five rows of its pair's grid, six with the
- * explanation, and
- * takes them as a subgrid, and the chart's own parts (`data-part` on each,
- * the chart's root `display: contents`) are seated on rows of their own:
- * so across a pair the two stat rows start on one line, the two plots on
- * the next and the two keys on the last, whatever the notes' lengths.
+ * stat row, key and plot; its explanation is behind the mark by the title.
+ * Each card spans five rows of its pair's grid
+ * and takes them as a subgrid, and the chart's own parts
+ * (`data-part` on each, the chart's root `display: contents`) are seated on rows of their own:
+ * so across a pair the two stat rows start on one line, the two keys on
+ * the next and the two plots on the last, whatever the notes' lengths.
  *
- *   1 title   2 note   3 stats   4 plot, under its status line if any   5 key
- *   6 the `About` disclosure, only in a card that has one
+ *   1 title   2 note   3 stats   4 key   5 plot, under its status line if any
  *
  * The rows have no gap of their own: the title and note keep the spacing
- * `PlanCard` gives them, and each part below sets its own space under it.
+ * `Card` gives them, and each part below sets its own space under it.
  * No row may be left empty, since a subgrid keeps its parent's gutter
  * around an empty track: so a chart's status line rides in the plot's row
- * rather than a row of its own.
+ * rather than a row of its own. What a chart is waiting for has no height
+ * at all (`PlotLoading`), so the cards under it stay put when it arrives.
  */
 .card {
   display: grid;
@@ -28,17 +27,11 @@
   align-content: start;
 }
 
-/* A sixth row only where there is something to seat in it: an empty track
-   would keep the pair's gutter under every key, by the rule above. */
-.card:has(> details) {
-  grid-row: span 6;
-}
-
 .card > :global([data-chart]) {
   display: contents;
 }
 
-/* On paper a chart card is never split: its title, stat row, plot and key
+/* On paper a chart card is never split: its title, stat row, key and plot
    are one reading. */
 @media print {
   .card {
@@ -51,32 +44,18 @@
   margin-bottom: var(--space-5);
 }
 
-.card :global([data-part='panel']) {
+.card :global([data-part='key']) {
   grid-row: 4;
   align-self: start;
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
-.card :global([data-part='key']) {
+.card :global([data-part='panel']) {
   grid-row: 5;
   align-self: start;
-  margin-top: 0;
 }
 
-/* The card's own `About`, a direct child of `PlanCard`'s section. */
-.card > details {
-  grid-row: 6;
-  align-self: start;
-}
-
-/* A chart's span on its title's line, Runna's dim date range under a chart card's title. */
-.span {
-  color: var(--ink-dim);
-  font-size: var(--text-small);
-  white-space: nowrap;
-}
-
-/* On paper the pair stacks (`PlanCard.module.css`), so the card's rows are its own. */
+/* On paper the pair stacks (`Card.module.css`), so the card's rows are its own. */
 @media print {
   .card {
     grid-row: auto;

@@ -18,11 +18,13 @@ function week(weekStart: string, zoneMinutes: number[] | null): LoadWeek {
     week_start: weekStart,
     days: 7,
     trimp: 300,
+    trimp_running: null,
     ctl_mean: 40,
     atl_mean: 50,
     form_mean: -10,
     distance_m: 30000,
     decayed_days: 0,
+    trimp_estimated: 0,
     zone_minutes: zoneMinutes,
   }
 }

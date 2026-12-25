@@ -12,17 +12,18 @@
   min-width: 0;
 }
 
-/* `TrendChart.module.css`'s key, with each population's test under its name. */
+/* `TrendChart.module.css`'s key, whose entries are buttons. */
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
+  gap: var(--space-1) var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .legendItem {
+  display: flex;
   min-width: 0;
 }
 
@@ -30,13 +31,15 @@
    raises by hovering; it is otherwise plain text. */
 .legendButton {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   padding: 0;
   border: 0;
   background: none;
-  color: inherit;
+  color: var(--ink-dim);
   font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
   text-align: left;
   cursor: default;
 }
@@ -51,34 +54,13 @@
   border-radius: var(--radius-sm);
 }
 
-/* The line itself, at its drawn width; `transform` drops it from the
-   baseline to the name's middle. */
+/* The line itself, at its drawn width. */
 .swatch {
   flex: none;
   display: inline-block;
   width: 1.25rem;
   height: 0;
   border-top: 2px solid;
-  transform: translateY(-0.25em);
-}
-
-.legendText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.legendName {
-  color: var(--ink);
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-}
-
-.legendTest {
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  line-height: var(--leading-tight);
 }
 
 /* Measured by `usePanelWidth`, which the viewBox is set from. */
@@ -101,9 +83,8 @@
 
 .axisLabel {
   fill: var(--ink-dim);
-  font-family: inherit;
   font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
 }
 
 .axisUnit {
@@ -156,7 +137,7 @@
   pointer-events: none;
 }
 
-/* Text in the ink, with a halo of the page so a curve passing behind it does not cut it. */
+/* Text in the ink, with a halo of the ground so a curve passing behind it does not cut it. */
 .dotLabel {
   fill: var(--ink);
   font-family: inherit;
@@ -164,7 +145,7 @@
   font-weight: var(--weight-medium);
   font-variant-numeric: proportional-nums;
   paint-order: stroke;
-  stroke: var(--page);
+  stroke: var(--surface);
   stroke-width: 3px;
   stroke-linejoin: round;
   pointer-events: none;

@@ -38,3 +38,38 @@
   font-size: var(--text-label);
   font-variant-numeric: proportional-nums;
 }
+
+/*
+ * A very narrow phone: the hero is as little as 178 px tall there, and the
+ * three-line key ran under the Replay button (`ReplayControls`). The bar and
+ * the two paces say what they are without the caption, which stays for a
+ * screen reader.
+ */
+@media (width < 22.5rem) {
+  .legend {
+    padding-block: var(--space-1);
+  }
+
+  .caption {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* On paper the key sits under the line rather than floating on a map, and its
+   ramp is a background, which paper leaves out unless told otherwise. */
+@media print {
+  .legend {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .bar {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

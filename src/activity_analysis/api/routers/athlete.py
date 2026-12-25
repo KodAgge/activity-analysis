@@ -1,6 +1,6 @@
 """The sex the derived layer graded by, and where it and the birth date came from.
 
-Records, Progression and Trends read this to say what an age grade or a
+Records and Trends read this to say what an age grade or a
 VO2max percentile was read against, or why there is none: a page that shows
 no grade has to say whether the sex or the birth date is missing, and how to
 set it. The birth date itself is never served; nothing here can reach it,

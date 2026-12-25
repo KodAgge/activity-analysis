@@ -17,17 +17,13 @@ export interface TrendPointDatum {
    * chart pretending to know what the tag means.
    */
   note?: string
-  /**
-   * The hover readout's text for this point's value, in place of the
-   * chart's `formatValue`, for a value the number alone cannot name: a
-   * percentile capped at a population's half-percentile bound reads as
-   * that bound, a placed one at the same number as its rounded ordinal.
-   */
-  readout?: string
 }
 
 export interface TrendSeries {
+  /** The series' name in the hover readout, and in the key unless `keyLabel` names it there. */
   label: string
+  /** The key's name for the series, where the readout needs another: a pace beside two others, a mean in the key. */
+  keyLabel?: string
   points: TrendPointDatum[]
   /**
    * Draw dots and no line. For a raw per-activity series shown faintly
@@ -63,12 +59,13 @@ export interface TrendSeries {
    */
   edge?: boolean
   /**
-   * Name the envelope this edge bounds and tint it, for a band that is one
-   * series' spread rather than the reference paces': one legend entry in
-   * place of the pair's two edges, and the fill a light tint of `colorVar`
-   * instead of `--pace-band`. Read off the pair's first edge.
+   * Name the envelope this edge bounds: one legend entry in place of the
+   * pair's two edges. With a `colorVar`, for a band that is one series'
+   * spread rather than the reference paces', the fill and the entry's swatch
+   * are a light tint of it instead of `--pace-band`. Read off the pair's
+   * first edge.
    */
-  band?: { label: string; colorVar: string }
+  band?: { label: string; colorVar?: string }
   /**
    * Mark this series' most recent observation, the way the reference marks
    * its current week: a solid dot inside a translucent halo.
@@ -135,8 +132,6 @@ export interface AlignedSeries {
   ys: (number | null | undefined)[][]
   /** The note at each `x`, from the point whose value is there. */
   notes: (string | undefined)[]
-  /** One row per series, one entry per `x`: the readout text of the point whose value is there, if it has one. */
-  readouts: (string | undefined)[][]
 }
 
 /**
@@ -196,21 +191,17 @@ export function alignSeries(series: TrendSeries[]): AlignedSeries {
   const x = first === -1 ? [] : all.slice(first, all.findLastIndex((t) => withValue.has(t)) + 1)
   const index = new Map(x.map((t, i) => [t, i]))
   const notes: (string | undefined)[] = x.map(() => undefined)
-  const readouts: (string | undefined)[][] = []
   const ys = series.map((s) => {
     const y: (number | null | undefined)[] = x.map(() => undefined)
-    const readout: (string | undefined)[] = x.map(() => undefined)
     for (const p of s.points) {
       const i = index.get(p.t)
       if (i === undefined) continue
       y[i] = p.v
-      readout[i] = p.readout
       if (p.note !== undefined) notes[i] = p.note
     }
-    readouts.push(readout)
     return y
   })
-  return { x, ys, notes, readouts }
+  return { x, ys, notes }
 }
 
 /**
@@ -455,7 +446,7 @@ const X_RANGE_PAD_FRACTION = 0.015
  * The x range: the data's own span with enough air at each end that the
  * widest mark is drawn whole.
  *
- * The plot's left edge is the page gutter and its right edge is the
+ * The plot's left edge is the card's text edge and its right edge is the
  * ladder's, both with zero uPlot padding, which is what puts every chart on
  * this screen and the Overview's on one pair of edges. The cost is that a
  * mark at the extreme of the data is centred on the plot bound and half of
@@ -614,4 +605,29 @@ export function dateTickLabels(splits: number[]): string[] {
   if (!splits.every(isMonthStart)) return splits.map((d) => dayMonthLabel(d))
   const allJanuaries = splits.every((d) => dateOfCalendarDay(d).getUTCMonth() === 0)
   return splits.map((d) => (allJanuaries ? yearLabel(d) : monthYearLabel(d)))
+}
+
+/** The clear air the label at the left edge keeps from the next one, in CSS pixels. */
+const EDGE_LABEL_GAP_PX = 6
+
+/**
+ * How the first date label is drawn. uPlot centres a label on its tick, and a
+ * date axis starts at the canvas's left edge, so a first tick near it lost the
+ * front of its label: `Jan 2026` read `an 2026`. `centred` is uPlot's own
+ * placement. `edge` starts the label at the plot's left edge, which keeps the
+ * year readable. `hidden` is for a label that would then run into the second
+ * one, which names a date in the same form.
+ *
+ * `centresPx` are the ticks' positions from the plot's left edge and
+ * `widthsPx` their labels' widths, both in CSS pixels and in tick order.
+ */
+export function firstDateLabelPlacement(
+  centresPx: readonly number[],
+  widthsPx: readonly number[],
+): 'centred' | 'edge' | 'hidden' {
+  const [first, second] = centresPx
+  const [firstWidth = 0, secondWidth = 0] = widthsPx
+  if (first === undefined || first - firstWidth / 2 >= 0) return 'centred'
+  if (second !== undefined && firstWidth + EDGE_LABEL_GAP_PX > second - secondWidth / 2) return 'hidden'
+  return 'edge'
 }

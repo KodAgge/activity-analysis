@@ -139,6 +139,9 @@ Smoothing the coordinates to hide it was considered and rejected there, because 
 
 ## The gap rule, derived from the measurement
 
+A stop is 15 s or more at under 0.5 m/s, `STOP_MIN_S` and `STOP_MAX_SPEED_MPS`, however the watch came to record it.
+This section finds the stops the watch fell silent through; "Standing still while the watch records" below finds the rest.
+
 An interval between two samples longer than the device's ordinary spacing is one of three things: ordinary smart recording that ran a little long, the athlete standing still, or the device failing to record while the athlete kept moving.
 The grid has to tell them apart, because the three have different consequences for moving time and for the sensor channels.
 
@@ -159,7 +162,7 @@ The 15 to 19 second band is a coin toss on duration alone, half stopped and half
 
 So the rule needs both quantities.
 
-**A stop** is an interval longer than `PAUSE_MIN_GAP_S`, 15 s, across which the implied speed is below `PAUSE_MAX_IMPLIED_SPEED_MPS`, 0.5 m/s.
+**A stop** is an interval longer than 15 s, which holds 15 unrecorded seconds or more, across which the implied speed is below 0.5 m/s.
 The 15 s sits above the 9 s ceiling of ordinary recording with the 10 to 14 s band as margin.
 The 0.5 m/s sits between the 0.11 m/s of a standing athlete's GPS drift and the 1.60 m/s of the slowest band that was still running, and below walking speed of roughly 1.4 m/s, so no form of locomotion reads as a stop.
 
@@ -174,8 +177,9 @@ The two classified kinds are not interchangeable, and this is the load-bearing p
 A stop is time the athlete was not training, so its seconds leave moving time.
 An outage is time the athlete was training unobserved, so its seconds stay in it.
 Neither kind reaches time in zone, because heart rate is null across both and a second with no heart rate is not a measurement; see [zones.md](zones.md).
+Heart rate is also nulled at the start of a run where the watch had not found the pulse, right after resampling; see [hr-misreadings.md](hr-misreadings.md).
 
-On the 2026-08-25 fixture the rule finds two stops and nothing else:
+On the 2026-08-25 fixture the rule finds two silent stops and nothing else:
 
 | Interval | Advance | Implied speed | Classification |
 | --- | --- | --- | --- |
@@ -205,6 +209,54 @@ for gap in find_gaps(t, d):
 The whole-store table above cannot be reproduced from the committed fixtures, since the full history is not in the repository.
 It was re-measured on 2026-09-05 with the snippet under "Reproduced against the real store" below.
 The earlier measurement of 2026-08-29 counted 110 runs in the 10 to 14 s band against 131 here; the interval count, 1433, and the median speed, 1.60 m/s, are unchanged, so the difference is in how a run was counted rather than in the data.
+
+## Standing still while the watch records
+
+A watch without auto-pause goes on recording while the athlete stands, so most stops leave no gap.
+Until `ANALYSIS_VERSION` 34 those seconds counted as moving time: on 266 outdoor runs of over a kilometre that a Garmin export also describes, moving time was longer than the watch's own by more than 5 s/km on 102 and by more than 15 s/km on 31.
+
+A recorded second is still when the watch's speed is under 0.5 m/s, and 15 or more still seconds in a row, silent ones included, are a stop.
+So 10 s standing followed by 20 s of silence is one stop of 30 s.
+
+**The speed channel, not the odometer.**
+The odometer drifts with the GPS while the athlete stands, and runs on for some seconds after the halt.
+Against the watch's own moving time, on 267 outdoor runs, before the guard below:
+
+| 15 s or more under 0.5 m/s by | Mean difference | Over 5 s/km | Over 15 s/km |
+| --- | --- | --- | --- |
+| neither, gaps alone | 54 s | 103 | 32 |
+| the odometer | 24 s | 54 | 8 |
+| **the speed channel** | **14 s** | **20** | **0** |
+| both | 29 s | 66 | 10 |
+
+**The guard against a speed of 0 that is wrong.**
+A watch can record 0 while the athlete runs, before it has a fix or after losing one.
+On the real store one run reads 0 for over a minute while its cadence and its odometer both say it was running.
+So a spell of `MOVING_MIN_S`, 10 s, or more in which cadence is at least `MOVING_MIN_CADENCE_SPM`, 100, and the odometer advances at 0.5 m/s or more is running, whatever the speed channel says.
+The spells separate by length: of 191 inside still stretches, 165 last under 8 s, the odometer and the smoothed cadence catching up with a halt, 10 last 8 or 9 s, and the 16 longer ones reach past a minute, at a running speed by the odometer.
+Moving the cadence limit between 80 and 140 changes the seconds found by 1%.
+Without a cadence the odometer decides alone.
+
+The guard costs agreement with the watch, 35 runs over 5 s/km rather than 20, because the watch's moving time trusts the same speed of 0.
+
+What does not become a stop:
+
+- **A speed channel that never reaches 0.5 m/s**, as on a treadmill without a footpod, or one that is null: it says nothing about standing.
+- **A walking break or a steep hill**, at 0.6 m/s and up.
+- **A gap of 15 s or more the athlete moved across.** Its speed is interpolated between its ends, so the odometer's reading of the gap stands.
+
+A standing rest between two reps is a stop.
+A GPX file's speed is derived from its positions, so drift often lifts it over 0.5 m/s and its recorded stops are under-detected.
+
+**What a recorded stop leaves alone.**
+Heart rate, speed and cadence were measured there and stay on the grid.
+Time in zone, the load, the heart rate averages and the threshold readings count that heart rate, as the watch's own totals do; [zones.md](zones.md) has the measurement.
+Distance is untouched, and a best effort is elapsed time.
+
+**The result.**
+On those 266 outdoor runs the mean difference from the watch falls from 52 s to 16 s, the runs over 5 s/km from 102 to 35 and those over 15 s/km from 31 to 2.
+On 79 treadmill runs it falls from 14 s to 8 s.
+Moving time shortens on 153 of 368 runs, by a median of 1.5% and at most 28%.
 
 ## Why the grid never holds distance across a gap
 
@@ -240,7 +292,7 @@ Distance and the positional channels interpolate, because the odometer and the t
 
 ## Why a row is still emitted for every second of a gap
 
-The grid runs from the first record to the last at one row per second, including the 377 seconds of the long stop on the fixture above: 3714 rows, of which 3319 are moving and 395 are paused.
+The grid runs from the first record to the last at one row per second, including the 377 seconds of the long stop on the fixture above: 3714 rows, of which 3182 are moving and 532 are paused, 395 of them in the two silent stops.
 
 Dropping the paused rows would be simpler and would break best efforts.
 Those are measured in elapsed time and their windows span pauses, so a run of 5 km, a five-minute stop and another 5 km has to yield a 10 km effort of 65 minutes.
@@ -261,7 +313,7 @@ Moving time is a different quantity, and it is the `paused` flag's job to carry 
 - **Interpolation error** as measured above: 0.3 m and 0.3 bpm at the median, 1.8 m and 1.7 bpm at the 95th percentile, over intervals of up to 9 s. A best effort at 3 m/s inherits about 0.1 s from the distance component.
 - **The 15 to 19 s band** is classified by distance, so a shuffle slower than 0.5 m/s across 16 s reads as a stop. That is the correct reading of "not running", and it is stated here because it is where a borderline case would land.
 - **An outage's seconds carry the outage's own average speed.** A surge inside an unobserved two minutes is invisible, and a best effort measured across it understates rather than overstates, which is the safe direction and is flagged with `contains_outage`.
-- **The gap rule cannot see a stop shorter than 15 s.** A ten-second pause at a crossing interpolates as ordinary recording, with its near-zero advance spread as a very slow ten seconds. It stays in moving time, which slightly understates moving pace on a run with many short stops.
+- **No stop shorter than 15 s is seen.** A ten-second pause at a crossing stays in moving time, which slightly understates moving pace on a run with many short stops.
 
 ## Deliberately not modelled
 
@@ -279,7 +331,7 @@ uv run python - <<'PY'
 import numpy as np
 from pathlib import Path
 from activity_analysis.config import Paths
-from activity_analysis.analysis.resample import _interpolate, PAUSE_MAX_IMPLIED_SPEED_MPS
+from activity_analysis.analysis.resample import _interpolate, STOP_MAX_SPEED_MPS
 from activity_analysis.store.writer import read_activities, read_streams
 
 paths = Paths(root=Path("."))
@@ -298,7 +350,7 @@ for aid in acts.loc[acts["sport"] == "running", "activity_id"]:
 dt = np.concatenate(dts); imp = np.concatenate(imps)
 print(dt.size, (dt <= 9).mean())                                   # 171146 0.9909
 b = (dt >= 10) & (dt <= 14); print(b.sum(), len(runs_10_14), np.nanmedian(imp[b]))   # 1433 131 1.60
-b = (dt >= 15) & (dt < 20); print(b.sum(), (imp[b] < PAUSE_MAX_IMPLIED_SPEED_MPS).sum())  # 62 31
+b = (dt >= 15) & (dt < 20); print(b.sum(), (imp[b] < STOP_MAX_SPEED_MPS).sum())  # 62 31
 b = (dt >= 20) & (dt <= 30); print(b.sum(), np.nanmedian(imp[b]))  # 40 0.11
 PY
 ```

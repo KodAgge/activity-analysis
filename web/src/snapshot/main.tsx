@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { api } from '../api/client'
 import '../theme/tokens.css'
 import '../theme/global.css'
+import { startTheme } from '../theme/theme'
 import { SnapshotProblem } from './SnapshotApp'
 import { createSnapshotRouter } from './snapshotRouter'
 import { SnapshotUnreadable, readSnapshot, snapshotMiddleware } from './snapshotData'
@@ -23,6 +24,7 @@ if (rootElement === null) {
   throw new Error("plan-snapshot.html is missing the '#root' element the page mounts into.")
 }
 const root = createRoot(rootElement)
+startTheme()
 
 try {
   const snapshot = readSnapshot(document)

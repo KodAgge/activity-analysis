@@ -1,12 +1,18 @@
 # The checks listed under "Contributing" in README.md, on every pull request
-# and every push to master. Uses only the committed fixtures under
-# data/examples; nothing here reads a real export or a secret.
+# that is not a draft, and by hand from the Actions tab. Not on pushes to
+# master. Uses only the committed fixtures under data/examples; nothing here
+# reads a real export or a secret.
+#
+# Every job starts on every run and skips its own slow steps when
+# .github/changes.sh says the pull request changed nothing they read. A failure
+# in that script fails the job; a job filtered out by `needs` would instead
+# show as skipped, which GitHub counts as a pass.
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,24 +25,31 @@ concurrency:
 jobs:
   python:
     name: Python
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - id: changes
+        run: bash .github/changes.sh python >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.11.13"
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest
+      - run: uv run pytest -n auto
+        if: steps.changes.outputs.run != 'false'
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+        if: steps.changes.outputs.run != 'false'
 
   web:
     name: Web
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -46,23 +59,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          fetch-depth: 2
+      - id: changes
+        run: bash .github/changes.sh web >> "$GITHUB_OUTPUT"
+        working-directory: .
+      - if: steps.changes.outputs.run != 'false'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       # `npm run check` regenerates the API types from `uv run activity-analysis openapi`.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - if: steps.changes.outputs.run != 'false'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.11.13"
           enable-cache: true
-      - run: uv sync --locked
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
+      - if: steps.changes.outputs.run != 'false'
+        run: uv sync --locked
+      - if: steps.changes.outputs.run != 'false'
+        run: npm ci
+      - if: steps.changes.outputs.run != 'false'
+        run: npm run check
+      - if: steps.changes.outputs.run != 'false'
+        run: npm run build
 
   e2e:
     name: End-to-end
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -72,17 +96,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          fetch-depth: 2
+      - id: changes
+        run: bash .github/changes.sh e2e >> "$GITHUB_OUTPUT"
+        working-directory: .
+      - if: steps.changes.outputs.run != 'false'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       # Playwright's webServer ingests data/examples and serves it with `uv run`.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - if: steps.changes.outputs.run != 'false'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.11.13"
           enable-cache: true
-      - run: uv sync --locked
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - if: steps.changes.outputs.run != 'false'
+        run: uv sync --locked
+      - if: steps.changes.outputs.run != 'false'
+        run: npm ci
+      - if: steps.changes.outputs.run != 'false'
+        run: npx playwright install --with-deps chromium
+      - if: steps.changes.outputs.run != 'false'
+        run: npm run test:e2e

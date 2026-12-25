@@ -6,7 +6,7 @@ function track(points: [number, number][]) {
   return { lat_deg: points.map((p) => p[0]), lon_deg: points.map((p) => p[1]) }
 }
 
-const SIZE = 88
+const SIZE = 60
 
 /** Metres per degree of latitude, near enough for a test's own arithmetic. */
 const M_PER_DEG_LAT = 111_195
@@ -107,6 +107,6 @@ describe('thumbPath', () => {
     const frame = thumbFrame(t, SIZE, SIZE)
     if (frame === null) throw new Error('no frame')
     const pad = SIZE * THUMB_PAD_FRACTION
-    expect(thumbPath(t, frame)).toBe(`M${pad.toFixed(1)} 44.0L${(SIZE - pad).toFixed(1)} 44.0`)
+    expect(thumbPath(t, frame)).toBe(`M${pad.toFixed(1)} 30.0L${(SIZE - pad).toFixed(1)} 30.0`)
   })
 })

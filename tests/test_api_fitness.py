@@ -172,7 +172,7 @@ def test_the_endpoint_serves_an_empty_device_list_when_no_garmin_export_was_inge
 
 
 def test_fitness_on_gives_garmins_unrounded_vo2max(device_store: duckdb.DuckDBPyConnection) -> None:
-    # The plan's VO2max outlook is drawn to a decimal, so the value it starts
+    # The plan's VO2max outlook works to a decimal, so the value it starts
     # from is maxMet x 3.5 as stored, not the whole number the watch shows.
     device_store.execute(
         "CREATE TABLE fitness_series (activity_id VARCHAR, start_time_utc TIMESTAMPTZ, "
@@ -183,51 +183,7 @@ def test_fitness_on_gives_garmins_unrounded_vo2max(device_store: duckdb.DuckDBPy
     assert on["garmin_vo2max"] == 50.38
 
 
-def test_every_days_placements_are_served_oldest_first_without_an_age(
-    device_store: duckdb.DuckDBPyConnection,
-) -> None:
-    _percentiles(
-        device_store,
-        "('a', '2026-02-01', 'hunt3_treadmill', 'male', 30, 30, 39, 55.0, NULL), "
-        "('a', '2023-09-10', 'hunt3_treadmill', 'male', 28, 20, 29, 41.0, NULL), "
-        "('a', '2026-02-01', 'hpi_astrand_cycle', 'male', 30, 30, 34, 90.0, 'above')",
-    )
-    assert queries.device_percentile_days(device_store.cursor()) == [
-        {
-            "calendar_date": dt.date(2023, 9, 10),
-            "items": [
-                {
-                    "population_id": "hunt3_treadmill",
-                    "band_from_age": 20,
-                    "band_to_age": 29,
-                    "percentile": 41.0,
-                    "beyond": None,
-                }
-            ],
-        },
-        {
-            "calendar_date": dt.date(2026, 2, 1),
-            "items": [
-                {
-                    "population_id": "hpi_astrand_cycle",
-                    "band_from_age": 30,
-                    "band_to_age": 34,
-                    "percentile": 90.0,
-                    "beyond": "above",
-                },
-                {
-                    "population_id": "hunt3_treadmill",
-                    "band_from_age": 30,
-                    "band_to_age": 39,
-                    "percentile": 55.0,
-                    "beyond": None,
-                },
-            ],
-        },
-    ]
-
-
 def test_the_populations_endpoint_is_empty_on_an_empty_store(
     empty_api_client: TestClient,
 ) -> None:
-    assert empty_api_client.get("/api/fitness/populations").json() == {"bands": [], "days": []}
+    assert empty_api_client.get("/api/fitness/populations").json() == {"bands": []}

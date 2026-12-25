@@ -4,8 +4,9 @@ Read as a file, as the plans are, and never through DuckDB: an entry shows
 from the next request after ``activity-analysis log`` wrote it, with no
 recompute. The server writes nothing but run efforts to the file, through the
 effort routes in ``routers/efforts.py``; body entries are logged in the CLI
-alone. It computes nothing: the entries are served as stored. Trends marks
-them on its training load chart.
+and, under ``serve --planner``, by the planning chat's tools. It computes
+nothing: the entries are served as stored. Trends marks them on its training
+load chart.
 """
 
 from __future__ import annotations

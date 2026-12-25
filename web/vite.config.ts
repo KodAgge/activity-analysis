@@ -1,5 +1,20 @@
 import { defineConfig } from 'vitest/config'
+import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+
+/**
+ * Keeps a Vitest project from watching files. Vitest 4.1 asks for this with
+ * `watch: null` too, but Vite's config merge drops a null, and the project
+ * then watched every file imported from outside `web/`, which fails the run
+ * when the machine has no watcher left. Setting it in the project's `server`
+ * is dropped the same way. Vitest's own watch mode uses the root's watcher.
+ */
+const noProjectWatcher: Plugin = {
+  name: 'no-project-watcher',
+  config(config) {
+    config.server = { ...config.server, watch: null }
+  },
+}
 
 export default defineConfig({
   plugins: [react()],
@@ -10,7 +25,7 @@ export default defineConfig({
   worker: { format: 'es' },
   build: {
     // The lazy chunk `RouteMap`, `TerritoryMap` and `mapThumbRenderer` share
-    // carries MapLibre, 1093 kB minified, and its worker 509 kB (measured at
+    // carries MapLibre, 1092 kB minified, and its worker 509 kB (measured at
     // maplibre-gl 6.11.1). Both load only when a map is first drawn, so their
     // size is deliberate, and the default 500 kB limit would warn about them
     // on every build.
@@ -24,8 +39,6 @@ export default defineConfig({
     proxy: { '/api': process.env.ACTIVITY_ANALYSIS_API_URL ?? 'http://127.0.0.1:8000' },
   },
   test: {
-    environment: 'jsdom',
-    setupFiles: ['./src/test-setup.ts'],
     // The first test in a file pays for that file's cold imports. Measured
     // 2026-10-16 on 16 workers: ActivityDetail's and AppShell's first tests
     // take about 0.4 s run alone and passed the 5 s default in two full runs
@@ -47,6 +60,32 @@ export default defineConfig({
     // carving out an exclusion for the one file that collides with the
     // default, is what keeps a future `tests/*.test.ts` from silently
     // falling into the same trap.
-    include: ['src/**/*.test.{ts,tsx}'],
+    //
+    // The name also picks the environment, since starting jsdom costs more
+    // than most of the plain tests take. A `*.test.ts` that reaches for the
+    // DOM fails with "document is not defined"; naming it `*.dom.test.ts`
+    // gives it jsdom and the setup file.
+    projects: [
+      {
+        extends: true,
+        plugins: [noProjectWatcher],
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['src/**/*.test.ts'],
+          exclude: ['src/**/*.dom.test.ts'],
+        },
+      },
+      {
+        extends: true,
+        plugins: [noProjectWatcher],
+        test: {
+          name: 'dom',
+          environment: 'jsdom',
+          setupFiles: ['./src/test-setup.ts'],
+          include: ['src/**/*.test.tsx', 'src/**/*.dom.test.ts'],
+        },
+      },
+    ],
   },
 })

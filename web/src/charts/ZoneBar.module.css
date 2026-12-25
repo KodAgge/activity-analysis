@@ -1,6 +1,6 @@
 /*
  * `position: relative` for the same reason `Splits.module.css`'s
- * `.tableWrap` has it: the `.srOnly` caption and bar header below are
+ * `.tableWrap` has it: the `.srOnly` caption and column heads below are
  * absolutely positioned, and without a positioned ancestor their
  * containing block is the initial one, so they escape this table's box
  * entirely and contribute their static position to the document's
@@ -20,7 +20,6 @@
  */
 .table {
   width: 100%;
-  max-width: 30rem;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -34,49 +33,27 @@
 }
 
 .table thead th {
-  padding-bottom: var(--space-2);
-  color: var(--ink-dim);
-  /* `--text-caption` is 11px, which is the floor a viewport audit set for
-     this project: the 0.65rem this column once used rendered 10.4px. */
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  padding: 0;
 }
 
+/* The bounds column holds `below 104`, 54.9px at `.edges`' 11px, in its
+   62.4px content box. */
 .colZone { width: 2.8rem; }
 .colEdges { width: 4.4rem; }
 /* Wide enough for the longest duration `format`'s `duration()` can emit
    here, not the longest one a single activity happens to carry. Past an
    hour it switches to `h:mm:ss`, and the Overview's zone rows, which summed
    every activity in the store until 2026-12-09, made `hhh:mm:ss` the case
-   to size for; an ultra-length run still reaches `hh:mm:ss`: 9 glyphs
-   of IBM Plex Mono (0.6em advance) at `.time`'s `--text-small` (14px) is
-   75.6px inside a content box of 86.4 - 8 = 78.4px. Re-measured when the
-   cell padding moved to `--space-2` and the type to the scale; at the
-   previous 3.4rem the fixture's own 1:10:00 already spilled into Share,
-   which is the overlapping-numbers fault this file was rewritten to fix.
-   Verified live at 412px: no cell in the real store's seven rows
-   overflows. */
+   to size for; an ultra-length run still reaches `hh:mm:ss`: `hhh:mm:ss`
+   in `--font-figures` at `.time`'s bold `--text-small` (14px), seven
+   digits of 0.635em and two colons of 0.304em, is 70.7px inside a content
+   box of 86.4 - 8 = 78.4px. */
 .colTime { width: 5.4rem; }
 .colShare { width: 2.6rem; }
 
-/*
- * The row's own name, set the way every other label on this screen is set:
- * `--text-label`, `--weight-medium`, dim ink - the same three values
- * `Stat.module.css` gives the name above a stat value.
- *
- * It used to be the opposite - `--text-small` at 700 in full ink, bolder
- * and darker than the duration beside it - which "inverts the stat block's
- * own convention by setting the row label Z4 bolder and darker than the
- * data" beside it (round-3 critic). The screen has decided that the
- * number is the heaviest content type and its name is subordinate; a
- * table does not get its own answer to that.
- */
-.zone {
-  color: var(--ink-dim);
-  font-weight: var(--weight-medium);
-  font-size: var(--text-label);
+.table .zone {
+  font-size: var(--text-small);
+  font-weight: var(--weight-bold);
 }
 
 .edges {
@@ -93,7 +70,8 @@
 .track {
   display: block;
   height: 0.625rem;
-  background: var(--grid);
+  /* `--raised` rather than `--grid`, which leaves the lightest two zones 1.4:1. */
+  background: var(--raised);
   border-radius: var(--radius-pill);
   overflow: hidden;
 }
@@ -133,8 +111,7 @@
  * their tabular figures lining up against nothing.
  */
 .table td.time,
-.table td.share,
-.table th.numericHeader {
+.table td.share {
   text-align: right;
 }
 
@@ -142,22 +119,13 @@
    padding only pushes the number away from the table's own edge. Also
    qualified - the `padding` shorthand above overrides a bare
    `padding-right` here for the same reason. */
-.table td.share,
-.table th.shareHeader {
+.table td.share {
   padding-right: 0;
 }
 
-.caption {
-  margin-top: var(--space-3);
-  max-width: 30rem;
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  line-height: var(--leading-body);
-}
-
 /* Visible to assistive technology, not on screen. Used for the table's
-   caption and for the bar column's header, both of which name something a
-   sighted reader can already see. */
+   caption and its column heads, which name what a sighted reader can
+   already see. */
 .srOnly {
   position: absolute;
   width: 1px;

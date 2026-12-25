@@ -1,3 +1,4 @@
+import type { ChartStatus } from '../../charts/chartStatus'
 import { PlanFitness } from '../../charts/PlanFitness'
 import { formatLoadFigure as figure } from '../../format'
 import type { WeekLoadFigures, fitnessSeries } from './planLoadMath'
@@ -13,8 +14,8 @@ export interface WeekLoadProps {
   weekToDay: number
   /** The plan's first Monday, for the chart's note on a bridged series. */
   planStartDay: number
-  /** Why the chart's measured series is not drawn yet, or null once it is. */
-  measuredNote: string | null
+  /** Why the chart's measured series is not drawn, or null once it is. */
+  measuredNote: ChartStatus | null
 }
 
 /**
@@ -68,7 +69,6 @@ export function WeekLoad({ figures, fitness, weekFromDay, weekToDay, planStartDa
           <PlanFitness
             expected={fitness.expected}
             measured={fitness.measured}
-            start={fitness.start}
             raceMorning={fitness.raceMorning}
             bridgedFrom={fitness.bridgedFrom}
             planStartDay={planStartDay}

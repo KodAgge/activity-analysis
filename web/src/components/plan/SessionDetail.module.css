@@ -1,7 +1,7 @@
 /*
  * A session written out, laid out by its own width rather than the
- * screen's: the next session's card, the dialog's sheet and the printed
- * appendix are three different widths at one screen size. Under 44rem it
+ * screen's: the dialog's sheet, the printed appendices and the next
+ * session's step table are of different widths at one screen size. Under 44rem it
  * is a phone's column: the stats under the title, each step a line with
  * its targets under it. From 44rem the head and the steps share one table
  * of four columns, `--session-columns`: a name column, then three equal
@@ -34,7 +34,7 @@
 }
 
 .framed {
-  gap: var(--plan-gap, var(--space-4));
+  gap: var(--card-gap, var(--space-4));
 }
 
 /* ---- The head: day, title and kind beside a kind bar, then the stats. */
@@ -89,7 +89,7 @@
 
 /*
  * Done or missed, beside the kind's tag and on its line: done in the
- * kind's dark ink with `--raised` text, 5.70:1 or more, as the calendar
+ * kind's deep fill with `--done-text`, 5.70:1 or more, as the calendar
  * fills a done block; missed outlined in `--ink-dim` with `--ink` text, as
  * the calendar dashes a missed one.
  */
@@ -113,8 +113,8 @@
 }
 
 .stateDone {
-  background: var(--kind-ink);
-  color: var(--raised);
+  background: var(--kind-done);
+  color: var(--done-text);
 }
 
 .stateMissed {
@@ -122,55 +122,15 @@
   color: var(--ink);
 }
 
-/* Runna's stat row: a small dim name in capitals over a big value, the
-   columns sharing the width. The names are the grid's first row and the
-   values its second, so every value stands on one baseline whatever its
-   unit; "Planned" is said once, under the row. */
+/* The stat row, `Stat`s in the step table's columns; "Planned" is said
+   once, under the row. */
 .statBlock {
+  --stat-columns: var(--step-columns);
+  --stat-column-gap: var(--step-column-gap);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-}
-
-.stats {
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: auto auto;
-  grid-template-columns: var(--step-columns);
-  grid-auto-columns: minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-1) var(--step-column-gap);
-  margin: 0;
-}
-
-.stat {
-  display: contents;
-}
-
-.statLabel {
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.statValue {
-  margin: 0;
-  white-space: nowrap;
-}
-
-.statNumber {
-  font-size: var(--text-stat-lg);
-  font-weight: var(--weight-bold);
-  line-height: var(--leading-tight);
-  font-variant-numeric: proportional-nums;
-}
-
-.statUnit {
-  font-size: var(--text-small);
-  font-weight: var(--weight-bold);
 }
 
 /* A footnote to the row, at the stat names' size, tight under it. */
@@ -192,15 +152,16 @@
     align-items: end;
   }
 
+  /* The three target columns again, the gap the table's, so each stat
+     stands over its column of targets. */
   .statBlock {
+    --stat-columns: repeat(3, minmax(0, 1fr));
+    --stat-column-gap: var(--session-column-gap);
     grid-column: 2 / -1;
   }
 
-  /* The three target columns again, the gap the table's, so each stat
-     stands over its column of targets. */
-  .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: var(--session-column-gap);
+  .stopRule {
+    grid-column: 1 / -1;
   }
 }
 
@@ -240,9 +201,8 @@
   gap: var(--space-6);
 }
 
-/* A part's name: a card's title in the dialog; inside the next session's
-   card, a step under it, bold in ink like every other name in the body.
-   Capitals are kept for the head's stat row alone. */
+/* A part's name: a card's title in the dialog; in a print
+   appendix, a step under it, bold in ink like every other name in the body. */
 .sub {
   margin: 0;
   font-size: var(--text-heading);
@@ -255,7 +215,7 @@
 
 /* ---- The steps: one table at every width, Runna's lap cards repeating
    the same three stats lap after lap. The heading row names the target
-   columns once, in the head's stat-name capitals; every step is a row
+   columns once, in small capitals; every step is a row
    under a hairline, its targets in the columns and a dash where it sets
    none, so a value always stands under its peer. On a phone a row is its
    name across the width, a swatch in the colour the profile draws its
@@ -283,7 +243,7 @@
   color: var(--ink-dim);
   font-size: var(--text-label);
   font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
 }
 
@@ -439,6 +399,13 @@
   white-space: nowrap;
 }
 
+/* The estimate's `about`, set as a unit is, so the figure keeps the line. */
+.about {
+  color: var(--kind-tint-dim);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+}
+
 /* A dash on a phone would be a cell of missing data: its place is kept,
    so the columns hold, and nothing is drawn in it. A step that sets no
    target at all is its name line alone. From 44rem the table draws its
@@ -533,7 +500,7 @@
     grid-column: auto;
   }
 
-  /* Without a heading, on the next session's Steps card, the names still
+  /* Without a heading, on the next session's card, the names still
      start in the first target column. */
   .columnName:first-of-type {
     grid-column-start: 2;
@@ -634,10 +601,8 @@
   overflow: hidden;
 }
 
-/* A scrim dark enough that the page beside the sheet reads as covered,
-   not as content cut off. */
 .dialog::backdrop {
-  background: color-mix(in srgb, var(--ink) 65%, transparent);
+  background: var(--scrim);
 }
 
 /* On a desktop the sheet covers the whole content column, from the
@@ -756,24 +721,24 @@
   }
 
   .head {
-    flex-direction: row;
+    flex-flow: row wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-4);
+    gap: var(--space-2) var(--space-4);
   }
 
-  .stats {
-    grid-auto-columns: max-content;
-    gap: 0 var(--space-5);
+  /* A line of its own: beside the title it broke the title in two. */
+  .stopRule {
+    flex-basis: 100%;
   }
 
   .statBlock {
+    --stat-columns: repeat(3, max-content);
+    --stat-column-gap: var(--space-5);
+    --stat-gap: 0;
+    --text-stat-lg: var(--text-stat);
     flex: none;
     gap: 0;
-  }
-
-  .statNumber {
-    font-size: var(--text-stat);
   }
 
   /* Each step on two short lines, a step with no targets on one. */

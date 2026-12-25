@@ -5,16 +5,32 @@ import type { ChangeEvent } from 'react'
 import { ALL_SPORTS, DEFAULT_SPORT, NON_FILTER_KEYS, UNKNOWN_SPORT, isUnfilteredSearch } from '../api/activitySearch'
 import type { ActivitySearch } from '../api/activitySearch'
 import { describeApiError } from '../api/errors'
+import { exclusiveEnd, inclusiveLastDay } from '../api/period'
 import { queries } from '../api/queries'
 import type { components } from '../api/schema'
 import { coveringArea } from '../charts/routeMath'
 import { Badge } from '../components/Badge'
+import { CardStack, CardStackHead } from '../components/Card'
+import { DateField } from '../components/DateField'
+import { InputField, SelectField } from '../components/Field'
 import { MapAttribution } from '../components/MapAttribution'
+import { PillButton, PillButtons } from '../components/Pills'
 import { RangeFilter } from '../components/RangeFilter'
-import { Stat, StatGroup } from '../components/Stat'
+import { Status } from '../components/Status'
 import { TrackThumb } from '../components/TrackThumb'
 import type { Measure } from '../format'
-import { distance, distanceMeasure, duration, formatLocalShort, heartRateMeasure, pace, sportLabel } from '../format'
+import {
+  distance,
+  distanceMeasure,
+  duration,
+  heartRateMeasure,
+  localDayShort,
+  localTimeLabel,
+  paceMeasure,
+  sportLabel,
+  unitText,
+  wholeNumber,
+} from '../format'
 import styles from './Activities.module.css'
 
 type ActivityListItem = components['schemas']['ActivityListItem']
@@ -57,14 +73,14 @@ function sportOptionValue(sport: string | null): string {
 }
 
 interface Field {
-  /** React list key. Also what a test reaches for to prove the sort control and the card face it drives are the same object, not two parallel lists that happen to agree today. */
+  /** React list key. Also what a test reaches for to prove the sort control and the figure it drives are the same object, not two parallel lists that happen to agree today. */
   key: string
-  /** The field's name, shown on its sort chip and, for a field the card shows, above its value. One string, so the two cannot be worded differently. */
+  /** The field's name, on its sort pill and, for a figure, read out before its value. One string, so the two cannot be worded differently. */
   label: string
   /**
    * The endpoint's `sort` query param. Every field here has one: a field
-   * the endpoint cannot order by has no business being a sort chip, and
-   * would be a card stat with no chip rather than a chip with no sort.
+   * the endpoint cannot order by has no business being a sort pill, and
+   * would be a figure with no pill rather than a pill with no sort.
    *
    * This must always name the same quantity `stat` displays. An earlier
    * version of the "Moving time" column sorted by `elapsed_time_s` while
@@ -74,37 +90,33 @@ interface Field {
    * changed position under the two orderings, with 30 adjacent inversions.
    * `docs/reference/api.md` now documents `moving_time_s` as a fourth
    * sortable column for exactly this reason, and
-   * `Activities.test.tsx`'s "no sort chip and card face drift apart" test
+   * `Activities.test.tsx`'s "no sort chip and figure drift apart" test
    * is what catches this pair diverging again.
    */
   sortKey: SortColumn
   /**
    * True when a descending sort on `sortKey` reads as *ascending* in the
-   * field's own displayed unit, so the chip's arrow can say what the
+   * field's own displayed unit, so the pill's arrow can say what the
    * reader sees rather than what the query asked for. Only pace, which is
    * the reciprocal of the column it sorts by.
    */
   indicatorInverted?: boolean
   /**
-   * How the card shows this field, if it shows it as a stat at all.
-   *
-   * The date is the one field with no `stat`: it is the card's own
-   * headline and its link, not one of the four numbers underneath. So the
-   * five sortable fields are exactly the five things a card displays, and
-   * a sixth added here without a face would be the drift this single list
-   * exists to prevent.
+   * The row's figure for this field. The date is the one field without
+   * one: it is the row's own headline and its link. So the five sortable
+   * fields are exactly the five things a row displays.
    */
-  stat?: (activity: ActivityListItem) => Measure | string
+  figure?: (activity: ActivityListItem) => Measure
 }
 
 /**
- * Everything a card says, and everything the list can be sorted by, from a
- * single definition: the sort chips and every card's stat block are both
- * built by mapping this array.
+ * Everything a row says, and everything the list can be sorted by, from a
+ * single definition: the sort pills and every row's figures are both built
+ * by mapping this array.
  *
  * Date-led, never name-led: `activity.name` is not read anywhere below. The
  * 307 real runs hold exactly two distinct names, `Run` on 172 and
- * `Treadmill` on 51, so a name headline would read "Run" on 172 cards.
+ * `Treadmill` on 51, so a name headline would read "Run" on 172 rows.
  * `Treadmill`
  * still appears, as a badge, but driven by `sub_sport` (what
  * `analysis/metrics.py`'s `is_indoor` is itself keyed on), not by the name
@@ -117,13 +129,13 @@ const FIELDS: Field[] = [
     key: 'distance',
     label: 'Distance',
     sortKey: 'distance_m',
-    stat: (activity) => distanceMeasure(activity.distance_m),
+    figure: (activity) => distanceMeasure(activity.distance_m),
   },
   {
     key: 'moving-time',
     label: 'Moving time',
     sortKey: 'moving_time_s',
-    stat: (activity) => duration(activity.moving_time_s),
+    figure: (activity) => ({ value: duration(activity.moving_time_s), unit: null }),
   },
   {
     key: 'pace',
@@ -138,23 +150,23 @@ const FIELDS: Field[] = [
     // is *ascending* pace, so a ▼ beside "Pace" would tell the reader the
     // slowest run is on top while the fastest one is.
     indicatorInverted: true,
-    stat: (activity) => pace(activity.avg_speed_mps),
+    figure: (activity) => paceMeasure(activity.avg_speed_mps),
   },
   {
     key: 'heart-rate',
     label: 'Heart rate',
     sortKey: 'avg_hr_bpm',
-    stat: (activity) => heartRateMeasure(activity.avg_hr_bpm),
+    figure: (activity) => heartRateMeasure(activity.avg_hr_bpm),
   },
 ]
 
-/** A field the card shows as a stat: `FIELDS` minus the date, which is the headline instead. */
-type StatField = Field & { stat: NonNullable<Field['stat']> }
+/** A field the row shows as a figure: `FIELDS` minus the date, which is the headline instead. */
+type FigureField = Field & { figure: NonNullable<Field['figure']> }
 
-const STAT_FIELDS: StatField[] = FIELDS.filter((field): field is StatField => field.stat !== undefined)
+const FIGURE_FIELDS: FigureField[] = FIELDS.filter((field): field is FigureField => field.figure !== undefined)
 
 /*
- * Cadence and ascent are deliberately not on the card. The maintainer's reason,
+ * Cadence and ascent are deliberately not in the row. The maintainer's reason,
  * 2026-09-02: both are visible on the activity itself, and a list entry is
  * for the handful of numbers you scan a list by.
  */
@@ -330,13 +342,13 @@ function useTypedFilter<T>(
 }
 
 /**
- * The arrow on the active sort chip, and the word a screen reader hears in
+ * The arrow on the active sort pill, and the word a screen reader hears in
  * its place.
  *
  * `inverted` exists for the pace field alone: it sorts by `avg_speed_mps`,
  * and descending speed is ascending pace, so both the arrow and the spoken
  * word have to describe the field's own displayed unit rather than the
- * query's direction. Without it the chip reads ▼ while the fastest run is
+ * query's direction. Without it the pill reads ▼ while the fastest run is
  * on top. The two come from one boolean here so that what a sighted reader
  * sees and what a screen reader announces cannot disagree.
  */
@@ -348,7 +360,7 @@ function sortState(order: 'asc' | 'desc', inverted?: boolean): { direction: Dire
 type Direction = 'ascending' | 'descending'
 
 /**
- * The caret on the active sort chip.
+ * The caret on the active sort pill.
  *
  * Drawn, not `▲`/`▼`. Those are text characters from a different system
  * than the chevron on the Filters control beside them - a filled triangle
@@ -417,30 +429,16 @@ function activeFilterCount(search: ActivitySearch): number {
 }
 
 /**
- * The sport's mark, inline at the head of the card's quiet line and
- * immediately before the sport's name.
- *
- * **That is where the reference puts a sport glyph**: on
- * `.claude/design-bar/strava/activity-detail-map-hero-and-sheet.jpg` the
- * shoe sits on the meta line, at the same x as the athlete's name above
- * it, and what occupies the column to its left is the *avatar*. We have no
- * avatar - every activity in this store is the same one person's - and the
- * first round of this card put the sport glyph in the avatar's slot
- * instead. That bought a third left edge inside the card (labels and values
- * at 41 px, the circle at 41, the headline at 93) to make room for a mark
- * that is the same on 307 of the 307 runs the browser defaults to. One
- * gutter is the thing the reference is most consistently praised for, and a
- * constant does not earn an indent.
- *
- * Drawn on `TabBar`'s own 24-unit grid so the icon sets read as one, at a
- * heavier stroke because it is drawn a third smaller than a tab icon.
+ * The sport's mark, before the row's date. Drawn on `TabBar`'s own 24-unit
+ * grid so the icon sets read as one, at a heavier stroke because it is
+ * drawn a third smaller than a tab icon.
  *
  * Two glyphs, not twelve. Running is the sport this application is about
  * and the one the browser defaults to; everything else - 1637 of the 1944
  * real activities, across eleven sports - gets the generic mark rather than
  * eleven hand-drawn ones that would each be guessed at rather than
- * recognised. The sport itself is named in text beside it either way, so
- * nothing is carried by the glyph alone.
+ * recognised. The sport is also named in text, so nothing is carried by the
+ * glyph alone.
  */
 function SportIcon({ sport }: { sport: string | null }) {
   const shared = {
@@ -474,69 +472,57 @@ function SportIcon({ sport }: { sport: string | null }) {
 }
 
 /**
- * One activity, as the reference's feed card is shaped.
+ * One activity on one row: a small picture of its route, then when it was
+ * and what is flagged about it on one line, then its four figures.
  *
- * The reference's sheet header (see `BRIEF.md`: it is a feed card
- * expanded) runs avatar, identity, a quiet meta line, and then the stats.
- * Ours runs the same way with the identity replaced by the one thing that
- * actually differs between two of this athlete's runs - when it happened.
- * The name is not on the card at all, for the reason `FIELDS` records.
+ * **The figures carry no labels**, which the maintainer chose on 2026-12-23
+ * over a card per run repeating the same four names fifty times: each
+ * figure's unit says what it is, and the names are still read out by a
+ * screen reader and still stand on the sort pills. The sport is drawn as
+ * its icon, and written out too unless it is running, whose icon says it.
  *
- * **The whole card opens the activity, and that is a deliberate change.**
- * The list it replaces linked from the date cell alone, so that the other
- * cells' text stayed selectable. A card is not a row: the date is 40% of a
- * 130 px-tall tap target on a phone, and a reader who taps the card and
- * gets nothing has been told the wrong thing about what a card is. So the
- * link is stretched over the card with a `::after` overlay - still one
- * ordinary, keyboard-reachable `<a>` with a real `href`, which was the
- * other half of the original reason and is what the browser's own "open in
- * new tab" and a screen reader's link list both need. What it costs is
- * dragging to select a number out of the feed; the detail view, one tap
- * away, is where a run's numbers are read from anyway.
- *
- * **The route sits beside the head, not across the card.** Two runs of one
- * distance on one weekday read the same in every stat, and what tells them
- * apart is where they went, so each card carries a small map of its route
- * (`TrackThumb`). Beside the date and the quiet line rather than as a
- * full-width band, so the four stats keep their rows and their width, and
- * the card grows only by what the 88 px picture stands taller than the date
- * and the quiet line: measured at 360 px on the real store, from 197 or 204
- * px to 247.
+ * **The whole row opens the activity.** The link is stretched over it with
+ * an `::after` overlay - still one ordinary, keyboard-reachable `<a>` with a
+ * real `href`, which the browser's own "open in new tab" and a screen
+ * reader's link list both need. What it costs is dragging to select a
+ * number out of the list; the detail view, one tap away, is where a run's
+ * numbers are read from anyway.
  */
-function ActivityCard({ activity, basemap }: { activity: ActivityListItem; basemap: Basemap | undefined }) {
+function ActivityRow({
+  activity,
+  basemap,
+}: {
+  activity: ActivityListItem
+  basemap: Basemap | undefined
+}) {
   const prKeys = activity.pr_distance_keys
   return (
-    <li className={styles.card}>
-      <div className={styles.head}>
-        {/* First, because it floats: the date and the quiet line flow
-            beside it, and a line of badges too wide to sit beside it drops
-            below it rather than pushing the card past the screen. */}
-        <TrackThumb
-          className={styles.thumb}
-          activityId={activity.activity_id}
-          track={activity.track}
-          basemap={basemap}
-        />
-        <h2 className={styles.when}>
-          <Link
-            to="/activities/$activityId"
-            params={{ activityId: activity.activity_id }}
-            className={styles.link}
-          >
-            {formatLocalShort(activity.start_time_utc, activity.utc_offset_s)}
-          </Link>
-        </h2>
-        <p className={styles.meta}>
-          <span className={styles.sport}>
+    <li className={styles.row}>
+      <TrackThumb activityId={activity.activity_id} track={activity.track} basemap={basemap} />
+      <div className={styles.about}>
+        <div className={styles.head}>
+          <h2 className={styles.when}>
             <SportIcon sport={activity.sport} />
-            {sportLabel(activity.sport)}
-          </span>
+            <Link
+              to="/activities/$activityId"
+              params={{ activityId: activity.activity_id }}
+              className={styles.link}
+            >
+              {localDayShort(activity.start_time_utc, activity.utc_offset_s)}{' '}
+              <span className={styles.time}>{localTimeLabel(activity.start_time_utc, activity.utc_offset_s)}</span>
+            </Link>
+          </h2>
+          <span className={activity.sport === 'running' ? styles.srOnly : undefined}>{sportLabel(activity.sport)}</span>
           {activity.sub_sport === 'treadmill' && <Badge>Treadmill</Badge>}
+          {activity.surface === 'track' && <Badge>Track</Badge>}
           {activity.recorded_distance_m !== null && (
-            // The distance below is the course's, which the athlete gave,
-            // not the watch's; the title keeps what the watch recorded.
-            <Badge title={`Official course distance; the watch recorded ${distance(activity.recorded_distance_m)}`}>
-              Official distance
+            // The row's distance is the course's, or the lanes', which the
+            // athlete gave, not the watch's; the title keeps what the watch
+            // recorded.
+            <Badge
+              title={`${activity.rep_lane === null ? 'Official course distance' : 'Corrected from the lanes run in'}; the watch recorded ${distance(activity.recorded_distance_m)}`}
+            >
+              {activity.rep_lane === null ? 'Official distance' : 'Corrected distance'}
             </Badge>
           )}
           {prKeys.length > 0 && (
@@ -548,16 +534,22 @@ function ActivityCard({ activity, basemap }: { activity: ActivityListItem; basem
               PR {prKeys.join(' ')}
             </Badge>
           )}
-        </p>
+        </div>
+        <dl className={styles.figures}>
+          {FIGURE_FIELDS.map((field) => {
+            const { value, unit } = field.figure(activity)
+            return (
+              <div key={field.key}>
+                <dt className={styles.srOnly}>{field.label}</dt>
+                <dd>
+                  {value}
+                  {unit !== null && <span className={styles.unit}>{unitText(unit)}</span>}
+                </dd>
+              </div>
+            )
+          })}
+        </dl>
       </div>
-      <StatGroup>
-        {STAT_FIELDS.map((field) => (
-          // Halves rather than thirds: four stats over two rows, each row
-          // running gutter to gutter, which is the 2x2 block the
-          // reference's own sheet header draws under its title.
-          <Stat key={field.key} share="half" label={field.label} value={field.stat(activity)} />
-        ))}
-      </StatGroup>
     </li>
   )
 }
@@ -577,7 +569,7 @@ export function Activities() {
    * under one history entry per character, and the detail view's own back
    * button (`ActivityDetail`) then lands on a half-typed filter rather
    * than on the list it came from. `useTypedFilter` is the only caller
-   * that passes it, and every typed box goes through that hook.
+   * that passes it, for the name box and the sliders; every date pushes.
    */
   const patch = useCallback<Patch>(
     (next, replace = false) => {
@@ -604,8 +596,8 @@ export function Activities() {
   // browser then moved the scroll to the top on its own, `resetScroll:
   // false` in `patch` notwithstanding.
   const activitiesQuery = useQuery({ ...queries.activities(search), placeholderData: keepPreviousData })
-  // The cards' maps. A failure here costs the maps and nothing else: every
-  // card still draws its trace, so it is not reported.
+  // The rows' maps. A failure here costs the maps and nothing else: every
+  // row still draws its trace, so it is not reported.
   const basemap = useQuery(queries.basemap()).data
 
   function goToOffset(offset: number) {
@@ -638,12 +630,13 @@ export function Activities() {
     patch({ has_pr: value === '' ? undefined : value === 'true' })
   }
 
-  function onFromChange(event: ChangeEvent<HTMLInputElement>) {
-    patch({ from: event.target.value === '' ? undefined : event.target.value })
+  function onFromCommit(day: string) {
+    patch({ from: day === '' ? undefined : day })
   }
 
-  function onToChange(event: ChangeEvent<HTMLInputElement>) {
-    patch({ to: event.target.value === '' ? undefined : event.target.value })
+  /** The address holds the API's exclusive end; `To` shows the last day included, as every other period picker does. */
+  function onToCommit(day: string) {
+    patch({ to: day === '' ? undefined : exclusiveEnd(day) })
   }
 
   const sports = sportsQuery.data ?? []
@@ -655,7 +648,7 @@ export function Activities() {
   /**
    * The screen's own opening, and the whole reason this view was rebuilt:
    * the title, one control that holds the filters, and one row of sort
-   * chips. Nine stacked form controls used to fill the entire first phone
+   * pills. Nine stacked form controls used to fill the entire first phone
    * screen, so 307 runs began below the fold.
    */
   const header = (
@@ -675,7 +668,7 @@ export function Activities() {
       >
         Filters
         {/* The space is what makes this "Filters 2" rather than
-            "Filters2" to a screen reader; see the sort chips below. */}
+            "Filters2" to a screen reader; see the sort pills below. */}
         {filterCount > 0 && (
           <>
             {' '}
@@ -706,16 +699,14 @@ export function Activities() {
   )
 
   const sortBar = (
-    <div className={styles.sortBar} role="group" aria-label="Sort activities">
+    <PillButtons label="Sort activities">
       {FIELDS.map((field) => {
         const active = effectiveSort === field.sortKey
         const sort = active ? sortState(effectiveOrder, field.indicatorInverted) : null
         return (
-          <button
+          <PillButton
             key={field.key}
-            type="button"
-            className={active ? `${styles.chip} ${styles.chipActive}` : styles.chip}
-            aria-pressed={active}
+            pressed={active}
             onClick={() => {
               toggleSort(field.sortKey)
             }}
@@ -726,18 +717,16 @@ export function Activities() {
                 <SortMark direction={sort.direction} />
                 {/* An explicit space, because an accessible name is the
                     concatenation of its parts and JSX drops the newline
-                    between two elements: without it the chip is announced
-                    as "Paceascending". A whitespace-only text node in a
-                    flex container is not rendered, so it costs the layout
-                    nothing. */}
+                    between two elements: without it the pill is announced
+                    as "Paceascending". */}
                 {' '}
                 <span className={styles.srOnly}>{sort.direction}</span>
               </>
             )}
-          </button>
+          </PillButton>
         )
       })}
-    </div>
+    </PillButtons>
   )
 
   const filters = (
@@ -754,47 +743,35 @@ export function Activities() {
         event.preventDefault()
       }}
     >
-      <label className={styles.field}>
-        Sport
-        <select value={search.sport} onChange={onSportChange}>
-          <option value={ALL_SPORTS}>All sports ({totalActivityCount})</option>
-          {sports.map((sport) => (
-            <option key={sportOptionValue(sport.sport)} value={sportOptionValue(sport.sport)}>
-              {sportLabel(sport.sport)} ({sport.count})
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectField label="Sport" value={search.sport} onChange={onSportChange}>
+        <option value={ALL_SPORTS}>All sports ({wholeNumber(totalActivityCount)})</option>
+        {sports.map((sport) => (
+          <option key={sportOptionValue(sport.sport)} value={sportOptionValue(sport.sport)}>
+            {sportLabel(sport.sport)} ({wholeNumber(sport.count)})
+          </option>
+        ))}
+      </SelectField>
 
-      <label className={styles.field}>
-        Source
-        <select value={search.source ?? ''} onChange={onSourceChange}>
-          <option value="">Any source</option>
-          {SOURCE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectField label="Source" value={search.source ?? ''} onChange={onSourceChange}>
+        <option value="">Any source</option>
+        {SOURCE_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </SelectField>
 
-      <label className={styles.field}>
-        Heart rate
-        <select value={search.has_hr === undefined ? '' : String(search.has_hr)} onChange={onHasHrChange}>
-          <option value="">Any</option>
-          <option value="true">With heart rate</option>
-          <option value="false">Without heart rate</option>
-        </select>
-      </label>
+      <SelectField label="Heart rate" value={search.has_hr === undefined ? '' : String(search.has_hr)} onChange={onHasHrChange}>
+        <option value="">Any</option>
+        <option value="true">With heart rate</option>
+        <option value="false">Without heart rate</option>
+      </SelectField>
 
-      <label className={styles.field}>
-        Records
-        <select value={search.has_pr === undefined ? '' : String(search.has_pr)} onChange={onHasPrChange}>
-          <option value="">Any</option>
-          <option value="true">Set a record</option>
-          <option value="false">Set no record</option>
-        </select>
-      </label>
+      <SelectField label="Records" value={search.has_pr === undefined ? '' : String(search.has_pr)} onChange={onHasPrChange}>
+        <option value="">Any</option>
+        <option value="true">Set a record</option>
+        <option value="false">Set no record</option>
+      </SelectField>
 
       {/*
        * Kilometres and minutes in, metres and seconds out. The API is SI at
@@ -834,27 +811,19 @@ export function Activities() {
         />
       </div>
 
-      <label className={styles.field}>
-        From
-        <input type="date" value={search.from ?? ''} onChange={onFromChange} />
-      </label>
+      <DateField label="From" value={search.from ?? ''} onCommit={onFromCommit} />
 
-      <label className={styles.field}>
-        To
-        <input type="date" value={search.to ?? ''} onChange={onToChange} />
-      </label>
+      <DateField label="To" value={search.to == null ? '' : inclusiveLastDay(search.to)} onCommit={onToCommit} />
 
-      <label className={styles.field}>
-        Name contains
-        <input
-          type="search"
-          placeholder="Run, Treadmill…"
-          value={nameFilter.value}
-          onChange={(event) => {
-            nameFilter.onChange(event.target.value)
-          }}
-        />
-      </label>
+      <InputField
+        label="Name contains"
+        type="search"
+        placeholder="Run, Treadmill…"
+        value={nameFilter.value}
+        onChange={(event) => {
+          nameFilter.onChange(event.target.value)
+        }}
+      />
     </form>
   )
 
@@ -866,34 +835,37 @@ export function Activities() {
   // result underneath a filter-only failure, which is the one error branch
   // in this component that did not keep the surrounding UI.
   const sportsError = sportsQuery.isError ? (
-    <p className={styles.note} role="alert">
+    <Status failed>
       Could not load the sport filter: {describeApiError(sportsQuery.error)}. The other filters still work.
-    </p>
+    </Status>
   ) : null
+
+  const head = (
+    <CardStackHead>
+      {header}
+      {sportsError}
+      {sortBar}
+      {filters}
+    </CardStackHead>
+  )
 
   if (activitiesQuery.isPending) {
     return (
-      <div className={styles.activities}>
-        {header}
-        {sportsError}
-        {sortBar}
-        {filters}
-        <p className={styles.note}>Loading activities…</p>
-      </div>
+      <CardStack>
+        {head}
+        <Status>Loading activities…</Status>
+      </CardStack>
     )
   }
 
   if (activitiesQuery.isError) {
     return (
-      <div className={styles.activities}>
-        {header}
-        {sportsError}
-        {sortBar}
-        {filters}
-        <p className={styles.note} role="alert">
+      <CardStack>
+        {head}
+        <Status failed>
           Could not load activities: {describeApiError(activitiesQuery.error)}
-        </p>
-      </div>
+        </Status>
+      </CardStack>
     )
   }
 
@@ -920,9 +892,9 @@ export function Activities() {
     ) : page.items.length === 0 ? (
       <div className={styles.empty}>
         <p>
-          This page starts past the end of the results: {page.total}{' '}
+          This page starts past the end of the results: {wholeNumber(page.total)}{' '}
           {page.total === 1 ? 'activity matches' : 'activities match'}, and this page begins at{' '}
-          {rangeStart}.
+          {wholeNumber(rangeStart)}.
         </p>
         <button type="button" className={styles.button} onClick={() => goToOffset(0)}>
           Back to the first page
@@ -931,11 +903,8 @@ export function Activities() {
     ) : null
 
   return (
-    <div className={styles.activities}>
-      {header}
-      {sportsError}
-      {sortBar}
-      {filters}
+    <CardStack>
+      {head}
 
       {emptyState ?? (
         <>
@@ -951,13 +920,17 @@ export function Activities() {
             aria-busy={activitiesQuery.isPlaceholderData}
           >
             {page.items.map((activity) => (
-              <ActivityCard key={activity.activity_id} activity={activity} basemap={basemap} />
+              <ActivityRow
+                key={activity.activity_id}
+                activity={activity}
+                basemap={basemap}
+              />
             ))}
           </ul>
 
           {/* OpenStreetMap's licence asks for its credit wherever its map
-              is shown, and a card is too small to carry one, so the page
-              carries it once, for every card that can have a map. */}
+              is shown, and a row is too small to carry one, so the page
+              carries it once, for every row that can have a map. */}
           {basemap !== undefined &&
             page.items.some(
               (activity) =>
@@ -972,7 +945,7 @@ export function Activities() {
                 between the sort row and the first activity is chrome
                 answering a question nobody has asked yet on arrival. */}
             <p className={styles.range}>
-              {rangeStart}-{rangeEnd} of {page.total}
+              {wholeNumber(rangeStart)}-{wholeNumber(rangeEnd)} of {wholeNumber(page.total)}
             </p>
             <button
               type="button"
@@ -993,7 +966,7 @@ export function Activities() {
           </div>
         </>
       )}
-    </div>
+    </CardStack>
   )
 }
 

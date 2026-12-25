@@ -293,8 +293,11 @@ export function Route({ lat, lon, pace, moment, replayHead }: RouteProps) {
    * other: measured under SwiftShader, a dot in the trace's own SVG made a
    * pointer move repaint all 1,466 pieces, for frames of several seconds.
    */
+  const replaying = head !== null && outline !== null
+
   return (
-    <div className={styles.wrap} style={{ '--route-ratio': String(panelRatio) } as CSSProperties}>
+    // `--ratio` is the panel's own shape, which sizes it on paper.
+    <div className={styles.wrap} style={{ '--ratio': panelRatio } as CSSProperties}>
       <svg
         className={styles.route}
         viewBox={viewBox}
@@ -303,7 +306,9 @@ export function Route({ lat, lon, pace, moment, replayHead }: RouteProps) {
         role="img"
         aria-label="Route map"
       >
-        {head !== null && outline !== null ? outline : fullTrace}
+        {/* The full line stays in place through a replay, hidden on screen, for a print. */}
+        <g data-print-only={replaying ? '' : undefined}>{fullTrace}</g>
+        {replaying && <g data-screen-only="">{outline}</g>}
       </svg>
       {replayPaths !== undefined && <canvas ref={canvasRef} className={styles.layer} aria-hidden="true" />}
       <svg className={styles.layer} viewBox={viewBox} preserveAspectRatio="xMidYMid meet" aria-hidden="true">

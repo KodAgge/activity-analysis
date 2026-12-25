@@ -1,0 +1,28 @@
+/* The claimed ground on paper - see `TerritoryOutline.tsx`. The screen has
+   the map. */
+.outline {
+  composes: figure from '../theme/printFigure.module.css';
+  display: none;
+}
+
+@media print {
+  .outline {
+    display: block;
+    position: relative;
+    --route-inset: 0px;
+  }
+
+  .ground {
+    display: block;
+    width: 100%;
+    aspect-ratio: var(--ratio);
+  }
+
+  .ground path {
+    fill: var(--accent);
+    fill-opacity: 0.2;
+    stroke: var(--accent);
+    stroke-width: 1.5px;
+    stroke-linejoin: round;
+  }
+}

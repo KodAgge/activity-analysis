@@ -9,17 +9,6 @@
   gap: var(--space-4);
 }
 
-/* The line standing in for the stat row when no run was recorded. */
-.summary {
-  margin: 0;
-}
-
-/* The calendar's own loading line, `PlanCalendar.module.css`'s `.loading`. */
-.note {
-  margin: 0;
-  color: var(--ink-dim);
-}
-
 .panel {
   /* The hover readout's containing block, `ChartReadout`. */
   position: relative;
@@ -33,17 +22,16 @@
   overflow: visible;
 }
 
-/* Runna's grid: faint rules the bars stand in front of. */
+/* The one plot line every chart draws. */
 .rule {
-  stroke: var(--border);
+  stroke: var(--chart-rule);
   stroke-width: 1;
 }
 
 .axisLabel {
   fill: var(--ink-dim);
-  font-family: inherit;
-  font-size: var(--text-label);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption);
+  font-family: var(--font-figures);
 }
 
 /* A segment takes its category's colour from the slot class beside this
@@ -51,7 +39,7 @@
    keeps a stack of kinds reading as parts of one bar. */
 .segment {
   fill: var(--kind);
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 1;
 }
 
@@ -67,7 +55,7 @@
   font-size: var(--text-label);
   font-weight: var(--weight-medium);
   paint-order: stroke;
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -78,7 +66,6 @@
   gap: var(--space-1) var(--space-4);
   margin: 0;
   padding: 0;
-  margin-top: auto;
   list-style: none;
   color: var(--ink-dim);
   font-size: var(--text-label);

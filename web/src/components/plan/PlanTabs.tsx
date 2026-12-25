@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import type { PlanSearch } from '../../api/planSearch'
 import { PLAN_TAB_LABEL, tabSearch } from './planTabNames'
 import type { PlanTabName } from './planTabNames'
+import tabStyles from '../Tabs.module.css'
 import styles from './PlanTabs.module.css'
 
 export interface PlanTabsProps {
@@ -29,16 +30,15 @@ export type PlanTabsPlacement = 'top' | 'bottom'
  * back button and a shared link all land on it, and a link names the page
  * it opens. The tab on screen carries `aria-current="page"`.
  *
- * One row of joined segments, the on-screen one filled in ink as the plan
- * page marks the version in force, so the bar reads without colour; each
- * segment is at least as wide as its own word, sharing the rest, so the
- * four fit a 320 px phone without scrolling. It stays on screen while the
+ * The application's one tab look (`Tabs.module.css`), each tab at least as
+ * wide as its own word, sharing the rest, so the four fit a 320 px phone
+ * without scrolling. It stays on screen while the
  * page scrolls, at `placement`. Not on paper, which prints every tab.
  */
 export function PlanTabs({ current, tabs, placement = 'top' }: PlanTabsProps) {
   return (
     <nav className={`${styles.tabs} ${styles[placement]}`} aria-label="Plan pages" data-placement={placement}>
-      <ul className={styles.list}>
+      <ul className={tabStyles.track}>
         {tabs.map((tab) => (
           <li key={tab} className={styles.item}>
             <Link
@@ -49,7 +49,7 @@ export function PlanTabs({ current, tabs, placement = 'top' }: PlanTabsProps) {
               // too; exact, it agrees with `current` but while a session's
               // `?session=` is open, when `current` alone says.
               activeOptions={{ exact: true }}
-              className={tab === current ? `${styles.tab} ${styles.current}` : styles.tab}
+              className={tab === current ? `${tabStyles.tab} ${tabStyles.current}` : tabStyles.tab}
               aria-current={tab === current ? 'page' : undefined}
               data-plan-tab={tab}
             >

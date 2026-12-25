@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type uPlot from 'uplot'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { cssPixelRatio } from './canvasPixels'
-import { cssVar } from './cssVar'
 import {
   estimateLabelWidthPx,
   histogramScale,
@@ -14,6 +14,7 @@ import {
 } from './histogramMath'
 import { UPlot } from './UPlot'
 import { barGeometry, barScaleRange, clampReadoutLeft } from './volumeBarsMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './Histogram.module.css'
 
 export interface HistogramSeries {
@@ -48,12 +49,12 @@ export interface HistogramProps {
 }
 
 /**
- * The panel's height in CSS pixels, full and `compact`: `--chart-height`
- * and `--chart-strip` at the 16 px root. They must agree with the tokens
+ * The panel's height in CSS pixels, full and `compact`: `--chart-normal`
+ * and `--chart-small` at the 16 px root. They must agree with the tokens
  * that size the box, for the reason `VOLUME_BARS_HEIGHT_PX` gives, and
  * `Histogram.test.tsx` pins both to `theme/tokens.css`.
  */
-const HISTOGRAM_HEIGHT_PX = { full: 176, compact: 112 } as const
+const HISTOGRAM_HEIGHT_PX = { full: CHART_HEIGHT_PX.normal, compact: CHART_HEIGHT_PX.small } as const
 
 /**
  * Bar geometry in CSS pixels, handed to `volumeBarsMath.barGeometry`. The
@@ -227,6 +228,7 @@ export function Histogram({
     [buckets, series],
   )
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const ink = cssVar('--ink')
     const inkDim = cssVar('--ink-dim')
@@ -246,7 +248,7 @@ export function Histogram({
     return {
       width: 600,
       height: compact ? HISTOGRAM_HEIGHT_PX.compact : HISTOGRAM_HEIGHT_PX.full,
-      // Left is zero so the plot starts at the page gutter, with the y
+      // Left is zero so the plot starts at the card's text edge, with the y
       // ladder on the right, as in `VolumeBars`.
       padding: [AXIS_LABEL_HALF_PX, 0, 0, 0],
       // No drag-to-zoom: a drag across the bars would draw uPlot's
@@ -398,7 +400,7 @@ export function Histogram({
     // State setters and refs are stable; `options` identity is the chart's
     // recreation key (see UPlot.tsx), so only what changes the chart's shape
     // is listed. The selection is not: it repaints through `redrawKey`.
-  }, [buckets, series, formatValue, compact, yMax, wholeNumbers, count])
+  }, [cssVar, buckets, series, formatValue, compact, yMax, wholeNumbers, count])
 
   // The pointer wins over the keyboard cursor while both exist.
   const anchor = hover ?? (active?.shown === true ? active : null)
@@ -519,7 +521,7 @@ export function Histogram({
               // By position: two groups may share a name.
               <p key={i} className={styles.readoutRow}>
                 <span>{s.label}</span>
-                <span className="mono">{formatValue(s.values[shownIndex] ?? 0)}</span>
+                <span className="figures">{formatValue(s.values[shownIndex] ?? 0)}</span>
               </p>
             ))}
           </div>

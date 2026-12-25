@@ -5,43 +5,14 @@
   min-width: 0;
 }
 
-.compact {
-  gap: var(--space-2);
-}
-
-.headline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-}
-
-/* The decoupling headline's figure, so the two sections read alike. */
-.value {
-  font-size: var(--text-stat-lg);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: proportional-nums;
-}
-
 .sentence {
   margin: 0;
   color: var(--ink);
   font-size: var(--text-small);
 }
 
-.caption {
-  margin: 0;
-  color: var(--ink-dim);
-  font-size: var(--text-small);
-}
-
-/* The labels sit in their own lines above and below the track, so the
-   reference line's label and the longest run's can never overlap. */
 .scale {
-  position: relative;
-  max-width: 32rem;
-  padding: calc(var(--text-caption) + var(--space-3)) 0;
+  padding: var(--space-2) 0;
 }
 
 .track {
@@ -75,31 +46,4 @@
 .reference {
   width: 2px;
   background: repeating-linear-gradient(to bottom, var(--ink) 0 3px, transparent 3px 6px);
-}
-
-.label {
-  position: absolute;
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  line-height: 1;
-  white-space: nowrap;
-  font-variant-numeric: proportional-nums;
-}
-
-.above {
-  top: 0;
-}
-
-.below {
-  bottom: 0;
-}
-
-.after {
-  left: var(--at);
-  padding-left: var(--space-1);
-}
-
-.before {
-  right: calc(100% - var(--at));
-  padding-right: var(--space-1);
 }

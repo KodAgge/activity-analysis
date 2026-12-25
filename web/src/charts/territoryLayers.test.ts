@@ -119,7 +119,7 @@ describe('territoryAnchors', () => {
       { id: 'b', west: 14.1, south: 57.62, east: 14.4, north: 57.76 },
     ]
     const style = withCoarseUnderlay(
-      buildAreasStyle(['a', 'b'], 'light', 'http://x', 'attr', '#fff'),
+      buildAreasStyle(['a', 'b'], 'light', 'http://x', 'attr', '#fff', []),
       areas,
       'light',
       'http://x',
@@ -144,7 +144,7 @@ describe('withCoarseUnderlay', () => {
   // Two neighbouring areas: they share their coarse tiles and part at zoom 9, columns 275 and 276.
   const a = { id: 'a', west: 13.7, south: 57.7, east: 14.0, north: 57.85 }
   const b = { id: 'b', west: 14.1, south: 57.62, east: 14.4, north: 57.76 }
-  const style = buildAreasStyle(['a', 'b'], 'light', 'http://x', 'attr', '#fff')
+  const style = buildAreasStyle(['a', 'b'], 'light', 'http://x', 'attr', '#fff', [])
 
   it('reads each tile once per capped zoom, under every detailed layer', () => {
     const out = withCoarseUnderlay(style, [a, b], 'light', 'http://x')
@@ -173,7 +173,7 @@ describe('withCoarseUnderlay', () => {
   })
 
   it('leaves a style with no areas alone', () => {
-    const bare: StyleSpecification = buildAreasStyle([], 'light', 'http://x', '', '#fff')
+    const bare: StyleSpecification = buildAreasStyle([], 'light', 'http://x', '', '#fff', [])
     expect(withCoarseUnderlay(bare, [], 'light', 'http://x')).toBe(bare)
   })
 })

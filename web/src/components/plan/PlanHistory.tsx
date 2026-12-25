@@ -1,89 +1,127 @@
 import { Link } from '@tanstack/react-router'
 import { calendarDayOfLocalDate, dayMonthNear, planStatusLabel } from '../../format'
 import { PlanRow } from './PlanRow'
-import { ROW_LIST, rowClass } from './planRowClasses'
+import { ROW_DATE, ROW_LIST, rowClass } from './planRowClasses'
 import type { PlanVersionEntry } from './planMath'
 import styles from './PlanHistory.module.css'
 
 export interface PlanHistoryProps {
   goalId: string
   versions: PlanVersionEntry[]
-  /** The version the page shows when it is one of this goal's, marked current in the list; else null. */
+  /** The version the page shows when it is one of this goal's, marked current; else null. */
   shownNumber: number | null
   today: Date
 }
 
+function newestFirst(versions: PlanVersionEntry[]): PlanVersionEntry[] {
+  return [...versions].sort((a, b) => b.number - a.number)
+}
+
 /**
- * Every version of one goal, newest first, each a link to the page as of
- * that version: the newest in the open, and the older ones folded under it
- * into a disclosure, asked for by the maintainer on 2026-12-18 so the list
- * of every goal stays short. The fold is open from the start when the
- * version on screen is one of the older ones, so the current row is never
- * hidden. Rejected and withdrawn versions stay listed: the history is of
- * what Claude proposed, not only of what the athlete took.
- *
- * Each row names its first change, which is the goal change when there is
- * one - the change summary puts it first - and the plan's first version,
- * which revises nothing, says so. The version and its date lead the row in
- * bold, one short line as Runna leads a row with its time, the change is
- * the quiet line under it, and the status is the pill at its end; the
- * version on screen has its number filled in ink.
+ * What a version changed in a line: its first change, which is the goal
+ * change when there is one. The plan's first version, which revises
+ * nothing, says so.
  */
-export function PlanHistory({ goalId, versions, shownNumber, today }: PlanHistoryProps) {
-  const todayDay = calendarDayOfLocalDate(today)
-  const [newest, ...older] = [...versions].sort((a, b) => b.number - a.number)
-  if (newest === undefined) return null
-  const row = (entry: PlanVersionEntry) => (
-    <VersionRow key={entry.number} goalId={goalId} entry={entry} current={entry.number === shownNumber} todayDay={todayDay} />
-  )
+function firstChange({ plan }: PlanVersionEntry): string {
+  const first = plan.changes.find((c) => c.goal_change) ?? plan.changes[0]
+  return first?.title ?? (plan.provenance.revises === null ? 'The first plan' : 'No changes listed')
+}
+
+function writtenOn({ plan }: PlanVersionEntry, today: Date): string {
+  return dayMonthNear(calendarDayOfLocalDate(new Date(plan.provenance.created_at)), calendarDayOfLocalDate(today))
+}
+
+/**
+ * A goal's versions as its row shows them. `headline` is the version in
+ * force, the accepted one, else the proposed one, else the newest;
+ * `waiting` is a proposal beside an accepted version; `folded` is the rest,
+ * newest first.
+ */
+function splitVersions(versions: PlanVersionEntry[]) {
+  const sorted = newestFirst(versions)
+  const proposed = sorted.find((v) => v.status === 'proposed')
+  const headline = sorted.find((v) => v.status === 'accepted') ?? proposed ?? sorted[0]
+  const waiting = proposed === headline ? undefined : proposed
+  return { headline, waiting, folded: sorted.filter((v) => v !== headline && v !== waiting) }
+}
+
+/**
+ * A goal's version in force in a line, `Version 3, 19 December: Longer long
+ * runs`, a link to the page as of it, and under it a proposal waiting for
+ * an answer. A status is named when it is not the accepted one, since the
+ * pill beside the goal is the goal's own.
+ */
+export function VersionLines({ goalId, versions, shownNumber, today }: PlanHistoryProps) {
+  const { headline, waiting } = splitVersions(versions)
   return (
-    <>
-      <ol className={ROW_LIST}>{row(newest)}</ol>
-      {older.length > 0 && (
-        <details className={styles.older} open={older.some((entry) => entry.number === shownNumber)}>
-          <summary className={styles.summary}>
-            {older.length === 1 ? '1 older version' : `${String(older.length)} older versions`}
-          </summary>
-          <ol className={ROW_LIST}>{older.map(row)}</ol>
-        </details>
+    <div className={styles.lines}>
+      {[headline, waiting].map(
+        (entry) =>
+          entry !== undefined && (
+            <Link
+              key={entry.number}
+              to="/plan/$goalId"
+              params={{ goalId }}
+              search={{ version: entry.number }}
+              className={styles.line}
+              aria-current={entry.number === shownNumber ? 'page' : undefined}
+            >
+              Version {entry.number}
+              {entry.status === 'accepted' ? '' : ` (${entry.status})`}, {writtenOn(entry, today)}: {firstChange(entry)}
+            </Link>
+          ),
       )}
-    </>
+    </div>
   )
 }
 
-function VersionRow({
-  goalId,
-  entry,
-  current,
-  todayDay,
-}: {
-  goalId: string
-  entry: PlanVersionEntry
-  current: boolean
-  todayDay: number
-}) {
-  const { changes, provenance } = entry.plan
-  const first = changes.find((c) => c.goal_change) ?? changes[0]
-  const summary = first?.title ?? (provenance.revises === null ? 'The first plan' : 'No changes listed')
-  const created = dayMonthNear(calendarDayOfLocalDate(new Date(provenance.created_at)), todayDay)
+/**
+ * A goal's other versions, newest first, folded so the list of goals stays
+ * short, each a link to the page as of that version; `older` only when all
+ * of them are, since a withdrawn or rejected one can be newer than the one
+ * in force. The fold is open from the start when the version on screen is
+ * in it, so the current row is never hidden. Rejected and withdrawn
+ * versions stay listed: the history is of what Claude proposed, not only of
+ * what the athlete took.
+ */
+export function FoldedVersions({ goalId, versions, shownNumber, today }: PlanHistoryProps) {
+  const { headline, folded } = splitVersions(versions)
+  if (headline === undefined || folded.length === 0) return null
+  const kind = folded.some((entry) => entry.number > headline.number) ? 'other' : 'older'
   return (
-    <li>
-      <Link
-        to="/plan/$goalId"
-        params={{ goalId }}
-        search={{ version: entry.number }}
-        className={rowClass(current)}
-        aria-current={current ? 'page' : undefined}
-      >
-        <PlanRow
-          mark={String(entry.number)}
-          title={`Version ${String(entry.number)} · ${created}`}
-          detail={summary}
-          status={entry.status}
-          statusLabel={planStatusLabel(entry.status)}
-          current={current}
-        />
-      </Link>
-    </li>
+    <details className={styles.folded} open={folded.some((entry) => entry.number === shownNumber)}>
+      <summary className={styles.summary}>
+        {String(folded.length)} {kind} {folded.length === 1 ? 'version' : 'versions'}
+      </summary>
+      <ol className={ROW_LIST}>
+        {folded.map((entry) => {
+          const current = entry.number === shownNumber
+          return (
+            <li key={entry.number}>
+              <Link
+                to="/plan/$goalId"
+                params={{ goalId }}
+                search={{ version: entry.number }}
+                className={rowClass(current)}
+                aria-current={current ? 'page' : undefined}
+              >
+                <PlanRow
+                  mark={String(entry.number)}
+                  title={
+                    <>
+                      Version {entry.number} · <span className={ROW_DATE}>{writtenOn(entry, today)}</span>
+                    </>
+                  }
+                  detail={firstChange(entry)}
+                  status={entry.status}
+                  statusLabel={planStatusLabel(entry.status)}
+                  current={current}
+                />
+              </Link>
+            </li>
+          )
+        })}
+      </ol>
+    </details>
   )
 }

@@ -2,9 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { PlannerProvider } from './planner/PlannerProvider'
 import { router } from './router'
 import './theme/tokens.css'
 import './theme/global.css'
+import { startTheme } from './theme/theme'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -31,6 +33,8 @@ const queryClient = new QueryClient({
   },
 })
 
+startTheme()
+
 const rootElement = document.getElementById('root')
 if (rootElement === null) {
   throw new Error("index.html is missing the '#root' element the app mounts into.")
@@ -39,7 +43,11 @@ if (rootElement === null) {
 createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      {/* The planning chat, for the app only: the plan snapshot renders the
+          Plan view without it, as a file no server stands behind. */}
+      <PlannerProvider>
+        <RouterProvider router={router} />
+      </PlannerProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

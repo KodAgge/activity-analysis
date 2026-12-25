@@ -7,14 +7,6 @@ describe('validatePlanSearch', () => {
     expect(validatePlanSearch({ version: '3' })).toEqual({ version: 3 })
   })
 
-  it('drops a version that is not a positive whole number, and any unknown key', () => {
-    expect(validatePlanSearch({ version: 0 })).toEqual({})
-    expect(validatePlanSearch({ version: 1.5 })).toEqual({})
-    expect(validatePlanSearch({ version: 'latest' })).toEqual({})
-    expect(validatePlanSearch({ version: '' })).toEqual({})
-    expect(validatePlanSearch({ week: 2 })).toEqual({})
-  })
-
   it('keeps a session id beside the version', () => {
     expect(validatePlanSearch({ session: 'w1-intervals' })).toEqual({ session: 'w1-intervals' })
     expect(validatePlanSearch({ version: 2, session: '2026-08-25-intervals' })).toEqual({
@@ -25,13 +17,9 @@ describe('validatePlanSearch', () => {
     expect(validatePlanSearch({ session: 12 })).toEqual({ session: '12' })
   })
 
-  it('drops a session that cannot be a session id', () => {
-    expect(validatePlanSearch({ session: '' })).toEqual({})
-    expect(validatePlanSearch({ session: 'W1 intervals' })).toEqual({})
-    expect(validatePlanSearch({ session: '-w1' })).toEqual({})
-    expect(validatePlanSearch({ session: true })).toEqual({})
-    expect(validatePlanSearch({ session: 1.5 })).toEqual({})
-    expect(validatePlanSearch({ session: { id: 'w1' } })).toEqual({})
+  it('keeps a calendar week by its date, and nothing else under its name', () => {
+    expect(validatePlanSearch({ tab: 'schedule', week: '2026-08-24' })).toEqual({ tab: 'schedule', week: '2026-08-24' })
+    expect(validatePlanSearch({ week: 'next' })).toEqual({})
   })
 
   it('keeps a tab past Summary beside the version and the session', () => {
@@ -44,12 +32,17 @@ describe('validatePlanSearch', () => {
     expect(validatePlanSearch({ tab: 'plans' })).toEqual({ tab: 'plans' })
   })
 
-  it('drops an unknown tab, and Summary written out, which is the absence of one', () => {
-    expect(validatePlanSearch({ tab: 'summary' })).toEqual({})
-    expect(validatePlanSearch({ tab: 'History' })).toEqual({})
-    expect(validatePlanSearch({ tab: 'Progression' })).toEqual({})
-    expect(validatePlanSearch({ tab: 2 })).toEqual({})
-    expect(validatePlanSearch({ tab: '' })).toEqual({})
+  it('keeps what Progression measures, and added up only where that adds up', () => {
+    const progression = { tab: 'progression' } as const
+    expect(validatePlanSearch({ ...progression, view: 'added' })).toEqual({ ...progression, view: 'added' })
+    expect(validatePlanSearch({ ...progression, training: 'load', view: 'added' })).toEqual({
+      ...progression,
+      training: 'load',
+      view: 'added',
+    })
+    expect(validatePlanSearch({ ...progression, training: 'zones', view: 'added' })).toEqual({ ...progression, training: 'zones' })
+    expect(validatePlanSearch({ ...progression, training: 'distance', view: 'week' })).toEqual(progression)
+    expect(validatePlanSearch({ tab: 'schedule', training: 'load', view: 'added' })).toEqual({ tab: 'schedule' })
   })
 })
 

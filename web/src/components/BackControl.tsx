@@ -34,7 +34,7 @@ export interface BackControlProps {
   /** Over a `RouteHero`, on its inset, or at the top of the page when the screen has no hero. */
   floating: boolean
   /** Where the control goes when there is no history to go back through. */
-  fallbackTo: '/activities' | '/records'
+  fallbackTo: '/activities' | '/records' | '/plan'
   /** The fallback link's accessible name, which names the place it goes. */
   fallbackLabel: string
 }
@@ -47,8 +47,8 @@ export interface BackControlProps {
  * A plain history-back rather than a link: a link to the list resets every
  * filter to the default set, and this is the one affordance in the page
  * that can restore a filtered list instead. A history-back goes wherever the reader came from, which is not
- * always the list - an activity is also opened from a route's chart, from
- * Records and from Progression - so it is called `Back` and names no place.
+ * always the list - an activity is also opened from a route's chart and from
+ * Records - so it is called `Back` and names no place.
  *
  * That only holds when there is somewhere to go back to. A deep view is a
  * plain shareable URL, so a fresh tab, a bookmark, a pasted link or a

@@ -1,5 +1,5 @@
 /**
- * The activity card's thumbnail geometry: where a simplified track sits in a
+ * The activity row's thumbnail geometry: where a simplified track sits in a
  * small square, in the projection the basemap image under it is drawn in.
  *
  * The thumbnail is two layers, a static basemap image and an SVG trace over
@@ -27,8 +27,8 @@ export const THUMB_PAD_FRACTION = 0.12
  *
  * A track a few tens of metres long would otherwise be fitted to the
  * square and zoomed past anything the basemap draws, which says nothing
- * about where it was. At 300 m an 88 px thumbnail sits near zoom 14, which
- * still shows the streets around it.
+ * about where it was. At 300 m a 60 px thumbnail sits between zoom 13 and
+ * 14, which still shows the streets around it.
  */
 export const MIN_FRAME_M = 300
 

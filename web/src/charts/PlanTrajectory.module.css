@@ -15,6 +15,20 @@
   color: var(--ink-dim);
 }
 
+/* The plot's row of the card: its status line, the plot and the caveat. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* A caveat under the plot, in the key's size. */
+.caption {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
 .panel {
   /* The hover readout's containing block, `ChartReadout`. */
   position: relative;
@@ -28,17 +42,16 @@
   overflow: visible;
 }
 
-/* Runna's grid: faint rules the marks stand in front of. */
+/* The one plot line every chart draws. */
 .rule {
-  stroke: var(--border);
+  stroke: var(--chart-rule);
   stroke-width: 1;
 }
 
 .axisLabel {
   fill: var(--ink-dim);
   font-family: inherit;
-  font-size: var(--text-label);
-  /* Proportional: tabular figures space out the period and colon, `34 . 5`, `22 : 00`. */
+  font-size: var(--text-caption);
   font-variant-numeric: proportional-nums;
 }
 
@@ -55,10 +68,11 @@
  * so one that lands on a rule, the target or a line still reads.
  */
 .targetLabel,
+.lineLabel,
 .checkpointLabel,
 .gapLabel {
   paint-order: stroke;
-  stroke: var(--plan-surface, var(--page));
+  stroke: var(--surface);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
@@ -68,8 +82,6 @@
   font-family: inherit;
   font-size: var(--text-label);
   font-weight: var(--weight-medium);
-  /* A lone label, so proportional: Schibsted Grotesk's tabular figures swap
-     the colon and the period for figure-width glyphs, `25 : 00`. */
   font-variant-numeric: proportional-nums;
 }
 
@@ -81,26 +93,25 @@
   stroke-linejoin: round;
 }
 
+/* What the athlete could race on the day: the chart's subject, so it is
+   heavier than the trend lines it is read against. */
+.raceTime {
+  fill: none;
+  stroke-width: 2.5;
+}
+
 /* Hollow, so a checkpoint reads as a date marker rather than a value. */
 .checkpoint {
-  fill: var(--plan-surface, var(--page));
+  fill: var(--surface);
   stroke: var(--ink);
   stroke-width: 1.5;
 }
 
-/* The checkpoint row under the dates: a rule parting it from the plot,
-   then its name, so a diamond is read as a date in its own row and never
-   as a time on the ladder above. */
-.stripRule {
-  stroke: var(--border);
-  stroke-width: 1;
-}
-
-.stripName {
+/* Ordinary runs' name on their own line, in the axis labels' quiet ink. */
+.lineLabel {
   fill: var(--ink-dim);
   font-family: inherit;
   font-size: var(--text-label);
-  font-weight: var(--weight-medium);
 }
 
 .checkpointLabel {
@@ -110,16 +121,22 @@
   font-variant-numeric: proportional-nums;
 }
 
+/* The entries, and why some are missing, wrap as one line of text would. */
 .key {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-4);
-  margin: 0;
-  margin-top: auto;
-  padding: 0;
-  list-style: none;
   color: var(--ink-dim);
   font-size: var(--text-label);
+}
+
+.key ul {
+  display: contents;
+  list-style: none;
+}
+
+.key p {
+  margin: 0;
 }
 
 .key li {
@@ -148,7 +165,7 @@
 }
 
 .gapPoint {
-  fill: var(--plan-surface, var(--page));
+  fill: var(--surface);
   stroke: var(--ink);
   stroke-width: 1.5;
 }

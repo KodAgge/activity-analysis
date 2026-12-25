@@ -22,21 +22,6 @@ def test_ensure_creates_directories(tmp_path: Path):
     assert paths.streams_dir.is_dir()
 
 
-def test_derived_paths_sit_under_the_derived_directory(tmp_path: Path):
-    """With no pointer, the legacy generation: files directly under derived/."""
-    paths = Paths(root=tmp_path)
-    assert paths.derived_streams_dir == tmp_path / "data" / "derived" / "streams_1hz"
-    assert paths.derived_stream_path("abc") == paths.derived_streams_dir / "abc.parquet"
-    assert paths.best_efforts_parquet == tmp_path / "data" / "derived" / "best_efforts.parquet"
-    assert paths.zone_time_parquet == tmp_path / "data" / "derived" / "zone_time.parquet"
-    assert (
-        paths.activity_metrics_parquet == tmp_path / "data" / "derived" / "activity_metrics.parquet"
-    )
-    assert (
-        paths.athlete_profile_parquet == tmp_path / "data" / "derived" / "athlete_profile.parquet"
-    )
-
-
 def test_profile_observations_are_canonical_not_derived(tmp_path: Path):
     # They record what the device said, so they belong with the other facts.
     # The versioned table built from them is the derived thing.

@@ -1,6 +1,6 @@
 /*
  * Runna's progress dashes, measured with Pillow on the gauntlet's crops
- * (scales as in `PlanCard.module.css`):
+ * (scales as in `Card.module.css`):
  *
  *   Measurement                   device px            pt     here
  *   --------------------------------------------------------------------
@@ -14,7 +14,7 @@
  * The todo tone is the measured one: `--chart-rule` and `--border` mixed
  * half and half is 1.70:1 against `--raised`, Runna's own figure on its
  * plan card. Runna draws no current dash; ours is `--ink-dim`, which
- * stands 3.07:1 off done and 3.01:1 off todo, so the three read as three
+ * stands 2.54:1 off done and 3.63:1 off todo, so the three read as three
  * steps of one ink by lightness, not by hue. Every value is a custom
  * property, so a caller can recolour its row without a fork.
  */

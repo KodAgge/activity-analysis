@@ -25,9 +25,9 @@ A best effort of 30 to 60 minutes is the same shape as Friel's test whenever the
 
 A **reading** is
 
-$$\text{reading} = \frac{1}{|W|} \sum_{t \in W} \text{hr}_t, \qquad W = \{\, t : t_\text{end} - 1200 < t \le t_\text{end},\ t \text{ not paused},\ \text{hr}_t \text{ known} \,\}$$
+$$\text{reading} = \frac{1}{|W|} \sum_{t \in W} \text{hr}_t, \qquad W = \{\, t : t_\text{end} - 1200 < t \le t_\text{end},\ \text{hr}_t \text{ known} \,\}$$
 
-over the 1 Hz grid, with $t_\text{end}$ the effort's last second, before "The lock-on guard" below narrows $W$ and "The fall guard" can reject it.
+over the 1 Hz grid, with $t_\text{end}$ the effort's last second, before "The stop guard" below narrows $W$ and "The fall guard" can reject it.
 
 ## Which efforts give a reading
 
@@ -45,13 +45,14 @@ Each part exists because of a specific way the reading would otherwise be wrong.
 - **1800 to 3600 s of elapsed time.**
   Shorter than 30 minutes, the final 20 are most of the effort and include the climb Friel's test discards, and a 15-minute effort is run above threshold.
   Longer than an hour, the pace sits below threshold and heart rate drifts upward with time rather than intensity.
-- **No pause, outage or jump.**
-  A pause lets heart rate fall and the effort's time counts the stop, an outage leaves the window without a measurement, and a jump in the recorded distance makes the effort faster than it was run, which would rank it wrongly below.
+- **No unrecorded stop, outage or jump.**
+  Nothing says what heart rate did through a stop the watch fell silent in; one it recorded is judged on its heart rate by the stop guard.
+  An outage leaves the window without a measurement, and a jump in the recorded distance makes the effort faster than it was run, which would rank it wrongly below.
 - **Outdoors.**
   A treadmill's speed comes from an uncalibrated footpod, so its VDOT does not rank its efforts against each other the way an outdoor run's does.
   The run must be known to be outdoors: a null `is_indoor` is excluded with the treadmill runs, the same rule records and VDOT follow (`docs/reference/derived-layer.md`, "Best efforts").
-- **A heart rate the sensor had locked onto, on at least 90% of the window.**
-  "The lock-on guard" below sets out the rule: a late lock-on at the window's start is cut, a tail shorter than 900 s gives no reading, and in what is left the share of unpaused seconds carrying a heart rate within 20 bpm of the window's median must be 0.9 or more, so that a reading is not the mean of a few minutes.
+- **A heart rate the sensor had found, on at least 90% of the window.**
+  "The stop guard" below sets out the rule: the seconds before the watch found the pulse are cut, a tail shorter than 900 s gives no reading, and in what is left the share of seconds carrying a heart rate within 20 bpm of the tail's median must be 0.9 or more, so that a reading is not the mean of a few minutes.
 - **A heart rate that does not fall through the window.**
   The least-squares line through the seconds the reading averages must not fall faster than 0.5 bpm per minute, so that a window ending in a cool-down gives no reading.
   A hard effort that falls this way gives the run no reading at all, rather than falling through to its next effort.
@@ -90,56 +91,53 @@ Taking only runs the first branch tagged, with no rule on the effort, gives an e
 With the tag and the effort rule in place the margin was measured again on top of them, in the table under "Choosing the window and the minimum", and it is not needed.
 The fastest reading in the window is a breakthrough race whose next-fastest reading has a VDOT 9% below it, so a margin of 5% leaves no estimate at the newest run and one of 10% rests it on three or four readings.
 
-## The lock-on guard
+## The stop guard
 
-A wrist sensor can report a wrong, low heart rate for minutes and then lock on to the true one.
-One all-out race on the real store did: for the first two thirds of it, at an even race pace, its heart rate read 30 to 85 bpm below what it read once locked on, and the final 1200 s began with 194 s of the low reading.
-Their mean read 6.6 bpm below the mean of the 1006 s after the lock-on.
-A second failure looks the same to the coverage rule: a walk or a stop inside the window lowers the heart rate genuinely, but the effort was not sustained, which is what Friel's test reads.
+A walk or a stop inside the window lowers the heart rate genuinely, but the effort was not sustained, which is what Friel's test reads.
+A wrist sensor that has not found the pulse lowers it falsely.
+The second is recognised once for the whole run, on evidence from the run itself ([hr-misreadings.md](hr-misreadings.md)), and this guard is for the first.
 
-Within an effort's final 1200 s, the **floor** is $\text{median}(\text{hr}) - 20$ bpm.
-
-1. The leading seconds whose heart rate is known and under the floor are cut: the sensor had not locked on.
-   A second with no heart rate is not cut, so a window that starts without one still counts it against coverage.
+1. The window's seconds up to the end of the run's wrong start, if it reaches that far, are cut.
+   A second without heart rate for another reason is not cut and counts against coverage.
 2. What remains, the **tail**, must be at least 900 s long.
-3. In the tail, a second under the floor is counted as a second without heart rate: it leaves the mean, and the share of the tail's seconds at or above the floor must be at least 0.9.
+3. The **floor** is $\text{median}(\text{hr}) - 20$ bpm over the tail (`STOP_DROP_BPM`).
+   A second under it is counted as a second without heart rate: it leaves the mean, and the share of the tail's seconds at or above the floor must be at least 0.9.
 
 $$\text{reading} = \frac{1}{|K|} \sum_{t \in K} \text{hr}_t, \qquad K = \{\, t \in \text{tail} : \text{hr}_t \ge \text{floor} \,\}, \qquad |K| \ge 0.9\,|\text{tail}|$$
 
-So a late lock-on is cut, and the reading is the tail's mean; a walk or a stop inside the window costs coverage, and more than a tenth of the tail rejects the effort, which then falls through to the run's next effort.
+A walk or a stop that takes more than a tenth of the tail rejects the effort, which then falls through to the run's next effort.
 
-These were measured over the 41 all-out runs with an eligible effort before the effort rule above, which leaves fewer of them; the guard's constants do not depend on it.
+Until `ANALYSIS_VERSION` 33 this guard also looked for the late sensor itself, by cutting the leading seconds under the floor.
+That missed a wrong start that covered more than half the window, since it then set the median, and it could not tell a wrong start from a walk at the window's start.
+A walk there now counts against coverage like any other.
 
 **The 20 bpm.**
-Over the 41 all-out runs' final windows, the lowest 30 s mean in a window without a stop or a misreading lies at most 19 bpm below that window's median, and the stops, walks and the misreading lie 23 to 57 bpm below it.
+Measured over the 41 all-out runs that had an eligible effort when the guard was made: the lowest 30 s mean in a window without a stop or a misreading lies at most 19 bpm below that window's median, and the stops, walks and one misreading lie 23 to 57 bpm below it.
 20 bpm is the round number at the bottom of that gap.
 Which windows count as a stop or a misreading is a judgement, made by reading each with its pace: the gap's lower edge, 23 bpm, is a window whose heart rate fell for about 90 s while the pace held or quickened, which is read as a misreading rather than a genuine fall.
-Per second, it removes 3 s from one window that was only rising, and moves its reading by under 0.1 bpm.
 
 **The 900 s.**
-Cutting a lock-on shortens the window, and a shorter tail of an effort reads higher, because heart rate drifts up through a hard effort.
-Over the 33 all-out windows the guard does not touch, the mean of the last 900 s reads a median 0.5 bpm above the mean of all 1200, at most 1.8; the last 600 s read a median 1.4 above, at most 3.6.
+Cutting a wrong start shortens the window, and a shorter tail of an effort reads higher, because heart rate drifts up through a hard effort.
+Over the 33 of those windows the guard did not touch, the mean of the last 900 s reads a median 0.5 bpm above the mean of all 1200, at most 1.8; the last 600 s read a median 1.4 above, at most 3.6.
 900 s keeps that bias under 2 bpm, and is three quarters of Friel's window.
 
-What the guard does on the real store:
+What the guard does on the real store, measured on 2026-12-22 on the highest-VDOT hard effort of each of its 48 runs with one:
 
-| What the final window holds | All-out runs | Effect |
+| What the final window holds | Runs | Effect |
 | --- | ---: | --- |
-| Nothing under the floor | 33 | reading unchanged |
-| A few seconds under it inside the window | 3 | 3 to 89 s left out, reading up by 0.0 to 1.6 bpm |
-| A late lock-on | 1 | 194 s cut, reading up by 6.6 bpm, from a 1006 s tail |
-| A walk or a stop inside the window | 4 | 14% to 20% of the window under it, no reading |
+| Nothing under the floor | 38 | reading unchanged |
+| Seconds under it inside the window | 6 | 3 to 101 s left out, reading up by 0.0 to 2.4 bpm |
+| The end of a wrong start | 1 | 179 s cut, reading up by 5.7 bpm, from a 1021 s tail |
+| A walk or a stop inside the window | 3 | 13% to 15% of the tail under it, no reading |
 
-None of the four rejected runs has a second eligible effort whose window avoids the stop, so they give no reading at all.
+The store then has 44 readings where the old guard gave 43: one run's tail is now a few seconds short of 900 s, and two runs have a reading they lacked.
+The estimate moves by at most 0.6 bpm, downwards.
 
-The rule cuts by level rather than by looking for the jump at a lock-on.
-The lock-on raises the 60 s mean heart rate by 36 bpm within a minute, but the restarts after the four walks raise it by 23 to 29, so a threshold on the jump would sit a few bpm from mistaking one for the other: a jump alone cannot tell a sensor that locked on from a runner who started running again.
-Cutting only the leading stretch and counting everything later against coverage needs no such distinction: a walk at the window's start leaves a tail of sustained running, which is a fair reading, and a walk later is rejected.
+The guard cuts by level and not by looking for a jump, because a runner who starts again after a walk raises the 60 s mean heart rate by 23 to 29 bpm, as a sensor that finds the pulse does.
+Telling the two apart takes pace and cadence as well, which is what [hr-misreadings.md](hr-misreadings.md) reads.
 
-The floor is relative to the window's own median, so a misreading that covers more than half the window sets the median and is not seen.
-The median of the readings is what protects against that, as it protects against a wrong reading the floor cannot see.
-With the tag, the effort rule and the guard, the readings sit close to the estimate they inform: of the 24 with an estimate in force at their own start, none lies more than 10 bpm from it, the lowest 6.6 bpm below and the highest 5.0 above.
-Under the margin rule, 10 of 61 lay more than 10 bpm below, the lowest 44 bpm below.
+A wrong start the rule there misses still lowers a reading.
+The median of the readings protects against one, as it protects against any wrong reading in the minority.
 
 ## The fall guard
 
@@ -147,7 +145,7 @@ A structured session puts a warm-up before a hard block and a cool-down after it
 One threshold session on the real store did.
 It was tagged all out, its fastest 6 km held the block's three kilometres and the slower laps after them, and its final 1200 s were the block's last 391 s followed by 809 s of cool-down.
 The window's first quarter read 29 bpm above its last, and its mean read 14.9 bpm under the estimate in force, while the block's three kilometres averaged 7 to 19 bpm above that mean.
-The lock-on guard did not see it: the cool-down filled most of the window, so it set the median, and every second lay above the floor.
+The stop guard did not see it: the cool-down filled most of the window, so it set the median, and every second lay above the floor.
 
 A sustained effort's heart rate holds or drifts up through the window, so the guard reads the window's trend.
 Over the seconds $K$ the reading averages, the slope of the least-squares line through heart rate against time is
@@ -155,13 +153,13 @@ Over the seconds $K$ the reading averages, the slope of the least-squares line t
 $$\beta = 60 \cdot \frac{\sum_{t \in K} (t - \bar t)(\text{hr}_t - \overline{\text{hr}})}{\sum_{t \in K} (t - \bar t)^2} \ \text{bpm per minute}$$
 
 and an effort with $\beta < -0.5$ gives no reading.
-Unlike an effort the lock-on guard rejects, it does not fall through to the run's next effort: the first hard effort that falls gives the run no reading.
+Unlike an effort the stop guard rejects, it does not fall through to the run's next effort: the first hard effort that falls gives the run no reading.
 The fall shows the run eased off, and "What it gets wrong" below shows a slower effort of the same run whose window is all cool-down.
 $-0.5$ bpm per minute is a fall of 10 bpm over the 20 minutes.
-The slope is taken over $K$ after the lock-on guard, so a stop it already counts against coverage does not tilt the line.
+The slope is taken over $K$ after the stop guard, so a stop it already counts against coverage does not tilt the line.
 
 **The 0.5 bpm per minute.**
-Measured on the real store on 2026-11-28, over the 65 hard efforts of 26 all-out runs that pass the lock-on guard, every one a run's candidate for a reading and not only the one it gave: the slope lies from -0.24 to +0.80 bpm per minute, with a median of +0.27, the upward drift of a sustained effort.
+Measured on the real store on 2026-11-28, over the 65 hard efforts of 26 all-out runs that pass the stop guard, every one a run's candidate for a reading and not only the one it gave: the slope lies from -0.24 to +0.80 bpm per minute, with a median of +0.27, the upward drift of a sustained effort.
 The threshold session's window falls at -2.00.
 Any limit from -0.3 to -1.5 drops the same single reading; -0.5 is the round number about twice the steepest fall of a sustained effort.
 On the store it drops that one reading of 27 and changes no other reading and no fall-through.
@@ -177,7 +175,7 @@ $$\beta = -\frac{6\,\Delta\, q(1-q)}{T} = -0.3\,\Delta\, q(1-q)$$
 
 and the reading lies $q\Delta$ under the block's heart rate.
 With $\Delta = 25$, $\beta < -0.5$ for $0.07 < q < 0.93$.
-A cool-down more than 20 bpm under the block that fills less than half the window lies under the floor, so the lock-on guard already leaves it out of the mean and rejects the window once it passes a tenth of it; the fall guard adds the cool-downs that fill half the window or more, which set the median and so lie above the floor.
+A cool-down more than 20 bpm under the block that fills less than half the window lies under the floor, so the stop guard already leaves it out of the mean and rejects the window once it passes a tenth of it; the fall guard adds the cool-downs that fill half the window or more, which set the median and so lie above the floor.
 A cool-down within 20 bpm of the block is under no floor, and the slope alone sees it, over a narrower band: with $\Delta = 10$, $\beta < -0.5$ for $0.21 < q < 0.79$, and below that band the reading is at most 2.1 bpm low.
 
 **Rejected alternatives**, each measured on the same store:
@@ -205,7 +203,7 @@ That needs the run's fastest 30 to 60 minutes to run on at least 16 minutes past
 A longer effort that runs on further into the cool-down than one the guard rejected would read the same way, so a run whose effort falls gives no reading rather than falling through.
 Falling through would pick such an effort, flat because its window is all cool-down, and read lower than the window the guard rejected.
 The cost is a slower effort that ends with the block, which would read the block fairly; the run gives that reading up too.
-A warm-up at the window's start is the mirror case: more than 20 bpm under the median it is cut as a lock-on, and within 20 bpm it stays and lowers the reading, since a rise cannot be told from the drift of a sustained effort by its slope.
+A warm-up at the window's start is the mirror case: more than 20 bpm under the median it counts against coverage, and within 20 bpm it stays and lowers the reading, since a rise cannot be told from the drift of a sustained effort by its slope.
 The median of the readings protects against either while it is in the minority.
 
 A raised stretch at the window's start is the false positive: it gives the same slope as a cool-down of the same depth and share at the window's end, $\beta = -0.3\,\Delta\, q(1-q)$.
@@ -306,7 +304,7 @@ The boundaries are
 
 $$b = (0.85, 0.90, 0.95, 1.00) \times \text{LTHR}$$
 
-applied by the same `zones.zone_time` the device zones use, so a sample exactly on a boundary belongs to the zone it opens and paused and heart-rate-less seconds count nowhere (`docs/reference/math/zones.md`).
+applied by the same `zones.zone_time` the device zones use, so a sample exactly on a boundary belongs to the zone it opens and heart-rate-less seconds count nowhere (`docs/reference/math/zones.md`).
 `zone_index` 0 is zone 1.
 
 The device's zones stay what `zone_time.parquet` holds and the activity page draws, because `tests/test_zones.py` asserts that table against the device's own `time_in_zone` totals, the one place in the project where a derived metric has ground truth on real data.
@@ -318,7 +316,7 @@ The estimated zones put the same seconds 50% in zones 1 and 2, 44% in zones 3 an
 ## Load
 
 A run's load is Banister's training impulse, TRIMP, summed second by second over the 1 Hz grid.
-Each unpaused second with a heart rate is placed in the heart-rate reserve,
+Each second with a heart rate is placed in the heart-rate reserve,
 
 $$x = \min\!\left(1, \max\!\left(0, \frac{\text{hr} - \text{rest}}{\text{max} - \text{rest}}\right)\right)$$
 
@@ -339,10 +337,11 @@ The exponential then makes a minute near the maximum cost several minutes near r
 On the real store the two correlate at 0.99 per run and per week, so the trend did not change; what changed is the construction.
 TRIMP has no step at a zone edge, needs no threshold estimate, so a run before the first estimate has a load, and does not re-weigh the whole history whenever the estimate or its rule moves.
 
-Paused seconds and seconds without heart rate count nothing, as in `zone_time`.
+Seconds without heart rate count nothing, and seconds stood still with one count, as in `zone_time`.
+The one exception is the start of a run before the watch found the pulse: those seconds count at an estimated heart rate, and `trimp_estimated` stores their part of the TRIMP ([hr-misreadings.md](hr-misreadings.md#what-the-load-counts-instead)).
 A run with no heart rate at all has a null TRIMP rather than 0: a zero would say the run cost nothing, and a daily series built on it would read a week of runs without heart rate as a rest week.
 The run still has its `run_load` row, with the estimate, rest and max in force on its date, since those belong to the date and not to the run's sensor.
-A consumer that reads the threshold in force from the newest `run_load` row therefore gets it even when the newest run carried no heart rate.
+A consumer that reads the threshold in force from the newest run's `run_load` row therefore gets it even when the newest run carried no heart rate.
 
 `hr_histogram.parquet` keeps every run's seconds at each whole bpm, whether or not an estimate exists.
 A plan writes an easy-run ceiling in bpm under the estimate in force when it was written, and the share of a run spent at or under that ceiling is a sum over the histogram, so it stays answerable after the estimate moves.
@@ -361,9 +360,9 @@ The window hardly matters beyond that: with 7 or 90 days in place of 28, the res
 Only a full Garmin export (Account, Data Management, Export Your Data) carries the daily summaries; the single-run "Export Original" zips a plan is kept fresh with do not, so the newest runs routinely lie past the series' end.
 When the 28 days up to a run's date hold no measured day, its rest is the median of the 28 days up to the newest measured day before it, provided that day is at most 90 days before the run's date.
 The same window then serves every run until the next full export, and resting heart rate moves slowly enough that a quarter-old median is still a better weight than a setting that sits above every measured median.
-Each run row records the newest measured day its rest rests on, `rest_measured_through`, so a consumer can see how old it is; the training plan's context reports the newest measured day in the store, and the skill asks for a full export when it is over 28 days old.
+Each run row records the newest measured day its rest rests on, `rest_measured_through`, so a consumer can see how old it is; the training plan's context reports the newest measured day in the store, and Claude asks for a full export when it is over 28 days old.
 
-**Max** is the median of the three highest per-run peaks in the trailing 540 days, the run's own included, where a run's peak, `peak_hr_10s_bpm`, is its highest mean heart rate over 10 consecutive unpaused seconds.
+**Max** is the median of the three highest per-run peaks in the trailing 540 days, the run's own included, where a run's peak, `peak_hr_10s_bpm`, is its highest mean heart rate over 10 consecutive seconds with a heart rate.
 Ten seconds rather than one, because a wrist sensor can read a single implausible beat; the median of three rather than the highest, so that one spike cannot set the maximum: the median of three is the second highest, which a single run peaking far above every other in the window does not move.
 540 days because maximum heart rate falls slowly, by about 0.7 beats a year with age (Tanaka, Monahan and Seals, 2001), and is reached only in rare all-out efforts, so a shorter window would let a year of easier running lower the maximum and inflate every TRIMP.
 On the real store a 365-day window gives a different maximum on 52% of the runs, by a median of 0.25 bpm and at most 3 bpm, and changes those runs' TRIMP by a median 0.3% and at most 5%; the measurement did not decide the window, the argument above did, and it says the choice costs little either way.
@@ -381,37 +380,62 @@ The five values sum to the run's TRIMP.
 A zone's summed TRIMP over its summed minutes, across runs, is what a minute in that zone has cost this athlete, which is how a plan turns its planned minutes per zone into a planned TRIMP without guessing a heart rate for each zone.
 Only a run with an estimate and heart rate has zone rows, so the per-zone TRIMP covers fewer runs than the run TRIMP does.
 
-## Load from HIIT
+## Load from other cardio
 
-A HIIT session counts towards the load as a run does, since `ANALYSIS_VERSION` 24, and every other sport stays out (`LOAD_ONLY_SPORTS` in `analysis/pipeline.py`).
-The watch records a Hyrox race in HIIT mode, and a Hyrox is eight 1 km runs between eight stations: leaving it out reads a race week as a light one.
-In HIIT mode the watch records heart rate but no GPS, distance or laps, so the running inside the session cannot be separated from the stations and the whole session is weighed on its heart rate.
+Other cardio counts towards the load as a run does: HIIT since `ANALYSIS_VERSION` 24, and tennis and the other racket sports, cycling, rowing, swimming, cross-country skiing, the cardio machines and Garmin's Cardio mode since 37 (`LOAD_ONLY_SPORTS` in `analysis/pipeline.py`).
+Fitness, fatigue and form describe what the athlete's heart has done, and an hour of tennis tires the same heart as an hour of running: leaving it out reads a week of three matches as a rest week.
+TRIMP needs only heart rate, a rest and a maximum, so it weighs any of these sessions as it weighs a run.
 
-**Why HIIT and no other sport.**
-TRIMP is a heart-rate measure, so any sport with heart rate would give a number.
-Over the real store's last 365 days, counting every other sport with heart rate would add 60% to running's TRIMP, and a round of golf, at its length and low heart rate, would weigh three quarters of a median run.
-A training plan plans and prices runs alone (`plan-projection.md`), so load from those sports would sit in the measured fitness and never in the plan's expected fitness.
-HIIT is conditioning work by design, it is rare enough on the real store, 3 sessions in all, to leave the history's load as it was, and the newest session, a Hyrox, is in running's heart rate range.
-Strength sessions stay out too: their load is on the muscles, which heart rate measures poorly.
+**Which sports, by the FIT `sport` they are stored under**, and for `training` the `sub_sport` as well.
+
+| Counted | Why |
+| --- | --- |
+| `hiit` | conditioning work, and the mode the watch records a Hyrox race in, eight 1 km runs between eight stations |
+| `tennis`, `racket` | an hour or more of repeated sprints; `racket` holds padel and pickleball |
+| `cycling` | endurance work, outdoors and on a trainer |
+| `rowing` | endurance work, on water and on a machine |
+| `swimming` | endurance work, in a pool and in open water |
+| `cross_country_skiing` | endurance work of the whole body |
+| `fitness_equipment` | the cardio machines, such as the stair climber and the elliptical |
+| `training` with `sub_sport` `cardio_training` | Garmin's Cardio mode, conditioning by its name |
+
+| Not counted | Why |
+| --- | --- |
+| `walking`, `hiking`, `golf` | hours at a low heart rate: TRIMP grows with time, so a round of golf would weigh about as much as a run without training what a run does |
+| `training` with any other `sub_sport`, or none | `strength_training` is the gym, whose load is on the muscles, which heart rate measures poorly; a session that does not say what it was may be the gym too |
+| `alpine_skiing`, `rock_climbing` | height, cold, lifts and grip move the heart rate as well as the work does |
+
+A run counted as a walk adds nothing either: it is dropped as a run, and its stored sport is running, so it is not on the list of other cardio.
+A sport in neither table adds nothing until it is added to the list, and a session without heart rate adds nothing whatever its sport.
+
+**Runs are kept apart in the sum.**
+A training plan plans and prices runs alone (`plan-projection.md`), so `training_load` and `training_load_weekly` store the runs' part of `trimp` as `trimp_running`.
+Fitness, fatigue and form read the whole.
+The plan's step in weekly load, its recovery week and its planned-against-run charts read the runs alone: measured on the whole, a week of tennis would raise what the plan may ask the legs to run the week after.
 
 **What a session gets.**
 A `run_load` row, weighed on the threshold estimate, rest and max in force at its start as a run is; estimated zone rows and a heart-rate histogram; and its TRIMP in the daily series on its local day.
-It adds no distance: `distance_m` follows running, which is what it is kept for, and a HIIT session's distance is not running distance even when the watch records one.
+It adds no distance: `distance_m` follows running, which is what it is kept for, and a ride's or a match's distance is not running distance.
 It gives no threshold reading, and its peak is not one of the peaks the maximum is read from, since both are defined on runs.
 It gets no 1 Hz grid in `streams_1hz`, no `activity_metrics` row and none of the per-run analyses.
 The TRIMP per minute in each zone that a plan's weeks are priced with reads runs alone, for the reason above; a session's zone minutes still count in its week's zone mix, which is what the athlete did.
 
-**No odometer, so no stops.**
-A HIIT session records distance 0 throughout.
-The grid's stop rule reads a gap over 15 s with an implied speed under 0.5 m/s as standing still, so a 0 read as an observation would make every such gap a stop and drop its heart rate.
-Nothing says the athlete stopped, so the session's distance is dropped before its gaps are classified (`resample.resample_heart_rate`): a gap up to 120 s then interpolates like ordinary smart recording, and a longer one is an outage with no heart rate.
-On the real Hyrox session the stop rule would have paused 1.6% of its seconds.
-`test_a_hiit_session_counts_towards_the_load` in `tests/test_pipeline_threshold.py` samples a session every 20 s and holds its TRIMP to all 2401 seconds' worth.
+**Standing still is part of the session, so it has no stops.**
+A HIIT, padel or trainer session records distance 0 throughout, and a tennis match the little the GPS saw.
+The grid's stop rule reads a gap over 15 s with an implied speed under 0.5 m/s as standing still, so it would make a stop of every such gap in the first and of the time between points in the second, and drop its heart rate.
+The heart works on between two points, so the session's distance is dropped before its gaps are classified (`resample.resample_heart_rate`): a gap up to 120 s then interpolates like ordinary smart recording, and a longer one is an outage with no heart rate.
+`test_other_cardio_counts_towards_the_load` in `tests/test_pipeline_threshold.py` samples each sport every 20 s, with no distance and with a creeping one, and holds its TRIMP to all 2401 seconds' worth.
+
+**The error that survives.**
+The rest, the maximum and the threshold are the runs'.
+Most people reach a lower maximum on a bike than on foot, so a ride weighed on the running maximum reads somewhat low.
+A wrist sensor that read low at the start is found and estimated on runs alone, by their pace, so another session keeps the watch's reading.
 
 ## The daily series
 
-The day's TRIMP is the sum of its runs' and HIIT sessions' TRIMP, on the local calendar day the run started, $\lfloor t_\text{utc} + \Delta_\text{utc} \rfloor_\text{date}$ as `queries.LOCAL_DATE_SQL` has it, with an unknown offset read as zero.
-Two runs on one day add; a day without a run is a 0, and so is a day whose only run has no heart rate.
+The day's TRIMP is the sum of its runs' and other cardio's TRIMP, on the local calendar day each started, $\lfloor t_\text{utc} + \Delta_\text{utc} \rfloor_\text{date}$ as `queries.LOCAL_DATE_SQL` has it, with an unknown offset read as zero.
+Two sessions on one day add; a day without one is a 0, and so is a day whose only session has no heart rate.
+`trimp_running` is the same sum over the runs alone, 0 on a day of tennis.
 
 Fitness, `ctl`, and fatigue, `atl`, are exponentially weighted moving averages of it,
 
@@ -430,16 +454,16 @@ Beside them, `distance_m` is the day's summed canonical run distance and `distan
 TRIMP measures the heart and not the legs: a fit heart can absorb a jump in distance that the tendons cannot, so the distance is followed on its own.
 It counts every run, a treadmill's session total included, and a run without heart rate too, which adds distance but no TRIMP.
 
-The series runs from the first loaded day, a run's or a HIIT session's, to the last loaded day.
+The series runs from the first loaded day, a run's or other cardio's, to the last loaded day.
 It does not run on to today, because a stored series that ran to the day `recompute` ran on would make two recomputes of one canonical store write two tables; zeros after the last loaded day are not stored.
 
 ## Decayed to today
 
-After a break the stored series ends at the last run, and a reader of it would see that day's fitness and fatigue held, as though nothing had changed.
+After a break the stored series ends at the last run or other cardio, and a reader of it would see that day's fitness and fatigue held, as though nothing had changed.
 What a break does is let fatigue fall faster than fitness, so form rises.
 The API and the training plan's context therefore append the days from the last stored day $d_0$ to today, in `analysis.load.decay_to`.
 
-A day with no run is a zero in the recursion above, so $n$ days after $d_0$ with no training,
+A day with no training is a zero in the recursion above, so $n$ days after $d_0$ with no training,
 
 $$\text{ctl}_{d_0 + n} = \text{ctl}_{d_0}\, e^{-n/42}, \qquad \text{atl}_{d_0 + n} = \text{atl}_{d_0}\, e^{-n/7}, \qquad \text{form} = \text{ctl} - \text{atl}$$
 
@@ -452,8 +476,8 @@ This is arithmetic on the last stored row, not a metric computed again: it reads
 `docs/reference/api.md` records it as an exception to the API computing nothing on read, and its limit.
 
 **The decayed days assume no training, and that is the one way they can be wrong.**
-A run the athlete has done and not yet loaded is missing from them, so fatigue is understated, and fitness slightly too, by as much as the missing runs would have added.
-Every consumer says so: the API flags each decayed day and week and serves `decay_warning` with the last loaded run's day, the Trends view draws the decayed days dashed over a shaded band with a note naming the day, and the plan context carries `load_measured_through` and `load_decay_warning` for the training-plan skill to repeat.
+A session the athlete has done and not yet loaded is missing from them, so fatigue is understated, and fitness slightly too, by as much as the missing sessions would have added.
+Every consumer says so: the API flags each decayed day and week and serves `decay_warning` with the last loaded session's day, the Trends view draws the decayed days dashed over a shaded band with a note naming the day, and the plan context carries `load_measured_through` and `load_decay_warning` for the training-plan skill to repeat.
 A plan's expected load starts from the last measured day, not a decayed one (`docs/reference/math/plan-projection.md`).
 
 **The ratio of `atl` to `ctl` is not stored or served.**
@@ -469,7 +493,7 @@ Over the last 16 weeks, the band between `atl`'s 10th and 90th percentiles is 70
 Daily form runs from half the mean `ctl` below zero to a quarter above it between its 5th and 95th percentiles and changes sign 18 times in those 16 weeks, which reads as a signal when it is the model's sawtooth.
 `ctl` has a time constant six times as long and shows no visible sawtooth.
 
-`training_load_weekly.parquet` therefore holds, per Monday-started week, the means of the daily `ctl`, `atl` and form over the week's days, with the week's TRIMP and distance summed.
+`training_load_weekly.parquet` therefore holds, per Monday-started week, the means of the daily `ctl`, `atl` and form over the week's days, with the week's TRIMP, the estimated part of it and the distance summed.
 A weekly mean is taken over a whole number of run-and-rest cycles, so the sawtooth averages out and what is left moves with the training: over the same 16 weeks the weekly form mean changes sign 6 times.
 `days` counts the days of the week the series holds, which is under 7 only in its first week and its last; the last, the current week until it ends, is a mean over fewer days and moves until then.
 The daily values stay stored, for a consumer that wants the model as it is.
@@ -553,7 +577,7 @@ print(with_margin(starts.iloc[-1], 365, 0.10, 3))
 ```
 
 The readings themselves do not depend on the window or the minimum, so one `recompute` serves every setting.
-The lock-on guard's figures come from each all-out run's highest-VDOT eligible effort, read before the effort rule and the guard.
+The 20 bpm and 900 s figures come from each all-out run's highest-VDOT eligible effort, read before the effort rule and the guard.
 This prints the 41 windows' deepest 30 s mean below their median, which shows the gap from 19 to 23 bpm, and for the 33 with no second under the floor, how far the last 900 s and 600 s read above all 1200:
 
 ```python
@@ -577,7 +601,6 @@ efforts = read_best_efforts(paths)
 efforts = efforts[
     efforts["activity_id"].isin(all_out & outdoors)
     & efforts["elapsed_time_s"].between(1800, 3600)
-    & ~efforts["contains_pause"]
     & ~efforts["contains_outage"]
     & ~efforts["contains_jump"]
 ]
@@ -587,7 +610,7 @@ for activity_id, group in efforts.groupby("activity_id"):
     effort = group.loc[group["v"].idxmax()]
     grid = read_derived_stream(paths, activity_id)
     end = effort["end_t_s"]
-    hr = grid.loc[(grid["t_s"] > end - 1200) & (grid["t_s"] <= end) & ~grid["paused"], "hr_bpm"]
+    hr = grid.loc[(grid["t_s"] > end - 1200) & (grid["t_s"] <= end), "hr_bpm"]
     if hr.notna().mean() < 0.9:
         continue
     median = hr.median()
@@ -605,7 +628,7 @@ clean = frame[frame["untouched"]]
 print(len(clean), clean[["bias900", "bias600"]].describe().round(2))
 ```
 
-The fall guard's figures come from every hard candidate effort: each eligible, hard effort of an all-out outdoor run whose window the lock-on guard keeps, not only the one a run's reading is taken from.
+The fall guard's figures come from every hard candidate effort: each eligible, hard effort of an all-out outdoor run whose window the stop guard keeps, not only the one a run's reading is taken from.
 This prints the 65 sustained efforts' slopes, their largest 300 s comparisons and their lowest share of seconds at 90% of the maximum, then the falling session's slope, last five minutes' speed against the window's and quarter means, and how many efforts fall under each limit:
 
 ```python
@@ -613,6 +636,7 @@ import numpy as np
 import pandas as pd
 
 import activity_analysis.analysis.threshold as th
+from activity_analysis.analysis.hr_misreading import misread_seconds
 from activity_analysis.analysis.profile import profile_at
 from activity_analysis.config import default_paths
 from activity_analysis.store.writer import (
@@ -635,23 +659,20 @@ efforts = read_best_efforts(paths)
 efforts = efforts[
     efforts["activity_id"].isin(all_out & outdoors)
     & efforts["elapsed_time_s"].between(1800, 3600)
-    & ~efforts["contains_pause"]
     & ~efforts["contains_outage"]
     & ~efforts["contains_jump"]
 ]
 
 
 def kept(grid: pd.DataFrame, effort: pd.Series) -> tuple[pd.DataFrame, pd.DataFrame] | None:
-    """The tail and the seconds the reading averages, or None if the lock-on guard rejects it."""
+    """The tail and the seconds the reading averages, or None if the stop guard rejects it."""
     end = effort["end_t_s"]
-    window = grid[(grid["t_s"] > end - 1200) & (grid["t_s"] <= end) & ~grid["paused"]]
-    window = window.reset_index(drop=True)
-    floor = window["hr_bpm"].median() - th.LOCK_ON_DROP_BPM
-    locked = (window["hr_bpm"].isna() | (window["hr_bpm"] >= floor)).to_numpy()
-    tail = window.iloc[int(locked.argmax()) :]
+    window = grid[(grid["t_s"] > end - 1200) & (grid["t_s"] <= end)]
+    misread = np.flatnonzero(misread_seconds(window))
+    tail = window.iloc[int(misread[-1]) + 1 if misread.size else 0 :]
     if len(tail) < th.MIN_TAIL_S:
         return None
-    k = tail[tail["hr_bpm"] >= floor]
+    k = tail[tail["hr_bpm"] >= tail["hr_bpm"].median() - th.STOP_DROP_BPM]
     return (tail, k) if len(k) / len(tail) >= th.MIN_HR_COVERAGE else None
 
 
@@ -726,14 +747,15 @@ The sawtooth figures are quantiles of `atl` and `form` over the last 16 weeks of
 ## Deliberately not modelled
 
 - **A measured LTHR.** The estimate reads hard training runs, not a test run to a protocol; it is only as good as the hardest efforts in the window.
-- **Heart-rate drift within the final 20 minutes.** The reading is the mean of the window's seconds after the lock-on guard, as Friel's test takes the mean, with no correction for the upward drift through a hard effort.
+- **Heart-rate drift within the final 20 minutes.** The reading is the mean of the window's seconds after the stop guard, as Friel's test takes the mean, with no correction for the upward drift through a hard effort.
 - **Terrain and heat.** A hilly or hot effort reads a higher heart rate at the same VDOT; the median across several efforts is the only defence.
 - **A high misreading.**
-  The lock-on guard looks only below the window's median.
+  The stop guard looks only below the tail's median.
   An optical sensor that locks onto the cadence reads high instead, and no such window was seen in the all-out runs; the median of the readings is the defence.
-- **Load from other sports.** Only running and HIIT count, as "Load from HIIT" above says; strength sessions, rides, walks and the rest add nothing, and cycling at the same heart rate would score the same TRIMP as running.
+- **Load from the gym, walking, hiking, golf, alpine skiing, climbing and any sport not on the list.** They add nothing, for the reasons "Load from other cardio" above gives.
+- **A maximum or threshold heart rate per sport.** Every session is weighed on the runs'.
 - **Sex.** TRIMP's constants are Morton's for men; the pair for women is documented above, not offered as a setting.
 - **The day's own resting heart rate.** Rest is a 28-day median, so a run the morning after a night of fever is weighed on the athlete's usual rest, not that night's.
 - **Separate gains for fitness and fatigue.** Banister's full model fits a gain to each and predicts performance as their weighted difference; form here is the plain difference, with no performance fitted to it.
-- **A rule on how fast load may rise.** The daily and weekly series are stored for the training plan's author to read; no threshold on them is enforced in code.
-  The one reference line drawn on load is the single-run spike's 10%, a published figure the maintainer chose on 2026-11-16 to show beside each run's distance against its 30 days, and nothing is enforced on it either; `single-run-spike.md` has the decision and the evidence.
+- **A rule on how fast load may rise.** The daily and weekly series are stored for the training plan's author to read, and no threshold on them is enforced. A plan's own weekly TRIMP is held to 10% above the highest of the four weeks before it unless the plan gives a reason, which is a judgement and not a finding ([plan-rules.md](plan-rules.md)).
+  The one reference line drawn on load is the single-run spike's 10%, a published figure the maintainer chose on 2026-11-16 to show beside each run's distance against its 30 days; `single-run-spike.md` has the decision, the evidence and what the 10% does in a plan.

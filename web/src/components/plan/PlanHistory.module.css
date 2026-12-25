@@ -1,46 +1,38 @@
+/* The version in force, and a waiting proposal under it: quiet lines that are links. */
+.lines {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+}
+
+.line {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 0.2em;
+}
+
+.line[aria-current='page'] {
+  color: var(--ink);
+}
+
+.line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /*
- * A goal's older versions, folded under its newest: the assessment's
- * disclosure row (`PlanAssessment.module.css`'s `.why`), a hairline over a
- * medium-weight line with a chevron at its far end that turns when open.
+ * A goal's other versions, folded beside the one in force. Open, the fold takes
+ * its row's whole width, so a version's line has the card to itself.
  */
-.older {
-  border-top: var(--hairline);
+.folded[open] {
+  grid-column: 1 / -1;
 }
 
 .summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 2.75rem;
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-size: var(--text-small);
-  font-weight: var(--weight-medium);
-  list-style: none;
-  cursor: pointer;
-}
-
-.summary::-webkit-details-marker {
-  display: none;
-}
-
-.summary::after {
-  content: '';
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-right: var(--space-1);
-  border-right: 2px solid var(--ink-dim);
-  border-bottom: 2px solid var(--ink-dim);
-  transform: translateY(-25%) rotate(45deg);
-}
-
-.older[open] > .summary::after {
-  transform: translateY(25%) rotate(-135deg);
-}
-
-.summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  composes: summary from './Fold.module.css';
 }
 
 /*
@@ -50,7 +42,11 @@
  * print modes. Nothing opens on paper, so the chevron goes.
  */
 @media print {
-  .older::details-content {
+  .folded {
+    grid-column: 1 / -1;
+  }
+
+  .folded::details-content {
     content-visibility: visible;
     display: block;
   }

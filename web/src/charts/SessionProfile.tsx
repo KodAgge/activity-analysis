@@ -86,7 +86,7 @@ const LABEL_TEXT_PX = 14
  */
 const FULL_PLOT_GROWTH = 0.17
 const FULL_PLOT_MAX = 176
-/** The time axis under the plot, its labels at `--text-small`. */
+/** The time axis under the plot, its labels at `--text-caption`. */
 const AXIS_BAND = 24
 /**
  * A set label's width per character, `--text-small` bold: the label is the
@@ -114,9 +114,9 @@ const TICK_LENGTH = 4
  *
  * The full size draws Runna's two tones, hard against easy, each stretch
  * in the colour of its own kind of effort (`effortSlot`): easy running as
- * a tint under a cap, hard running solid, the strides as spikes rising
- * from the easy ground, the walks between them drawn as that ground. Its plot ends at the session's
- * tallest stretch on the plan's shared scale, so a long run is a low band.
+ * a tint under a cap, hard running solid, the strides as spikes with low
+ * walks between them. Its plot ends at the session's tallest stretch on
+ * the plan's shared scale, so a long run is a low band.
  * The mini keeps a calendar day's slate warm-up and cool-down, grey
  * recoveries and ink strides.
  *
@@ -126,7 +126,7 @@ const TICK_LENGTH = 4
  * out under the pointer or the keyboard's cursor, through the readout the
  * app's charts share: out of flow, hidden from a screen reader, which has
  * the name instead. It stands beside the pointer, or the focused segment,
- * on the panel's foot, so it covers neither the key under the chart nor
+ * on the panel's foot, so it covers neither the key over the chart nor
  * the segment it reads. The mini is a sparkline for a calendar day, hidden
  * from a screen reader since the day's button names the session and opens
  * the full one.
@@ -179,13 +179,9 @@ export function SessionProfile({ session, size, easyMps = null, scale = null, zo
       const h = s.height * plotHeight
       return { s, i, x: slot.x + gap / 2, y: plotBottom - h, w: Math.max(MINI_MIN_SEGMENT_PX, slot.w - gap), h }
     }
-    if (s.gap) {
-      // A walk between strides is the easy ground they rise from: as tall
-      // as the stretch before the strides, reaching under the spikes' air.
-      const h = baseHeight(profile.segments, i) * plotHeight
-      return { s, i, x: slot.x - gap / 2, y: plotBottom - h, w: slot.w + gap, h }
-    }
     const h = s.height * plotHeight
+    // A walk between strides reaches under the spikes' air, so it shows on a phone.
+    if (s.gap) return { s, i, x: slot.x - gap / 2, y: plotBottom - h, w: slot.w + gap, h }
     return { s, i, x: slot.x + gap / 2, y: plotBottom - h, w: Math.max(1, slot.w - gap), h }
   })
   // The walks first, so the spikes they reach under paint over them.
@@ -260,7 +256,7 @@ export function SessionProfile({ session, size, easyMps = null, scale = null, zo
   if (!full) {
     // A span, since the calendar draws it inside a session's button.
     return (
-      <span className={`${styles.mini} ${kind}`} ref={panelRef}>
+      <span className={styles.mini} ref={panelRef}>
         {svg}
       </span>
     )
@@ -305,6 +301,19 @@ export function SessionProfile({ session, size, easyMps = null, scale = null, zo
 
   return (
     <div className={`${styles.profile} ${kind}`}>
+      {key.length > 1 && (
+        <ul className={styles.legend} aria-label="Key">
+          {key.map((k) => (
+            <li key={`${k.tone} ${k.slot}`}>
+              <span
+                aria-hidden="true"
+                className={`${styles.swatch} ${k.slot} ${k.tone === 'easy' ? `${KIND_MARK.tint} ${styles.swatchEasy ?? ''}` : ''}`}
+              />
+              {k.label}
+            </li>
+          ))}
+        </ul>
+      )}
       <div
         className={styles.panel}
         ref={panelRef}
@@ -337,19 +346,6 @@ export function SessionProfile({ session, size, easyMps = null, scale = null, zo
           </div>
         )}
       </div>
-      {key.length > 1 && (
-        <ul className={styles.legend} aria-label="Key">
-          {key.map((k) => (
-            <li key={`${k.tone} ${k.slot}`}>
-              <span
-                aria-hidden="true"
-                className={`${styles.swatch} ${k.slot} ${k.tone === 'easy' ? `${KIND_MARK.tint} ${styles.swatchEasy ?? ''}` : ''}`}
-              />
-              {k.label}
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   )
 }
@@ -387,15 +383,6 @@ function fullSlots(segments: readonly ProfileSegment[], width: number): Slot[] {
 function slotAt(slots: readonly Slot[], px: number): number | null {
   const index = slots.findIndex((s) => px >= s.x && px < s.x + s.w)
   return index === -1 ? null : index
-}
-
-/** A walk's height: the stretch before its strides, else its own. */
-function baseHeight(segments: readonly ProfileSegment[], index: number): number {
-  for (let i = index - 1; i >= 0; i--) {
-    const s = segments[i]
-    if (s !== undefined && s.role !== 'strides' && !s.gap) return s.height
-  }
-  return segments[index]?.height ?? 0
 }
 
 /**

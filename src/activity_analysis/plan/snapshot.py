@@ -7,10 +7,10 @@ names, which Google Drive for desktop syncs to the phone.
 The page is the frontend's own Plan view, built by ``web/vite.snapshot.config.ts``
 into ``plan-snapshot.html`` beside the app's build. It answers every request
 the view makes from the responses embedded here, so this module asks the
-FastAPI application for exactly the requests the view will make, in-process,
-and stores each response's status and body under ``request_key``.
+FastAPI application for the requests the view will make, in-process, and stores
+each response's status and body under ``request_key``.
 
-Which requests those are is the Plan view's business, so ``plan_requests``
+Which requests the view makes is the Plan view's business, so ``plan_requests``
 mirrors ``views/Plan.tsx``: the constants below each name the TypeScript one
 they copy, and ``web/src/snapshot/requestContract.json`` holds both sides to
 the same list (``tests/test_plan_snapshot.py`` and ``planRequests.test.tsx``).
@@ -44,6 +44,10 @@ PLACEHOLDER = "__PLAN_SNAPSHOT_DATA__"
 #: The file written into the snapshot folder. Fixed, so Drive replaces one
 #: file on the phone rather than adding one per ingest.
 FILE_NAME = "training-plan.html"
+
+#: Where the training rules are served. The Plan view's trajectory always asks for
+#: them, and so does ``/plan/method``, which the snapshot holds too.
+RULES_PATH = "/api/plans/rules"
 
 #: ``queries.ts``'s ``EVERY_ACTIVITY_PAGE``, ``/api/activities``' largest ``limit``.
 EVERY_ACTIVITY_PAGE = 200
@@ -161,6 +165,9 @@ def plan_requests(plan: dict[str, Any]) -> list[Request]:
     distance = float(plan["goal"]["distance_m"])
     if MIN_PREDICTION_DISTANCE_M <= distance <= MAX_HISTORY_DISTANCE_M:
         requests.append(Request("/api/predictions/history", (("distance_m", js_number(distance)),)))
+    # The on-track card's chance of the target.
+    number = str(plan["provenance"]["number"])
+    requests.append(Request(f"/api/plans/{plan['goal']['goal_id']}/odds", (("version", number),)))
     return requests
 
 
@@ -194,7 +201,7 @@ def _length_miss(planned: float | None, actual: float | None) -> float | None:
 def _session_miss(session: dict[str, Any], run: dict[str, Any]) -> float | None:
     """``planMath.sessionMiss``: against the planned time, else the planned distance."""
     if session.get("planned_duration_s") is not None:
-        return _length_miss(session["planned_duration_s"], run.get("moving_time_s"))
+        return _length_miss(session["planned_duration_s"], run.get("session_time_s"))
     planned = session_distance_m(Session.model_validate(session))
     return _length_miss(planned, run.get("distance_m"))
 
@@ -314,7 +321,8 @@ def goal_requests(detail: dict[str, Any]) -> list[Request]:
     would ask for are not embedded. The plans and the goal itself are asked
     first, by ``build_snapshot``.
     """
-    requests = [Request("/api/threshold"), Request("/api/fitness"), Request("/api/trends")]
+    shared = ("/api/threshold", "/api/ceiling-paces", "/api/fitness", "/api/trends", RULES_PATH)
+    requests = [Request(path) for path in shared]
     version = opened_version(detail)
     if version is not None:
         requests += plan_requests(version["plan"])

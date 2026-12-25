@@ -29,9 +29,22 @@ describe('validateTrendsSearch', () => {
     expect(validateTrendsSearch({ period: 'custom', from: '2026-03-01', to: '2026-01-01' })).toEqual({})
     expect(validateTrendsSearch({ period: 'custom' })).toEqual({})
   })
+})
 
-  it('drops keys it does not know', () => {
-    expect(validateTrendsSearch({ period: 'all', variable: 'distance' })).toEqual({ period: 'all' })
+describe('the tab', () => {
+  it('is kept beside any period, the default one included, and dropped when unknown', () => {
+    expect(validateTrendsSearch({ tab: 'load' })).toEqual({ tab: 'load' })
+    expect(validateTrendsSearch({ tab: 'race-times', period: 'all' })).toEqual({ tab: 'race-times', period: 'all' })
+    // Fitness is the absence of a tab, so each tab has one address.
+    expect(validateTrendsSearch({ tab: 'fitness', period: 'all' })).toEqual({ period: 'all' })
+    expect(trendsSearchRedirectTarget({ tab: 'nope' })).toEqual({})
+    expect(trendsSearchRedirectTarget({ tab: 'load' })).toBeNull()
+  })
+
+  it('stays when the period changes', () => {
+    expect(applyTrendsSearchChange({ tab: 'load', period: 'all' }, { period: 'last_12_months' }, TODAY)).toEqual({
+      tab: 'load',
+    })
   })
 })
 

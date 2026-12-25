@@ -7,17 +7,13 @@
  * the link.
  */
 .list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
-  column-gap: var(--space-6);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* Every row carries the rule above it, the first included, which then
-   reads as the rule under the card's title; so a list wide enough for two
-   columns rules both alike. */
+/* Every row spans the card and carries the rule above it, the first
+   included, which then reads as the rule under the card's title. */
 .list > li {
   border-top: var(--hairline);
 }
@@ -86,6 +82,13 @@
   line-height: var(--leading-tight);
 }
 
+/* A date in a title, which a narrow row moves to the next line whole. It
+   breaks only where the row is narrower than the date itself, since kept
+   whole there it would run under the pill. */
+.date {
+  display: inline-block;
+}
+
 .detail {
   color: var(--ink-dim);
   font-size: var(--text-small);
@@ -96,7 +99,7 @@
    none needs colour to be told from the next. Every pill carries a 1px
    border, transparent where unused, so all four sit at one size.
    Contrast: `--raised` on `--ink` 16:1, `--ink` on `--raised` 16:1,
-   `--ink-dim` on `--panel` 4.68:1 and on `--raised` 5.13:1. */
+   `--ink-dim` on `--panel` 5.65:1 and on `--raised` 6.19:1. */
 .pill {
   padding: calc(var(--space-1) - 1px) calc(var(--space-2) - 1px);
   border: 1px solid transparent;
@@ -132,7 +135,7 @@
   color: var(--ink-dim);
 }
 
-/* The chevron the assessment's disclosure row ends on, pointing on. */
+/* The chevron the on-track card's disclosure row ends on, pointing on. */
 .chevron {
   width: 0.5rem;
   height: 0.5rem;

@@ -12,7 +12,10 @@ import pytest
 
 from activity_analysis.analysis.efficiency import (
     AEROBIC_TAGS,
+    DECOUPLING_WARM_UP_S,
+    MAX_SLOPE_DIFFERENCE_M_PER_KM,
     MIN_AEROBIC_LONG_RUN_SECONDS,
+    MIN_DECOUPLING_SECONDS,
     ActivitySample,
     Decoupling,
     between_activity_tau,
@@ -167,10 +170,16 @@ def test_tau_ignores_activities_with_no_usable_error() -> None:
     assert np.isfinite(between_activity_tau(slopes, errors))
 
 
+def _after_warm_up(speed: np.ndarray, hr: np.ndarray) -> Decoupling:
+    """Decoupling of ``speed`` and ``hr`` behind a warm-up that would change it if compared."""
+    warm_up = np.ones(DECOUPLING_WARM_UP_S)
+    return decoupling(np.concatenate([2.0 * warm_up, speed]), np.concatenate([90.0 * warm_up, hr]))
+
+
 def test_decoupling_is_zero_when_efficiency_holds() -> None:
     speed = np.full(2000, 3.0)
     hr = np.full(2000, 150.0)
-    assert abs(decoupling(speed, hr).pct) < 1e-9
+    assert abs(_after_warm_up(speed, hr).pct) < 1e-9
 
 
 def test_decoupling_is_positive_when_heart_rate_drifts_up_at_the_same_speed() -> None:
@@ -178,7 +187,7 @@ def test_decoupling_is_positive_when_heart_rate_drifts_up_at_the_same_speed() ->
     pace costing more heart rate as the run goes on."""
     speed = np.full(2000, 3.0)
     hr = np.concatenate([np.full(1000, 150.0), np.full(1000, 165.0)])
-    value = decoupling(speed, hr).pct
+    value = _after_warm_up(speed, hr).pct
     assert value > 0
     # First-half efficiency 3.0/150 = 0.0200, second half 3.0/165 = 0.018182.
     # (0.0200 - 0.018182) / 0.0200 = 9.0909 percent.
@@ -188,7 +197,7 @@ def test_decoupling_is_positive_when_heart_rate_drifts_up_at_the_same_speed() ->
 def test_decoupling_is_negative_when_the_second_half_is_more_efficient() -> None:
     speed = np.full(2000, 3.0)
     hr = np.concatenate([np.full(1000, 165.0), np.full(1000, 150.0)])
-    assert decoupling(speed, hr).pct < 0
+    assert _after_warm_up(speed, hr).pct < 0
 
 
 def test_decoupling_needs_both_halves() -> None:
@@ -205,14 +214,13 @@ def test_decoupling_reports_the_halves_it_compares() -> None:
     """(3.0/150 - 2.9/165) / (3.0/150) = 12.1212 percent: slower and dearer."""
     speed = np.concatenate([np.full(1000, 3.0), np.full(1000, 2.9)])
     hr = np.concatenate([np.full(1000, 150.0), np.full(1000, 165.0)])
-    result = decoupling(speed, hr)
-    assert result == Decoupling(
-        pct=pytest.approx(12.1212, abs=1e-4),
-        first_speed_mps=3.0,
-        second_speed_mps=pytest.approx(2.9),
-        first_hr_bpm=150.0,
-        second_hr_bpm=165.0,
-    )
+    result = _after_warm_up(speed, hr)
+    assert result.pct == pytest.approx(12.1212, abs=1e-4)
+    assert result.first_speed_mps == 3.0
+    assert result.second_speed_mps == pytest.approx(2.9)
+    assert (result.first_hr_bpm, result.second_hr_bpm) == (150.0, 165.0)
+    # Nothing was said about altitude, which is not the same as flat.
+    assert np.isnan(result.first_slope_m_per_km)
 
 
 def test_the_halves_reproduce_the_percentage_on_an_odd_count() -> None:
@@ -221,7 +229,7 @@ def test_the_halves_reproduce_the_percentage_on_an_odd_count() -> None:
     rng = np.random.default_rng(3)
     speed = rng.uniform(2.5, 3.5, 2001)
     hr = rng.uniform(140.0, 170.0, 2001)
-    result = decoupling(speed, hr)
+    result = _after_warm_up(speed, hr)
     first = result.first_speed_mps / result.first_hr_bpm
     second = result.second_speed_mps / result.second_hr_bpm
     assert result.pct == pytest.approx(100.0 * (first - second) / first, rel=1e-12)
@@ -236,11 +244,53 @@ def test_the_halves_are_halves_of_the_seconds_carrying_heart_rate() -> None:
     speed[1000:] = 2.0
     hr = np.full(2000, 150.0)
     hr[:400] = np.nan
-    result = decoupling(speed, hr)
+    result = _after_warm_up(speed, hr)
     # 1600 usable seconds, so the first half is seconds 400 to 1199:
     # 600 of them at 3.0 m/s and 200 at 2.0 m/s.
     assert result.first_speed_mps == pytest.approx((600 * 3.0 + 200 * 2.0) / 800)
     assert result.second_speed_mps == pytest.approx(2.0)
+
+
+def test_the_warm_up_is_ten_minutes_of_the_run_not_of_its_heart_rate() -> None:
+    """A run whose first quarter of an hour reads wrong is already past its warm-up."""
+    speed = np.full(3000, 3.0)
+    hr = np.full(3000, 150.0)
+    hr[:900] = np.nan
+    result = decoupling(speed, hr, t_s=np.arange(3000.0))
+    assert result.from_t_s == 900.0
+
+
+def test_the_comparison_starts_after_ten_minutes_of_moving_and_the_stop_in_them() -> None:
+    """Three minutes stood still from 2:00 put ten moving minutes at 13:00."""
+    t_s = np.concatenate([np.arange(120.0), np.arange(300.0, 3000.0)])
+    speed = np.full(len(t_s), 3.0)
+    hr = np.full(len(t_s), 150.0)
+    assert decoupling(speed, hr, t_s=t_s).from_t_s == 780.0
+    # A wrong start that ends at 11:00 is over by then.
+    hr[t_s < 660] = np.nan
+    assert decoupling(speed, hr, t_s=t_s).from_t_s == 780.0
+
+
+def test_a_run_needs_two_halves_after_the_warm_up() -> None:
+    enough = DECOUPLING_WARM_UP_S + MIN_DECOUPLING_SECONDS
+    assert np.isfinite(decoupling(np.full(enough, 3.0), np.full(enough, 150.0)).pct)
+    assert np.isnan(decoupling(np.full(enough - 1, 3.0), np.full(enough - 1, 150.0)).pct)
+
+
+def test_each_half_carries_its_net_climb_over_its_distance() -> None:
+    """Down 10 m/km and then up 20: 3 m and 6 m in 100 s at 3 m/s."""
+    speed, hr = np.full(2000, 3.0), np.full(2000, 150.0)
+    climb = np.concatenate([np.full(1000, -0.03), np.full(1000, 0.06)])
+    flat = np.zeros(DECOUPLING_WARM_UP_S)
+    warm = np.full(DECOUPLING_WARM_UP_S, 3.0)
+    result = decoupling(
+        np.concatenate([warm, speed]),
+        np.concatenate([warm * 50, hr]),
+        np.concatenate([flat, climb]),
+        np.concatenate([warm, speed]),
+    )
+    assert result.first_slope_m_per_km == pytest.approx(-10.0)
+    assert result.second_slope_m_per_km == pytest.approx(20.0)
 
 
 def _sample(
@@ -503,6 +553,8 @@ def _fitted_rows(
             "cadence_at_median_spm": values,
             "cadence_at_fast_spm": values,
             "decoupling_pct": values,
+            "decoupling_first_slope_m_per_km": 0.0,
+            "decoupling_second_slope_m_per_km": 0.0,
         }
     )
 
@@ -563,6 +615,24 @@ def test_only_long_aerobic_runs_are_marked_and_smoothed_for_decoupling() -> None
     assert out["decoupling_smoothed_pct"].iloc[0] == 4.0
     assert pd.isna(out["decoupling_smoothed_pct"].iloc[1])
     assert pd.isna(out["decoupling_smoothed_pct"].iloc[2])
+
+
+def test_halves_of_different_slope_leave_the_decoupling_mean() -> None:
+    """Over the limit either way is out, exactly on it is in, and unknown is in."""
+    when = pd.Series(pd.to_datetime([f"2025-01-0{day}" for day in range(1, 6)], utc=True))
+    rows = _fitted_rows([4.0, 20.0, 30.0, 6.0, 8.0], ["steady"] * 5, [3000] * 5)
+    limit = MAX_SLOPE_DIFFERENCE_M_PER_KM
+    rows["decoupling_first_slope_m_per_km"] = [0.0, -8.0, 8.0, 0.0, np.nan]
+    rows["decoupling_second_slope_m_per_km"] = [limit, 8.0, -8.0, 1.0, np.nan]
+
+    out = smooth_efficiency(rows, when)
+
+    assert out["is_aerobic_long_run"].tolist() == [True, False, False, True, True]
+    assert out["decoupling_left_out"].tolist() == [None, "slope", "slope", None, None]
+    assert out["decoupling_smoothed_pct"].iloc[4] == pytest.approx((4.0 + 6.0 + 8.0) / 3)
+    assert out["decoupling_smoothed_pct"].iloc[1:3].isna().all()
+    # The run's own value stays.
+    assert out["decoupling_pct"].iloc[1] == 20.0
 
 
 def test_an_untagged_run_is_not_assumed_aerobic() -> None:

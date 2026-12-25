@@ -1,19 +1,19 @@
 import { expect, test } from '@playwright/test'
 import type { APIRequestContext, ElementHandle, Locator, Page } from '@playwright/test'
-import { fillTextCalls, installCanvasSpy } from './canvasSpy'
+import { fillTextCalls, installCanvasSpy, verticalLineXs } from './canvasSpy'
+import { loadSettled } from './resize'
 import { serveSyntheticRoute } from './syntheticRoute'
 
 /**
- * The activity view keeps its route map in view beside the stream charts,
- * so the dot on the map and the chart being hovered share the screen - see
+ * The activity view draws its route map beside the stream charts, so the
+ * dot on the map and the chart being hovered share the screen - see
  * "Desktop layout" and the phone layout after it in
  * `docs/reference/frontend.md`.
  *
- * On desktop the hero is pinned in the left column and the four charts are
- * compressed so all of them fit beside it on one screen; on a phone the
- * hero stays pinned at the top and collapses to a third of the screen as
- * the page scrolls. The route view shares the hero but not the layout, so
- * its hero still scrolls away with the page.
+ * On desktop the four charts are one stack in the column beside the map; on
+ * a phone the hero stays pinned at the top and collapses to a third of the
+ * screen as the page scrolls. The route view shares the hero but not the
+ * collapse, so its hero scrolls away with the page.
  *
  * The run is an outdoor fixture with a covered map on the suite's store.
  * The fixtures hold no route, so the route view's test serves the synthetic
@@ -30,8 +30,7 @@ import { serveSyntheticRoute } from './syntheticRoute'
  */
 const RUN = '174c6a0e5af5c4b4'
 
-const section = (page: Page, name: string): Locator =>
-  page.locator('section').filter({ has: page.getByRole('heading', { name, exact: true, level: 2 }) })
+const section = (page: Page, name: string): Locator => page.getByRole('region', { name, exact: true })
 
 /**
  * Presses Tab until `target` is the focused element, up to `maxPresses`
@@ -47,19 +46,6 @@ async function tabUntilFocused(page: Page, target: Locator, maxPresses = 60): Pr
     await page.keyboard.press('Tab')
   }
   throw new Error('Tab did not reach the target element within the iteration budget')
-}
-
-/**
- * A tag's reason popover is never unmounted, only visually hidden behind a
- * `clip-path` - see `Tag.module.css`'s `.reason`. Playwright's own
- * `toBeVisible` looks at the bounding box and `visibility`, neither of
- * which that clip changes (the box stays 1x1), so shown-or-hidden here is
- * read off the popover's own width instead: 1px hidden, its real rendered
- * width once `.reasonVisible` applies.
- */
-async function reasonWidth(reason: Locator): Promise<number> {
-  const box = await reason.boundingBox()
-  return box?.width ?? 0
 }
 
 /**
@@ -80,16 +66,20 @@ async function requireEffortTag(request: APIRequestContext): Promise<void> {
 
 const STREAM_TITLES = ['Pace', 'Heart rate', 'Cadence', 'Elevation'] as const
 
-/** Whether each stream chart drew the time axis's title on its canvas. */
-async function drawsTimeAxis(page: Page): Promise<Record<string, boolean>> {
-  const drawn: Record<string, boolean> = {}
+/** Each stream chart's tick labels that read as a time, off its canvas. */
+async function timeAxisLabels(page: Page): Promise<Record<string, string[]>> {
+  const labels: Record<string, string[]> = {}
   for (const name of STREAM_TITLES) {
     const canvas = section(page, name).locator('canvas')
     await canvas.waitFor()
     const handle = (await canvas.elementHandle()) as ElementHandle<HTMLCanvasElement>
-    drawn[name] = (await fillTextCalls(handle)).some((call) => call.text === 'Elapsed time')
+    const calls = await fillTextCalls(handle)
+    // The pace axis's own labels read as times too, right of the plot, which
+    // the first time label, `0:00`, sits at the start of.
+    const start = calls.find((call) => call.text === '0:00')?.y
+    labels[name] = calls.filter((call) => call.y === start && /^\d+(:\d{2})+$/.test(call.text)).map((call) => call.text)
   }
-  return drawn
+  return labels
 }
 
 /** Each stream section's top and height, in the order of `STREAM_TITLES`. */
@@ -131,53 +121,44 @@ async function plotHeight(page: Page, name: string): Promise<number> {
 }
 
 test.describe('the activity view', () => {
-  test('desktop: the map stays in view while the page scrolls', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await page.goto(`/activities/${RUN}`)
-    const hero = page.getByRole('region', { name: 'Route', exact: true })
-    await hero.waitFor()
-    await page.getByRole('heading', { name: 'Splits', exact: true }).scrollIntoViewIfNeeded()
-    const box = (await hero.boundingBox())!
-    expect(box.y).toBeGreaterThanOrEqual(0)
-    expect(box.y + box.height).toBeLessThanOrEqual(800)
-  })
-
-  test('desktop: all four charts fit on one screen beside the map', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await page.goto(`/activities/${RUN}`)
-    await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
-    const pace = section(page, 'Pace')
-    await pace.evaluate((el) => el.scrollIntoView({ block: 'start' }))
-    const top = (await pace.boundingBox())!.y
-    const bottom = (await section(page, 'Elevation').boundingBox())!
-    // A pixel of slack: the section's top is fractional and a scroll offset
-    // at a device pixel ratio of 1 is whole, so `block: 'start'` leaves it up
-    // to a pixel above the window.
-    expect(top).toBeGreaterThanOrEqual(-1)
-    expect(bottom.y + bottom.height).toBeLessThanOrEqual(800)
-  })
-
-  test('desktop: the four charts share one time axis, under equal plots', async ({ page }) => {
+  test('the four charts share one time axis under equal plots, on one screen at either width', async ({ page }) => {
     await installCanvasSpy(page)
-    await page.setViewportSize({ width: 1280, height: 800 })
-    await page.goto(`/activities/${RUN}`)
-    await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
-    expect(await drawsTimeAxis(page)).toEqual({ Pace: false, 'Heart rate': false, Cadence: false, Elevation: true })
-    // Equal plots, not equal charts: the bottom chart is taller by the axis.
-    const plots = await Promise.all(STREAM_TITLES.map((name) => plotHeight(page, name)))
-    expect(new Set(plots).size).toBe(1)
-    // 68px here: 80px before the pace panel's note took its 32px and the
-    // section gap out of the shared height (docs/reference/frontend.md, "Desktop layout").
-    // An axis on every panel would leave about 32px, which this still rules out.
-    expect(plots[0]).toBeGreaterThanOrEqual(60)
-  })
+    for (const size of [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size)
+      await page.goto(`/activities/${RUN}`)
+      await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
+      const where = `at ${String(size.width)} px`
 
-  test('phone: every chart keeps its own time axis', async ({ page }) => {
-    await installCanvasSpy(page)
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto(`/activities/${RUN}`)
-    await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
-    expect(await drawsTimeAxis(page)).toEqual({ Pace: true, 'Heart rate': true, Cadence: true, Elevation: true })
+      // Whole minutes under the bottom chart, and no time label above it.
+      const labels = await timeAxisLabels(page)
+      expect(labels['Elevation']?.length, where).toBeGreaterThan(1)
+      for (const label of labels['Elevation'] ?? []) expect(label).toMatch(/:00$/)
+      for (const name of STREAM_TITLES.slice(0, -1)) expect(labels[name], `${name} ${where}`).toEqual([])
+
+      // Equal plots, not equal charts: the bottom chart is taller by the axis.
+      const plots = await Promise.all(STREAM_TITLES.map((name) => plotHeight(page, name)))
+      expect(new Set(plots).size, where).toBe(1)
+      // One time axis under four plots that start and end where it does, and
+      // no vertical gridline in the three that draw no axis.
+      const spans = await Promise.all(
+        STREAM_TITLES.map(async (name) => {
+          const over = (await section(page, name).locator('.u-over').boundingBox())!
+          return `${String(Math.round(over.x))}+${String(Math.round(over.width))}`
+        }),
+      )
+      expect(new Set(spans).size, where).toBe(1)
+      for (const name of STREAM_TITLES.slice(0, -1)) {
+        const canvas = (await section(page, name).locator('canvas').elementHandle()) as ElementHandle<HTMLCanvasElement>
+        expect(await verticalLineXs(canvas), `${name}'s gridlines ${where}`).toEqual([])
+      }
+
+      const first = (await section(page, 'Pace').boundingBox())!
+      const last = (await section(page, 'Elevation').boundingBox())!
+      expect(last.y + last.height - first.y, where).toBeLessThanOrEqual(size.width === 390 ? (size.height * 2) / 3 : size.height)
+    }
   })
 
   test('phone: the map stays pinned at a third of the screen over the charts', async ({ page }) => {
@@ -201,8 +182,8 @@ test.describe('the activity view', () => {
     await page.goto(`/activities/${RUN}`)
     await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
     const pace = section(page, 'Pace')
-    // The title block above the compact stream stack - place, route line,
-    // stats, tags - can be taller than the viewport, so the pace
+    // The title block above the charts - place, route line, stats, how it
+    // felt - can be taller than the viewport, so the pace
     // panel can start below the fold at the initial scroll position; every
     // other test in this file that reads a chart's own box scrolls it into
     // view first (see `plotHeight` above), and a hover needs the same.
@@ -210,13 +191,8 @@ test.describe('the activity view', () => {
     const plot = pace.locator('.u-over')
     await plot.waitFor()
 
-    // The always-visible average legend (`StreamPanelHeading` in
-    // `charts/StreamPanel.tsx`) renders through the same `pace()`/
-    // `heartRate()` formatters as the hovered moment, in a visibly
-    // identical span - a bare text match on the pace/bpm pattern would
-    // pass on the average alone even if the hover never fired at all. Only
-    // the moment value renders inside an `aria-hidden="true"` span; the
-    // average's own value span carries no such attribute. Scoping to it is
+    // Only the moment's value renders inside an `aria-hidden="true"` span;
+    // the average, through the same formatters, carries no such attribute. Scoping to it is
     // what actually proves the moment rendered, and asserting it is absent
     // before the hover is what proves this locator does not also catch the
     // average.
@@ -255,7 +231,7 @@ test.describe('the activity view', () => {
       await page.waitForTimeout(300)
       await expect(hrMoment).toBeVisible()
 
-      await hr.getByRole('heading', { level: 2 }).tap()
+      await hr.getByRole('heading', { level: 3 }).tap()
       await expect(hrMoment).toHaveCount(0)
     })
   })
@@ -268,6 +244,7 @@ test.describe('the activity view', () => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto(`/activities/${RUN}`)
     await page.getByRole('region', { name: 'Route', exact: true }).waitFor()
+    await loadSettled(page)
     const pace = section(page, 'Pace')
     await pace.evaluate((el) => el.scrollIntoView({ block: 'start' }))
     await section(page, 'Elevation').locator('.u-over').waitFor()
@@ -427,16 +404,16 @@ test.describe('the activity view', () => {
     const effort = page.locator('[aria-label="Automatic effort tag"]')
     const badge = effort.getByRole('button')
     await badge.waitFor()
-    const reason = effort.getByRole('tooltip')
-    expect(await reasonWidth(reason)).toBeLessThanOrEqual(2)
+    const reason = effort.getByRole('tooltip', { includeHidden: true })
+    await expect(reason).toBeHidden()
 
     await tabUntilFocused(page, badge)
     await expect(badge).toBeFocused()
-    await expect.poll(() => reasonWidth(reason)).toBeGreaterThan(20)
+    await expect(reason).toBeVisible()
 
     await page.keyboard.press('Escape')
     await expect(badge).toBeFocused()
-    await expect.poll(() => reasonWidth(reason)).toBeLessThanOrEqual(2)
+    await expect(reason).toBeHidden()
   })
 
   test('a mouse click on the effort badge hides its reason once the pointer leaves, past the grace period', async ({
@@ -448,13 +425,13 @@ test.describe('the activity view', () => {
     const effort = page.locator('[aria-label="Automatic effort tag"]')
     const badge = effort.getByRole('button')
     await badge.waitFor()
-    const reason = effort.getByRole('tooltip')
+    const reason = effort.getByRole('tooltip', { includeHidden: true })
 
     await badge.click()
-    await expect.poll(() => reasonWidth(reason)).toBeGreaterThan(20)
+    await expect(reason).toBeVisible()
 
     await page.mouse.move(10, 10)
-    await expect.poll(() => reasonWidth(reason)).toBeLessThanOrEqual(2)
+    await expect(reason).toBeHidden()
   })
 })
 

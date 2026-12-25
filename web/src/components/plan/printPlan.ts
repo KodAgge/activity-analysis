@@ -5,7 +5,7 @@
  *   and with the assessment's reasoning only if it is open.
  * - `full`: the same page with every written-out session's detail after the
  *   calendar and the reasoning printed although it is closed.
- * - `week`: the header and the next week's sessions in full, and nothing
+ * - `week`: the goal, how the plan stands and the next week's sessions in full, and nothing
  *   else, for the week ahead (`planMath.nextWeek`).
  *
  * The mode is an attribute on `<html>` that the print stylesheets read, set

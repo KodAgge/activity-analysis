@@ -72,7 +72,9 @@ const ALL_NULL_LAP: Lap = {
   start_time_utc: '2026-01-10T12:00:00Z',
   trigger: 'session_end',
   elapsed_time_s: 0.042,
+  moving_time_s: null,
   distance_m: null,
+  moving_distance_m: null,
   avg_speed_mps: null,
   avg_hr_bpm: null,
   max_hr_bpm: null,
@@ -87,41 +89,84 @@ function emptyStream(t: number[]) {
     t,
     distanceM: t.map(() => null),
     hrBpm: t.map(() => null),
+    hrRecordedBpm: t.map(() => null),
     cadenceSpm: t.map(() => null),
     altitudeM: t.map(() => null),
+    paused: t.map(() => false),
   }
 }
 
 describe('averageSpeedMps', () => {
-  it('is distance over elapsed time', () => {
+  it('is distance over moving time', () => {
     expect(averageSpeedMps(1000, 250)).toBe(4)
     expect(averageSpeedMps(400, 160)).toBe(2.5)
   })
 
-  it('is null, not Infinity or NaN, for a split with no elapsed time', () => {
+  it('is null, not Infinity or NaN, for a split with no moving time', () => {
     expect(averageSpeedMps(1000, 0)).toBeNull()
     expect(averageSpeedMps(0, 0)).toBeNull()
   })
 })
 
 describe('perKilometreSplits', () => {
-  it('is the elapsed seconds between each 1000 m crossing on a known distance ramp', () => {
+  it('gives a split no heart rate when under half of what it recorded read right', () => {
+    // 1.8 km at 5 m/s, 200 s and then 160 s, read wrong up to a second.
+    const t = Array.from({ length: 361 }, (_, i) => i)
+    const none = t.map(() => null)
+    const recorded = t.map(() => 150)
+    const wrongUntil = (until: number) =>
+      perKilometreSplits(t, t.map((ti) => ti * 5), t.map((ti) => (ti < until ? null : 150)), recorded, none, none, none).map(
+        (s) => s.avgHrBpm,
+      )
+    expect(wrongUntil(90)).toEqual([150, 150])
+    expect(wrongUntil(120)).toEqual([null, 150])
+    // The partial last split as the full ones: 70 and then 90 of its 161 seconds.
+    expect(wrongUntil(270)).toEqual([null, 150])
+    expect(wrongUntil(290)).toEqual([null, null])
+  })
+
+  it('keeps the heart rate of a split the runner mostly stood still in', () => {
+    // 1.5 km at 5 m/s with 300 s of standing at 500 m and again at 1250 m,
+    // which record no heart rate and lose none either.
+    const t = Array.from({ length: 901 }, (_, i) => i)
+    const stopped = (ti: number) => (ti > 100 && ti <= 400) || (ti > 550 && ti <= 850)
+    const distanceM = t.map((ti) => 5 * (ti - Math.min(300, Math.max(0, ti - 100)) - Math.min(300, Math.max(0, ti - 550))))
+    const hr = t.map((ti) => (stopped(ti) ? null : 150))
+    const none = t.map(() => null)
+    const splits = perKilometreSplits(t, distanceM, hr, hr, none, none, t.map(stopped))
+    expect(splits.map((s) => [s.partial, s.avgHrBpm])).toEqual([[false, 150], [true, 150]])
+    // The splits share out the moving time, 300 s of it, at the running pace.
+    expect(splits.map((s) => s.movingS)).toEqual([200, 100])
+    expect(splits.map((s) => s.stoppedS)).toEqual([300, 300])
+    expect(splits.map((s) => s.avgSpeedMps)).toEqual([5, 5])
+
+    // 100 s at 4 m/s, then standing while the odometer catches up 12 m and
+    // drifts 4.7: the split's distance has those metres, its pace does not.
+    const s = Array.from({ length: 201 }, (_, i) => i)
+    const drifting = s.map((ti) => 4 * Math.min(ti, 100) + 2 * Math.min(6, Math.max(0, ti - 100)) + 0.05 * Math.max(0, ti - 106))
+    const nulls = s.map(() => null)
+    const [stood] = perKilometreSplits(s, drifting, nulls, nulls, nulls, nulls, s.map((ti) => ti > 100))
+    expect(stood?.distanceM).toBeCloseTo(416.7)
+    expect(stood?.avgSpeedMps).toBeCloseTo(4)
+  })
+
+  it('is the seconds between each 1000 m crossing on a known distance ramp', () => {
     // A flat 100 m/s ramp for 25 s: exact crossings at t=10 (1000 m) and
     // t=20 (2000 m), with 400 m of a third kilometre left over.
     const t = Array.from({ length: 25 }, (_, i) => i)
     const distanceM = t.map((ti) => ti * 100)
-    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).cadenceSpm, emptyStream(t).altitudeM)
+    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).hrRecordedBpm, emptyStream(t).cadenceSpm, emptyStream(t).altitudeM, emptyStream(t).paused)
 
     expect(splits).toHaveLength(3)
     const [first, second, third] = splits
     if (first === undefined || second === undefined || third === undefined) {
       throw new Error('expected three splits')
     }
-    expect(first).toMatchObject({ index: 1, elapsedS: 10, distanceM: 1000, partial: false })
-    expect(second).toMatchObject({ index: 2, elapsedS: 10, distanceM: 1000, partial: false })
+    expect(first).toMatchObject({ index: 1, movingS: 10, distanceM: 1000, partial: false })
+    expect(second).toMatchObject({ index: 2, movingS: 10, distanceM: 1000, partial: false })
     // The remainder below a kilometre is a partial, not padded out to a
     // full 1000 m split it never covered.
-    expect(third).toMatchObject({ index: 3, elapsedS: 4, distanceM: 400, partial: true })
+    expect(third).toMatchObject({ index: 3, movingS: 4, distanceM: 400, partial: true })
     // Each split carries its own average speed, the partial included.
     expect(first.avgSpeedMps).toBe(100)
     expect(third.avgSpeedMps).toBe(100)
@@ -133,16 +178,16 @@ describe('perKilometreSplits', () => {
     // testing the interpolation at all.
     const t = Array.from({ length: 25 }, (_, i) => i)
     const distanceM = t.map((ti) => ti * 200)
-    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).cadenceSpm, emptyStream(t).altitudeM)
+    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).hrRecordedBpm, emptyStream(t).cadenceSpm, emptyStream(t).altitudeM, emptyStream(t).paused)
     const [first] = splits
     if (first === undefined) throw new Error('expected at least one split')
-    expect(first.elapsedS).toBe(5)
+    expect(first.movingS).toBe(5)
   })
 
   it('emits no partial when the run ends exactly on a kilometre', () => {
     const t = Array.from({ length: 11 }, (_, i) => i)
     const distanceM = t.map((ti) => ti * 100)
-    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).cadenceSpm, emptyStream(t).altitudeM)
+    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).hrRecordedBpm, emptyStream(t).cadenceSpm, emptyStream(t).altitudeM, emptyStream(t).paused)
     expect(splits).toHaveLength(1)
     expect(splits.some((s) => s.partial)).toBe(false)
   })
@@ -156,10 +201,10 @@ describe('perKilometreSplits', () => {
     const t = [0, 1, 2, 3]
     const distanceM = [2500, 2500, 2500, 2500]
     const altitudeM = [100, 110, 120, 130]
-    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).cadenceSpm, altitudeM)
+    const splits = perKilometreSplits(t, distanceM, emptyStream(t).hrBpm, emptyStream(t).hrRecordedBpm, emptyStream(t).cadenceSpm, altitudeM, emptyStream(t).paused)
     const [first] = splits
     if (first === undefined) throw new Error('expected at least one split')
-    expect(first.elapsedS).toBe(0)
+    expect(first.movingS).toBe(0)
     expect(first.avgSpeedMps).toBeNull()
     expect(first.elevationChangeM).toBeNull()
   })
@@ -173,7 +218,7 @@ describe('perKilometreSplits', () => {
     const hrBpm = t.map(() => null)
     const cadenceSpm = t.map(() => 170)
     const altitudeM = t.map((ti) => 50 + ti)
-    const splits = perKilometreSplits(t, distanceM, hrBpm, cadenceSpm, altitudeM)
+    const splits = perKilometreSplits(t, distanceM, hrBpm, hrBpm, cadenceSpm, altitudeM, emptyStream(t).paused)
     const [first] = splits
     if (first === undefined) throw new Error('expected at least one split')
     expect(first.avgHrBpm).toBeNull()
@@ -444,14 +489,14 @@ describe('Splits', () => {
       />,
     )
 
-    const lapsTab = screen.getByRole('tab', { name: 'Laps · 5 reps' })
-    const kmTab = screen.getByRole('tab', { name: /Per km/ })
-    expect(lapsTab).toHaveAttribute('aria-selected', 'true')
-    expect(kmTab).toHaveAttribute('aria-selected', 'false')
+    const lapsTab = screen.getByRole('radio', { name: 'Laps · 5 reps' })
+    const kmTab = screen.getByRole('radio', { name: /Per km/ })
+    expect(lapsTab).toBeChecked()
+    expect(kmTab).not.toBeChecked()
 
     // The other tab is still reachable.
     fireEvent.click(kmTab)
-    expect(kmTab).toHaveAttribute('aria-selected', 'true')
+    expect(kmTab).toBeChecked()
   })
 
   it('leads with the per-kilometre tab when there is no intervals tag, and the Laps tab is still reachable', () => {
@@ -468,13 +513,13 @@ describe('Splits', () => {
       />,
     )
 
-    const lapsTab = screen.getByRole('tab', { name: 'Laps · 8 laps' })
-    const kmTab = screen.getByRole('tab', { name: /Per km/ })
-    expect(kmTab).toHaveAttribute('aria-selected', 'true')
-    expect(lapsTab).toHaveAttribute('aria-selected', 'false')
+    const lapsTab = screen.getByRole('radio', { name: 'Laps · 8' })
+    const kmTab = screen.getByRole('radio', { name: /Per km/ })
+    expect(kmTab).toBeChecked()
+    expect(lapsTab).not.toBeChecked()
 
     fireEvent.click(lapsTab)
-    expect(lapsTab).toHaveAttribute('aria-selected', 'true')
+    expect(lapsTab).toBeChecked()
   })
 
   it('is not decided by the manual lap count: an activity with five manual-looking laps but isIntervalsSession false still leads with per km', () => {
@@ -494,8 +539,8 @@ describe('Splits', () => {
       />,
     )
 
-    const kmTab = screen.getByRole('tab', { name: /Per km/ })
-    expect(kmTab).toHaveAttribute('aria-selected', 'true')
+    const kmTab = screen.getByRole('radio', { name: /Per km/ })
+    expect(kmTab).toBeChecked()
   })
 
   it('is not decided by a non-null rep_count either: only tag === "intervals" leads with Laps', () => {
@@ -517,8 +562,8 @@ describe('Splits', () => {
       />,
     )
 
-    const kmTab = screen.getByRole('tab', { name: /Per km/ })
-    expect(kmTab).toHaveAttribute('aria-selected', 'true')
+    const kmTab = screen.getByRole('radio', { name: /Per km/ })
+    expect(kmTab).toBeChecked()
   })
 
   it('gives a recovery lap and a rep lap different visual treatment, and leaves an unnumbered plain lap unlabelled as a rep', () => {
@@ -596,7 +641,7 @@ describe('Splits', () => {
         streamsFailureReason={null}
       />,
     )
-    fireEvent.click(screen.getByRole('tab', { name: /Laps/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Laps/ }))
     const table = screen.getByRole('table')
     const row = within(table).getAllByRole('row')[1]
     if (row === undefined) throw new Error('expected one data row')
@@ -640,7 +685,7 @@ describe('Splits', () => {
     // pins that `Splits` actually calls it with the real value rather
     // than a `?? 0` that would silently turn a missing lap time into
     // "0:00".
-    const noElapsedTime = lapFixture({ lap_index: 0, elapsed_time_s: null, distance_m: 1000 })
+    const noElapsedTime = lapFixture({ lap_index: 0, elapsed_time_s: null, moving_time_s: null, distance_m: 1000 })
     render(
       <Splits
         activityId="fixture-activity"
@@ -653,7 +698,7 @@ describe('Splits', () => {
         streamsFailureReason={null}
       />,
     )
-    fireEvent.click(screen.getByRole('tab', { name: /Laps/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Laps/ }))
     const table = screen.getByRole('table')
     const row = within(table).getAllByRole('row')[1]
     if (row === undefined) throw new Error('expected one data row')
@@ -662,6 +707,23 @@ describe('Splits', () => {
     if (timeCell === undefined) throw new Error('expected a Time column')
     expect(timeCell.textContent).toBe(NO_VALUE)
     expect(timeCell.textContent).not.toBe('0:00')
+  })
+
+  it("gives a lap's moving time, and names the stop it leaves out", () => {
+    const props = { activityId: 'a', isIntervalsSession: true, repCount: null, repPattern: null, streams: null }
+    render(
+      <Splits
+        {...props}
+        laps={[
+          lapFixture({ lap_index: 0, elapsed_time_s: 301.4, moving_time_s: 300 }),
+          lapFixture({ lap_index: 1, elapsed_time_s: 90, moving_time_s: 12 }),
+        ]}
+        streamsAbsentReason={null}
+        streamsFailureReason={null}
+      />,
+    )
+    const times = screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[2]?.textContent)
+    expect(times).toEqual(['5:00', '0:12 +1:18 stopped'])
   })
 
   it('shows the leftover distance below a kilometre as a partial, not as a full split', () => {
@@ -674,7 +736,7 @@ describe('Splits', () => {
         isIntervalsSession={false}
         repCount={null}
         repPattern={null}
-        streams={{ t, distanceM, hrBpm: emptyStream(t).hrBpm, cadenceSpm: emptyStream(t).cadenceSpm, altitudeM: emptyStream(t).altitudeM }}
+        streams={{ ...emptyStream(t), distanceM }}
         streamsAbsentReason={null}
         streamsFailureReason={null}
       />,
@@ -684,14 +746,15 @@ describe('Splits', () => {
     const rows = within(table).getAllByRole('row')
     const partialRow = rows.find((r) => within(r).queryByText('Partial') !== null)
     if (partialRow === undefined) throw new Error('expected a partial row')
-    expect(within(partialRow).getByText('partial')).toBeInTheDocument()
+    // Said once: the label is the whole marking, with no tag repeating it.
+    expect(partialRow.textContent?.match(/partial/gi)).toHaveLength(1)
     // 400 m, not padded out to a full "1.00 km".
     expect(within(partialRow).getByText('0.40 km')).toBeInTheDocument()
     expect(within(partialRow).queryByText('1.00 km')).toBeNull()
   })
 
-  it('states the reason instead of a blank panel when there is no 1 Hz grid, on the per-km tab', () => {
-    render(
+  it('leads with the laps when there is no 1 Hz grid, and states why under Per km', () => {
+    const { unmount } = render(
       <Splits
         activityId="fixture-activity"
         laps={REFERENCE_STEADY_LAPS}
@@ -703,10 +766,29 @@ describe('Splits', () => {
         streamsFailureReason={null}
       />,
     )
+    expect(screen.getByRole('radio', { name: /^Laps/ })).toBeChecked()
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: /Per km/ }))
     expect(screen.getByText(/has not been recomputed yet/)).toBeInTheDocument()
     // A 404 is a stated absence, never a failure - see M9 below.
     expect(screen.getByRole('note')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
+    unmount()
+
+    // With no laps either there is nothing better to lead with.
+    render(
+      <Splits
+        activityId="fixture-activity"
+        laps={[]}
+        isIntervalsSession={false}
+        repCount={null}
+        repPattern={null}
+        streams={null}
+        streamsAbsentReason="no 1 Hz grid"
+        streamsFailureReason={null}
+      />,
+    )
+    expect(screen.getByRole('radio', { name: /Per km/ })).toBeChecked()
   })
 
   it('states the failure as an alert, not a stated absence, when streams could not be loaded at all (M9)', () => {
@@ -722,6 +804,7 @@ describe('Splits', () => {
         streamsFailureReason="DuckDB: file not found, run 'recompute'"
       />,
     )
+    fireEvent.click(screen.getByRole('radio', { name: /Per km/ }))
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent(/file not found/)
     expect(screen.queryByRole('note')).toBeNull()
@@ -844,13 +927,13 @@ describe('Splits - the leading tab tracks the activity (I1)', () => {
     // `activityId` actually changes here.
     const { rerender } = render(<Splits activityId="activity-a" {...intervalsProps} />)
 
-    fireEvent.click(screen.getByRole('tab', { name: /Per km/ }))
-    expect(screen.getByRole('tab', { name: /Per km/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('radio', { name: /Per km/ }))
+    expect(screen.getByRole('radio', { name: /Per km/ })).toBeChecked()
 
     rerender(<Splits activityId="activity-b" {...intervalsProps} />)
 
-    expect(screen.getByRole('tab', { name: /^Laps/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: /Per km/ })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('radio', { name: /^Laps/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Per km/ })).not.toBeChecked()
   })
 
   it('keeps a chosen tab across a re-render for the same activity', () => {
@@ -860,21 +943,21 @@ describe('Splits - the leading tab tracks the activity (I1)', () => {
     // activity already on screen, say) must not snap back to the default.
     const { rerender } = render(<Splits activityId="activity-a" {...intervalsProps} />)
 
-    fireEvent.click(screen.getByRole('tab', { name: /Per km/ }))
-    expect(screen.getByRole('tab', { name: /Per km/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('radio', { name: /Per km/ }))
+    expect(screen.getByRole('radio', { name: /Per km/ })).toBeChecked()
 
     rerender(<Splits activityId="activity-a" {...intervalsProps} repCount={6} />)
 
-    expect(screen.getByRole('tab', { name: /Per km/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: /Per km/ })).toBeChecked()
   })
 
   it('resets to Per km when the new activity is not an intervals session', () => {
     const { rerender } = render(<Splits activityId="activity-a" {...intervalsProps} />)
-    expect(screen.getByRole('tab', { name: /^Laps/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('radio', { name: /^Laps/ })).toBeChecked()
 
     rerender(<Splits activityId="activity-c" {...steadyProps} />)
 
-    expect(screen.getByRole('tab', { name: /Per km/ })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('tab', { name: /^Laps/ })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('radio', { name: /Per km/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /^Laps/ })).not.toBeChecked()
   })
 })

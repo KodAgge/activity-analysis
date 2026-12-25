@@ -6,6 +6,7 @@
  * `routeMath.ts`'s `scaleBarWidthFraction` says it means.
  */
 .wrap {
+  composes: figure from '../theme/printFigure.module.css';
   position: relative;
   /* One shared inset for everything drawn on top of the panel. The hero
      that hosts this sets it too, so the back control floating over the
@@ -13,13 +14,6 @@
      `views/ActivityDetail.module.css`. The fallback is for the route drawn
      outside a hero. */
   --route-inset: var(--hero-inset, 1rem);
-  /* Narrows at the route's own ratio inside a height cap, and is `auto`
-     where there is none - see `RouteMap.module.css`'s `.wrap`, which
-     carries the same rule and says why it has no fallback. The SVG's
-     rendered height stays its width over the clamped ratio, which is what
-     the scale bar assumes (see the note on `max-height` below). */
-  width: min(100%, calc(var(--hero-max-height) * var(--route-ratio)));
-  margin-inline: auto;
 }
 
 /*
@@ -72,6 +66,27 @@
  * panel's height at its own width (`TALLEST_PANEL_RATIO` is 1), which is
  * the working bound and always was.
  */
+
+/*
+ * A replay shows the outline on screen and keeps the full line for paper,
+ * which gets the whole route with no replay and no moment's dot.
+ */
+@media screen {
+  .route [data-print-only] {
+    display: none;
+  }
+}
+
+@media print {
+  .wrap {
+    --route-inset: 0px;
+  }
+
+  .route [data-screen-only],
+  .layer {
+    display: none;
+  }
+}
 
 /* The scale bar drawn over this panel is `ScaleBar.module.css`, shared with
    `RouteMap`; it reads `--route-inset` from `.wrap` above. */

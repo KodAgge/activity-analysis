@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { labelSide, SPIKE_REFERENCE_RATIO, spikePercent, spikeScale, spikeSentence } from './runSpikeMath'
+import { SPIKE_REFERENCE_RATIO, spikePercent, spikeScale, spikeSentence } from './runSpikeMath'
 
 describe('spikeSentence', () => {
-  it('states a longer run against any run of the 30 days', () => {
-    expect(spikeSentence(1.14)).toBe('14% longer than any run in the previous 30 days')
-  })
-
-  it('states a shorter run against the longest', () => {
-    expect(spikeSentence(0.5)).toBe('50% shorter than the longest run of the previous 30 days')
+  it('names the longest run\'s length once, whichever way the run compares', () => {
+    expect([1.14, 0.5, 1].map((ratio) => spikeSentence(ratio, '10.0 km'))).toEqual([
+      '14% longer than any run in the previous 30 days. The longest was 10.0 km.',
+      '50% shorter than your longest run of the previous 30 days, 10.0 km.',
+      'As long as your longest run of the previous 30 days, 10.0 km.',
+    ])
   })
 
   it('reads a run within half a percent as equal, as the whole percent shows', () => {
     expect(spikePercent(1.004)).toBe(0)
-    expect(spikeSentence(1.004)).toBe('As long as the longest run of the previous 30 days')
+    expect(spikeSentence(1.004, '10.0 km')).toMatch(/^As long as/)
   })
 })
 
@@ -39,12 +39,5 @@ describe('spikeScale', () => {
       expect(scale.referencePct).toBeLessThan(100)
       expect(scale.runPct).toBeLessThan(100)
     }
-  })
-})
-
-describe('labelSide', () => {
-  it('puts a label after its tick in the left half and before it in the right', () => {
-    expect(labelSide(30)).toBe('after')
-    expect(labelSide(80)).toBe('before')
   })
 })

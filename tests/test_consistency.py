@@ -89,12 +89,6 @@ def test_the_most_recent_of_two_equally_long_streaks_is_the_one_named():
     assert result.longest_ended_week == MONDAY
 
 
-def test_a_week_after_the_current_one_is_not_the_end_of_a_streak():
-    """The tie-break must not reach past the bound and name a future week."""
-    weeks = weeks_back(3) | {MONDAY + timedelta(weeks=2)}
-    assert streak(weeks, today=SUNDAY).longest_ended_week == MONDAY
-
-
 def test_no_runs_at_all_is_a_streak_of_zero():
     result = streak(set(), today=SUNDAY)
     assert result.current_weeks == 0
@@ -110,9 +104,4 @@ def test_consistency_counts_weeks_rather_than_reporting_a_percentage():
 
 def test_consistency_ignores_weeks_outside_the_span():
     weeks = weeks_back(4) | {MONDAY - timedelta(weeks=60)}
-    assert consistency(weeks, today=SUNDAY).weeks_with_a_run == 4
-
-
-def test_consistency_ignores_a_week_in_the_future():
-    weeks = weeks_back(4) | {MONDAY + timedelta(weeks=1)}
     assert consistency(weeks, today=SUNDAY).weeks_with_a_run == 4

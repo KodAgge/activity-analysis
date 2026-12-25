@@ -131,9 +131,9 @@ def _prepare(
     return store, store.prepare(draft, built, now=datetime.now(UTC)), built
 
 
-def _projection_note(prepared: Prepared) -> None:
-    if prepared.projection_note is not None:
-        typer.echo(f"No expected fitness and fatigue: {prepared.projection_note}.")
+def _remarks(prepared: Prepared) -> None:
+    for line in prepared.remarks():
+        typer.echo(line)
 
 
 @plan_app.command()
@@ -146,7 +146,7 @@ def check(
     with _errors():
         _, prepared, _ = _prepare(file, root, today)
     typer.echo(render_version(prepared.version, "proposed"))
-    _projection_note(prepared)
+    _remarks(prepared)
     typer.echo("")
     if prepared.problems:
         _fail(prepared.refusal())
@@ -168,7 +168,7 @@ def propose(
         version = store.write(prepared, built)
     goal_id = version.goal.goal_id
     typer.echo(render_version(version, "proposed"))
-    _projection_note(prepared)
+    _remarks(prepared)
     typer.echo("")
     typer.echo(
         f"Proposed v{version.provenance.number} of {goal_id}. "

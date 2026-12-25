@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { MarkedHeading } from './About'
+import { useAbout } from './useAbout'
 import styles from './Section.module.css'
 
 /**
@@ -19,16 +21,22 @@ import styles from './Section.module.css'
  * covers; a heading would claim a level of the document outline that a
  * caption does not deserve.
  *
- * **How a later screen uses this.** Wrap each block of the view in one,
- * and set `divided` on every section after the first. The rule belongs to
- * the section below it, not the one above, so a section can be added or
- * removed without its neighbour needing to know.
+ * **Where it is used.** On the views laid out around a map, Territory and
+ * Route, which stay flat; the Plan and the chart pages use `Card`. Wrap
+ * each block of the view in one, and set `divided` on every section after
+ * the first. The rule belongs to the section below it, not the one above,
+ * so a section can be added or removed without its neighbour needing to
+ * know.
  */
 export interface SectionProps {
   /** The section's own name. Rendered as the `<h2>` the view needs anyway. */
   title: string
   /** A quiet line under the title, label-sized. What the block covers. */
   note?: string
+  /** The explanation behind the section, as `Card`'s. */
+  about?: ReactNode
+  /** The mark's name, for one that is not `What this measures`. */
+  aboutName?: string
   /**
    * Draw the full-bleed rule that separates this section from the one
    * above it. Set on every section but the first.
@@ -40,19 +48,18 @@ export interface SectionProps {
    * wraps under the title when the line is too narrow for both.
    */
   aside?: ReactNode
-  /**
-   * An anchor another page links to, as the activity page's decoupling
-   * section links to `/trends#decoupling`. Omitted on every section nothing
-   * links into.
-   */
-  id?: string
   children: ReactNode
 }
 
-export function Section({ title, note, divided = false, aside, id, children }: SectionProps) {
-  const heading = <h2 className={styles.title}>{title}</h2>
+export function Section({ title, note, about, aboutName, divided = false, aside, children }: SectionProps) {
+  const { mark, text } = useAbout({ name: aboutName, text: about })
+  const heading = (
+    <MarkedHeading className={styles.title} mark={mark}>
+      {title}
+    </MarkedHeading>
+  )
   return (
-    <section id={id} className={divided ? `${styles.section} ${styles.divided}` : styles.section}>
+    <section className={divided ? `${styles.section} ${styles.divided}` : styles.section}>
       {aside === undefined ? (
         heading
       ) : (
@@ -63,6 +70,7 @@ export function Section({ title, note, divided = false, aside, id, children }: S
       )}
       {note !== undefined && <p className={styles.note}>{note}</p>}
       {children}
+      {text}
     </section>
   )
 }

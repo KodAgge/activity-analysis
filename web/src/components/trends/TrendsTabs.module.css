@@ -1,0 +1,6 @@
+/* Three short names across a desktop's whole column would stand far apart. */
+@media (min-width: 60rem) {
+  .bar {
+    width: 32rem;
+  }
+}

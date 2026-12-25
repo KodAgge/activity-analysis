@@ -12,7 +12,6 @@ import {
   profileDescription,
   profilePieces,
   readoutBeside,
-  segmentAt,
   segmentReadout,
   sessionProfile,
   timeTicks,
@@ -23,7 +22,7 @@ type Step = S['Step']
 
 /* Synthetic sessions only, every figure made up. */
 function session(steps: Step[], over: Partial<S['Session']> = {}): S['Session'] {
-  return { id: 's', date: '2026-03-04', kind: 'intervals', title: 's', description: '', steps, ...over }
+  return { id: 's', date: '2026-03-04', kind: 'intervals', title: 's', description: '', rules: [], steps, ...over }
 }
 
 function step(role: Step['role'], over: Partial<Step> = {}): Step {
@@ -36,8 +35,9 @@ function plan(sessions: S['Session'][]): S['PlanVersion'] {
   return {
     goal: { goal_id: 'g', distance_m: 5000, target_time_s: 1500, race_date: '2026-03-21', surface: 'road' },
     constraints: { runs_per_week: 3 },
-    assessment: { summary: '', estimate_reasoning: '', verdict: 'possible', citations: [] },
-    weeks: [{ start_date: '2026-03-02', phase: 'build', focus: '', planned_distance_m: 20000, detailed: true, sessions }],
+    assessment: { summary: '', estimate_reasoning: '', verdict: 'possible', rules: [], citations: [] },
+    weeks: [{ start_date: '2026-03-02', phase: 'build', focus: '', planned_distance_m: 20000, detailed: true, rules: [], sessions }],
+    rule_exceptions: [],
     changes: [],
     outcomes: [],
     checkpoints: [],
@@ -104,6 +104,12 @@ describe('profilePieces', () => {
     const gaps = pieces.filter((p) => p.gap)
     expect(gaps).toHaveLength(3)
     expect(gaps.every((g) => g.durationS === STRIDE_GAP_S && g.stepIndex === 1)).toBe(true)
+    expect(gaps[0]?.speedMps).toBeCloseTo(DEFAULT_EASY_MPS * RECOVERY_FACTOR)
+
+    // Slower paces written in the plan keep the walk under them.
+    const walkOf = (...steps: Step[]) => profilePieces(session([...steps, step('strides', { repeat: 2, duration_s: 20 })]), null).find((p) => p.gap)?.speedMps
+    expect(walkOf(step('warmup', { duration_s: 600, speed: speed(2.0, 2.0) }))).toBeCloseTo(2.0 * RECOVERY_FACTOR)
+    expect(walkOf(step('recovery', { duration_s: 60, speed: speed(1.5, 1.5) }))).toBe(1.5)
   })
 
   it('takes a duration as written, else the distance over the middle of the speed range, else over 2.7 m/s', () => {
@@ -332,26 +338,6 @@ describe('segmentReadout', () => {
     const run = session([], { kind: 'easy', planned_distance_m: 8000 })
     const [only] = sessionProfile(run, {})?.segments ?? []
     expect(only && segmentReadout(run, only)).toEqual({ heading: 'Easy run', rows: ['8 km', 'No pace set'] })
-  })
-})
-
-describe('segmentAt', () => {
-  const profile = sessionProfile(
-    session([step('warmup', { duration_s: 600 }), step('work', { duration_s: 300, speed: speed(4.5, 4.5) })]),
-    { easyMps: 3.0 },
-  )
-  const segments = profile?.segments ?? []
-
-  it('finds the segment at a fraction of the session time', () => {
-    expect(segmentAt(segments, 0)).toBe(0)
-    expect(segmentAt(segments, 0.7)).toBe(1)
-    expect(segmentAt(segments, 0.999)).toBe(1)
-  })
-
-  it('finds none outside the session, so the readout does not fall back on the last segment', () => {
-    expect(segmentAt(segments, -0.01)).toBeNull()
-    expect(segmentAt(segments, 1)).toBeNull()
-    expect(segmentAt(segments, 1.2)).toBeNull()
   })
 })
 

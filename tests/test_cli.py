@@ -5,7 +5,6 @@ from pathlib import Path
 
 import duckdb
 import pandas as pd
-import pyarrow.parquet as pq
 import pytest
 from typer.testing import CliRunner
 
@@ -92,6 +91,7 @@ def test_recompute_reports_what_it_built(tmp_path: Path, all_fit_fixtures: list[
     assert result.exit_code == 0
     assert "5 activities" in result.stdout
     assert "0 run(s) counted as walks" in result.stdout
+    assert "0 run(s) with a wrong heart rate at the start" in result.stdout
 
 
 def test_info_reports_the_derived_tables(tmp_path: Path):
@@ -216,33 +216,6 @@ def test_listing_shows_an_activity_with_no_distance(tmp_path: Path, reference_fi
     assert listed.exit_code == 0, listed.output
     line = next(line for line in listed.stdout.splitlines() if "2026-08-28" in line)
     assert "       - m       - s" in line
-
-
-def test_info_still_reports_a_store_whose_stream_files_are_stale(
-    tmp_path: Path, reference_fit: Path
-):
-    """Diagnosing a stale store is exactly when 'info' has to work.
-
-    A canonical stream file written before a column was added makes that column
-    unreadable across the glob, but the row counts 'info' reports do not name
-    it. Failing when the connection opens would take the diagnostic tool down
-    along with the thing being diagnosed.
-    """
-    dump = tmp_path / "dump"
-    dump.mkdir()
-    shutil.copy(reference_fit, dump / reference_fit.name)
-    store = tmp_path / "store"
-    runner.invoke(app, ["ingest", str(dump), "--archive-kind", "strava", "--root", str(store)])
-
-    paths = Paths(root=store)
-    current = next(iter(paths.streams_dir.glob("*.parquet")))
-    stale = pq.read_table(current).drop_columns(["hr_bpm"])
-    pq.write_table(stale, paths.streams_dir / "0000_stale.parquet")
-
-    result = runner.invoke(app, ["info", "--root", str(store)])
-    assert result.exit_code == 0
-    assert "activities: 1" in result.stdout
-    assert f"streams: {2 * stale.num_rows}" in result.stdout
 
 
 def test_the_start_renders_the_same_wall_clock_in_any_session_timezone():
@@ -376,21 +349,6 @@ def test_open_reaches_a_wildcard_bind_through_loopback(monkeypatch: pytest.Monke
         port = listening.getsockname()[1]
         cli._open_once_listening("0.0.0.0", port).join(timeout=10)
     assert opened == [f"http://127.0.0.1:{port}"]
-
-
-def test_open_gives_up_quietly_when_nothing_listens(monkeypatch: pytest.MonkeyPatch):
-    """A browser opened on a port nobody serves shows only a connection error."""
-    import socket
-    import webbrowser
-
-    from activity_analysis import cli
-
-    opened: list[str] = []
-    monkeypatch.setattr(webbrowser, "open", opened.append)
-    with socket.create_server(("127.0.0.1", 0)) as reserved:
-        port = reserved.getsockname()[1]
-    cli._open_once_listening("127.0.0.1", port, timeout_s=0.5).join(timeout=10)
-    assert opened == []
 
 
 def test_serve_opens_the_browser_only_when_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

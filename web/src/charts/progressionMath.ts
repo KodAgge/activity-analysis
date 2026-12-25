@@ -3,7 +3,9 @@
  * for the reason every other `*Math.ts` here is: a file mixing a component
  * export with plain function exports cannot be Fast-Refreshed.
  */
+import { clearestBox, labelBox, type LabelBox } from './planChartMath'
 import { AGE_GRADE_BANDS, duration } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 
 /**
  * One effort, reduced to what the layout needs. `t` is a fractional local
@@ -49,7 +51,7 @@ export interface Point {
  * geometry it always got.
  */
 export const DEFAULT_PLOT_WIDTH = 800
-export const DEFAULT_PLOT_HEIGHT = 360
+export const DEFAULT_PLOT_HEIGHT = CHART_HEIGHT_PX.hero
 
 /**
  * The chrome around the plot, in CSS pixels. The right-hand ladder is not
@@ -57,53 +59,54 @@ export const DEFAULT_PLOT_HEIGHT = 360
  * below.
  *
  * `left` is zero on purpose: the plot's left edge is then the panel's left
- * edge, which is the page gutter, which is where the title and everything
+ * edge, which is the card's text edge, which is where the title and everything
  * above it start. The time ladder takes its room on the *right* instead,
  * the way the reference does it and the way `VolumeBars` already does -
  * see `charts/VolumeBars.tsx`, "the ladder's own right edge lands on the
- * page's right gutter".
+ * card's right text edge".
  *
- * `bottom` holds two rows rather than one: the `FASTER` line sits directly
+ * `bottom` holds two rows rather than one: the `Slower` line sits directly
  * under the plot in the ladder column, and the date labels sit under that.
  * They cannot share a row, because a date label is centred on its tick and
  * the last tick can sit close enough to the plot's right edge for its
  * label to reach into the ladder column.
  *
  * It grew by 6 px when the ticks became the bounds. The lowest rule used to
- * float well above the plot's floor; now it sits one overhang above it, so
- * `FASTER` was landing 18 px under a tick label where `SLOWER` sits 23 px
+ * float well above the plot's floor; now it sits one overhang above it, so the
+ * word under it was landing 18 px under a tick label where the one above the ladder sits 23 px
  * over one, and the two right-aligned lines read as one stack. The gap is
  * even at both ends now.
  */
 export const PLOT_INSET = { top: 22, bottom: 44, left: 0 } as const
 
-/** Baseline of the `SLOWER` line, measured from the panel's top edge. */
-export const SLOWER_LABEL_Y = 11
-/** Baseline of the `FASTER` line, measured from the plot's bottom edge. */
-export const FASTER_LABEL_DY = 20
+/** Baseline of the `Faster` line, measured from the panel's top edge. */
+export const FASTER_LABEL_Y = 11
+/** Baseline of the `Slower` line, measured from the plot's bottom edge. */
+export const SLOWER_LABEL_DY = 20
 /** Baseline of the date labels, measured from the plot's bottom edge. */
 export const DATE_LABEL_DY = 37
 /** Baseline of a ladder label below its own rule, which centres the label's digits on the rule. */
 export const LADDER_LABEL_DY = 4
 
 /**
- * One glyph of a duration tick, in CSS pixels.
- *
- * Measured in Chromium with `getComputedTextLength` against the rendered
- * chart at `--text-caption` (11 px) with `font-variant-numeric:
- * tabular-nums`: `0`, `5` and `:` all advance exactly 7.00, which is what
- * tabular figures are for, and `1:00:00` measures exactly 49. So a tick's
- * width is its character count times this, with no per-glyph table needed.
+ * The advances of a duration tick's glyphs, in CSS pixels at
+ * `--text-caption` (11 px). `--font-figures` gives every digit one width,
+ * 0.6348em, and leaves the colon its own, 0.2803em at the regular weight,
+ * so `1:00:00` is 41.1 px and `5:00` is 24.1.
  */
-const TICK_GLYPH_PX = 7
+const TICK_DIGIT_PX = 6.99
+const TICK_COLON_PX = 3.09
 
 /**
- * `SLOWER` and `FASTER`, which share the ladder column and are both 48.28
- * CSS px at `--text-caption` with the 0.08em tracking the stylesheet gives
- * them - measured the same way. The column can never be narrower than the
- * words in it.
+ * `Slower`, the wider of the two words that share the ladder column:
+ * 35.83 px at `--text-caption` in the regular weight, where `Faster` in
+ * bold is 34.76. The column can never be narrower than the words in it.
  */
-const DIRECTION_WORD_PX = 48.3
+const DIRECTION_WORD_PX = 35.9
+
+function tickWidthPx(label: string): number {
+  return [...label].reduce((width, glyph) => width + (glyph === ':' ? TICK_COLON_PX : TICK_DIGIT_PX), 0)
+}
 
 /**
  * Clearance between the longest thing in the ladder column and the plot's
@@ -115,17 +118,16 @@ const AXIS_CLEARANCE_PX = 10
  * How much room the right-hand ladder needs, from what it actually says.
  *
  * **Reserved from the longest label, not from an average one.** The labels
- * are right-aligned so their right edges stack on the page gutter - which
+ * are right-aligned so their right edges stack on the card's text edge - which
  * is the arrangement the Overview was specifically praised for, because a
  * column of times then lines up on its colons - and the consequence is that
  * a short label starts further from the plot than a long one. That is fine;
- * what was not fine was a fixed 52 px column, in which `1:00:00` (49 px)
- * cleared the gridline by 3 px while `50:00` (35 px) cleared it by 17. The
- * gutter is now solved so the *longest* label clears comfortably, and the
- * shorter ones clear by more, which is what right-alignment means.
+ * what was not fine was a fixed column, in which `1:00:00` all but touched
+ * the gridline while `50:00` cleared it widely. The gutter is solved so the
+ * *longest* label clears comfortably, and the shorter ones clear by more, which is what right-alignment means.
  */
 export function timeAxisGutter(tickLabels: string[]): number {
-  const longestTick = Math.max(0, ...tickLabels.map((label) => label.length * TICK_GLYPH_PX))
+  const longestTick = Math.max(0, ...tickLabels.map(tickWidthPx))
   return Math.ceil(Math.max(longestTick, DIRECTION_WORD_PX) + AXIS_CLEARANCE_PX)
 }
 
@@ -181,11 +183,10 @@ export interface ScatterLayout {
 /**
  * Maps a day number and an elapsed time onto the panel, in CSS pixels.
  *
- * **The time axis is inverted: a faster effort sits lower.** SVG y grows
- * downward, so a *smaller* elapsed time maps to a *greater* y. That is
- * deliberate (docs/reference/frontend.md, "The progression chart's time axis
- * is inverted on purpose") - a future reader who "fixes" it puts every record
- * at the top and makes the ladder climb. One continuous linear axis: no
+ * **A faster effort sits higher**, as on every chart of times in the app, so
+ * improvement climbs (docs/reference/frontend.md, "A chart of times has the
+ * fastest at the top"). SVG y grows downward, so a smaller elapsed time maps
+ * to a smaller y. One continuous linear axis: no
  * break, no clip, so the chart never misrepresents the size of a gap.
  *
  * Not anchored at zero, for the reason the trend charts' axes are not: the
@@ -227,9 +228,8 @@ export function scatterLayout(
   return {
     timeTicks,
     x: (day) => PLOT_INSET.left + ((day - dayMin) / (dayMax - dayMin)) * plotWidth,
-    // Inverted: the slowest time in the domain lands at the top inset, the
-    // fastest at the bottom.
-    y: (valueS) => PLOT_INSET.top + ((yDomain[1] - valueS) / (yDomain[1] - yDomain[0])) * plotHeight,
+    // The fastest time in the domain lands at the top inset, the slowest at the bottom.
+    y: (valueS) => PLOT_INSET.top + ((valueS - yDomain[0]) / (yDomain[1] - yDomain[0])) * plotHeight,
     xDomain: [dayMin, dayMax],
     yDomain,
     plot: {
@@ -245,7 +245,7 @@ export function scatterLayout(
 
 /**
  * The running-best staircase through the records: from each record,
- * across to the next record's day, then down to its time; and from the
+ * across to the next record's day, then up to its time; and from the
  * last record across to the last effort's day, because the best still
  * stands until something beats it.
  *
@@ -282,14 +282,13 @@ const TARGET_DURATION_TICKS = 6
  *
  * In pixels it is a fixed share of the plot's height whatever the data:
  * 0.03 / 1.06 of it, since the scale spans the ticks plus two overhangs.
- * That is 7.2 px on a phone, whose 20rem panel leaves a 254 px plot, and
- * 9.9 px on the desktop's 26rem panel. A record circle reaches 7 px from
- * its centre - radius 6 plus half its 2 px ring - so it stays inside the
- * plot on both. A reverse record's diamond does not quite: its vertex is
- * 7.5 px out and the ring's mitred tip 8.9 px, so on a phone an extreme one
- * crosses the plot's edge by up to 1.7 px, into the inset. Nothing clips
- * it there, and the only labels in the plot's own columns are the dates,
- * about 29 px below the plot.
+ * That is 7.2 px, since the 20rem panel leaves a 254 px plot at every
+ * width. A record circle reaches 7 px from its centre - radius 6 plus half
+ * its 2 px ring - so it stays inside the plot. A reverse record's diamond
+ * does not quite: its vertex is 7.5 px out and the ring's mitred tip
+ * 8.9 px, so an extreme one crosses the plot's edge by up to 1.7 px, into the
+ * inset. Nothing clips it there, and the only labels in the plot's own
+ * columns are the dates, about 29 px below the plot.
  */
 const SCALE_OVERHANG = 0.03
 
@@ -424,12 +423,12 @@ export function diamondPath(cx: number, cy: number, r: number): string {
  * How much slower than its slowest record an effort may be and still be
  * drawn, in seconds per kilometre. Without the cut the ladder stretches to
  * hold every slow run and the records, the fastest efforts, bunch at the
- * foot of the panel.
+ * top of the panel.
  */
 export const SLOWEST_RECORD_MARGIN_S_PER_KM = 30
 
 /**
- * The efforts the Progression chart draws, and how many it leaves out.
+ * The efforts a distance's chart draws, and how many it leaves out.
  *
  * An effort is left out when it is more than `SLOWEST_RECORD_MARGIN_S_PER_KM`
  * slower than the slowest effort marked as a record at this distance. Every
@@ -462,7 +461,7 @@ export const MAX_HISTORY_DISTANCE_M = 100_000
 
 /**
  * The two prediction models' colours on every chart that draws them:
- * Trends, Progression and the plan's trajectory and outlook. Best efforts
+ * Trends, Records and the plan's trajectory. Best efforts
  * take `--series-5`, apart from the records' `--accent`, which
  * `--series-1` shares, and from the efforts' `--series-4`.
  */
@@ -523,7 +522,7 @@ export function splitAtNulls(points: readonly { t: number; v: number | null }[])
 
 /**
  * The tint a prediction band is filled at, `TrendChart`'s `BAND_TINT_ALPHA`,
- * so the best-efforts band reads the same on Trends, Progression and the
+ * so the best-efforts band reads the same on Trends, Records and the
  * Plan trajectory.
  */
 export const PREDICTION_BAND_ALPHA = 0.16
@@ -590,7 +589,7 @@ export interface AgeGradeBandLine {
  * range, which never widens the ladder, plus the lowest band above the
  * athlete's best grade, which may: it is the next step up, and the one
  * line that says how far away it is. A band further than that would only
- * squash the efforts into a strip at the top of the panel.
+ * squash the efforts into a strip at the foot of the panel.
  */
 export function ageGradeBandLines(
   standards: readonly AgeGradeStandard[],
@@ -623,5 +622,63 @@ export function ageGradeBandLines(
     const last = steps[steps.length - 1]
     if (last !== undefined) steps.push({ t: Math.max(span[1], last.t), v: last.v })
     return [{ grade: band.grade, name: band.name, steps }]
+  })
+}
+
+/** An age-grade band's label: how far it stands in from the plot's edges, and over and under its line, px. */
+const BAND_LABEL_INSET_PX = 4
+const BAND_LABEL_OVER_PX = 4
+const BAND_LABEL_UNDER_PX = 13
+/** An estimate of one character's advance at `--text-caption`, as `LABEL_CHAR_PX` is at `--text-label`. */
+const BAND_LABEL_CHAR_PX = 5.7
+/** How many places along its line a band's label is tried at, over and under each. */
+const BAND_LABEL_PLACES = 9
+/** Half a mark's box, a record's radius with its ring. */
+const MARK_HALF_PX = 6
+
+interface PlotPoint {
+  x: number
+  y: number
+}
+
+/**
+ * Where each age-grade band is labelled: along its own line, from the left,
+ * over the line before under it, at the first place that covers no mark, no
+ * line and no other label, or else the one that covers least. The left end
+ * alone stood on the first records, which a chart of an improving athlete
+ * always has there.
+ */
+export function placeBandLabels(
+  bands: readonly { text: string; line: readonly PlotPoint[] }[],
+  plot: { left: number; right: number; top: number; bottom: number },
+  lines: readonly (readonly PlotPoint[])[],
+  marks: readonly PlotPoint[],
+): { text: string; left: number; baseline: number }[] {
+  const taken: LabelBox[] = marks.map(({ x, y }) => ({
+    left: x - MARK_HALF_PX,
+    right: x + MARK_HALF_PX,
+    top: y - MARK_HALF_PX,
+    bottom: y + MARK_HALF_PX,
+  }))
+  return bands.flatMap(({ text, line }) => {
+    const width = text.length * BAND_LABEL_CHAR_PX
+    const from = plot.left + BAND_LABEL_INSET_PX
+    const room = Math.max(0, plot.right - BAND_LABEL_INSET_PX - width - from)
+    const places = Array.from({ length: BAND_LABEL_PLACES }, (_, i) => {
+      const left = from + (room * i) / (BAND_LABEL_PLACES - 1)
+      // The line is level between its steps: its height over the label is
+      // that of the step before it and of every one inside it.
+      const before = line.findLast((p) => p.x <= left) ?? line[0]
+      const inside = line.filter((p) => p.x > left && p.x < left + width)
+      const ys = [...(before === undefined ? [] : [before]), ...inside].map((p) => p.y)
+      const at = (baseline: number) => ({ ...labelBox(left, width, baseline), baseline })
+      return [at(Math.min(...ys) - BAND_LABEL_OVER_PX), at(Math.max(...ys) + BAND_LABEL_UNDER_PX)]
+    }).flat()
+    const [first, ...rest] = places
+    if (first === undefined || line.length === 0) return []
+    const inPlot = rest.filter((place) => place.top >= 0 && place.bottom <= plot.bottom)
+    const box = clearestBox([first, ...inPlot], lines, taken)
+    taken.push(box)
+    return [{ text, left: box.left, baseline: box.baseline }]
   })
 }

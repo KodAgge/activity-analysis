@@ -1,7 +1,7 @@
 /*
- * The page frame: cards on the grey ground (`PlanCard`), one under the
+ * The page frame: cards on the grey ground (`Card`), one under the
  * next. Measured with Pillow on the gauntlet's Runna crops, at the scales
- * `PlanCard.module.css` records:
+ * `Card.module.css` records:
  *
  *   Measurement                  device px       pt     here
  *   -----------------------------------------------------------------
@@ -14,46 +14,18 @@
  * page stays on `--page` so the plan sits on the ground every other view
  * has, which only sharpens the white card's edge.
  *
- * On a phone the cards sit 16px from the screen's edges, Runna's gutter,
- * so the page cancels the part of the shell's 24px gutter beyond it; a
- * card's own 16px padding then puts its text 32px in, where Runna's is.
- * Screen only: paper has no gutter to cancel. On a desktop the shell's
- * gutter stays and the gap grows a step with the card's padding.
- *
- * `--plan-gap` is the one gap of the page, between cards and between the
- * columns of a `PlanGrid`. `--plan-surface` is the ground a chart's label
- * halo or hollow point knocks out against: the page here, the card's white
- * inside one.
+ * The frame itself is `CardStack`, which the chart pages share:
+ * `Card.module.css`'s `.stack` holds the gutter and the gap measured here.
  */
-.plan {
-  --plan-gap: var(--space-4);
-  --plan-surface: var(--page);
-
-  display: flex;
-  flex-direction: column;
-  gap: var(--plan-gap);
-}
 
 /*
  * Room at the end for the tab bar pinned to the screen's bottom in the
- * snapshot (`PlanTabs.module.css`'s `.bottom`): its 48 px and its offset,
+ * snapshot (`PlanTabs.module.css`'s `.bottom`): its 44 px track and its offset,
  * so the last card scrolls clear of it. Not on paper, which has no bar.
  */
 @media screen {
   .tabsBelow {
-    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3) + var(--space-10) + 2 * var(--space-1));
-  }
-}
-
-@media screen and (max-width: 59.99rem) {
-  .plan {
-    margin-inline: calc(var(--space-4) - var(--gutter));
-  }
-}
-
-@media (min-width: 60rem) {
-  .plan {
-    --plan-gap: var(--space-6);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-3) + var(--touch-target));
   }
 }
 
@@ -65,24 +37,86 @@
 .panel {
   display: flex;
   flex-direction: column;
-  gap: var(--plan-gap);
+  gap: var(--card-gap);
 }
 
 .panel[hidden] {
   display: none;
 }
 
-/* A tab's title for a screen reader alone, where the header's is not on screen. */
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
+/*
+ * Two chart cards side by side, one under the other on a phone. Each spans
+ * the six rows of its own anatomy (`charts/PlanChartCard.module.css`), so
+ * the two cards' figures, keys and plots start on one line. The rows have
+ * no gap, since a chart card spaces its own parts; so each card brings the
+ * page's gap over itself, and the pair takes back the first.
+ */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  column-gap: var(--card-gap);
+  margin-top: calc(-1 * var(--card-gap));
+}
+
+.pair > * {
+  margin-top: var(--card-gap);
+}
+
+/*
+ * The room the cards have, which their desktop layouts ask for beside the
+ * window's width (`@container plan-cards (min-width: 40rem)` inside each
+ * `@media (min-width: 60rem)`): a 60rem window leaves them about 41rem, so
+ * without the planning chat the second condition always holds, and with the
+ * chat docked beside them they keep a phone's layout until the window is
+ * wide enough for both.
+ *
+ * On these two boxes and not on `.plan`: a browser that gives a container
+ * layout containment would pin the snapshot's fixed tab bar to it. Screen
+ * only: paper is never wide enough for the desktop layouts.
+ */
+@media screen {
+  .panel,
+  .proposal {
+    container: plan-cards / inline-size;
+  }
+}
+
+/*
+ * Summary's cards: one column on a phone, and on a desktop what to do, the
+ * next session and the week, beside how the plan stands and the runs to
+ * rate, which `Plan.tsx` moves between the two. Two columns
+ * rather than a grid of cards, so a tall card on one side leaves no gap on
+ * the other.
+ */
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--card-gap);
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-gap);
+  min-width: 0;
+}
+
+/* Once the plan is over: no next session and no week. */
+.column:empty {
+  display: none;
+}
+
+.column:empty + .column {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 60rem) {
+  @container plan-cards (min-width: 40rem) {
+    .columns {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+    }
+  }
 }
 
 .dim {
@@ -101,8 +135,8 @@
   text-underline-offset: 0.2em;
 }
 
-/* An older version is on screen while a proposal waits: a slim card above
-   the header, a dim `Proposed` tag before the link to the proposal. Ink
+/* An older version is on screen while a proposal waits: a slim card under
+   the goal line, a dim `Proposed` tag before the link to the proposal. Ink
    only, since the page's one saturated colour per workout kind is never a
    notice's. */
 .pendingNotice {
@@ -118,8 +152,6 @@
   color: var(--ink-dim);
   font-size: var(--text-label);
   font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 /*
@@ -166,25 +198,65 @@
     break-inside: avoid;
   }
 
-  /* Every tab prints, one after the next in the bar's order, so the PDFs
-     hold what they held before the page had tabs: the screen's tab is
-     only where the reader was. */
+  /* The pair stacks, as every other card on paper: a chart measured at the
+     screen's width only shrinks. */
+  .pair {
+    display: block;
+  }
+
+  /* Every tab prints, one after the next in the bar's order, so a PDF
+     holds the cards of all of them: the screen's tab is only where the
+     reader was. */
   .panel[hidden] {
     display: flex;
   }
 
-  /* The week PDF is the header and the next week's sessions, both on
-     Summary: every other part of the page is left off the paper
-     (`printPlan`'s `week` mode). */
+  /* The week PDF is the goal line, Summary's column on how the plan stands
+     and the next week's sessions: every other part of the page is left off
+     the paper (`printPlan`'s `week` mode). */
   :global(:root[data-plan-print='week']) .plan > :not([data-plan-week], .panel),
   :global(:root[data-plan-print='week']) .panel > :not([data-plan-week]),
+  :global(:root[data-plan-print='week']) .columns > :not([data-plan-week]),
+  /* The runs to rate, under the two cards when printed from a desktop. */
+  :global(:root[data-plan-print='week']) .column > :nth-child(n + 3),
   :global(:root[data-plan-print='week']) .panel:not([data-plan-panel='summary']) {
     display: none;
   }
 
-  /* So is the shell's store caption under the page, which says nothing
-     about the week and on the e2e plan spilled onto a third, blank page. */
-  :global(:root[data-plan-print='week'] footer) {
+  /* Its two cards side by side, which keeps the week to two pages. */
+  :global(:root[data-plan-print='week']) .column {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+  }
+}
+
+/* The planning chat's button, at the goal line's far end. */
+.chatButton {
+  flex: none;
+  min-height: 2.75rem;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--raised);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.chatButton[aria-expanded='true'] {
+  background: none;
+  color: var(--ink);
+}
+
+.chatButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media print {
+  .chatButton {
     display: none;
   }
 }

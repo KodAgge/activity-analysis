@@ -1,19 +1,19 @@
-import type { MapFlavour } from './basemapStyle'
+import type { BasemapFlavour } from './basemapStyle'
 
 /**
- * The activity cards' basemap images, rendered one at a time by a single
+ * The activity rows' basemap images, rendered one at a time by a single
  * shared map and cached for the page's life.
  *
- * A card's map is a picture, not a map: one MapLibre instance per card
- * would be a WebGL context per card, which a browser caps at about sixteen
+ * A row's map is a picture, not a map: one MapLibre instance per row
+ * would be a WebGL context per row, which a browser caps at about sixteen
  * and a phone runs out of memory well before. So one hidden,
  * non-interactive map (`mapThumbRenderer.ts`, a lazy chunk with MapLibre in
- * it) is moved to each card's frame in turn, and what it drew is kept as an
+ * it) is moved to each row's frame in turn, and what it drew is kept as an
  * image. This module is the queue in front of it, and holds no MapLibre:
- * a page whose cards need no map never downloads the chunk.
+ * a page whose rows need no map never downloads the chunk.
  *
  * **Newest request first.** A reader flicking down a long list requests a
- * card's map as it nears the screen and cancels it as it leaves; the cards
+ * row's map as it nears the screen and cancels it as it leaves; the rows
  * left on screen are the ones requested last, so they are drawn first and
  * the ones scrolled past are dropped before they cost anything.
  */
@@ -23,7 +23,7 @@ export interface ThumbJob {
   key: string
   areaId: string
   attribution: string
-  flavour: MapFlavour
+  flavour: BasemapFlavour
   centerLon: number
   centerLat: number
   zoom: number
@@ -63,7 +63,7 @@ export function thumbKey(job: Omit<ThumbJob, 'key'> & { activityId: string }): s
 
 /**
  * Images kept before the least recently shown is let go. Four pages of
- * cards, so paging back and forth redraws nothing, at a few tens of
+ * rows, so paging back and forth redraws nothing, at a few tens of
  * kilobytes each.
  */
 export const THUMB_CACHE_SIZE = 200
@@ -88,7 +88,7 @@ export class ThumbQueue {
 
   /**
    * A drawn image's URL, or `null` once drawing it has failed, or
-   * `undefined` when it has not been drawn: for a card to start from
+   * `undefined` when it has not been drawn: for a row to start from
    * without a flash of the trace alone on a page it has already seen.
    */
   peek(key: string): string | null | undefined {
@@ -175,7 +175,7 @@ export class ThumbQueue {
     }
   }
 
-  /** No map can be drawn on this page: every waiting card keeps its trace. */
+  /** No map can be drawn on this page: every waiting row keeps its trace. */
   private giveUp(): void {
     this.unavailable = true
     const waiting = [...this.pending.values()]

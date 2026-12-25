@@ -2,8 +2,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type uPlot from 'uplot'
 import { Absent } from '../components/Absent'
 import { NO_VALUE, calendarDayLabel } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 import { cssPixelRatio, scaleDash } from './canvasPixels'
-import { cssVar } from './cssVar'
 import {
   alignSeries,
   axisRange,
@@ -12,14 +12,19 @@ import {
   dateAxisSplits,
   type AxisScale,
   dateTickLabels,
+  firstDateLabelPlacement,
   indicesWithin,
   paddedDayRange,
   readoutIndex,
   seriesExtent,
   type TrendSeries,
 } from './trendChartMath'
+import { PlotLoading } from './PlotLoading'
+import { TrendLegend } from './TrendLegend'
+import { BAND_TINT_ALPHA, LINE_WIDTH_PX, envelopePairs, seriesColorVar, type Envelope } from './trendSeriesStyle'
 import { UPlot } from './UPlot'
 import { clampReadoutLeft } from './volumeBarsMath'
+import { useCssVar } from '../theme/useTheme'
 import styles from './TrendChart.module.css'
 
 export type { TrendPointDatum, TrendSeries } from './trendChartMath'
@@ -52,13 +57,22 @@ export interface TrendChartProps {
   /** Names the chart for assistive technology and for a test to find it by. */
   ariaLabel: string
   /**
-   * How much vertical room the panel gets. `tall` is for a chart whose
-   * series sit far apart on the y axis and would otherwise read as one
-   * band: the VO2max panel draws two smoothed series, one about 60% above
-   * the other on the real store of 2026-10-16, with raw points beneath them. Anything here must keep `CHART_HEIGHT_PX`
-   * and `TrendChart.module.css` in step - see the module doc.
+   * How much vertical room the panel gets, as one of `chartHeights`' four:
+   * `tall`, the default; `normal`; `tall-on-desktop`, which is `normal` on a
+   * phone, for a chart that stands beside a tall one on a desktop and under
+   * it on a phone; or `hero-on-desktop`, which is `tall` on a phone, for one
+   * beside a long table. `TrendChart.module.css` sets each, and the canvas
+   * is built at the box's own height.
    */
-  height?: 'standard' | 'tall'
+  height?: 'normal' | 'tall' | 'tall-on-desktop' | 'hero-on-desktop'
+  /** False where the caller draws the key itself, one `TrendLegend` over two charts of the same series. */
+  legend?: boolean
+  /**
+   * What the chart is waiting for, while its request is on its way: the key
+   * and an empty panel are then drawn at the height the chart will have,
+   * under this line, so nothing below them moves when the answer arrives.
+   */
+  loading?: string
   /**
    * A horizontal rule at one y value, with words for what it means.
    *
@@ -75,121 +89,6 @@ export interface TrendChartProps {
    * minutes rather than on 200 s steps. Hoist it, for `formatTick`'s reason.
    */
   yScale?: (dataMin: number, dataMax: number) => AxisScale
-}
-
-/** One envelope: its two edges as uPlot's one-based series indices, and its name and tint if it has one. */
-interface Envelope {
-  hi: number
-  lo: number
-  band: TrendSeries['band']
-}
-
-/**
- * The envelopes `series` marks, pairing its edges in order: the first two
- * bound one, the next two another. The first of a pair is its low edge,
- * which carries its `band`. Empty for an odd count of edges, where a pair
- * would be guessed.
- */
-function envelopePairs(series: TrendSeries[]): Envelope[] {
-  const edges = series.flatMap((s, i) => (s.edge === true ? [i] : []))
-  if (edges.length % 2 !== 0) return []
-  const pairs: Envelope[] = []
-  for (let k = 0; k + 1 < edges.length; k += 2) {
-    const low = edges[k] ?? 0
-    const high = edges[k + 1] ?? 0
-    pairs.push({ hi: high + 1, lo: low + 1, band: series[low]?.band })
-  }
-  return pairs
-}
-
-/** A named band's fill: a light tint of its colour, so the lines over it stay the marks read. */
-const BAND_TINT_ALPHA = 0.16
-
-/**
- * The panel's height in CSS pixels per size, and the class that imposes the
- * same height on the box around it.
- *
- * These two must agree. The container's height is imposed from outside and
- * never content-sized, for the reason `UPlot.tsx` documents: uPlot renders
- * its legend as a sibling of the plot inside the observed box, so a
- * content-sized container grows one legend-height per resize observation,
- * without bound. A `tall` option that changed only `options.height` would
- * leave the canvas overflowing a 14rem box.
- */
-const CHART_HEIGHT_PX: Record<NonNullable<TrendChartProps['height']>, number> = {
-  standard: 224,
-  tall: 336,
-}
-
-/**
- * The room a second band costs, in CSS pixels, **added** to whatever height
- * the caller asked for rather than taken out of it.
- *
- * Added, because the subject was sized for its own height and a strip carved
- * out of that shrinks the thing the chart is named after. Mirrors
- * `--chart-trend-strip` in `theme/tokens.css`, which is what sizes the box
- * around the canvas; the two must move together for the reason the comment
- * above gives.
- */
-const STRIP_EXTRA_PX = 104
-
-/**
- * One width for every line, in CSS pixels. Colour is what separates series,
- * not weight: the three reference paces are ordinal and take the sequential
- * ramp in `theme/tokens.css`, and a second encoding of the same ordering in
- * line weight only made the thin one look unimportant rather than slow.
- *
- * **1.8 again.** It was cut to 1.2 to buy clear air between three lines
- * close together, and the envelope removed the problem that
- * measurement was solving: there is one line per pace chart now, so the
- * stroke can go back to the weight that reads. The measurement that took it
- * to 1.2 is kept below, because it is the reason the *three-line* encoding
- * could never have been made to work by stroke alone, and that is the
- * finding rather than the number.
- *
- * **Why three stroked lines could not work at any width.** Adjacent
- * reference-pace lines sat about a 67th of the raw scatter's whole spread
- * apart when measured on 2026-09-15 (a 54th on the store of 2026-10-16), and the heart
- * rate chart's y scale has to cover that spread because every mark must sit
- * inside a labelled band - so at 412px the plot put two neighbouring lines
- * 7.8 device px apart, centre to centre. At 1.8 CSS px each line was 5.4 device px wide and ate
- * nearly all of that: measured on the rendered canvas, only 22.1% of the
- * plot's columns showed three separate bands and 56.4% showed one fused
- * one, which a blind critic read as "a single braided smear".
- *
- * Width was the strongest lever the three-line encoding had, and it still
- * fell short. Measured, three separate bands against one fused band, on the
- * heart rate plot:
- *
- * ```
- *   14rem 1.8px  22.1% / 56.4%      18rem 1.8px  27.0% / 51.1%
- *   14rem 1.5px  30.5% / 48.7%      22rem 1.8px  31.1% / 47.8%
- *   14rem 1.2px  39.9% / 36.8%
- *   14rem 1.0px  46.2% / 30.9%
- * ```
- *
- * Eight extra rem of plot height bought less than six tenths of a
- * millimetre off the stroke did, and cost it on every chart on the scroll.
- * 1.0 was the floor and was refused: it is `RULE_WIDTH_PX` exactly, and a
- * data line may not be drawn at the weight of the grid it is read against.
- * So the best any stroke could do was 1.2, where more of the plot still
- * showed two or fewer bands than showed three - the encoding was the fault,
- * which is what the envelope replaced.
- *
- * This is not the old per-series weighting coming back. Every line still
- * shares one width, which is what `TrendChart.test.tsx` and
- * `tests/phase4.spec.ts` both pin, and colour still carries the ordering.
- */
-const LINE_WIDTH_PX = 1.8
-
-/**
- * Which custom property a series is drawn in: its own `colorVar` if it names
- * one, otherwise its palette slot in the categorical set's fixed order.
- * Shared by the canvas and the HTML legend so the swatch cannot drift from
- * the line it stands for.
- */
-function seriesColorVar(s: TrendSeries, index: number): string {
-  return s.colorVar ?? `--series-${String(s.paletteSlot ?? index + 1)}`
 }
 
 /**
@@ -264,8 +163,41 @@ const Y_AXIS_SIZE_PX = 56
 /** Room for one line of date labels under the plot. */
 const X_AXIS_SIZE_PX = 22
 
+/** The space between the plot's bottom and a date label, in CSS pixels. */
+const X_LABEL_GAP_PX = 6
+
+/**
+ * The date labels and where the first one goes; see
+ * `firstDateLabelPlacement`. Measured on the chart's own canvas in the
+ * axis's font, so the placement is of the label as drawn.
+ */
+function dateLabels(u: uPlot, splits: number[]) {
+  const labels = dateTickLabels(splits)
+  const ratio = cssPixelRatio()
+  const ctx = u.ctx
+  ctx.save()
+  ctx.font = `${String(Math.round(AXIS_FONT_PX * ratio))}px ${AXIS_FONT_FAMILY}`
+  const first = firstDateLabelPlacement(
+    splits.slice(0, 2).map((day) => u.valToPos(day, 'x')),
+    labels.slice(0, 2).map((label) => ctx.measureText(label).width / ratio),
+  )
+  ctx.restore()
+  return { labels, first }
+}
+
+/** The date ticks for the plot as it stands. */
+function dateSplits(u: uPlot, min: number, max: number): number[] {
+  // In CSS pixels: `bbox` is canvas pixels, see StreamPanel.tsx.
+  return dateAxisSplits(min, max, u.bbox.width / cssPixelRatio())
+}
+
 /** Grid rules are 1 CSS px, which is what uPlot draws its own at. */
 const RULE_WIDTH_PX = 1
+
+/** The y scale's bounds: the subject's ladder, over the plot or over its own band of it. */
+function subjectRange(bands: { split: boolean; subject: AxisScale }): [number, number] {
+  return bands.split ? bandRange(bands.subject, SUBJECT_BAND.from, SUBJECT_BAND.to) : axisRange(bands.subject)
+}
 
 /**
  * uPlot's `points.filter` for a line: the index of its value when it has
@@ -472,8 +404,8 @@ interface HoverState {
  *
  * The axes are registered the way `VolumeBars` registers its own, so the
  * two screens' charts are one chart language: the plot's left edge is the
- * page gutter, the ladder sits outside the plot on the right with its own
- * right edge on the page's right gutter, the only rules drawn are the
+ * card's text edge, the ladder sits outside the plot on the right with its own
+ * right edge on the card's right text edge, the only rules drawn are the
  * horizontal ones, and there is no axis title anywhere - the unit rides on
  * every rung instead.
  *
@@ -492,7 +424,9 @@ export function TrendChart({
   invertY = false,
   emptyReason,
   ariaLabel,
-  height = 'standard',
+  height = 'tall',
+  legend = true,
+  loading,
   referenceLine,
   yScale,
 }: TrendChartProps) {
@@ -586,7 +520,8 @@ export function TrendChart({
   const contextScale = bands.context
 
   /** The strip's caption: the name of the series in it, so the two cannot drift. */
-  const stripCaption = bands.split ? series[bands.contextRows[0] ?? -1]?.label : undefined
+  const stripSeries = bands.split ? series[bands.contextRows[0] ?? -1] : undefined
+  const stripCaption = stripSeries?.keyLabel ?? stripSeries?.label
 
   /**
    * Each pair of series that bound an envelope, as uPlot's one-based indices
@@ -596,13 +531,16 @@ export function TrendChart({
    */
   const envelopes = useMemo<Envelope[]>(() => envelopePairs(series), [series])
 
+  const cssVar = useCssVar()
   const options = useMemo<uPlot.Options>(() => {
     const inkDim = cssVar('--ink-dim')
     const grid = cssVar('--chart-rule')
 
     return {
       width: 600,
-      height: CHART_HEIGHT_PX[height] + (bands.split ? STRIP_EXTRA_PX : 0),
+      // Until `UPlot.tsx` measures the box, whose class imposes its height:
+      // see that file on why it is never content-sized.
+      height: CHART_HEIGHT_PX.tall,
       // Each series' cursor dot stays on the hovered instant. uPlot's default
       // moves a dot off an undefined value - an instant the series has no
       // point at, see `alignSeries` - to the series' nearest defined one, at
@@ -611,9 +549,9 @@ export function TrendChart({
       cursor: { dataIdx: (_self, _seriesIdx, closestIdx) => closestIdx },
       // Left and right are zero on purpose, the way `VolumeBars` sets them:
       // the plot's left edge is then the chart element's left edge, which
-      // is the page gutter, which is where the title and every stat above
+      // is the card's text edge, which is where the title and every stat above
       // it start. The y axis takes its room on the *right* instead, so the
-      // one thing inset from the page gutter is the label column. Top is
+      // one thing inset from the card's text edge is the label column. Top is
       // half an axis line so the topmost tick is not sliced by the canvas
       // edge.
       padding: [AXIS_LABEL_HALF_PX, 0, 0, 0],
@@ -634,10 +572,7 @@ export function TrendChart({
         // across the whole height - see `bandRange`.
         y: {
           ...(invertY ? { dir: -1 as const } : {}),
-          range: () =>
-            bands.split
-              ? bandRange(bands.subject, SUBJECT_BAND.from, SUBJECT_BAND.to)
-              : axisRange(bands.subject),
+          range: () => subjectRange(bands),
         },
         ...(contextScale === null
           ? {}
@@ -709,7 +644,7 @@ export function TrendChart({
           stroke: inkDim,
           font: AXIS_FONT,
           size: X_AXIS_SIZE_PX,
-          gap: 6,
+          gap: X_LABEL_GAP_PX,
           // No vertical gridlines, no tick marks and no axis border. The
           // reference draws none of the three - a luminance scan across its
           // whole plot finds three horizontal rules and nothing vertical -
@@ -723,20 +658,23 @@ export function TrendChart({
           grid: { show: false },
           ticks: { show: false },
           border: { show: false },
-          // In CSS pixels: `bbox` is canvas pixels, see StreamPanel.tsx.
-          splits: (u, _axisIdx, scaleMin, scaleMax) =>
-            dateAxisSplits(scaleMin, scaleMax, u.bbox.width / cssPixelRatio()),
-          values: (_u, splits) => dateTickLabels(splits),
+          splits: (u, _axisIdx, scaleMin, scaleMax) => dateSplits(u, scaleMin, scaleMax),
+          // A null is a label uPlot skips: the first, when the `drawAxes`
+          // hook below draws it at the plot's left edge or leaves it out.
+          values: (u, splits) => {
+            const { labels, first } = dateLabels(u, splits)
+            return labels.map((label, i) => (i === 0 && first !== 'centred' ? null : label))
+          },
         },
         {
           // Side 1 is the right-hand edge. The reference puts its ladder
           // outside the plot on the right, where the labels' own right edge
-          // is the page's right gutter - so both page edges are honoured
+          // is the card's right text edge - so both card edges are honoured
           // and neither the plot nor the text is inset from one of them.
           // `align: 2` right-aligns the tick text and `alignTo: 2` measures
           // it from the outer edge of the axis column rather than from the
           // plot bound, so with a zero gap every label's right edge stacks
-          // on the gutter and the units line up under each other.
+          // on that edge and the units line up under each other.
           side: 1,
           stroke: inkDim,
           font: AXIS_FONT,
@@ -768,10 +706,27 @@ export function TrendChart({
          * in `streamPanelMath.ts`.
          *
          * The numbers are right-aligned on the outer edge of uPlot's own
-         * axis column, which is the page's right gutter, so the strip's
+         * axis column, which is the card's right text edge, so the strip's
          * ladder and the subject's stack on one edge rather than two.
          */
         drawAxes: [
+          // The first date label, where uPlot's centred one would be cut.
+          (u: uPlot) => {
+            const { min, max } = u.scales.x ?? {}
+            if (min === undefined || max === undefined) return
+            const { labels, first } = dateLabels(u, dateSplits(u, min, max))
+            const label = labels[0]
+            if (first !== 'edge' || label === undefined) return
+            const ratio = cssPixelRatio()
+            const ctx = u.ctx
+            ctx.save()
+            ctx.fillStyle = inkDim
+            ctx.font = `${String(Math.round(AXIS_FONT_PX * ratio))}px ${AXIS_FONT_FAMILY}`
+            ctx.textAlign = 'left'
+            ctx.textBaseline = 'top'
+            ctx.fillText(label, u.bbox.left, u.bbox.top + u.bbox.height + X_LABEL_GAP_PX * ratio)
+            ctx.restore()
+          },
           /*
            * The envelope, drawn by hand.
            *
@@ -809,7 +764,7 @@ export function TrendChart({
                 ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height)
                 ctx.clip()
                 ctx.fillStyle = cssVar(band?.colorVar ?? '--pace-band')
-                ctx.globalAlpha = band === undefined ? 1 : BAND_TINT_ALPHA
+                ctx.globalAlpha = band?.colorVar === undefined ? 1 : BAND_TINT_ALPHA
                 let run: number[] = []
                 const flush = () => {
                   if (run.length > 1) {
@@ -858,7 +813,7 @@ export function TrendChart({
                   ctx.textBaseline = 'middle'
                   ctx.setLineDash([])
                   const right = u.bbox.left + u.bbox.width
-                  // The strip's own name, on the page gutter at the top of
+                  // The strip's own name, on the card's text edge at the top of
                   // its band. Without it the band reads as a second chart
                   // stacked underneath rather than as this one's inputs -
                   // which is exactly how a critic read the first version.
@@ -928,8 +883,7 @@ export function TrendChart({
                   // (`docs/reference/math/efficiency.md`), so a stretch of
                   // history that stays above the line puts it under the
                   // axis labels. An x-zoom into any such stretch does the
-                  // same on any data. Off the box the rule is not drawn; its
-                  // legend entry still says what it would mark.
+                  // same on any data. Off the box the rule is not drawn.
                   if (y < u.bbox.top || y > u.bbox.top + u.bbox.height) return
                   ctx.save()
                   ctx.lineWidth = REFERENCE_LINE_WIDTH_PX * cssPixelRatio()
@@ -961,7 +915,7 @@ export function TrendChart({
                   const xs = u.data[0]
                   if (xs === undefined) return
                   const ctx = u.ctx
-                  const page = cssVar('--page')
+                  const ground = cssVar('--surface', u.root)
                   ctx.save()
                   // Clipped to the plot, the way uPlot clips the series it
                   // draws itself. Without it this hook paints on the whole
@@ -1008,9 +962,9 @@ export function TrendChart({
                      * present immediately above and below. The one mark the
                      * headline stat names had a grey band through it.
                      *
-                     * Filling the disc with the page's own colour first
+                     * Filling the disc with the ground's own colour first
                      * stops the rule at the marker's edge, and the tint
-                     * then reads against the page rather than against
+                     * then reads against the ground rather than against
                      * whatever it happened to cross. Measured after, on
                      * the same crossing - the marker's centre is 8.9
                      * device px from the nearest rule against a 33 px
@@ -1019,7 +973,7 @@ export function TrendChart({
                      * same rule elsewhere.
                      */
                     ctx.globalAlpha = 1
-                    ctx.fillStyle = page
+                    ctx.fillStyle = ground
                     ctx.beginPath()
                     ctx.arc(cx, cy, halo + LATEST_KNOCKOUT_PX * ratio, 0, Math.PI * 2)
                     ctx.fill()
@@ -1058,7 +1012,7 @@ export function TrendChart({
     // `setHover` is a stable `useState` setter; `options` identity is the
     // chart's recreation key (see UPlot.tsx), so only the shape inputs
     // belong here.
-  }, [series, tickFormatter, bands, contextScale, envelopes, stripCaption, height, referenceLine, invertY])
+  }, [cssVar, series, tickFormatter, bands, contextScale, envelopes, stripCaption, referenceLine, invertY])
 
   const hoveredDay = hover === null ? undefined : aligned.x[hover.index]
 
@@ -1071,6 +1025,29 @@ export function TrendChart({
     setReadoutWidthPx((previous) => (previous === width ? previous : width))
   }, [hoveredDay])
 
+  // A reference line outside the y scale is not drawn (see the `draw` hook),
+  // so the key does not name it. A chart given one keeps its key either way,
+  // since its row of height must not depend on the data.
+  const [yMin, yMax] = subjectRange(bands)
+  const drawnReference =
+    referenceLine !== undefined && referenceLine.value >= yMin && referenceLine.value <= yMax
+      ? { referenceLine }
+      : {}
+  const key = legend && (series.length > 1 || referenceLine !== undefined) && (
+    <TrendLegend series={series} ariaLabel={ariaLabel} {...drawnReference} />
+  )
+  const box = [styles.chart, styles[height]].join(' ')
+
+  if (loading !== undefined) {
+    return (
+      <div className={styles.wrap}>
+        {key}
+        <div className={box} data-loading="true">
+          <PlotLoading statuses={[{ text: loading, loading: true }]} />
+        </div>
+      </div>
+    )
+  }
   if (!hasAnyValue) {
     return <Absent reason={emptyReason} />
   }
@@ -1079,72 +1056,12 @@ export function TrendChart({
     <div className={styles.wrap}>
       {/*
        * A key is only drawn when there is something for it to tell apart.
-       * One unannotated series is already named by the section around it -
-       * by its title and by the stat above it - and a legend repeating that
-       * name beside a lone swatch is chrome spending contrast on nothing.
-       * The reference draws no legend anywhere in the six screenshots,
-       * because it never draws more than one series. A reference line is
-       * the other case that needs one: an unexplained rule reads as a
-       * second series drawn flat.
+       * One unannotated series is already named by the card around it, and a
+       * reference line needs one: an unexplained rule reads as a second
+       * series drawn flat.
        */}
-      {(series.length > 1 || referenceLine !== undefined) && (
-      <ul className={styles.legend} aria-label={`${ariaLabel} legend`}>
-        {series.map((s, i) => {
-          const colour = `var(${seriesColorVar(s, i)})`
-          const pair = s.edge === true ? envelopes.find((e) => e.hi === i + 1 || e.lo === i + 1) : undefined
-          const band = pair?.band
-          if (pair !== undefined && band !== undefined) {
-            // A named band is keyed once, where its first edge stands.
-            if (pair.lo !== i + 1) return null
-            return (
-              <li key={band.label} className={styles.legendItem}>
-                <span
-                  aria-hidden="true"
-                  className={styles.swatchBand}
-                  style={{ background: `var(${band.colorVar})`, opacity: BAND_TINT_ALPHA }}
-                />
-                {band.label}
-              </li>
-            )
-          }
-          return (
-            <li key={s.label} className={styles.legendItem}>
-              {s.scatter === true ? (
-                <span aria-hidden="true" className={styles.swatchScatter} style={{ background: colour }} />
-              ) : s.edge === true ? (
-                /* A boundary of the band, so its swatch is the band rather
-                   than a line - the key has to say which mark a reader is
-                   looking for, and this series is not stroked at all. */
-                <span aria-hidden="true" className={styles.swatchBand} />
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className={styles.swatch}
-                  style={{ borderTopColor: colour, borderTopWidth: `${String(LINE_WIDTH_PX)}px` }}
-                />
-              )}
-              {s.label}
-            </li>
-          )
-        })}
-        {referenceLine !== undefined && (
-          // Named in the legend rather than left as a mystery rule. The
-          // swatch is the dim ink and dashed, so it reads as the line it
-          // stands for rather than as a fourth series.
-          <li key={referenceLine.label} className={styles.legendItem}>
-            <span aria-hidden="true" className={styles.swatchReference} />
-            {referenceLine.label}
-          </li>
-        )}
-      </ul>
-      )}
-      <div
-        className={[styles.chart, height === 'tall' ? styles.chartTall : '', bands.split ? styles.chartWithStrip : '']
-          .filter((c) => c !== '')
-          .join(' ')}
-        role="img"
-        aria-label={ariaLabel}
-      >
+      {key}
+      <div className={box} role="img" aria-label={ariaLabel}>
         <UPlot data={data} options={options} />
         {hover !== null && hoveredDay !== undefined && (
           <div
@@ -1166,8 +1083,8 @@ export function TrendChart({
               return (
                 <p key={s.label} className={styles.readoutRow}>
                   <span>{s.label}</span>
-                  <span className="mono">
-                    {at === null || value === null ? NO_VALUE : (aligned.readouts[i]?.[at] ?? formatValue(value))}
+                  <span className="figures">
+                    {at === null || value === null ? NO_VALUE : formatValue(value)}
                   </span>
                 </p>
               )

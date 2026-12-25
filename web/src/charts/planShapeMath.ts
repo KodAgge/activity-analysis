@@ -1,12 +1,12 @@
 import { isoDateOfDay } from '../components/plan/planMath'
-import type { ActivitySummary, PlanVersion, Session, SpeedRange, Week } from '../components/plan/planMath'
+import type { ActivitySummary, PlanVersion, Session, Week } from '../components/plan/planMath'
 import { calendarDayOfDate, localCalendarDay, phaseLabel } from '../format'
 import { stepDistances } from '../components/plan/planDistance'
 import { DEFAULT_EASY_MPS, planEasySpeed } from './sessionProfileMath'
 
 /**
- * The shape of a plan as the Plan view's four overview charts draw it -
- * `PlanPhases`, `PlanIntensity`, `PlanPaces` and `PlanLeadIn` - kept apart
+ * The shape of a plan as `PlanPhases`, `PlanIntensity` and `PlanLeadIn`
+ * draw it, and the goal's pace the Key sessions card states, kept apart
  * from them for the reason `planChartMath.ts` is: pure, testable without
  * rendering, and a file mixing components with plain functions cannot be
  * Fast-Refreshed.
@@ -80,8 +80,8 @@ export interface Mix {
   raceM: number
 }
 
-const QUALITY_KINDS: ReadonlySet<string> = new Set(['intervals', 'tempo', 'threshold'])
-const RACE_KINDS: ReadonlySet<string> = new Set(['time_trial', 'race'])
+export const QUALITY_KINDS: ReadonlySet<string> = new Set(['intervals', 'tempo', 'threshold'])
+export const RACE_KINDS: ReadonlySet<string> = new Set(['time_trial', 'race'])
 const NOT_RUNNING: ReadonlySet<string> = new Set(['rest', 'cross_training'])
 
 /**
@@ -138,79 +138,6 @@ export function weeklyMix(version: PlanVersion): MixWeek[] {
   })
 }
 
-/** One target pace range of a quality, trial or race session's work step. */
-export interface PaceMark {
-  sessionId: string
-  kind: Session['kind']
-  day: number
-  speed: SpeedRange
-  /** The range's faster end, in seconds per kilometre. */
-  fastS: number
-  slowS: number
-  /** Its place among the day's marks, and how many the day has: they stand side by side. */
-  index: number
-  count: number
-}
-
-const SECONDS_PER_KM_AT_1_MPS = 1000
-
-/**
- * Every work step with a speed in the detailed quality, trial and race
- * sessions, in date order, each a range from its slower to its faster
- * pace. An outline week has no sessions, so it gives none.
- */
-export function paceMarks(version: PlanVersion): PaceMark[] {
-  const sessions = byStart(version.weeks)
-    .filter((w) => w.detailed)
-    .flatMap((w) => w.sessions)
-    .filter((s) => QUALITY_KINDS.has(s.kind) || RACE_KINDS.has(s.kind))
-    .map((s, i) => ({ s, i, day: calendarDayOfDate(s.date) }))
-    .sort((a, b) => a.day - b.day || a.i - b.i)
-  const marks: PaceMark[] = []
-  for (const { s, day } of sessions) {
-    for (const step of s.steps) {
-      const speed = step.speed ?? null
-      if (step.role !== 'work' || speed === null) continue
-      marks.push({
-        sessionId: s.id,
-        kind: s.kind,
-        day,
-        speed,
-        fastS: SECONDS_PER_KM_AT_1_MPS / speed.high_mps,
-        slowS: SECONDS_PER_KM_AT_1_MPS / speed.low_mps,
-        index: 0,
-        count: 0,
-      })
-    }
-  }
-  const perDay = new Map<number, number>()
-  for (const m of marks) {
-    m.index = perDay.get(m.day) ?? 0
-    perDay.set(m.day, m.index + 1)
-  }
-  for (const m of marks) m.count = perDay.get(m.day) ?? 1
-  return marks
-}
-
-/**
- * The easy range the plan asks for, in seconds per kilometre: the fastest
- * and the slowest end of every work step with a speed in its `easy`
- * sessions. Only `easy`: a long run's faster finish or a warm-up would
- * stretch the band past what easy means. Null when no easy session says.
- */
-export function easyBand(version: PlanVersion): { fastS: number; slowS: number } | null {
-  const ranges = version.weeks
-    .flatMap((w) => w.sessions)
-    .filter((s) => s.kind === 'easy')
-    .flatMap((s) => s.steps)
-    .flatMap((step) => (step.role === 'work' && step.speed != null ? [step.speed] : []))
-  if (ranges.length === 0) return null
-  return {
-    fastS: Math.min(...ranges.map((r) => SECONDS_PER_KM_AT_1_MPS / r.high_mps)),
-    slowS: Math.max(...ranges.map((r) => SECONDS_PER_KM_AT_1_MPS / r.low_mps)),
-  }
-}
-
 /** The goal's pace in seconds per kilometre: its target time over its distance. */
 export function goalPaceS(goal: { distance_m: number; target_time_s: number }): number {
   return (goal.target_time_s / goal.distance_m) * 1000
@@ -234,11 +161,6 @@ export function barSlots(count: number, left: number, right: number): BarSlot[] 
     const centre = left + slot * (i + 0.5)
     return { centre, x: centre - width / 2, width }
   })
-}
-
-/** The offset of the `index`th of `count` marks `width` wide and `gap` apart, centred on their day. */
-export function sideBySide(count: number, index: number, width: number, gap: number): number {
-  return (index - (count - 1) / 2) * (width + gap)
 }
 
 /** How many weeks before the plan the lead-in chart covers. */

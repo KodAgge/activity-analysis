@@ -88,54 +88,38 @@
 }
 
 /*
- * A genuine, externally-imposed height, not a percentage - see
+ * A genuine, externally-imposed height, not a percentage: see
  * `StreamPanel.module.css`'s `.panel` and `UPlot.tsx`'s module doc for the
- * resize loop this exists to avoid. It is fixed to match `TrendChart`'s own
- * `CHART_HEIGHT_PX`, and the two have to move together.
+ * resize loop this exists to avoid. The canvas is built at the box's own
+ * height, so a height is set here alone.
  *
- * `--chart-trend-height` rather than the Overview's `--chart-height`, and
- * the two differing is the point: see the token's own comment for the ink
- * distribution that sized it. A bar chart's reading is each bar's height, a
- * trend chart's is where the mass of 200 marks sits, and the second needs
- * the pixels the first does not.
- *
- * The plot's left edge is this element's left edge is the page gutter,
+ * The plot's left edge is this element's left edge is the card's text edge,
  * because `TrendChart` gives uPlot zero horizontal padding and puts the
  * ladder on the right. Do not add an inset here.
  */
 .chart {
   position: relative;
   width: 100%;
-  height: var(--chart-trend-height);
 }
 
-/*
- * The taller panel, matching `CHART_HEIGHT_PX.tall` in `TrendChart.tsx`.
- * Half again as tall: the VO2max chart draws two smoothed series far apart,
- * with the raw per-run points beneath them, which at the
- * standard height reads as one band rather than as a trend. Expressed
- * against the standard height rather than as a second literal, so the two
- * cannot be changed apart.
- */
-.chartTall {
-  height: calc(var(--chart-trend-height) * 1.5);
+.normal,
+.tall-on-desktop {
+  height: var(--chart-normal);
 }
 
-/*
- * A chart carrying a second band for its raw inputs, which takes the strip's
- * room *in addition to* the height it was asked for - see `STRIP_EXTRA_PX`
- * in `TrendChart.tsx`, which this has to stay in step with, and
- * `--chart-trend-strip` for why 6.5rem.
- *
- * Both selectors are needed and neither is redundant: a split chart may be
- * asked for either height, and `.chartTall` alone would win on source order.
- */
-.chartWithStrip {
-  height: calc(var(--chart-trend-height) + var(--chart-trend-strip));
+.tall,
+.hero-on-desktop {
+  height: var(--chart-tall);
 }
 
-.chartTall.chartWithStrip {
-  height: calc(var(--chart-trend-height) * 1.5 + var(--chart-trend-strip));
+@media (min-width: 60rem) {
+  .tall-on-desktop {
+    height: var(--chart-tall);
+  }
+
+  .hero-on-desktop {
+    height: var(--chart-hero);
+  }
 }
 
 /*
@@ -169,8 +153,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .readoutNote {
@@ -190,10 +172,10 @@
   line-height: var(--leading-tight);
 }
 
-/* Several rows stacked and read down is a column, which is the one case
-   `theme/global.css`'s `.mono` is still for. The words beside them are
+/* Several rows stacked and read down is a column, which is what
+   `theme/global.css`'s `.figures` is for. The words beside them are
    not. Same rule, same wording, as `VolumeBars.module.css`. */
-.readoutRow :global(.mono) {
+.readoutRow :global(.figures) {
   color: var(--ink);
   font-weight: var(--weight-medium);
 }

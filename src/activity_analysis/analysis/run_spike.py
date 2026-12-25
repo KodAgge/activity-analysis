@@ -7,9 +7,10 @@ days by more than 10%, while week-to-week change in volume showed no
 relationship. This module stores the two quantities that comparison needs,
 per run, and nothing else: the longest run of the 30 days before it and its
 own distance as a ratio of that. **No threshold lives here.** The 10%
-reference line is drawn by the frontend and read by the training plan skill;
-see ``docs/reference/math/single-run-spike.md`` for why, and for the
-measurements behind each rule below.
+reference line is drawn by the frontend, and a training plan's runs are held to
+the same 10% by ``plan/rule_checks.py``; see
+``docs/reference/math/single-run-spike.md`` for why, and for the measurements
+behind each rule below.
 
 Distance is the canonical session total, ``activities.distance_m``, on both
 sides of the ratio and for treadmill runs too: indoors the 1 Hz grid's

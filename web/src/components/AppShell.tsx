@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { describeApiError } from '../api/errors'
 import { queries } from '../api/queries'
-import { NO_VALUE } from '../format'
 import { TabBar } from './TabBar'
 import styles from './AppShell.module.css'
 
@@ -39,18 +38,12 @@ function AlertIcon() {
 
 /**
  * The frame every route renders inside: the tab bar, the content column and
- * the two things the store itself has to be able to say.
+ * the one thing the store itself has to be able to say.
  *
  * The screen's own title is the first thing in the scroll and belongs to the
- * view, not to this component - there is no chrome above it. That leaves the
- * store diagnostics without their old home at the top of the page, and they
- * get two different ones, because they are two different kinds of statement.
+ * view, not to this component - there is no chrome above it.
  *
- * The activity count is ambient: it answers "is this the store I think it
- * is", which is a question asked once on arrival and never again. It sits at
- * the end of the scroll, in caption type, the way a footer does.
- *
- * The staleness warning is not ambient. It says the store was written by an
+ * The staleness warning says the store was written by an
  * older version of the analysis than the server runs, so a metric whose
  * definition just changed is still served as it was. The symptom is a number
  * that does not move, which reads exactly like a bug in whatever metric was
@@ -135,24 +128,24 @@ export function AppShell({ children }: AppShellProps) {
                 <p className={styles.noticeText}>
                   The store was written by a newer version of activity-analysis than the
                   running server. Restart{' '}
-                  <code className="mono">activity-analysis serve</code>, then reload this page
+                  <code>activity-analysis serve</code>, then reload this page
                   to pick it up.
                 </p>
               ) : remedy === 'ingest' ? (
                 <p className={styles.noticeText}>
                   Some activities were read by an older version of ingest, which recompute
                   cannot change. Run{' '}
-                  <code className="mono">activity-analysis ingest --force</code> on each export,
+                  <code>activity-analysis ingest --force</code> on each export,
                   on the single runs the store keeps in{' '}
-                  <code className="mono">data/raw/single_runs</code> and on what pull downloaded
-                  into <code className="mono">data/raw/garmin_api</code>, then reload this page
+                  <code>data/raw/single_runs</code> and on what pull downloaded
+                  into <code>data/raw/garmin_api</code>, then reload this page
                   to pick it up.
                 </p>
               ) : (
                 <p className={styles.noticeText}>
                   The store was written by an older version of the analysis, so a number
                   that looks wrong may just be out of date. Run{' '}
-                  <code className="mono">activity-analysis recompute</code>, then reload this
+                  <code>activity-analysis recompute</code>, then reload this
                   page to pick it up.
                 </p>
               )}
@@ -167,24 +160,6 @@ export function AppShell({ children }: AppShellProps) {
           </div>
         )}
         <div className={styles.content}>{children}</div>
-        {health.data && (
-          <footer className={styles.store}>
-            {/*
-             * `counts` is a plain `dict[str, int]` from the backend, so
-             * `noUncheckedIndexedAccess` types this key as possibly
-             * `undefined` even though the server always populates it. A
-             * missing number is never a zero (see CLAUDE.md and
-             * `format/index.ts`'s own `NO_VALUE`) - an earlier version fell
-             * back to `?? 0`, which would have shown a genuinely empty
-             * store the same way as a type artefact of a key that is, in
-             * practice, always there.
-             */}
-            <span className="mono" role="status">
-              {health.data.counts.activities ?? NO_VALUE} activities
-            </span>{' '}
-            in this store
-          </footer>
-        )}
       </main>
       <TabBar />
     </div>

@@ -9,7 +9,6 @@ export const ATHLETE_COMMAND = 'activity-analysis athlete --sex female|male --bi
 /**
  * What an age grade on this page was read against, or why there is none.
  *
- * Records and Progression both say it, so it is one sentence in one place.
  * The bands' names are said beside it because they are a convention of
  * masters athletics rather than anything the table itself defines, and a
  * reader who meets "local class" without that would take it for a ranking.

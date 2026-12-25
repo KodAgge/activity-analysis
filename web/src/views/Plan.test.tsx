@@ -4,8 +4,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { validatePlanSearch } from '../api/planSearch'
 import type { components } from '../api/schema'
-import { trendsResult } from '../testFixtures'
+import { EMPTY_LOG } from '../planner/chatLog'
+import { PlannerContext } from '../planner/plannerContext'
+import type { Planner } from '../planner/plannerContext'
+import { bareTrendPoint, raceDayFixture, trendsResult } from '../testFixtures'
 import { Plan } from './Plan'
+import { explanationOf, figuresInTheOpen, inTheOpen } from '../testAbout'
 
 type S = components['schemas']
 type PlanSummary = S['PlanSummary']
@@ -26,7 +30,7 @@ vi.mock('../api/client', () => ({ api: { GET: getMock, PUT: putMock } }))
 const GOAL_ID = '5k-2027-03-13'
 
 function session(id: string, date: string, over: Partial<Session> = {}): Session {
-  return { id, date, kind: 'easy', title: 'Easy', description: 'Conversational.', steps: [], ...over }
+  return { id, date, kind: 'easy', title: 'Easy', description: 'Conversational.', rules: [], steps: [], ...over }
 }
 
 function weeks(): S['Week'][] {
@@ -38,6 +42,7 @@ function weeks(): S['Week'][] {
     // Only the outline week states a distance; a detailed week goes as far as its sessions.
     ...(i === 3 ? { planned_distance_m: 30000 } : {}),
     detailed: i !== 3,
+    rules: [],
     sessions:
       i === 3
         ? []
@@ -66,6 +71,7 @@ const INTERVALS: Session = {
   kind: 'intervals',
   title: '6 × 800 m',
   description: 'Warm up with 2 km easy and four strides. Feel: 7-8 out of 10.',
+  rules: [],
   steps: [
     { role: 'warmup', repeat: 1, distance_m: 2500 },
     { role: 'work', repeat: 6, distance_m: 800, speed: { low_mps: 3.8462, high_mps: 3.9216 }, note: '7-8/10' },
@@ -108,12 +114,14 @@ function planVersion(over: {
       estimate_s: over.estimateS === undefined ? 1520 : over.estimateS,
       estimate_reasoning: over.reasoning ?? 'The best-effort prediction improved by 15 s in two weeks.',
       verdict: 'possible',
+      rules: [],
       citations: [
         { label: 'Predictions on 5 February', pointer: '/predictions/items/0' },
         { label: 'Weekly distance, weeks 46 and 47', pointer: '/weeks/0' },
       ],
     },
     weeks: weeks(),
+    rule_exceptions: [],
     changes: over.changes ?? [],
     outcomes: [],
     checkpoints: over.checkpoints ?? [],
@@ -174,14 +182,23 @@ function summary(over: Partial<PlanSummary> = {}): PlanSummary {
   }
 }
 
+/** Version 1's 25:20 estimate and what it could be by the race. */
+const RACE_TIME: S['ExpectedRaceTime'] = {
+  points: [
+    { local_date: '2027-02-06', time_s: 1520, low_s: 1520, high_s: 1520 },
+    { local_date: '2027-03-13', time_s: 1490, low_s: 1460, high_s: 1520 },
+  ],
+  missing: null,
+}
+
 /** A version as a fixture states it: without an expected line unless the test gives one. */
-type EntryFixture = Omit<S['PlanVersionEntry'], 'expected_prediction'> & Partial<Pick<S['PlanVersionEntry'], 'expected_prediction'>>
+type EntryFixture = Pick<S['PlanVersionEntry'], 'number' | 'status' | 'plan'> & Partial<S['PlanVersionEntry']>
 
 function detail(versions: EntryFixture[], over: Partial<PlanDetail> = {}): PlanDetail {
   return {
     goal_id: GOAL_ID,
     status: 'active',
-    versions: versions.map((v) => ({ expected_prediction: [], ...v })),
+    versions: versions.map((v) => ({ expected_prediction: [], expected_race_time: RACE_TIME, ...v })),
     ...over,
   }
 }
@@ -197,7 +214,10 @@ function runLoad(id: string, date: string, trimp: number | null): S['RunLoad'] {
     activity_id: id,
     local_date: date,
     lthr_bpm: 172,
+    sport: 'running',
     trimp,
+    trimp_estimated: 0,
+    hr_left_out_s: null,
     rest_bpm: 50,
     max_bpm: 200,
     rest_from_setting: false,
@@ -221,7 +241,7 @@ const NO_TRENDS = trendsResult([])
  * detail or a 404; `/api/activities` answers the `runs` whose UTC date is
  * in `[from, to)` and whose sport is the one asked for, or any for `all`,
  * as one page, a run with no sport given counting as running; `/api/training-load` answers `loads` and `weeks`,
- * `/api/threshold` `threshold`, `/api/predictions/history` `history` at
+ * `/api/threshold` `threshold`, `/api/ceiling-paces` none, `/api/predictions/history` `history` at
  * whatever distance is asked, `/api/fitness` no VO2max at all, and
  * `/api/trends` `trends`, no fitted run by default, and `/api/efforts`
  * `efforts`, none by default.
@@ -233,6 +253,7 @@ function mockPlans(
   {
     loads = [],
     weeks = [],
+    days = [],
     threshold = THRESHOLD,
     history = [],
     trends = NO_TRENDS,
@@ -240,6 +261,7 @@ function mockPlans(
   }: {
     loads?: S['RunLoad'][]
     weeks?: S['LoadWeek'][]
+    days?: S['LoadDay'][]
     threshold?: S['Threshold']
     history?: S['PredictionHistoryPoint'][]
     trends?: S['Trends']
@@ -249,11 +271,12 @@ function mockPlans(
   getMock.mockImplementation((path: string, init?: MockInit) => {
     const ok = (data: unknown) => Promise.resolve({ data, error: undefined, response: new Response() })
     if (path === '/api/efforts') return ok({ items: efforts })
-    if (path === '/api/training-load') return ok({ days: [], weeks, runs: loads })
+    if (path === '/api/training-load') return ok({ days, weeks, runs: loads })
     if (path === '/api/predictions/history') {
-      return ok({ distance_m: init?.params?.query?.distance_m, points: history })
+      return ok({ distance_m: init?.params?.query?.distance_m, points: history, race_day: raceDayFixture(1530) })
     }
     if (path === '/api/threshold') return ok(threshold)
+    if (path === '/api/ceiling-paces') return ok({ newest_run_date: null, runs: 0, long_runs: 0, items: [] })
     if (path === '/api/fitness') return ok({ items: [], device: [], latest_device_percentiles: null, populations: [] })
     if (path === '/api/trends') return ok(trends)
     if (path === '/api/activities') {
@@ -289,7 +312,28 @@ interface MockInit {
   params?: { path?: { goal_id?: string }; query?: { from?: string; to?: string; sport?: string; distance_m?: number } }
 }
 
-function renderPlan(path: string, today: Date) {
+/** The app's planner, mounted and with a key; `over` changes what a test is about. */
+function plannerStub(over: Partial<Planner> = {}): Planner {
+  return {
+    offer: { mounted: true, status: { available: true, reason: null, model: 'claude-opus-5-5', round_cap: 80 } },
+    offerError: null,
+    open: false,
+    setOpen: vi.fn(),
+    log: EMPTY_LOG,
+    sendError: null,
+    send: vi.fn(),
+    startOver: vi.fn(),
+    decide: vi.fn(),
+    ...over,
+  }
+}
+
+/**
+ * The Plan view at `path`. `planner` stands in for the app's
+ * `PlannerProvider`; without it the view is drawn as the snapshot draws
+ * it, with no chat and no buttons.
+ */
+function renderPlan(path: string, today: Date, planner?: Planner) {
   const rootRoute = createRootRoute()
   const component = () => <Plan today={today} />
   const planRoute = createRoute({
@@ -313,7 +357,9 @@ function renderPlan(path: string, today: Date) {
   })
   const result = render(
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <PlannerContext.Provider value={planner ?? null}>
+        <RouterProvider router={router} />
+      </PlannerContext.Provider>
     </QueryClientProvider>,
   )
   return { ...result, router, queryClient }
@@ -325,14 +371,15 @@ function renderPlan(path: string, today: Date) {
  * `<main>` does not carry.
  */
 async function findHeader(): Promise<HTMLElement> {
-  const title = await screen.findByRole('heading', { level: 1 })
+  // Named: a loading page is titled "Plan".
+  const title = await screen.findByRole('heading', { level: 1, name: /^(?!Plan$)/ })
   const header = title.closest('header')
   if (header === null) throw new Error('the title is not inside a header')
   return header
 }
 
 /**
- * The `<section>` under an `<h2>`. `PlanCard` names no region, so the
+ * The `<section>` under a card's title. `Card` names no region, so the
  * section is found through its own heading.
  */
 /**
@@ -349,23 +396,46 @@ function openTab(name: 'Summary' | 'Progression' | 'Schedule' | 'All plans'): vo
   fireEvent.click(within(tabs).getByRole('link', { name }))
 }
 
-/** The `<h2>` titles of one tab's cards, in order, whether or not the tab is on screen. */
-function tabTitles(container: HTMLElement, tab: string): string[] {
+/** The `<h2>` titles of one tab, or its other `headings`, in order, whether or not the tab is on screen. */
+function tabTitles(container: HTMLElement, tab: string, headings = 'h2'): string[] {
   const panel = container.querySelector(`[data-plan-panel="${tab}"]`)
   if (panel === null) throw new Error(`no ${tab} tab`)
-  return Array.from(panel.querySelectorAll('h2')).map((h) => h.textContent ?? '')
+  return Array.from(panel.querySelectorAll(headings)).map((h) => h.textContent ?? '')
 }
 
+/** A goal's row on the All plans card. */
+async function findGoalRow(title: string): Promise<HTMLElement> {
+  const row = (await screen.findByRole('heading', { level: 3, name: title })).closest('li')
+  if (row === null) throw new Error(`${title} is not a row`)
+  return row
+}
+
+/** The card a title is on: the first heading in it, since a session's own parts carry the same words. */
 async function findSection(title: string): Promise<HTMLElement> {
-  const heading = await screen.findByRole('heading', { level: 2, name: title })
+  const headings = await screen.findAllByRole('heading', { name: title })
+  const heading = headings.find((h) => h.closest('section')?.querySelector('h2, h3') === h) ?? headings[0]
+  if (heading === undefined) throw new Error(`no heading ${title}`)
   const section = heading.closest('section')
   if (section === null) throw new Error(`${title} is not inside a section`)
   return section
 }
 
+/** One of the Training done card's six views, named by what it measures and whether it adds up. */
+async function findTraining(view: string): Promise<HTMLElement> {
+  const card = await findSection('Am I doing the work?')
+  const found = card.querySelector<HTMLElement>(`[data-view="${view}"]`)
+  if (found === null) throw new Error(`no ${view} view`)
+  return found
+}
+
 beforeEach(() => {
   getMock.mockReset()
 })
+
+/** The load at the end of a day, its form five below zero. */
+function loadDay(local_date: string, ctl: number): S['LoadDay'] {
+  return { local_date, trimp: 0, trimp_running: 0, ctl, atl: ctl + 5, form: -5, distance_m: 0, decayed: false }
+}
 
 /** One run's predictions at the goal distance, in the CET of the runs above. */
 function historyPoint(start: string, bestS: number | null, ordinaryS: number | null): S['PredictionHistoryPoint'] {
@@ -398,36 +468,27 @@ function historyRequests(): number[] {
     .map(([, init]) => (init as MockInit).params?.query?.distance_m ?? Number.NaN)
 }
 
-/** Text drawn for the eye only, such as the feasibility scale's step names, which repeat the word. */
-const HIDDEN = '[aria-hidden="true"], [aria-hidden="true"] *'
 describe('Plan', () => {
-  it('the header states the goal, the countdown and Claude\'s estimate', async () => {
-    mockPlans([summary()], [REVISED], [], { history: HISTORY })
+  it('the goal line states the goal and the countdown, over the trend against the plan and Claude\'s estimate', async () => {
+    const expected = [{ local_date: '2027-02-21', time_s: 1540 }]
+    const revised = detail([
+      { number: 1, status: 'accepted', plan: ACCEPTED_V1 },
+      { number: 2, status: 'proposed', plan: PENDING_V2, expected_prediction: expected },
+    ])
+    mockPlans([summary()], [revised], [], { history: HISTORY })
     renderPlan('/plan', new Date(2027, 1, 19))
 
     // The pending version is shown, so the target is its 25:15.
     expect(await screen.findByRole('heading', { level: 1, name: '5 km under 25:15' })).toBeInTheDocument()
-    const header = await findHeader()
-    expect(header).toHaveTextContent('Track')
-    expect(header).toHaveTextContent('13 March')
-    expect(header).toHaveTextContent('22 days to go')
-    // 5000 m in 1515 s is 5:03/km, one of the race's facts beside the date
-    // and the surface; the countdown stands as the race day's value.
-    const facts = within(header).getAllByRole('listitem').map((li) => li.textContent)
-    expect(facts.slice(0, 3)).toEqual(['13 March', 'Track', 'Target pace 5:03/km'])
-    expect(within(header).getByText('Race day').nextSibling).toHaveTextContent('22 days to go')
-    // The newest run's best-efforts time, 1545 s, and Claude's 1520 s. The
-    // version's own snapshot, 1548 s, is not read.
-    await waitFor(() =>
-      expect(within(header).getByText('Predicted today, best efforts').nextSibling).toHaveTextContent('25:45'),
+    expect(await findHeader()).toHaveTextContent('13 March · 22 days to go')
+    const track = await findSection('Am I on track?')
+    // The newest run, on 18 February, is the one the version was written from, so its line starts there.
+    await waitFor(() => expect(figuresInTheOpen(track).flat().join('')).toContain("Trend now25:45Against planOn planplan's trend 25:45Still to gain30 starget 25:15"))
+    expect(track).not.toHaveTextContent('27:20')
+    expect(figuresInTheOpen(track)).toContainEqual(["Claude's estimate", '25:20'])
+    expect(await findSection('The plan')).toHaveTextContent(
+      'Version 2 (proposed), written 18 February from runs through 18 February.',
     )
-    expect(within(header).getByText("Claude's estimate").nextSibling).toHaveTextContent('25:20')
-    expect(header).not.toHaveTextContent('25:48')
-    // The ordinary-run prediction is not the plan's evidence: the header
-    // carries no time of its own for it.
-    expect(header).not.toHaveTextContent(/ordinary/i)
-    expect(header).not.toHaveTextContent('27:20')
-    expect(header).toHaveTextContent('Written by Claude on 18 February from runs through 18 February')
   })
 
   it('a plan with no estimate yet names the time trial that will set it', async () => {
@@ -447,8 +508,8 @@ describe('Plan', () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
     renderPlan('/plan', new Date(2027, 1, 12))
 
-    const header = await findHeader()
-    expect(within(header).getByText("Claude's estimate").nextSibling).toHaveTextContent(
+    const track = await findSection('Am I on track?')
+    expect(within(track).getByText("Claude's estimate").nextSibling).toHaveTextContent(
       'Set by the time trial on 16 February',
     )
   })
@@ -471,11 +532,11 @@ describe('Plan', () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 2, status: 'accepted', plan }])])
     renderPlan('/plan', new Date(2027, 2, 9))
 
-    const header = await findHeader()
-    expect(within(header).getByText("Claude's estimate").nextSibling).toHaveTextContent('Set by the race on 13 March')
+    const track = await findSection('Am I on track?')
+    expect(within(track).getByText("Claude's estimate").nextSibling).toHaveTextContent('Set by the race on 13 March')
   })
 
-  it('a plan with a checkpoint lists it on the Schedule tab, after the target paces', async () => {
+  it('a plan with a checkpoint lists it among the key sessions, before the race', async () => {
     const trial = planVersion({
       number: 1,
       checkpoints: [{ session_id: 'w2-easy', description: '3 km time trial', target_time_s: 690 }],
@@ -488,16 +549,18 @@ describe('Plan', () => {
       })),
     }
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
-    const { container } = renderPlan('/plan?tab=schedule', new Date(2027, 1, 12))
+    renderPlan('/plan?tab=schedule', new Date(2027, 1, 12))
 
-    const card = await findSection('Checkpoints')
-    const titles = tabTitles(container, 'schedule')
-    expect(titles.indexOf('Checkpoints')).toBe(titles.indexOf('Target paces') + 1)
-    expect(within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent)).toEqual([
-      expect.stringContaining('Time trial'),
-      expect.stringContaining('Race, 5 km'),
-    ])
-    expect(within(card).getByText('In 4 days')).toBeInTheDocument()
+    const card = await findSection('Key sessions')
+    // The goal's pace, 25:00 over 5 km, which the paces are read against.
+    expect(card).toHaveTextContent('Target pace 5:00/km')
+    await waitFor(() =>
+      expect(within(card).getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent)).toEqual([
+        '6 × 800 m11 Feb, no run yet',
+        'Time trial16 Feb, in 4 days',
+        'Race13 Mar, in 29 days',
+      ]),
+    )
   })
 
   it('a plan with no estimate and no time trial says there is no estimate yet', async () => {
@@ -505,8 +568,8 @@ describe('Plan', () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
     renderPlan('/plan', new Date(2027, 1, 12))
 
-    const header = await findHeader()
-    expect(within(header).getByText("Claude's estimate").nextSibling).toHaveTextContent('No estimate yet')
+    const track = await findSection('Am I on track?')
+    expect(within(track).getByText("Claude's estimate").nextSibling).toHaveTextContent('No estimate yet')
   })
 
   it('the header says the race has passed instead of counting below zero', async () => {
@@ -517,6 +580,38 @@ describe('Plan', () => {
     expect(header).toHaveTextContent('Race day has passed. Record the result with /training-plan in Claude Code.')
     expect(header).not.toHaveTextContent(/-\d+ days?/)
     expect(header).not.toHaveTextContent('to go')
+  })
+
+  it.each([
+    {
+      server: 'a server that runs the planner',
+      planner: plannerStub(),
+      header: 'Race day has passed. Record the result in Plan with Claude.',
+      about: 'revising the plan in Plan with Claude records it.',
+    },
+    {
+      server: 'a plain serve',
+      planner: plannerStub({ offer: { mounted: false, status: null } }),
+      header: 'Race day has passed. Record the result with /training-plan in Claude Code.',
+      about: 'revising the plan with /training-plan records it.',
+    },
+    {
+      server: 'the snapshot, which has no server',
+      planner: undefined,
+      header: 'Race day has passed. Record the result with /training-plan in Claude Code.',
+      about: 'revising the plan with /training-plan records it.',
+    },
+  ])('under $server, names where a result is recorded', async ({ planner, header, about }) => {
+    const plan = planVersion({
+      number: 1,
+      checkpoints: [{ session_id: 'w2-easy', description: '3 km time trial', target_time_s: 690 }],
+    })
+    mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
+    renderPlan('/plan', new Date(2027, 2, 14), planner)
+
+    expect(await findHeader()).toHaveTextContent(header)
+    openTab('Schedule')
+    expect(await findSection('Key sessions')).toHaveTextContent(about)
   })
 
   it('a closed goal shows its result instead of asking for it', async () => {
@@ -541,21 +636,38 @@ describe('Plan', () => {
 
     const header = await findHeader()
     expect(header).toHaveTextContent('Result 24:50 · Achieved')
-    expect(header).toHaveTextContent('Even splits all the way.')
+    expect(await findSection('Was I on track?')).toHaveTextContent('Even splits all the way.')
     expect(header).not.toHaveTextContent('Race day has passed')
     expect(header).not.toHaveTextContent('/training-plan')
   })
 
-  it('a missed result says so', async () => {
+  const EXPECTED = [{ local_date: '2027-02-21', time_s: 1540 }]
+
+  /** Summary's card and the trajectory both compare with the plan, and neither says there is time to gain. */
+  async function expectNothingToGain() {
+    const track = await findSection('Was I on track?')
+    await waitFor(() => expect(track).toHaveTextContent(/Trend now25:45Against plan.*plan's trend/))
+    expect(within(track).queryByText('Still to gain')).toBeNull()
+    expect(track).not.toHaveTextContent('You can be ahead of plan')
+    openTab('Progression')
+    const faster = await findSection('Am I getting faster?')
+    expect(within(faster).getByText('Against plan')).toBeInTheDocument()
+    expect(within(faster).queryByText('Still to gain')).toBeNull()
+  }
+
+  it('a missed result recorded on race day says so, with nothing left to gain', async () => {
     const closing: PlanVersion = { ...ACCEPTED_V1, result: { time_s: 1560, achieved: false, note: '' } }
     mockPlans(
       [summary({ status: 'closed', pending_version: null })],
-      [detail([{ number: 1, status: 'accepted', plan: closing }], { status: 'closed' })],
+      [detail([{ number: 1, status: 'accepted', plan: closing, expected_prediction: EXPECTED }], { status: 'closed' })],
+      [],
+      { history: HISTORY },
     )
-    renderPlan('/plan', new Date(2027, 2, 14))
+    renderPlan('/plan', new Date(2027, 2, 13))
 
     const header = await findHeader()
     expect(header).toHaveTextContent('Result 26:00 · Missed')
+    await expectNothingToGain()
   })
 
   it('an archived goal says so in place of the countdown, and asks for no result', async () => {
@@ -564,41 +676,42 @@ describe('Plan', () => {
     renderPlan('/plan', new Date(2027, 2, 14))
 
     const header = await findHeader()
-    const facts = within(header).getAllByRole('listitem').map((li) => li.textContent)
-    expect(facts.slice(0, 3)).toEqual(['13 March', 'Track', 'Target pace 5:00/km'])
-    expect(within(header).getByText('Goal').nextSibling).toHaveTextContent('Archived')
+    expect(header).toHaveTextContent('13 March · Archived')
     expect(header).not.toHaveTextContent('Race day has passed')
     expect(header).not.toHaveTextContent('to go')
   })
 
-  it('an archived goal counts no days down before its race either', async () => {
-    const archived = detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }], { status: 'archived' })
-    mockPlans([summary({ status: 'archived', pending_version: null })], [archived])
+  it('an archived goal counts no days down and has nothing left to gain before its race either', async () => {
+    const archived = detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1, expected_prediction: EXPECTED }], { status: 'archived' })
+    mockPlans([summary({ status: 'archived', pending_version: null })], [archived], [], { history: HISTORY })
     renderPlan('/plan', new Date(2027, 1, 19))
 
     const header = await findHeader()
-    expect(header).toHaveTextContent('13 March')
-    expect(within(header).getByText('Goal').nextSibling).toHaveTextContent('Archived')
+    expect(header).toHaveTextContent('13 March · Archived')
     expect(header).not.toHaveTextContent('to go')
+    await expectNothingToGain()
   })
 
   it('the provenance line flags data older than a week', async () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }])])
     renderPlan('/plan', new Date(2027, 1, 19))
 
-    const header = await findHeader()
-    expect(header).toHaveTextContent(
-      'Written by Claude on 6 February from runs through 5 February, 14 days before today',
-    )
+    const plan = await findSection('The plan')
+    // A warning, so it is in the open and behind no mark.
+    expect(within(plan).queryByRole('button', { name: 'Which version this is' })).toBeNull()
+    expect(plan).toHaveTextContent('Version 1, written 6 February from runs through 5 February, 14 days before today.')
+    expect(within(plan).getByText(', 14 days before today').tagName).toBe('STRONG')
   })
 
-  it('the provenance line says nothing of age for data within a week', async () => {
+  it('the version is behind the mark by the title, saying nothing of age, for data within a week', async () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }])])
     renderPlan('/plan', new Date(2027, 1, 12))
 
-    const header = await findHeader()
-    expect(header).toHaveTextContent('from runs through 5 February')
-    expect(header).not.toHaveTextContent('before today')
+    const plan = await findSection('The plan')
+    expect(explanationOf('Which version this is', plan).textContent).toBe(
+      'Version 1, written 6 February from runs through 5 February.',
+    )
+    expect(within(plan).getByRole('link', { name: 'How your plan is made' })).toBeVisible()
   })
 
   it('a pending proposal lists its changes with the goal change first', async () => {
@@ -630,6 +743,66 @@ describe('Plan', () => {
     expect(panel).not.toHaveTextContent('archives')
   })
 
+  it('with the planner, a proposal is decided by its buttons and the chat opens from the top', async () => {
+    mockPlans([summary()], [REVISED])
+    const decide = vi.fn(() => Promise.reject(new Error('nothing pending for 5k-2027-03-13')))
+    const setOpen = vi.fn()
+    const planner = plannerStub({ setOpen, decide })
+    renderPlan('/plan', new Date(2027, 1, 19), planner)
+
+    const panel = await findSection('Proposed: version 2')
+    expect(panel).not.toHaveTextContent('uv run activity-analysis plan accept')
+    expect(explanationOf('How accepting works', panel)).toHaveTextContent('Nothing else accepts a version')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Accept' }))
+    expect(decide).toHaveBeenCalledWith(GOAL_ID, 'accept', 2)
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('nothing pending for 5k-2027-03-13')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plan with Claude' }))
+    expect(setOpen).toHaveBeenCalledWith(true)
+  })
+
+  it('keeps the way into the chat and the decision over the tabs, on every tab', async () => {
+    mockPlans([summary()], [REVISED])
+    const planner = plannerStub()
+    const { router } = renderPlan(`/plan/${GOAL_ID}`, new Date(2027, 1, 19), planner)
+    await findSection('Proposed: version 2')
+    const tabs = screen.getByRole('navigation', { name: 'Plan pages' })
+    for (const [label, tab] of [
+      ['Progression', 'progression'],
+      ['Schedule', 'schedule'],
+      ['All plans', 'plans'],
+      ['Summary', undefined],
+    ] as const) {
+      openTab(label)
+      await waitFor(() => expect(router.state.location.search).toEqual(tab === undefined ? {} : { tab }))
+      for (const name of ['Plan with Claude', 'Accept', 'Reject']) {
+        // By role, so a button inside a tab that is not on screen would not be found.
+        const button = screen.getByRole('button', { name })
+        expect(button.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      }
+    }
+  })
+
+  it('keeps the chat open, with a half-written reply, from one tab to the next', async () => {
+    mockPlans([summary()], [REVISED])
+    const planner = plannerStub({ open: true })
+    renderPlan(`/plan/${GOAL_ID}`, new Date(2027, 1, 19), planner)
+    await findSection('Proposed: version 2')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your message' }), { target: { value: 'My left calf' } })
+    openTab('Schedule')
+    expect(await findSection('Calendar')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Your message' })).toHaveValue('My left calf')
+  })
+
+  it('without the planner mounted, the proposal still names the command', async () => {
+    mockPlans([summary()], [REVISED])
+    const planner = plannerStub({ offer: { mounted: false, status: null } })
+    renderPlan('/plan', new Date(2027, 1, 19), planner)
+    const panel = await findSection('Proposed: version 2')
+    expect(panel).toHaveTextContent('uv run activity-analysis plan accept')
+    expect(within(panel).queryByRole('button', { name: 'Accept' })).toBeNull()
+  })
+
   it('a new goal\'s proposal says accepting archives the active goal', async () => {
     const newGoal = '10k-2028-04-08'
     const proposed = planVersion({ number: 1, goalId: newGoal, distanceM: 10000, targetS: 2700, raceDate: '2028-04-08' })
@@ -652,7 +825,7 @@ describe('Plan', () => {
     expect(await findHeader()).toHaveTextContent('8 April 2028')
     // The active goal is on the All plans tab, one link away.
     openTab('All plans')
-    const active = await findSection('5 km under 25:00')
+    const active = await findGoalRow('5 km under 25:00')
     expect(await within(active).findByRole('link')).toHaveAttribute('href', `/plan/${GOAL_ID}?version=1`)
   })
 
@@ -673,15 +846,15 @@ describe('Plan', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: '5 km under 25:00' })).toBeInTheDocument()
     openTab('All plans')
-    const proposal = await findSection('10 km under 45:00')
-    expect(proposal).toHaveTextContent('Race on 8 April 2028 · Proposed')
+    const proposal = await findGoalRow('10 km under 45:00')
+    expect(proposal).toHaveTextContent('ProposedRace on 8 April 2028')
     expect(await within(proposal).findByRole('link', { name: /Version 1/ })).toHaveAttribute(
       'href',
       `/plan/${newGoal}?version=1`,
     )
   })
 
-  it("another goal's card is titled as its header is, to the tenth of a kilometre, and says why its versions are missing", async () => {
+  it("another goal's row is titled as its page is, to the tenth of a kilometre, and says why its versions are missing", async () => {
     const archived = '1500m-2026-09-12'
     mockPlans(
       [
@@ -699,9 +872,9 @@ describe('Plan', () => {
     )
     renderPlan('/plan?tab=plans', new Date(2027, 1, 19))
 
-    const card = await findSection('1.5 km under 4:30')
-    expect(card).toHaveTextContent('Race on 12 September 2026 · Archived')
-    // The mock has no versions for it: the card states the server's reason.
+    const card = await findGoalRow('1.5 km under 4:30')
+    expect(card).toHaveTextContent('ArchivedRace on 12 September 2026')
+    // The mock has no versions for it: the row states the server's reason.
     expect(await within(card).findByRole('alert')).toHaveTextContent(
       'The versions of this plan could not be loaded: no plan named that.',
     )
@@ -724,7 +897,7 @@ describe('Plan', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: '5 km under 25:00' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 2, name: /Proposed/ })).toBeNull()
-    expect(await findHeader()).toHaveTextContent('Version 1 · Accepted.')
+    expect(await findSection('The plan')).toHaveTextContent('Version 1, written')
   })
 
   it('?version=N points at a pending proposal the page is not showing', async () => {
@@ -752,13 +925,13 @@ describe('Plan', () => {
       distance_m: 7100,
     } as S['ActivitySummary']
     mockPlans([summary()], [REVISED], [ran])
-    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=schedule&week=2027-02-08', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
     // Filed under Tuesday 9 February, whose session it does, so it is drawn
     // inside that session's block rather than as a chip under it.
-    const session = await within(calendar).findByRole('button', { name: /^Tuesday 9 February.*Run 7\.1 km/ })
-    expect(session).toHaveTextContent('Done')
+    const session = await within(calendar).findByRole('button', { name: /^Tuesday 9 February.*Done.*Run 7\.1 km/ })
+    expect(session).toBeInTheDocument()
     const requested = getMock.mock.calls
       .filter((c) => c[0] === '/api/activities')
       .map((c) => (c[1] as { params: { query: unknown } }).params.query)
@@ -783,7 +956,7 @@ describe('Plan', () => {
     renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
-    expect(within(calendar).getByRole('status')).toHaveTextContent('Loading the runs done on these days.')
+    expect(within(calendar).getByRole('status')).toHaveTextContent('Loading the runs')
     // The plan's own sessions are drawn meanwhile.
     expect(calendar).toHaveTextContent('13 km easy')
   })
@@ -797,7 +970,7 @@ describe('Plan', () => {
     )
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const volume = await findSection('Weekly distance')
+    const volume = await findTraining('distance-week')
     expect(within(volume).getByRole('status')).toHaveTextContent('Loading the runs done on these days.')
     expect(volume.querySelectorAll('[data-bar="planned"]')).toHaveLength(5)
     expect(volume.querySelectorAll('[data-bar="run"]')).toHaveLength(0)
@@ -813,7 +986,7 @@ describe('Plan', () => {
     mockPlans([summary()], [REVISED], runs)
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const volume = await findSection('Weekly distance')
+    const volume = await findTraining('distance-week')
     // Week 1 plans the intervals, 2.5 km, 6 × 800 m and five 90 s recoveries at
     // 2.295 m/s, 8.33 km, and the long run, 13 km and 80 s of pickups at 2.7 m/s,
     // 13.22 km; week 2 the long run alone, since its easy run states no distance.
@@ -842,7 +1015,7 @@ describe('Plan', () => {
       { activity_id: 'b', start_time_utc: '2027-02-16T06:30:00Z', utc_offset_s: 3600, distance_m: 5000 },
     ] as S['ActivitySummary'][]
     mockPlans([summary()], [REVISED], activities)
-    renderPlan('/plan?tab=schedule', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=schedule&week=2027-02-08', new Date(2027, 1, 19))
 
     const calendar = await findSection('Calendar')
     expect(await within(calendar).findByRole('link', { name: 'Indoor cycling 45:00 · 128 bpm' })).toHaveAttribute(
@@ -851,7 +1024,7 @@ describe('Plan', () => {
     )
     expect(within(calendar).getByRole('button', { name: /^Tuesday 9 February/ })).not.toHaveTextContent('Done')
     openTab('Progression')
-    const volume = await findSection('Weekly distance')
+    const volume = await findTraining('distance-week')
     const chart = await within(volume).findByRole('img', { name: /W1: 21\.5 km planned, 0\.0 km run/ })
     expect(chart.getAttribute('aria-label')).toContain('W2: 13.2 km planned, 5.0 km run')
   })
@@ -868,19 +1041,41 @@ describe('Plan', () => {
     mockPlans([summary()], [revised], [], { history: HISTORY })
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const section = await findSection('Trajectory')
-    expect(section).toHaveTextContent('5 km')
+    const section = await findSection('Am I getting faster?')
     // The measured lines start six weeks before the first week, so the run
     // on 1 February, before the plan, is the line the plan starts from.
-    const chart = await within(section).findByRole('img', { name: /best efforts 26:20 on 1 Feb to 25:45 on 18 Feb/ })
+    const chart = await within(section).findByRole('img', { name: /; trend 26:20 on 1 Feb to 25:45 on 18 Feb/ })
     const name = chart.getAttribute('aria-label') ?? ''
     // The shown proposal's line starts at its data_through, 18 February,
     // on the newest run on or before that day: 25:45.
-    expect(name).toContain('expected 25:45 on 18 Feb to 25:20 on 13 Mar')
+    expect(name).toContain("plan's trend 25:45 on 18 Feb to 25:20 on 13 Mar")
+    expect(name).toContain("plan's race time 25:20 on 6 Feb to 24:50 on 13 Mar")
     expect(name).toContain('ordinary runs 27:45 on 1 Feb to 27:20 on 18 Feb')
     expect(within(section).getByText('Target 25:15')).toBeInTheDocument()
+    // Behind `What this measures`: the run today's prediction rests on, and the trend's two rates.
+    const run = within(section).getByText('3 km in 14:20 on 19 August 2026')
+    expect(run).toHaveAttribute('href', '/activities/best-run')
+    expect(explanationOf('What this measures', section)).toContainElement(run)
+    expect(run.closest('[popover]')).toHaveTextContent(
+      /The plan expects the trend to improve 8 s a week from here to the race\. The trend improved \d+ s a week/,
+    )
     // The prediction history is asked for at the goal's own distance.
     expect(historyRequests()).toEqual([5000])
+  })
+
+  it('states neither rate of the trend once the race has passed', async () => {
+    const expected = [
+      { local_date: '2027-02-21', time_s: 1540 },
+      { local_date: '2027-03-13', time_s: 1520 },
+    ]
+    mockPlans([summary({ pending_version: null })], [
+      detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1, expected_prediction: expected }]),
+    ], [], { history: HISTORY })
+    renderPlan('/plan?tab=progression', new Date(2027, 2, 15))
+
+    const section = await findSection('Am I getting faster?')
+    const run = await within(section).findByText('3 km in 14:20 on 19 August 2026')
+    expect(run.closest('[popover]')).not.toHaveTextContent(/a week/)
   })
 
   it('says the measured predictions are loading, and starts no expected line on a guess meanwhile', async () => {
@@ -893,12 +1088,10 @@ describe('Plan', () => {
     )
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const section = await findSection('Trajectory')
+    const section = await findSection('Am I getting faster?')
     expect(within(section).getByRole('status')).toHaveTextContent('Loading the measured predictions.')
     // Not Claude's estimate at data_through: the series value is not known yet.
-    expect(within(section).getByRole('img').getAttribute('aria-label')).toContain('expected 25:40 on 21 Feb;')
-    const outlook = await findSection('VO2max outlook')
-    expect(outlook).toHaveTextContent('Loading the measured predictions.')
+    expect(within(section).getByRole('img').getAttribute('aria-label')).toContain("plan's trend 25:40 on 21 Feb;")
   })
 
   it('says the measured predictions could not be loaded', async () => {
@@ -912,33 +1105,8 @@ describe('Plan', () => {
     )
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const section = await findSection('Trajectory')
-    await waitFor(() =>
-      expect(within(section).getByRole('status')).toHaveTextContent('The measured predictions could not be loaded: store unreadable'),
-    )
-  })
-
-  it('starts a goal under a kilometre at Claude\'s estimate, asking for no history', async () => {
-    const plan = planVersion({ number: 1, distanceM: 800, targetS: 150 })
-    const expected = [{ local_date: '2027-02-21', time_s: 160 }]
-    mockPlans([summary({ pending_version: null, distance_m: 800 })], [detail([{ number: 1, status: 'accepted', plan, expected_prediction: expected }])])
-    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
-
-    const section = await findSection('Trajectory')
-    expect(within(section).getByRole('img').getAttribute('aria-label')).toContain('expected 25:20 on 5 Feb to 2:40 on 21 Feb')
-    expect(within(section).queryByRole('status')).toBeNull()
-    expect(historyRequests()).toEqual([])
-  })
-
-  it('asks for no history for a goal past 100 km, which the API refuses', async () => {
-    const plan = planVersion({ number: 1, distanceM: 160934, targetS: 86400 })
-    const expected = [{ local_date: '2027-02-21', time_s: 90000 }]
-    mockPlans([summary({ pending_version: null, distance_m: 160934 })], [detail([{ number: 1, status: 'accepted', plan, expected_prediction: expected }])])
-    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
-
-    const section = await findSection('Trajectory')
-    expect(within(section).queryByRole('status')).toBeNull()
-    expect(historyRequests()).toEqual([])
+    const section = await findSection('Am I getting faster?')
+    expect(await within(section).findByText('The measured predictions could not be loaded: store unreadable.')).toHaveAttribute('role', 'status')
   })
 
   it('draws a 7.5 km goal', async () => {
@@ -948,8 +1116,8 @@ describe('Plan', () => {
     })
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const section = await findSection('Trajectory')
-    await within(section).findByRole('img', { name: /best efforts/ })
+    const section = await findSection('Am I getting faster?')
+    await within(section).findByRole('img', { name: /; trend / })
     expect(historyRequests()).toEqual([7500])
   })
 
@@ -973,60 +1141,64 @@ describe('Plan', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '5 km under 25:15' })).toBeInTheDocument()
   })
 
-  it('the assessment gives the summary, the verdict, the reasoning and what it cites', async () => {
-    mockPlans([summary()], [REVISED])
-    renderPlan('/plan', new Date(2027, 1, 19))
-
-    const assessment = await findSection('Assessment')
-    expect(assessment).toHaveTextContent('Within reach but not yet likely.')
-    expect(within(assessment).getByText('Possible', { ignore: HIDDEN })).toBeInTheDocument()
-    // The verdict is on feasibility, not a field named Target.
-    expect(within(assessment).getByText('Possible', { ignore: HIDDEN }).parentElement).toHaveTextContent('Feasibility Possible')
-    expect(assessment).not.toHaveTextContent('Target')
-    expect(assessment).toHaveTextContent('The best-effort prediction improved by 15 s in two weeks.')
-    expect(assessment).toHaveTextContent('Predictions on 5 February')
-    expect(assessment).toHaveTextContent('Weekly distance, weeks 46 and 47')
+  it('leaves out a card with nothing to show', async () => {
+    const paceless: PlanVersion = {
+      ...ACCEPTED_V1,
+      weeks: ACCEPTED_V1.weeks.map((w) => ({ ...w, sessions: w.sessions.map((s) => ({ ...s, steps: [] })) })),
+    }
+    mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: paceless }])])
+    const { container } = renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
+    await findSection('Am I doing the work?')
+    await waitFor(() =>
+      expect(tabTitles(container, 'progression', 'h2, h3')).toEqual([
+        'Am I getting faster?',
+        'Am I doing the work?',
+      ]),
+    )
   })
 
-  it('the assessment shows the verdict and keeps the reasoning and citations in a closed disclosure', async () => {
-    const plan = planVersion({
-      number: 1,
-      summary: 'Verdict:\n- Possible, about 2% to find\n\nWhy it can work:\n- Volume holds',
+  it('keeps the fitness card when its load could not be loaded, and says so', async () => {
+    mockPlans([summary()], [REVISED])
+    const answer = getMock.getMockImplementation()
+    getMock.mockImplementation((path: string, init?: MockInit) =>
+      path === '/api/training-load'
+        ? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: new Response(null, { status: 500 }) })
+        : answer?.(path, init),
+    )
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
+    const card = await findSection('Am I fresh enough?')
+    expect(await within(card).findByText(/The measured fitness and fatigue could not be loaded/)).toBeInTheDocument()
+  })
+
+  it('splits the page into four tabs, each reading top to bottom in its own order', async () => {
+    const before = {
+      activity_id: 'before',
+      start_time_utc: '2026-12-20T07:00:00Z',
+      utc_offset_s: 3600,
+      distance_m: 5000,
+      pr_distance_keys: [],
+      effort_tags: ['easy'],
+    } as unknown as S['ActivitySummary']
+    const week: S['LoadWeek'] = {
+      week_start: '2027-02-01',
+      zone_minutes: null,
+      decayed_days: 0,
+      trimp_estimated: 0,
+      days: 7,
+      trimp: 280,
+      trimp_running: 280,
+      ctl_mean: 40,
+      atl_mean: 45,
+      form_mean: -5,
+      distance_m: 0,
+    }
+    mockPlans([summary()], [REVISED], [before], {
+      weeks: [week],
+      trends: trendsResult([bareTrendPoint('2027-02-03', { hr_at_median_smoothed_bpm: 150 })]),
     })
-    mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
-    renderPlan('/plan', new Date(2027, 1, 6))
-
-    const assessment = await findSection('Assessment')
-    expect(within(assessment).getByRole('list', { name: 'Verdict' }).closest('details')).toBeNull()
-    const why = assessment.querySelector('details')
-    expect(why?.open).toBe(false)
-    expect(why).toHaveTextContent('Why this verdict')
-    expect(why).toHaveTextContent('Volume holds')
-    expect(why).toHaveTextContent('The best-effort prediction improved by 15 s in two weeks.')
-    expect(why).toHaveTextContent('Cited: Predictions on 5 February')
-  })
-
-  it("opens on the phone's glance card, above the header, stating the header's own figures", async () => {
-    mockPlans([summary()], [REVISED], [], { history: HISTORY })
-    renderPlan('/plan', new Date(2027, 1, 19))
-
-    const header = await findHeader()
-    const glance = await screen.findByRole('region', { name: 'Progress at a glance' })
-    // The very top of the page: the page's first card, before the header.
-    expect(glance.parentElement?.firstElementChild).toBe(glance)
-    expect(glance.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(glance).getByText('Race day').nextSibling).toHaveTextContent('22 days to go')
-    // Once the runs are in, the kilometres the plan card counts.
-    await waitFor(() => expect(within(header).getByText('Run so far')).toBeInTheDocument())
-    const run = within(header).getByText('Run so far').parentElement?.textContent ?? ''
-    expect(within(glance).getByText('Run so far').parentElement).toHaveTextContent(run)
-  })
-
-  it('splits the page into four tabs, each reading top to bottom in the order the long page had', async () => {
-    mockPlans([summary()], [REVISED])
     const { container } = renderPlan('/plan', new Date(2027, 1, 19))
 
-    await findSection('Fitness and fatigue')
+    await findSection('Am I on track?')
     // The session details and the next week are on paper only.
     const shown = (titles: string[]) => titles.filter((t) => t !== 'Session details' && !t.startsWith('Week of '))
     // The proposal stands over the tabs, on every one.
@@ -1040,32 +1212,25 @@ describe('Plan', () => {
       'All plans',
     ])
     expect(shown(tabTitles(container, 'summary'))).toEqual([
-      'Estimated 5 km time',
       'Next session',
-      'Steps',
-      'Description',
-      'Assessment',
-      'Accumulated',
-      'Fitness and fatigue',
+      'This week',
+      'Am I on track?',
+      'The plan',
     ])
-    expect(shown(tabTitles(container, 'progression'))).toEqual([
-      'Trajectory',
-      'VO2max outlook',
-      'Aerobic fitness',
-      'Weekly distance',
-      'Weekly load',
-      'Heart-rate mix',
-      'Weekly intensity mix',
+    // Four questions, each the title of the card that answers it, and the weeks before the plan.
+    expect(shown(tabTitles(container, 'progression', 'h2, h3'))).toEqual([
+      'Am I getting faster?',
+      'Is the base growing?',
+      'Am I fresh enough?',
+      'Am I doing the work?',
       'The 8 weeks before the plan',
     ])
-    expect(shown(tabTitles(container, 'schedule'))).toEqual(['Calendar', 'Target paces', 'Quality reps'])
-    expect(tabTitles(container, 'plans')).toEqual(['5 km under 25:00'])
-    // The phase strip is in the header, under the goal.
-    const phases = screen.getByRole('img', { name: /^Plan phases/ })
+    expect(shown(tabTitles(container, 'schedule'))).toEqual(['Calendar', 'Key sessions'])
+    expect(tabTitles(container, 'plans')).toEqual(['All plans'])
+    // The goal stands over the tabs, and over the proposal.
     const header = await findHeader()
-    const title = within(header).getByRole('heading', { level: 1 })
-    expect(header).toContainElement(phases)
-    expect(title.compareDocumentPosition(phases) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(header.compareDocumentPosition(proposal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(await findSection('The plan')).toContainElement(screen.getByRole('img', { name: /^Plan phases/ }))
   })
 
   it('opens on Summary, marks the tab on screen, and keeps each tab in the URL with the version', async () => {
@@ -1082,13 +1247,13 @@ describe('Plan', () => {
     expect(router.state.location.search).toEqual({ version: 1, tab: 'schedule' })
     expect(within(tabs).getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page')
     expect(within(tabs).getByRole('link', { name: 'Summary' })).not.toHaveAttribute('aria-current')
-    // The header is off screen; the tab names the goal for a screen reader.
+    // The goal stands over every tab, and its title names the tab for a screen reader.
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('5 km under 25:00: Schedule')
-    expect(screen.queryByRole('heading', { level: 2, name: 'Assessment' })).toBeNull()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Am I on track?' })).toBeNull()
 
     // Back returns to Summary, as to the page before.
     router.history.back()
-    expect(await screen.findByRole('heading', { level: 2, name: 'Assessment' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Am I on track?' })).toBeInTheDocument()
     expect(router.state.location.search).toEqual({ version: 1 })
   })
 
@@ -1103,7 +1268,7 @@ describe('Plan', () => {
     ).toHaveAttribute('aria-current', 'page')
   })
 
-  it('lists every goal on the All plans tab, the newest version first and the older ones folded under it', async () => {
+  it('lists every goal on the All plans tab, the version in force first, a waiting proposal in sight and the others folded', async () => {
     const tenK = '10k-2026-10-10'
     const tenKV1 = planVersion({ number: 1, goalId: tenK, distanceM: 10000, targetS: 2700, raceDate: '2026-10-10' })
     mockPlans(
@@ -1111,35 +1276,52 @@ describe('Plan', () => {
         summary(),
         summary({ goal_id: tenK, status: 'closed', distance_m: 10000, target_time_s: 2700, race_date: '2026-10-10', pending_version: null }),
       ],
-      [REVISED, detail([{ number: 1, status: 'accepted', plan: tenKV1 }], { goal_id: tenK, status: 'closed' })],
+      [
+        REVISED,
+        detail(
+          [
+            { number: 1, status: 'superseded', plan: tenKV1 },
+            { number: 2, status: 'accepted', plan: tenKV1 },
+            { number: 3, status: 'withdrawn', plan: tenKV1 },
+          ],
+          { goal_id: tenK, status: 'closed' },
+        ),
+      ],
     )
     renderPlan('/plan?tab=plans', new Date(2027, 1, 19))
 
-    const shown = await findSection('5 km under 25:00')
-    const newest = await within(shown).findByRole('link', { name: /Version 2/ })
-    expect(newest).toHaveAttribute('href', `/plan/${GOAL_ID}?version=2`)
-    expect(newest).toHaveTextContent('Proposed')
-    expect(newest).toHaveTextContent('Target moved to 25:15')
+    const shown = await findGoalRow('5 km under 25:00')
+    expect(shown).toHaveTextContent('5 km under 25:00ActiveRace on 13 March')
+    const waiting = await within(shown).findByRole('link', { name: /Version 2/ })
+    const [inForce, ...rest] = within(shown).getAllByRole('link')
+    expect(inForce).toHaveAttribute('href', `/plan/${GOAL_ID}?version=1`)
+    expect(inForce).toHaveTextContent(/^Version 1, .+: The first plan$/)
+    expect(rest).toEqual([waiting])
+    expect(waiting).toHaveTextContent('Version 2 (proposed), 18 February: Target moved to 25:15')
     // The version on screen, the pending one, is marked.
-    expect(newest).toHaveAttribute('aria-current', 'page')
-    const older = within(shown).getByText('1 older version').closest('details')
-    expect(older).not.toHaveAttribute('open')
-    const first = within(older as HTMLElement).getByRole('link', { hidden: true })
-    expect(first).toHaveAttribute('href', `/plan/${GOAL_ID}?version=1`)
-    expect(first).toHaveTextContent('Accepted')
+    expect(waiting).toHaveAttribute('aria-current', 'page')
+    // Both are in the open, so nothing is left to fold.
+    expect(within(shown).queryByText(/version/)).toBeNull()
 
-    // A goal with one version has nothing to fold.
-    const closed = await findSection('10 km under 45:00')
-    expect(closed).toHaveTextContent('Race on 10 October 2026 · Closed')
-    expect(await within(closed).findByRole('link', { name: /Version 1/ })).toHaveTextContent('The first plan')
-    expect(within(closed).queryByText(/older version/)).toBeNull()
+    // A withdrawn version newer than the accepted one is not called older.
+    const closed = await findGoalRow('10 km under 45:00')
+    expect(closed).toHaveTextContent('10 km under 45:00ClosedRace on 10 October 2026')
+    const fold = (await within(closed).findByText('2 other versions')).closest('details')
+    expect(fold).not.toHaveAttribute('open')
+    expect(within(closed).getAllByRole('link')[0]).toHaveTextContent(/^Version 2, /)
+    const folded = within(fold as HTMLElement).getAllByRole('link', { hidden: true })
+    expect(folded.map((a) => a.getAttribute('href'))).toEqual([`/plan/${tenK}?version=3`, `/plan/${tenK}?version=1`])
+    expect(folded[0]).toHaveTextContent('Withdrawn')
   })
 
   it('opens the fold when the version on screen is an older one', async () => {
-    mockPlans([summary()], [REVISED])
+    const [first, second] = REVISED.versions
+    if (first === undefined || second === undefined) throw new Error('the revised goal has two versions')
+    const accepted = { ...REVISED, versions: [{ ...first, status: 'superseded' as const }, { ...second, status: 'accepted' as const }] }
+    mockPlans([summary({ accepted_version: 2, pending_version: null })], [accepted])
     renderPlan(`/plan/${GOAL_ID}?version=1&tab=plans`, new Date(2027, 1, 19))
 
-    const card = await findSection('5 km under 25:00')
+    const card = await findGoalRow('5 km under 25:00')
     await within(card).findByRole('link', { name: /Version 2/ })
     expect(within(card).getByText('1 older version').closest('details')).toHaveAttribute('open')
     expect(within(card).getByRole('link', { name: /Version 1/ })).toHaveAttribute('aria-current', 'page')
@@ -1151,11 +1333,12 @@ describe('Plan', () => {
     renderPlan('/plan', new Date(2027, 2, 20))
 
     expect(await findHeader()).toHaveTextContent('Achieved')
-    expect(await findSection('Next session')).toHaveTextContent('No session is left in this plan.')
+    expect(await findSection('Was I on track?')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Next session' })).toBeNull()
     openTab('Schedule')
     expect(await findSection('Calendar')).toBeInTheDocument()
     openTab('Progression')
-    expect(await findSection('Trajectory')).toBeInTheDocument()
+    expect(await findSection('Am I getting faster?')).toBeInTheDocument()
   })
 
   it('shows a goal only proposed with its proposal over the tabs, and every tab under it', async () => {
@@ -1171,7 +1354,7 @@ describe('Plan', () => {
     expect(panel).toHaveTextContent('A first plan')
     expect(await findSection('Calendar')).toBeInTheDocument()
     openTab('All plans')
-    const card = await findSection('10 km under 45:00')
+    const card = await findGoalRow('10 km under 45:00')
     expect(await within(card).findByRole('link', { name: /Version 1/ })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('heading', { level: 2, name: 'Proposed: version 1' })).toBeInTheDocument()
   })
@@ -1189,11 +1372,11 @@ describe('Plan', () => {
     mockPlans([summary()], [REVISED], [], { loads: [load] })
     renderPlan('/plan?tab=progression&session=w1-long', new Date(2027, 1, 19))
 
-    const weekly = await findSection('Weekly load')
+    const weekly = await findTraining('load-week')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
     expect(within(weekly).getByRole('status')).toHaveTextContent('This version predates heart-rate planning.')
     expect(within(weekly).getByRole('img').getAttribute('aria-label')).toContain('W1: 120 run.')
-    const mix = await findSection('Heart-rate mix')
+    const mix = await findTraining('zones-week')
     expect(mix.querySelectorAll('[data-bar="run"][data-week="1"]')).toHaveLength(1)
     // The span's last Sunday, since this endpoint's `to` is inclusive.
     const asked = getMock.mock.calls.filter((c) => c[0] === '/api/training-load').map((c) => c[1])
@@ -1229,8 +1412,130 @@ describe('Plan', () => {
     )
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const weekly = await findSection('Weekly load')
+    const weekly = await findTraining('load-week')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
+  })
+
+  it('says why no load and no zones are drawn when no run of the plan so far has heart rate', async () => {
+    const loads = [
+      // Before the plan, so it says nothing of it.
+      runLoad('before', '2027-02-01', 90),
+      runLoad('run-a', '2027-02-09', null),
+      // A match can be weighed though the runs cannot, and is drawn.
+      { ...runLoad('match', '2027-02-10', 70), sport: 'tennis' },
+    ]
+    mockPlans([summary()], [REVISED], [], { loads })
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
+
+    const load = 'No run so far has heart rate, so no running load is drawn.'
+    const zones = 'No run so far has heart rate, so no zones are drawn.'
+    for (const [view, why] of [['load-week', load], ['load-added', load], ['zones-week', zones]] as const) {
+      const chart = await findTraining(view)
+      await waitFor(() => expect(chart).toHaveTextContent(why))
+      expect(chart).not.toHaveTextContent('Run so far')
+      expect(chart.querySelector('[data-bar="run"], [data-series="run"]')).toBeNull()
+      expect(chart.querySelectorAll('[data-bar="other"], [data-series="other"]')).toHaveLength(view === 'zones-week' ? 0 : 1)
+    }
+  })
+
+  describe('after the race', () => {
+    const run = (id: string, date: string, distanceM: number) =>
+      ({
+        activity_id: id,
+        start_time_utc: `${date}T07:00:00Z`,
+        utc_offset_s: 3600,
+        distance_m: distanceM,
+        pr_distance_keys: [],
+        effort_tags: [],
+      }) as unknown as S['ActivitySummary']
+
+    async function expectInAll(figures: Record<string, string>) {
+      for (const [view, figure] of Object.entries(figures)) {
+        const chart = await findTraining(view)
+        await waitFor(() => expect(inTheOpen(within(chart).getByText('In all').closest('dt')?.parentElement).join('')).toBe(`In all${figure}`))
+      }
+    }
+
+    it('counts an unplanned run in the race week alike in every view', async () => {
+      // The race is on Saturday 13 March; a run follows on the Sunday.
+      mockPlans(
+        [summary({ pending_version: null })],
+        [detail([{ number: 1, status: 'accepted', plan: ACCEPTED_V1 }])],
+        [run('race', '2027-03-13', 5000), run('after', '2027-03-14', 3000)],
+        { loads: [runLoad('race', '2027-03-13', 60), runLoad('after', '2027-03-14', 25)] },
+      )
+      renderPlan('/plan?tab=progression', new Date(2027, 2, 20))
+
+      // `runLoad` gives each run 50 minutes.
+      await expectInAll({
+        'distance-week': '8.0 km',
+        'distance-added': '8.0 km',
+        'load-week': '85 TRIMP',
+        'load-added': '85 TRIMP',
+        'zones-week': '100 min',
+      })
+    })
+
+    it('reads a plan followed through its easy run after the race as full', async () => {
+      const [first] = ACCEPTED_V1.weeks
+      const session = (id: string, date: string, kind: S['Session']['kind'], distanceM: number): S['Session'] => ({
+        id,
+        date,
+        kind,
+        title: id,
+        description: '',
+        rules: [],
+        planned_duration_s: 3000,
+        steps: [{ role: 'work', repeat: 1, distance_m: distanceM }],
+      })
+      const followed: PlanVersion = {
+        ...ACCEPTED_V1,
+        weeks: [
+          {
+            ...first,
+            start_date: '2027-03-08',
+            detailed: true,
+            sessions: [session('race', '2027-03-13', 'race', 5000), session('jog', '2027-03-14', 'easy', 4000)],
+            // 60 minutes at 1 TRIMP and 40 at 2: 140 TRIMP.
+            planned_zone_minutes: [60, 40, 0, 0, 0],
+          } as S['Week'],
+        ],
+        provenance: { ...ACCEPTED_V1.provenance, trimp_per_minute: [1, 2, 3, 4, 5] },
+      }
+      mockPlans(
+        [summary({ pending_version: null })],
+        [detail([{ number: 1, status: 'accepted', plan: followed }])],
+        [run('race', '2027-03-13', 5000), run('jog', '2027-03-14', 4000)],
+        { loads: [runLoad('race', '2027-03-13', 70), runLoad('jog', '2027-03-14', 70)] },
+      )
+      const { unmount } = renderPlan('/plan?tab=progression', new Date(2027, 2, 14))
+      for (const [view, figure] of [
+        ['distance-added', 'Run so far9.0 of 9.0 km planned by today'],
+        ['load-added', 'Run so far140 of 140 TRIMP planned by today'],
+        ['distance-week', 'This week9.0 of 9.0 km'],
+        ['load-week', 'This week140 of 140 TRIMP'],
+        ['zones-week', 'This week100 of 100 min'],
+      ] as const) {
+        const chart = await findTraining(view)
+        await waitFor(() => expect(chart.querySelector('dl')).toHaveTextContent(figure))
+      }
+      unmount()
+
+      renderPlan('/plan?tab=progression', new Date(2027, 2, 15))
+      await expectInAll({
+        'distance-week': '9.0 km',
+        'distance-added': '9.0 km',
+        'load-week': '140 TRIMP',
+        'load-added': '140 TRIMP',
+        'zones-week': '100 min',
+      })
+      for (const view of ['distance-week', 'distance-added']) {
+        expect(await findTraining(view)).toHaveTextContent('9.0 km planned')
+      }
+      for (const view of ['load-week', 'load-added']) {
+        expect(await findTraining(view)).toHaveTextContent('140 TRIMP planned')
+      }
+    })
   })
 
   it('draws the run TRIMP without a threshold estimate, and says the heart-rate mix has no zones', async () => {
@@ -1238,15 +1543,13 @@ describe('Plan', () => {
     mockPlans([summary()], [REVISED], [], { loads, threshold: { current: null } })
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const weekly = await findSection('Weekly load')
+    const weekly = await findTraining('load-week')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
     expect(within(weekly).getByRole('status')).toHaveTextContent('This version predates heart-rate planning.')
-    const mix = await findSection('Heart-rate mix')
+    const mix = await findTraining('zones-week')
     expect(
       await within(mix).findByText('This version predates heart-rate planning. No threshold estimate yet.'),
     ).toBeInTheDocument()
-    const outlook = await findSection('VO2max outlook')
-    expect(within(outlook).getByText('No version of this plan carries a VO2max outlook.')).toBeInTheDocument()
   })
 
   it('draws measured fitness and fatigue and what the version expects, with race-morning form', async () => {
@@ -1269,8 +1572,10 @@ describe('Plan', () => {
       week_start: start,
       zone_minutes: null,
       decayed_days: 0,
+      trimp_estimated: 0,
       days: 7,
       trimp: 7 * ctl,
+      trimp_running: 7 * ctl,
       ctl_mean: ctl,
       atl_mean: ctl + 5,
       form_mean: -5,
@@ -1278,14 +1583,15 @@ describe('Plan', () => {
     })
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: stamped }])], [], {
       weeks: [measured('2027-01-25', 38), measured('2027-02-01', 39)],
+      days: [loadDay('2027-02-18', 40), { ...loadDay('2027-02-19', 39), decayed: true }],
     })
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const card = await findSection('Fitness and fatigue')
+    const card = await findSection('Am I fresh enough?')
     await waitFor(() => expect(card.querySelectorAll('[data-mark="measured"]')).toHaveLength(2))
     expect(card.querySelectorAll('[data-mark="expected"]')).toHaveLength(2)
-    expect(within(card).getByText('Form on race morning')).toBeInTheDocument()
-    expect(within(card).getByText('+8.0')).toBeInTheDocument()
+    // The newest measured day, not one only decayed to, over what race morning is expected to bring.
+    expect(within(card).getByText('Form, 18 Feb').closest('div')).toHaveTextContent('-5.0+8.0 expected on race morning')
   })
 
   it('asks for the measured weeks from where an earlier expected series starts', async () => {
@@ -1304,9 +1610,9 @@ describe('Plan', () => {
       },
     }
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: queued }])])
-    renderPlan('/plan', new Date(2027, 1, 19))
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    await findSection('Fitness and fatigue')
+    await findSection('Am I fresh enough?')
     const asked = getMock.mock.calls.filter((c) => c[0] === '/api/training-load').map((c) => c[1])
     expect(asked).toContainEqual({ params: { query: { from: '2026-11-30', to: '2027-03-14', decay: false } } })
   })
@@ -1320,14 +1626,11 @@ describe('Plan', () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan: stamped }])])
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const weekly = await findSection('Weekly load')
-    expect(within(weekly).getByText('Planned against the TRIMP of runs and HIIT sessions.')).toBeVisible()
-    // How planned TRIMP is priced is method, folded behind the card's `About`.
-    const method = within(weekly).getByText(
-      "Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute in that zone.",
-    )
+    const weekly = await findTraining('load-week')
+    // How planned TRIMP is priced is method, behind the card's mark.
+    const method = screen.getByText(/Planned TRIMP is the plan's minutes in each zone times your recent TRIMP per minute/)
     expect(method).not.toBeVisible()
-    expect(method.closest('details')).toHaveTextContent('What this measures')
+    expect(explanationOf('What this measures', method.closest('section') ?? undefined)).toContainElement(method)
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="planned"]')).toHaveLength(1))
     expect(within(weekly).getByRole('img').getAttribute('aria-label')).toContain('W2: 130 planned')
   })
@@ -1345,23 +1648,48 @@ describe('Plan', () => {
     )
     renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
 
-    const weekly = await findSection('Weekly load')
+    const weekly = await findTraining('load-week')
     await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(2))
     expect(weekly.querySelectorAll('[data-bar="planned"]')).toHaveLength(0)
     expect(within(weekly).getByRole('status')).toHaveTextContent('This version predates planned TRIMP')
   })
 
-  it('leaves a week whose runs all lack heart rate without a run bar', async () => {
-    mockPlans([summary()], [REVISED], [], {
-      loads: [runLoad('run-a', '2027-02-09', 120), runLoad('run-b', '2027-02-16', null)],
-    })
-    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
+  it('keeps what Training done measures in the URL, and draws one of its six views', async () => {
+    mockPlans([summary()], [REVISED])
+    const { container, router } = renderPlan('/plan?tab=progression&version=2', new Date(2027, 1, 19))
+    await findSection('Am I doing the work?')
+    const chosen = () => Array.from(container.querySelectorAll('[data-chosen="true"]')).map((v) => v.getAttribute('data-view'))
+    const pick = (group: string, name: string) =>
+      fireEvent.click(within(screen.getByRole('group', { name: group })).getByRole('radio', { name }))
+    expect(container.querySelectorAll('[data-view]')).toHaveLength(6)
+    expect(chosen()).toEqual(['distance-week'])
 
-    const weekly = await findSection('Weekly load')
-    await waitFor(() => expect(weekly.querySelectorAll('[data-bar="run"]')).toHaveLength(1))
-    expect(weekly.querySelectorAll('[data-bar="run"][data-week="2"]')).toHaveLength(0)
-    const mix = await findSection('Heart-rate mix')
-    expect(mix.querySelectorAll('[data-bar="run"][data-week="2"]')).toHaveLength(0)
+    pick('Show', 'Added up')
+    await waitFor(() => expect(chosen()).toEqual(['distance-added']))
+    pick('Measure', 'Load')
+    await waitFor(() => expect(chosen()).toEqual(['load-added']))
+    expect(router.state.location.search).toEqual({ version: 2, tab: 'progression', training: 'load', view: 'added' })
+    // Zones do not add up, so there is nothing to choose between.
+    pick('Measure', 'Zones')
+    await waitFor(() => expect(chosen()).toEqual(['zones-week']))
+    expect(screen.queryByRole('group', { name: 'Show' })).toBeNull()
+    expect(router.state.location.search).toEqual({ version: 2, tab: 'progression', training: 'zones' })
+    // A choice is not a page: back leaves Progression rather than stepping through them.
+    expect(router.history.length).toBe(1)
+  })
+
+  it('says on the lead-in\'s line that its runs could not be loaded, with nothing to open', async () => {
+    mockPlans([summary()], [REVISED])
+    const answer = getMock.getMockImplementation()
+    getMock.mockImplementation((path: string, init?: MockInit) =>
+      path === '/api/activities'
+        ? Promise.resolve({ data: undefined, error: { detail: 'boom' }, response: new Response(null, { status: 500 }) })
+        : answer?.(path, init),
+    )
+    renderPlan('/plan?tab=progression', new Date(2027, 1, 19))
+    const leadIn = await findSection('The 8 weeks before the plan')
+    expect(await within(leadIn).findByText('The runs before the plan could not be loaded: boom.')).toBeInTheDocument()
+    expect(leadIn.querySelector('details')).toBeNull()
   })
 
   it('the lead-in asks for the eight weeks before the plan and stacks their runs by their tags', async () => {
@@ -1387,10 +1715,13 @@ describe('Plan', () => {
       .filter((c) => c[0] === '/api/activities')
       .map((c) => (c[1] as { params: { query: unknown } }).params.query)
     expect(requested).toContainEqual({ sport: 'running', from: '2026-12-14', to: '2027-02-08', limit: 200, offset: 0 })
-    // The stat row, each figure's label then its value.
-    await within(leadIn).findByText('A week')
-    const figures = Array.from(leadIn.querySelectorAll('dl > div')).map((d) => d.textContent)
-    expect(figures).toEqual(['A week3.6 km', 'Runs a week0.4', 'Longest run16.0 km', 'Quality session1'])
+    // One line, which opens to the chart and what it shows.
+    const line = await within(leadIn).findByText('3.6 km and 0.4 runs a week, longest 16.0 km, 1 quality session')
+    expect(line.tagName).toBe('SUMMARY')
+    expect(line.parentElement).not.toHaveAttribute('open')
+    const shows = within(leadIn).getByText(/by the effort the app tagged each run with/)
+    expect(shows).not.toBeVisible()
+    expect(line.parentElement).toContainElement(shows)
     const segment = (week: string) =>
       Array.from(leadIn.querySelectorAll(`[data-week="${week}"][data-segment]`)).map((r) => r.getAttribute('data-segment'))
     expect(segment('1')).toEqual(['easy'])
@@ -1410,24 +1741,14 @@ describe('Plan', () => {
     expect(next).toHaveTextContent('Sunday 21 February')
     expect(next).toHaveTextContent('Long run')
     expect(within(next).getByRole('heading', { level: 3, name: '13 km easy' })).toBeInTheDocument()
-    // Its description on the card after it, which names the session.
-    const description = await findSection('Description')
-    expect(description).toHaveTextContent('13 km easy, as Claude wrote it.')
-    expect(description).toHaveTextContent('Keep it conversational, then strides.')
-    // Folded, closed by default, and opened by its summary.
-    const fold = description.querySelector('details')
-    expect(fold).not.toBeNull()
-    expect(fold?.open).toBe(false)
-    expect(within(description).getByText('Read the description').tagName).toBe('SUMMARY')
-    expect(next).not.toHaveTextContent('Keep it conversational, then strides.')
-    expect(next).toHaveTextContent('13 km')
-    // Its steps on the card between them, as the dialog sets them.
-    const steps = await findSection('Steps')
-    expect(within(steps).getByRole('list', { name: 'Steps' })).toBeInTheDocument()
+    expect(next).toHaveTextContent('Keep it conversational, then strides.')
+    expect(within(next).getByRole('list', { name: 'Steps' })).toBeInTheDocument()
     // 2.6667 to 2.8571 m/s is 6:15 to 5:50 per km.
-    expect(steps).toHaveTextContent('5:50-6:15/km')
-    expect(steps).toHaveTextContent('4 × 20 s')
-    expect(steps).toHaveTextContent('150-170 bpm')
+    expect(next).toHaveTextContent('5:50-6:15/km')
+    expect(next).toHaveTextContent('4 × 20 s')
+    expect(next).toHaveTextContent('150-170 bpm')
+    // The week's own list marks the same session.
+    expect(within(await findSection('This week')).getByText('Next').closest('li')).toHaveTextContent('13 km easy')
   })
 
   it('an unknown goal id is stated, not an error', async () => {
@@ -1490,13 +1811,11 @@ describe('Plan session detail', () => {
     expect(document.activeElement).toBe(within(tabs).getByRole('link', { name: 'Summary' }))
   })
 
-  it('one opened from the Quality reps card gives focus back to its row there on closing', async () => {
-    // The intervals run on their day, so the card lists them.
-    const run = { activity_id: 'r', start_time_utc: '2027-02-11T06:30:00Z', utc_offset_s: 3600, distance_m: 9000 }
-    mockPlans([summary()], [REVISED], [run] as S['ActivitySummary'][])
+  it('one opened from the Key sessions card gives focus back to its row there on closing', async () => {
+    mockPlans([summary()], [REVISED])
     renderPlan('/plan?version=1&tab=schedule', new Date(2027, 1, 19))
 
-    const card = await findSection('Quality reps')
+    const card = await findSection('Key sessions')
     const opener = await within(card).findByRole('button', { name: /6 × 800 m/ })
     // A click that leaves focus where it was, as WebKit's on a button does.
     fireEvent.click(opener)
@@ -1506,16 +1825,33 @@ describe('Plan session detail', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it('one opened from This week opens over Summary and gives focus back to its row there on closing', async () => {
+    mockPlans([summary()], [REVISED])
+    const { router } = renderPlan('/plan', TODAY)
+
+    const card = await findSection('The first week')
+    const opener = within(card).getByRole('button', { name: /^Thursday 11 February 6 × 800 m/ })
+    fireEvent.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: '6 × 800 m' })
+    expect(router.state.location.search).toEqual({ session: 'w1-intervals' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(router.state.location.search).toEqual({})
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('one opened from the calendar after one from the card gives focus back to the calendar', async () => {
-    const run = { activity_id: 'r', start_time_utc: '2027-02-11T06:30:00Z', utc_offset_s: 3600, distance_m: 9000 }
-    mockPlans([summary()], [REVISED], [run] as S['ActivitySummary'][])
+    mockPlans([summary()], [REVISED])
     renderPlan('/plan?version=1&tab=schedule', new Date(2027, 1, 19))
 
-    const card = await findSection('Quality reps')
+    const card = await findSection('Key sessions')
     fireEvent.click(await within(card).findByRole('button', { name: /6 × 800 m/ }))
+    // The calendar behind the dialog stays as it is, week 1 folded.
+    expect(screen.getByRole('button', { name: /^Week 1 /, hidden: true })).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(within(await screen.findByRole('dialog', { name: '6 × 800 m' })).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
+    fireEvent.click(screen.getByRole('button', { name: /^Week 1 / }))
     const inCalendar = screen.getByRole('button', { name: /^Thursday 11 February, Intervals/ })
     fireEvent.click(inCalendar)
     fireEvent.click(within(await screen.findByRole('dialog', { name: '6 × 800 m' })).getByRole('button', { name: 'Close' }))
@@ -1538,6 +1874,26 @@ describe('Plan session detail', () => {
     expect(router.history.canGoBack()).toBe(false)
   })
 
+  it('keeps the week opened last in the URL, through a session opened from it, until it is folded', async () => {
+    mockPlans([summary()], [REVISED])
+    const { router } = renderPlan('/plan?version=1&tab=schedule', new Date(2027, 1, 19))
+
+    const row = await screen.findByRole('button', { name: /^Week 1 / })
+    fireEvent.click(row)
+    const search = { version: 1, tab: 'schedule', week: '2027-02-08' }
+    await waitFor(() => expect(router.state.location.search).toEqual(search))
+    // Opening a week is no page of its own to go back to.
+    expect(router.history.canGoBack()).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /^Thursday 11 February, Intervals/ }))
+    await screen.findByRole('dialog', { name: '6 × 800 m' })
+    expect(router.state.location.search).toEqual({ ...search, session: 'w1-intervals' })
+    router.history.back()
+    await waitFor(() => expect(router.state.location.search).toEqual(search))
+    fireEvent.click(row)
+    await waitFor(() => expect(router.state.location.search).toEqual({ version: 1, tab: 'schedule' }))
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('the browser going back closes it', async () => {
     mockPlans([summary()], [REVISED])
     const { router } = renderPlan('/plan?tab=schedule', TODAY)
@@ -1554,17 +1910,6 @@ describe('Plan session detail', () => {
 
     await findSection('Calendar')
     expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('the next session is written out by the same detail, with its phase', async () => {
-    mockPlans([summary()], [REVISED])
-    renderPlan('/plan', new Date(2027, 1, 10))
-
-    const next = await findSection('Next session')
-    expect(next).toHaveTextContent('Thursday 11 February')
-    expect(within(next).getByText('Intervals', { selector: 'span' })).toBeInTheDocument()
-    expect(within(next).getByText('Phase', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Build')
-    expect(await findSection('Steps')).toHaveTextContent('13.8-14.1 km/h')
   })
 
   it('the print appendix gives every detailed session in date order', async () => {
@@ -1588,7 +1933,7 @@ describe('Plan session detail', () => {
 })
 
 describe("Plan: Claude's structured prose", () => {
-  it('the assessment sets out a structured summary and reasoning as labelled lists', async () => {
+  it('a structured summary and reasoning are set out as labelled lists behind the verdict', async () => {
     const plan = planVersion({
       number: 1,
       summary: 'Where you stand:\n- Fitter than in May\n- Volume steady at 35 km a week',
@@ -1597,15 +1942,14 @@ describe("Plan: Claude's structured prose", () => {
     mockPlans([summary({ pending_version: null })], [detail([{ number: 1, status: 'accepted', plan }])])
     renderPlan('/plan', new Date(2027, 1, 6))
 
-    const assessment = await findSection('Assessment')
-    const stand = within(assessment).getByRole('list', { name: 'Where you stand' })
-    expect(within(stand).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'Fitter than in May',
-      'Volume steady at 35 km a week',
-    ])
-    expect(within(assessment).getByRole('list', { name: 'From the store' })).toHaveTextContent('The 5 km best effort')
-    expect(within(assessment).getByRole('list', { name: 'From you' })).toHaveTextContent('The race course measured 80 m long')
-    expect(within(assessment).getByText('From you').tagName).toBe('STRONG')
+    const track = await findSection('Am I on track?')
+    // No block is labelled Verdict, so the first one stands for it, its first point in sight.
+    expect(within(track).getByText('Fitter than in May').closest('details')).toBeNull()
+    const list = (name: string) => within(track).getByRole('list', { name, hidden: true })
+    expect(list('Where you stand')).toHaveTextContent(/^Volume steady at 35 km a week$/)
+    expect(list('From the store')).toHaveTextContent('The 5 km best effort')
+    expect(list('From you')).toHaveTextContent('The race course measured 80 m long')
+    expect(within(track).getByText('From you').tagName).toBe('STRONG')
   })
 
   it("a change's reason is set out as its structure", async () => {
@@ -1652,6 +1996,20 @@ describe('Plan efforts', () => {
     putMock.mockReset()
   })
 
+  /** Every track run answers that it has no lane, and could have one. */
+  function mockNoLanes(): void {
+    const plans = getMock.getMockImplementation()
+    getMock.mockImplementation((path: string, init?: MockInit) =>
+      path === '/api/activities/{activity_id}/track-lanes'
+        ? Promise.resolve({
+            data: { lanes: null, state: 'none', effect: null, official_distance_m: null, reason: null },
+            error: undefined,
+            response: new Response(),
+          })
+        : plans?.(path, init),
+    )
+  }
+
   it('lists each run since the last revision still without an effort with the session of its day, and counts them', async () => {
     mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3), logged('sun', 4)] })
     renderPlan('/plan', TODAY)
@@ -1664,7 +2022,24 @@ describe('Plan efforts', () => {
     const rows = within(card).getAllByRole('listitem')
     expect(rows.map((r) => within(r).getAllByRole('link')[0]?.textContent)).toEqual(['Friday 19 February, 08:00 · 6.0 km'])
     expect(within(card).queryByRole('group', { name: 'How hard Sunday 21 February felt' })).toBeNull()
-    expect(within(card).getByText('What the numbers mean')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'What the numbers mean' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a phone', false, ['Next session', 'How the runs felt', 'This week', 'Am I on track?', 'The plan']],
+    ['a desktop', true, ['Next session', 'This week', 'Am I on track?', 'The plan', 'How the runs felt']],
+  ])('stands second on a phone and last on a desktop, where it moves no other card: %s', async (_, wide, order) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: wide && query.startsWith('(min-width'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+    mockPlans([summary()], [REVISED], RUNS, { efforts: [atCheckIn('before', 3), logged('sun', 4)] })
+    const { container } = renderPlan('/plan', TODAY)
+    await findSection('How the runs felt')
+    expect(tabTitles(container, 'summary').slice(0, 5)).toEqual(order)
+    vi.unstubAllGlobals()
   })
 
   it('also lists a run the last check-in left without an effort', async () => {
@@ -1701,6 +2076,22 @@ describe('Plan efforts', () => {
       }),
     )
     expect(await within(card).findByText('1 to rate')).toBeInTheDocument()
+  })
+
+  it('asks a track run without a lane for it, before its effort, and leaves both optional', async () => {
+    const onTrack = { ...ran('fri', '2027-02-19T07:00:00Z', 6000), surface: 'track', recorded_distance_m: null } as S['ActivitySummary']
+    mockPlans([summary()], [REVISED], [onTrack, ran('sun', '2027-02-21T08:00:00Z')], { efforts: [atCheckIn('before', 3)] })
+    mockNoLanes()
+    renderPlan('/plan', TODAY)
+
+    const card = await findSection('How the runs felt')
+    const lane = await within(card).findByRole('group', { name: 'Average lane Friday 19 February' })
+    expect(within(lane).getByLabelText('Reps')).toHaveValue('')
+    const effort = within(card).getByRole('group', { name: 'How hard Friday 19 February felt' })
+    expect(lane.compareDocumentPosition(effort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(effort).getByRole('button', { name: '6' })).toBeEnabled()
+    // The road run is asked for nothing but its effort.
+    expect(within(card).getAllByRole('group', { name: /^Average lane/ })).toHaveLength(1)
   })
 
   it('drops a run from the card when its effort is saved, and the card with the last one', async () => {
@@ -1759,6 +2150,17 @@ describe('Plan efforts', () => {
         expect.objectContaining({ params: { path: { activity_id: 'sun' } } }),
       ),
     )
+  })
+
+  it("asks for a track run's lane in its session's dialog, though the run has its effort", async () => {
+    const onTrack = { ...ran('sun', '2027-02-21T08:00:00Z', 13000), surface: 'track', recorded_distance_m: null } as S['ActivitySummary']
+    mockPlans([summary()], [REVISED], [onTrack], { efforts: [logged('sun', 4)] })
+    mockNoLanes()
+    renderPlan('/plan?session=w2-long', TODAY)
+
+    const dialog = await screen.findByRole('dialog', { name: '13 km easy' })
+    const lane = await within(dialog).findByRole('group', { name: /^Average lane/ })
+    expect(within(lane).getByLabelText('Reps')).toBeEnabled()
   })
 
   it('asks about each run of a done session that counts two, naming each', async () => {

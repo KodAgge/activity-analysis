@@ -1,0 +1,66 @@
+/*
+ * The weeks before the plan on one line that opens to their chart, the
+ * line set as a card's note (`Card.module.css`) and close under the title,
+ * with a fold row's chevron at its far end (`Fold.module.css`). A phone
+ * wraps the line, so it has room for two before the runs are in as well.
+ */
+.line {
+  min-height: calc(2 * var(--leading-body) * 1em);
+  margin: calc(var(--space-4) * -1 + var(--space-1)) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+/* One line, in a row as tall as a finger and set back into the space around it. */
+@container plan-cards (min-width: 40rem) {
+  .line {
+    min-height: 0;
+  }
+
+  .summary {
+    min-height: var(--touch-target);
+    margin-block: calc(var(--space-4) * -1 + var(--space-1) - var(--space-3)) calc(-1 * var(--space-3));
+  }
+}
+
+.summary {
+  composes: summary from './Fold.module.css';
+}
+
+/* Two classes, to win over the shared row whichever stylesheet loads first. */
+.weeks > .summary {
+  gap: var(--space-4);
+  min-height: var(--touch-target);
+  color: var(--ink-dim);
+  font-weight: var(--weight-regular);
+}
+
+.weeks[open] > .summary {
+  margin-bottom: var(--space-3);
+}
+
+.about {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+/* Paper holds the chart in every PDF, as it did before it folded: Chromium
+   hides a closed `<details>`'s body through its `::details-content` slot.
+   Nothing opens on paper, so the chevron goes. */
+@media print {
+  .weeks {
+    break-inside: avoid;
+  }
+
+  .weeks::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+
+  .summary::after {
+    display: none;
+  }
+}

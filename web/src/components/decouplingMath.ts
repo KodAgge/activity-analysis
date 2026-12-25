@@ -20,7 +20,12 @@ export const DURABILITY_REFERENCE_PCT = 5
  * float such as 5.05, which displays as `+5.0%` but would round up to 5.1.
  */
 export function durabilityReading(pct: number): string {
+  const side = durabilitySide(pct)
+  return `${side.charAt(0).toUpperCase()}${side.slice(1)} the ${String(DURABILITY_REFERENCE_PCT)}% durability line`
+}
+
+/** Which side of the durability line a decoupling lies on, by `durabilityReading`'s rule. */
+export function durabilitySide(pct: number): 'below' | 'on' | 'above' {
   const shown = Number(pct.toFixed(1))
-  const side = shown < DURABILITY_REFERENCE_PCT ? 'Below' : shown > DURABILITY_REFERENCE_PCT ? 'Above' : 'On'
-  return `${side} the ${String(DURABILITY_REFERENCE_PCT)}% durability line`
+  return shown < DURABILITY_REFERENCE_PCT ? 'below' : shown > DURABILITY_REFERENCE_PCT ? 'above' : 'on'
 }

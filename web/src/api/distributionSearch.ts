@@ -20,7 +20,7 @@ import {
  * `variable` alone has no "absent" state - the view always shows one - so
  * it is the one key `validateDistributionSearch` writes even at its
  * default, which is what makes a bare `/distributions` redirect to
- * `?variable=distance` the way `/progression` redirects to `?distance=5k`.
+ * `?variable=distance`.
  * Every other key is optional and is dropped once it equals its own
  * default, following `api/activitySearch.ts`'s rule.
  */
@@ -69,8 +69,8 @@ function isOneOf<T extends string>(allowed: readonly T[], value: unknown): value
 
 /**
  * Parses and narrows the raw search object rather than trusting it, the
- * same discipline `validateActivitySearch` and `validateProgressionSearch`
- * apply to their own routes: an unrecognised or malformed value is dropped
+ * same discipline `validateActivitySearch`
+ * applies to its own route: an unrecognised or malformed value is dropped
  * or falls back to the default rather than reaching a component or a
  * network boundary. Idempotent, which is what lets `router.tsx`'s
  * `beforeLoad` redirect once rather than loop.
@@ -221,6 +221,29 @@ function isTreadmillRun(run: DistributionRun): boolean {
   return run.is_indoor === true
 }
 
+const SURFACES = [
+  { key: 'road', label: 'Road' },
+  { key: 'track', label: 'Track' },
+  { key: 'treadmill', label: 'Treadmill' },
+] as const
+
+/**
+ * One group per surface, in a fixed order, empty ones included so that no
+ * track runs reads as none rather than as a missing answer. A run whose
+ * surface nobody has worked out is never counted as road: it gets a last
+ * group of its own, which a recomputed store has nothing to put in.
+ */
+function groupsBySurface(runs: readonly DistributionRun[]): Group[] {
+  const surfaceOf = (run: DistributionRun) => (isTreadmillRun(run) ? 'treadmill' : run.surface)
+  const groups: Group[] = SURFACES.map(({ key, label }) => ({
+    key,
+    label,
+    runs: runs.filter((run) => surfaceOf(run) === key),
+  }))
+  const unknown = runs.filter((run) => surfaceOf(run) === null)
+  return unknown.length === 0 ? groups : [...groups, { key: 'unknown', label: 'Surface not known', runs: unknown }]
+}
+
 function filterByTreadmill(runs: readonly DistributionRun[], treadmill: Treadmill): DistributionRun[] {
   if (treadmill === 'include') return [...runs]
   return runs.filter((run) => !isTreadmillRun(run))
@@ -277,11 +300,7 @@ export function groupsFor(search: DistributionSearch, runs: readonly Distributio
   }
 
   if (compare === 'surface') {
-    const daysFiltered = filterByDays(periodFiltered, days)
-    return [
-      { key: 'outdoor', label: 'Outdoor', runs: daysFiltered.filter((run) => !isTreadmillRun(run)) },
-      { key: 'treadmill', label: 'Treadmill', runs: daysFiltered.filter((run) => isTreadmillRun(run)) },
-    ]
+    return groupsBySurface(filterByDays(periodFiltered, days))
   }
 
   const filtered = filterByTreadmill(filterByDays(periodFiltered, days), treadmill)

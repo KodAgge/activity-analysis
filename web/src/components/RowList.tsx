@@ -1,5 +1,5 @@
 import { Link, type LinkProps } from '@tanstack/react-router'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import styles from './RowList.module.css'
 
 /**
@@ -33,18 +33,18 @@ import styles from './RowList.module.css'
  * character against a 7.7 dp natural uppercase advance.
  *
  * **Where this deviates, and why.** The reference's rows carry one value
- * and nothing else, so they need one line. Ours carry the qualifiers a
- * record has to state - which run set it, how many efforts it beat - so a
- * row here is two lines: the reference's label-and-value line, and a quiet
- * second line holding `meta` under the label and `detail` under the value.
+ * and nothing else, so they need one line. Ours carry a run's other
+ * figures beside the one the list is about, so a row here is two lines: the
+ * reference's label-and-value line, and a quiet second line holding `meta`
+ * under the label and `detail` under the value.
  * The second line is `--text-caption`, four px under the first, so the two
  * lines group as one object against the 24 px that separates one row from
  * the next.
  *
- * Above 60rem the same row flattens to a single line - label, meta, value,
- * detail, chevron - because the qualifiers that had to stack at 412 px fit
- * beside the value at 1088 px, and a phone row stretched across a desktop
- * is the layout this redesign exists to remove.
+ * From 60rem the qualifiers move beside the label as aligned columns, and
+ * from 80rem the detail moves beside the value, so the row is a single line:
+ * label, meta, value, detail, chevron. A phone row stretched across a
+ * desktop is the layout this redesign exists to remove.
  */
 
 export interface RowListProps {
@@ -63,8 +63,7 @@ export interface RowListProps {
  * list of `Row`s.
  *
  * `<ol>` rather than `<ul>` because the order of the rows is part of the
- * data in every list this is for - a record ladder runs shortest distance
- * first and must never be re-sorted by the view.
+ * data in every list this is for: a bucket's runs are read newest first.
  *
  * The band bleeds past the page gutter (`--bleed`) while its own text sits
  * on it, which is what makes it read as a band across the screen rather
@@ -123,14 +122,6 @@ export interface RowProps {
    * hit area is a date string is a row that looks tappable and is not.
    */
   link?: LinkProps
-  /**
-   * The desktop meta columns, as a `grid-template-columns` value, for a
-   * list whose fragments are not of one width. Absent, every slot gets an
-   * equal share, which is right while every fragment is short. Every row of
-   * one list must pass the same value, or the columns stop lining up down
-   * the page. Ignored on a phone, where the meta is a wrapped run of text.
-   */
-  metaTracks?: string
 }
 
 const SEPARATOR = '·'
@@ -148,16 +139,13 @@ function isEmptySlot(item: ReactNode): boolean {
   return item === null || item === undefined || item === false || item === ''
 }
 
-export function Row({ label, value, meta, detail, link, metaTracks }: RowProps) {
+export function Row({ label, value, meta, detail, link }: RowProps) {
   const content = (
     <>
       <span className={styles.label}>{label}</span>
       <span className={styles.value}>{value}</span>
       {meta !== undefined && (
-        <span
-          className={styles.meta}
-          style={metaTracks === undefined ? undefined : ({ '--meta-tracks': metaTracks } as CSSProperties)}
-        >
+        <span className={styles.meta}>
           {meta.map((item, index) => {
             // A separator belongs between two fragments, so it is drawn on
             // the second of the two: this slot has something in it and some
@@ -218,7 +206,7 @@ export function Row({ label, value, meta, detail, link, metaTracks }: RowProps) 
  * ratios against the time beside them rather than absolute sizes - the
  * stylesheet has the measurement.
  */
-function Chevron() {
+export function Chevron() {
   return (
     <svg
       className={styles.chevron}

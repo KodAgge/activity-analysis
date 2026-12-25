@@ -35,6 +35,7 @@ def store() -> duckdb.DuckDBPyConnection:
         CREATE TABLE activity_metrics (
             activity_id VARCHAR,
             is_indoor BOOLEAN,
+            surface VARCHAR,
             distance_m DOUBLE,
             moving_time_s DOUBLE,
             elapsed_time_s DOUBLE,
@@ -66,8 +67,8 @@ def _populate(con: duckdb.DuckDBPyConnection) -> None:
             ('jan', '2026-01-01 10:00:00+00', NULL, 5440.0, 140.0, 175.0, 160.0),
             ('walk', '2026-01-15 09:00:00+00', 3600, 3000.0, 110.0, 130.0, NULL);
         INSERT INTO activity_metrics VALUES
-            ('feb', FALSE, 9987.0, 3000.0, 3050.0, 3.2, 8.5, 1),
-            ('jan', TRUE, 5423.2, 2900.0, 2950.0, 1.87, 0.0, NULL);
+            ('feb', FALSE, 'track', 9987.0, 3000.0, 3050.0, 3.2, 8.5, 1),
+            ('jan', TRUE, 'treadmill', 5423.2, 2900.0, 2950.0, 1.87, 0.0, NULL);
         INSERT INTO activity_efficiency VALUES
             ('feb', 151.5, 168.8, 8.39, TRUE);
         INSERT INTO athlete_fit VALUES (2.827, 9);
@@ -85,6 +86,22 @@ def test_a_run_with_an_efficiency_row_gets_its_four_fields(
     assert feb["cadence_at_median_spm"] == 168.8
     assert feb["decoupling_pct"] == 8.39
     assert feb["is_aerobic_long_run"] is True
+
+
+def test_every_run_carries_its_surface(store: duckdb.DuckDBPyConnection) -> None:
+    _populate(store)
+    # Written before the column existed: not known, which is not road.
+    store.execute("INSERT INTO activity_metrics (activity_id, is_indoor) VALUES ('old', FALSE)")
+    store.execute(
+        "INSERT INTO activities (activity_id, start_time_utc) VALUES "
+        "('old', '2026-03-01 10:00:00+00')"
+    )
+    _, items = queries.distributions(store.cursor())
+    assert {item["activity_id"]: item["surface"] for item in items} == {
+        "jan": "treadmill",
+        "feb": "track",
+        "old": None,
+    }
 
 
 def test_a_run_with_no_efficiency_row_still_appears_with_nulls(

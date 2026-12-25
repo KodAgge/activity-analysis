@@ -6,8 +6,8 @@
   gap: var(--space-2);
 }
 
-/* The Progression legend's treatment (`views/Progression.module.css`), so
-   the two keys read as one kind of object. */
+/* The scatters' key's treatment (`chartKey.module.css`), so the two read as
+   one kind of object. */
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -52,8 +52,8 @@
 /*
  * A genuine, externally imposed height, never content-sized: the box UPlot's
  * ResizeObserver watches sits inside this one, and a content-sized box
- * there is the resize loop `UPlot.tsx` documents. `--chart-height` (176 px)
- * and `--chart-strip` (112 px) match `HISTOGRAM_HEIGHT_PX` in
+ * there is the resize loop `UPlot.tsx` documents. `--chart-normal` (176 px)
+ * and `--chart-small` (112 px) match `HISTOGRAM_HEIGHT_PX` in
  * `Histogram.tsx`, which `Histogram.test.tsx` pins to the tokens file.
  *
  * This element is also the focusable listbox, so it carries the focus ring.
@@ -61,7 +61,7 @@
 .chart {
   position: relative;
   width: 100%;
-  height: var(--chart-height);
+  height: var(--chart-normal);
   cursor: pointer;
 }
 
@@ -77,7 +77,7 @@
 
 /* A small multiple: one of several stacked per calendar year. */
 .compact {
-  height: var(--chart-strip);
+  height: var(--chart-small);
 }
 
 /* The canvas's own box, filling `.chart`; hidden from assistive technology,
@@ -114,8 +114,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .readoutRow {
@@ -128,7 +126,7 @@
   line-height: var(--leading-tight);
 }
 
-.readoutRow :global(.mono) {
+.readoutRow :global(.figures) {
   color: var(--ink);
   font-weight: var(--weight-medium);
 }

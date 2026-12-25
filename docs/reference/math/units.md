@@ -166,7 +166,8 @@ Measured on 2026-09-12 over the 83 runs carrying both:
 | outdoor, the 8 that differ by more than 0.5% | 8 | - | the device divided by its own auto-paused timer, this divides by elapsed minus this project's paused seconds; largest on a run whose paused seconds are 6.8% of its elapsed time, which moves its pace by 6.8% |
 | treadmill | 16 | 9.06% | the session distance was rewritten after recording and the record stream was not |
 
-The outdoor rows are the case for the moving time: the distance is identical on both sides of every one of them, and the residual disagreement is exactly this project's pause rule differing from the device's auto-pause.
+The outdoor rows are the case for the moving time: the distance is identical on both sides of every one of them, and the residual disagreement is exactly this project's stop rule differing from the device's auto-pause.
+These rows were measured before `ANALYSIS_VERSION` 34, when only a gap was a stop.
 That is the same reason `SUMMARY_SELECT` already takes `moving_time_s` from the derived layer rather than from the canonical row, and taking the pace from one definition and the moving time beside it from the other is what would actually be wrong.
 
 **The treadmill rows are why the numerator is the canonical distance and not the grid's.**

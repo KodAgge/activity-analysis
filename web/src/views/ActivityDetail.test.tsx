@@ -1,12 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { components } from '../api/schema'
 import { paceScaleEnds } from '../charts/paceColour'
 import type { StreamPanelProps } from '../charts/StreamPanel'
+import badgeStyles from '../components/Badge.module.css'
 import type { SplitsProps } from '../components/Splits'
+import tagStyles from '../components/Tag.module.css'
 import { distance, duration, heartRate, NO_VALUE, pace as formatPace } from '../format'
 import { router } from '../router'
 import {
@@ -18,10 +20,12 @@ import {
   statValue,
   uPlotInstances,
   type ApiGetResult,
+  misreadingFixture,
 } from '../testFixtures'
+import { explanationOf } from '../testAbout'
 
 vi.mock('../api/client', () => ({
-  api: { GET: vi.fn() },
+  api: { GET: vi.fn(), PUT: vi.fn() },
 }))
 
 // `cssVar` resolves a token through `getComputedStyle`, which jsdom cannot
@@ -85,28 +89,6 @@ vi.mock('../charts/StreamPanel', async (importOriginal) => {
       streamPanelCalls.push(props)
       return <div data-testid={`stream-panel-${String(props['channel'])}`} />
     },
-    // Rendered by this view directly in the two states where there is no
-    // chart, so the section keeps the accessible name it takes from this
-    // heading. The stub emits a real heading with the real id, because that
-    // is precisely what the `aria-labelledby` on the section resolves
-    // against - a `<div>` here would let the naming break silently.
-    StreamPanelHeading: (props: Record<string, unknown>) => {
-      // The real `CHANNEL_LABEL`, inline rather than a module-level const:
-      // a `vi.mock` factory is hoisted, so referring out to one risks
-      // reading it before initialisation.
-      const labels: Record<string, string> = {
-        pace: 'Pace',
-        hr: 'Heart rate',
-        cadence: 'Cadence',
-        elevation: 'Elevation',
-      }
-      const channel = String(props['channel'])
-      return (
-        <h2 id={props['headingId'] === undefined ? undefined : String(props['headingId'])}>
-          {labels[channel] ?? channel}
-        </h2>
-      )
-    },
   }
 })
 
@@ -142,6 +124,7 @@ type ActivityRoute = components['schemas']['ActivityRoute']
 function summaryFixture(overrides: Partial<ActivitySummary> = {}): ActivitySummary {
   return activitySummaryFixture({
     activity_id: '6116b2e90f551a6c',
+    surface: 'track',
     start_time_utc: '2026-08-25T15:41:23Z',
     distance_m: 9234.22,
     elapsed_time_s: 3711.567,
@@ -186,6 +169,7 @@ function noHeartRateSummaryFixture(overrides: Partial<ActivitySummary> = {}): Ac
 function cyclingSummaryFixture(overrides: Partial<ActivitySummary> = {}): ActivitySummary {
   return activitySummaryFixture({
     activity_id: 'feed000000000002',
+    surface: null,
     start_time_utc: '2026-01-12T12:00:00Z',
     utc_offset_s: 3600,
     sport: 'cycling',
@@ -214,7 +198,9 @@ function cyclingLapFixture(): Lap {
     start_time_utc: '2026-01-12T12:00:00Z',
     trigger: 'session_end',
     elapsed_time_s: 1000.0,
+    moving_time_s: 1000.0,
     distance_m: 3000.0,
+    moving_distance_m: 3000.0,
     avg_speed_mps: 3.0,
     avg_hr_bpm: 90.0,
     max_hr_bpm: 120.0,
@@ -268,10 +254,9 @@ function derivedFixture(overrides: Partial<DerivedBlocks> = {}): DerivedBlocks {
       },
     ],
     // An intervals session, which the efficiency fit leaves out, so the API
-    // serves no decoupling and says why.
+    // serves no decoupling.
     decoupling: null,
-    decoupling_absent_reason: 'An interval session, which the efficiency fit leaves out.',
-    spike_absent_reason: null,
+    hr_misreading: null,
     ...overrides,
   }
 }
@@ -285,6 +270,7 @@ function detailFixture(overrides: Partial<ActivityDetailResponse> = {}): Activit
     derived_absent_reason: null,
     reclassification: null,
     route: null,
+    trimp: null,
     ...overrides,
   }
 }
@@ -298,6 +284,8 @@ function streamsFixture(overrides: Partial<Streams> = {}): Streams {
     distance_m: t.map((ti) => ti * 3),
     speed_mps: t.map(() => 3),
     hr_bpm: t.map(() => 160),
+    // What the watch wrote, the same unless a test says it read the start wrong.
+    hr_recorded_bpm: overrides.hr_bpm ?? t.map(() => 160),
     cadence_spm: t.map(() => 170),
     altitude_m: t.map(() => 10),
     lat_deg: t.map(() => 57.77),
@@ -308,23 +296,17 @@ function streamsFixture(overrides: Partial<Streams> = {}): Streams {
   }
 }
 
-/** The `<section>` around a mocked stream panel, found from the panel's own test id. */
-function paceSectionOf(panel: HTMLElement): HTMLElement {
-  const section = panel.closest('section')
-  if (section === null) throw new Error('the pace panel is not inside a section')
-  return section
-}
-
 /** No fetched areas - `activity-analysis tiles` never ran - which is what makes every hero draw the bare trace by default. */
 function basemapFixture(overrides: Partial<Basemap> = {}): Basemap {
   return {
     areas: [],
-    attribution: 'attr',
+    attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'],
     ...overrides,
   }
 }
 
 interface MockOpts {
+  heartRate?: { t_s: number[]; hr_bpm: (number | null)[] }
   detail?: ActivityDetailResponse
   streams?: ApiGetResult
   health?: Health
@@ -332,10 +314,26 @@ interface MockOpts {
   efforts?: ApiGetResult
 }
 
+/** Every stat's label, in the order drawn. */
+function statLabels(): string[] {
+  return Array.from(document.querySelectorAll('dt'), (dt) => dt.textContent ?? '')
+}
+
 function mockApi(opts: MockOpts = {}) {
   vi.mocked(api.GET).mockImplementation((path) => {
     if (path === '/api/activities/{activity_id}') return Promise.resolve(jsonResult(opts.detail ?? detailFixture()))
     if (path === '/api/efforts') return Promise.resolve(opts.efforts ?? jsonResult({ items: [] }))
+    if (path === '/api/activities/{activity_id}/track-lanes') {
+      return Promise.resolve(
+        jsonResult({ lanes: null, state: 'none', effect: null, official_distance_m: null, reason: null }),
+      )
+    }
+    if (path === '/api/activities/{activity_id}/track-lanes/records') {
+      return Promise.resolve(jsonResult({ held: [], may_set: [] }))
+    }
+    if (path === '/api/activities/{activity_id}/heart-rate') {
+      return Promise.resolve(jsonResult({ activity_id: 'x', ...(opts.heartRate ?? { t_s: [], hr_bpm: [] }) }))
+    }
     if (path === '/api/activities/{activity_id}/streams') {
       return Promise.resolve(opts.streams ?? jsonResult(streamsFixture()))
     }
@@ -445,7 +443,7 @@ describe('ActivityDetail', () => {
     // not paper over that with an invented label.
     mockApi({
       detail: detailFixture({
-        summary: noHeartRateSummaryFixture(),
+        summary: { ...noHeartRateSummaryFixture(), pr_distance_keys: ['1mi'] },
         laps: [],
         derived: derivedFixture({
           metrics: {
@@ -481,7 +479,7 @@ describe('ActivityDetail', () => {
     })
     renderActivityDetailAt('feed000000000001')
 
-    await screen.findByText('PR')
+    await screen.findByText('PR 1mi')
     for (const label of ['Easy', 'Steady', 'Intervals', 'All out']) {
       expect(screen.queryByText(label)).toBeNull()
     }
@@ -531,6 +529,68 @@ describe('ActivityDetail', () => {
     expect(statValue('Ascent')).toBe(NO_VALUE)
   })
 
+  it('marks a track run, and explains the badge only when it is tapped', async () => {
+    mockApi({
+      detail: detailFixture({ summary: summaryFixture() }),
+      streams: jsonResult(streamsFixture()),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    const badge = await screen.findByRole('button', { name: 'Track' })
+    expect(badge).toHaveAccessibleDescription(
+      "The GPS trace follows a 400 m track for at least 400 m. The distance is the watch's own, which usually reads a little long on a track.",
+    )
+  })
+
+  it("says nothing of the watch's distance on a track run with an official one", async () => {
+    mockApi({
+      detail: detailFixture({ summary: summaryFixture({ recorded_distance_m: 5100 }) }),
+      streams: jsonResult(streamsFixture()),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    expect(await screen.findByRole('button', { name: 'Track' })).toHaveAccessibleDescription(
+      /at least 400 m\.$/,
+    )
+  })
+
+  it('says PR once, in the shared accent badge, on one row with the effort and Track badges', async () => {
+    const flag = (distance_key: string, reason: string) =>
+      ({ kind: 'flag', tag: 'pr', distance_key, rep_count: null, rep_pattern: null, reason }) as const
+    mockApi({
+      detail: detailFixture({
+        summary: summaryFixture({ pr_distance_keys: ['1k', '1mi'] }),
+        derived: derivedFixture({
+          tags: [
+            { kind: 'effort', tag: 'intervals', distance_key: null, rep_count: 5, rep_pattern: null, reason: '5 reps' },
+            flag('1k', '1k in 4:00, beating 4:10 over 3 earlier efforts'),
+            flag('1mi', '1mi in 7:00, beating 7:20 over 2 earlier efforts'),
+          ],
+        }),
+      }),
+      streams: jsonResult(streamsFixture()),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    const record = await screen.findByRole('button', { name: 'PR 1k 1mi' })
+    expect(record).toHaveAccessibleDescription(/1k in 4:00.*1mi in 7:00/s)
+    expect(screen.getAllByText(/^PR\b/)).toHaveLength(1)
+    expect(within(record).getByText('PR 1k 1mi')).toHaveClass(badgeStyles.accent ?? '')
+
+    const row = record.closest(`.${tagStyles.tags ?? ''}`) as HTMLElement
+    expect(within(row).getByRole('button', { name: 'Intervals' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Track' })).toBeInTheDocument()
+  })
+
+  it.each(['road', 'treadmill', null] as const)('shows no Track badge on a run whose surface is %s', async (surface) => {
+    mockApi({
+      detail: detailFixture({ summary: summaryFixture({ surface }) }),
+      streams: jsonResult(streamsFixture()),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
+    expect(screen.queryByRole('button', { name: 'Track' })).not.toBeInTheDocument()
+  })
+
   it('renders no derived panels for a non-running activity and states why, from derived_absent_reason', async () => {
     const reason =
       'the derived layer covers running only and this activity is not recorded as a run, so it has no metrics, zone distribution or best efforts'
@@ -551,11 +611,52 @@ describe('ActivityDetail', () => {
     expect(screen.queryByRole('region', { name: 'Splits' })).toBeNull()
     expect(streamPanelCalls).toHaveLength(0)
     expect(splitsCalls).toHaveLength(0)
-    // The cycling activity's own null `moving_time_s` (the derived
-    // layer covers running only, so this field is never populated for it)
-    // renders the no-value glyph, never "0:00".
-    expect(statValue('Moving time')).toBe(NO_VALUE)
-    expect(statValue('Cadence')).toBe(NO_VALUE)
+    // It says what it was and how long it took; moving time and cadence,
+    // which a ride has none of, are not drawn as blanks.
+    expect(screen.getByText('Cycling')).toBeInTheDocument()
+    expect(statValue('Duration')).toBe('16:40')
+    expect(statValue('Distance')).toBe('3.00 km')
+    expect(statValue('Pace')).toBe('5:33/km')
+    expect(statValue('Heart rate')).toBe('90 bpm')
+    expect(statValue('Max HR')).toBe('120 bpm')
+    expect(statLabels()).not.toContain('Moving time')
+    expect(statLabels()).not.toContain('Cadence')
+    expect(statLabels()).not.toContain('Training load')
+  })
+
+  it('draws the heart rate another sport recorded, broken where nothing was read for long', async () => {
+    mockApi({
+      detail: detailFixture({ summary: cyclingSummaryFixture(), laps: [], derived: null, derived_absent_reason: 'runs only' }),
+      streams: errorResult('no 1 Hz grid'),
+      heartRate: { t_s: [0, 3, 6, 206], hr_bpm: [90, 92, null, 120] },
+    })
+    renderActivityDetailAt('feed000000000002')
+    await waitFor(() => expect(streamPanelCalls).not.toHaveLength(0))
+    expect(streamPanelCalls.at(-1)).toMatchObject({
+      channel: 'hr',
+      t: [0, 3, 6, 106, 206],
+      values: [90, 92, null, null, 120],
+      average: null,
+    })
+    expect(new Set(streamPanelCalls.map((call) => call.channel))).toEqual(new Set(['hr']))
+  })
+
+  it('hides distance, pace and cadence in the gym, and shows the load of a HIIT session', async () => {
+    mockApi({
+      detail: detailFixture({
+        summary: cyclingSummaryFixture({ sport: 'hiit', recorded_sport: 'hiit', distance_m: 0, avg_speed_mps: 0, avg_cadence_spm: 12 }),
+        laps: [],
+        derived: null,
+        derived_absent_reason: 'runs only',
+        trimp: 104.6,
+      }),
+      streams: errorResult('no 1 Hz grid'),
+    })
+    renderActivityDetailAt('feed000000000002')
+    await screen.findByText('HIIT')
+    expect(statLabels()).toEqual(['Duration', 'Heart rate', 'Max HR', 'Training load'])
+    expect(statValue('Training load')).toBe('105')
+    expect(streamPanelCalls).toHaveLength(0)
   })
 
   it('says under the header when a run is counted as a walk, with both paces', async () => {
@@ -602,6 +703,28 @@ describe('ActivityDetail', () => {
     expect(statValue('Official distance')).toBe(distance(10000))
   })
 
+  it("says a track run's distance is corrected to its lanes, and not to a course", async () => {
+    const summary = summaryFixture({
+      surface: 'track',
+      distance_m: 8800,
+      recorded_distance_m: 9000,
+      rep_lane: 1.5,
+      rest_lane: 7.5,
+    })
+    mockApi({ detail: detailFixture({ summary }), streams: streamsFixture() })
+    renderActivityDetailAt('6116b2e90f551a6c')
+
+    expect(
+      await screen.findByText(
+        'Distance on the track corrected to lane 1.5 for the reps and 7.5 for the rest: ' +
+          'the watch recorded 9.00 km for the run.',
+      ),
+    ).toBeInTheDocument()
+    expect(statValue('Corrected distance')).toBe(distance(8800))
+    expect(screen.queryByText(/official course/)).toBeNull()
+    expect(screen.queryByText(/The distance is the watch's own/)).toBeNull()
+  })
+
   it('says a track the watch measured long was scaled down', async () => {
     mockApi({
       detail: detailFixture({ summary: summaryFixture({ distance_m: 5000, recorded_distance_m: 5150 }) }),
@@ -616,7 +739,7 @@ describe('ActivityDetail', () => {
     mockApi({ detail: detailFixture(), streams: streamsFixture() })
     renderActivityDetailAt('6116b2e90f551a6c')
 
-    await screen.findAllByText(formatPace(summaryFixture().avg_speed_mps))
+    await waitFor(() => expect(statValue('Pace')).toBe(formatPace(summaryFixture().avg_speed_mps)))
     expect(statValue('Distance')).toBe(distance(9234.22))
     expect(screen.queryByText(/official course/)).toBeNull()
   })
@@ -625,7 +748,7 @@ describe('ActivityDetail', () => {
     mockApi({ detail: detailFixture(), streams: streamsFixture() })
     renderActivityDetailAt('6116b2e90f551a6c')
 
-    await screen.findAllByText(formatPace(summaryFixture().avg_speed_mps))
+    await waitFor(() => expect(statValue('Pace')).toBe(formatPace(summaryFixture().avg_speed_mps)))
     expect(screen.queryByText(/counted as a/)).toBeNull()
   })
 
@@ -635,11 +758,12 @@ describe('ActivityDetail', () => {
     })
     renderActivityDetailAt('6116b2e90f551a6c')
 
-    const routeSection = await screen.findByRole('region', { name: 'Route' })
-    expect(within(routeSection).getByText(/recompute has not been run/)).toBeInTheDocument()
-    // A 404 is a stated absence, never a failure - see M9 below.
-    expect(within(routeSection).getByRole('note')).toBeInTheDocument()
-    expect(within(routeSection).queryByRole('alert')).toBeNull()
+    const charts = await screen.findByRole('region', { name: 'Over the run' })
+    // A 404 is a stated absence, never a failure - see M9 below - and the
+    // page says it once, not once per chart and once more for the route.
+    expect(within(charts).getByRole('note')).toHaveTextContent(/recompute has not been run/)
+    expect(screen.getAllByText(/recompute has not been run/)).toHaveLength(1)
+    expect(within(charts).queryByRole('alert')).toBeNull()
     // The per-km tab is told the same reason rather than being handed a
     // silent null with nothing to say about it.
     expect(splitsCalls.at(-1)?.streamsAbsentReason).toMatch(/recompute has not been run/)
@@ -659,15 +783,10 @@ describe('ActivityDetail', () => {
     })
     renderActivityDetailAt('6116b2e90f551a6c')
 
-    const routeSection = await screen.findByRole('region', { name: 'Route' })
-    expect(within(routeSection).getByRole('alert')).toHaveTextContent(/file not found/)
-    expect(within(routeSection).queryByRole('note')).toBeNull()
-
-    // Named from its own visible heading now, not from an `aria-label` that
-    // only a screen reader could see - so this assertion also proves the
-    // chart is labelled on screen.
-    const paceSection = screen.getByRole('region', { name: 'Pace' })
-    expect(within(paceSection).getByRole('alert')).toHaveTextContent(/file not found/)
+    const charts = await screen.findByRole('region', { name: 'Over the run' })
+    expect(within(charts).getByRole('alert')).toHaveTextContent(/file not found/)
+    expect(within(charts).queryByRole('note')).toBeNull()
+    expect(screen.getAllByText(/file not found/)).toHaveLength(1)
 
     // The per-km tab reads the same failure, and not as an absence.
     expect(splitsCalls.at(-1)?.streamsFailureReason).toMatch(/file not found/)
@@ -699,17 +818,52 @@ describe('ActivityDetail', () => {
     expect(byChannel.get('pace')?.['values']).toEqual([3, 3, 9, 4, 4])
   })
 
-  it("says under the pace panel why its line differs from the header's Pace", async () => {
+  it('says why a wrong start is left out, draws what was recorded and averages the rest', async () => {
+    mockApi({
+      detail: detailFixture({ derived: derivedFixture({ hr_misreading: misreadingFixture() }) }),
+      streams: jsonResult(
+        streamsFixture({ hr_bpm: [null, null, 158, 160, 162], hr_recorded_bpm: [120, 121, 158, 160, 162] }),
+      ),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    await screen.findByTestId('stream-panel-hr')
+
+    const hr = streamPanelCalls.filter((call) => call['channel'] === 'hr').at(-1)
+    expect(hr?.['values']).toEqual([120, 121, 158, 160, 162])
+    expect(hr?.['average']).toBe(160)
+    expect(hr?.['misreadUntilS']).toBe(909)
+    const pacePanel = streamPanelCalls.filter((call) => call['channel'] === 'pace').at(-1)
+    expect(pacePanel?.['misreadUntilS']).toBeNull()
+    expect(splitsCalls.at(-1)?.streams?.hrBpm).toEqual([null, null, 158, 160, 162])
+    expect(splitsCalls.at(-1)?.streams?.hrRecordedBpm).toEqual([120, 121, 158, 160, 162])
+    expect(screen.getByTestId('hr-misreading')).toHaveTextContent('for the first 15:09, so that part is left out.')
+    expect(screen.getByRole('region', { name: 'Time in zone' })).toHaveTextContent('Without the first 15:09')
+  })
+
+  it('draws no average line where too little heart rate is left for the header to show one', async () => {
+    mockApi({
+      detail: detailFixture({
+        summary: summaryFixture({ avg_hr_bpm: null }),
+        derived: derivedFixture({ hr_misreading: misreadingFixture() }),
+      }),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    await screen.findByTestId('stream-panel-hr')
+    expect(streamPanelCalls.filter((call) => call['channel'] === 'hr').at(-1)?.['average']).toBeNull()
+    expect(screen.getByTestId('hr-misreading')).toHaveTextContent('too little remains for an average')
+  })
+
+  /** What the pace chart's mark says, as the view hands it over last. */
+  const paceAbout = () => streamPanelCalls.filter((call) => call['channel'] === 'pace').at(-1)?.['about']
+
+  it("says by the pace chart why its line differs from the header's Pace", async () => {
     // Default fixtures: the trace is a flat 3 m/s (5:33/km), the summary
     // 2.769 m/s (6:01/km) over 3318 s and 9234.22 m, outdoors.
     mockApi()
     renderActivityDetailAt('6116b2e90f551a6c')
-    const paceSection = paceSectionOf(await screen.findByTestId('stream-panel-pace'))
-    expect(
-      within(paceSection).getByText(
-        "The line averages the watch's speed reading, which covers 9.95 km in the moving time; the 6:01/km pace above uses the run's 9.23 km.",
-      ),
-    ).toBeVisible()
+    await screen.findByTestId('stream-panel-pace')
+    expect(paceAbout()).toBe("The dashed pace is the watch's own speed over 9.95 km; 6:01/km uses the run's 9.23 km.")
+    expect(streamPanelCalls.filter((call) => call['channel'] !== 'pace').every((call) => call['about'] === null)).toBe(true)
   })
 
   it("names Strava's session total on a treadmill", async () => {
@@ -719,15 +873,15 @@ describe('ActivityDetail', () => {
       }),
     })
     renderActivityDetailAt('6116b2e90f551a6c')
-    const paceSection = paceSectionOf(await screen.findByTestId('stream-panel-pace'))
-    expect(within(paceSection).getByText(/uses Strava's 9\.23 km session total\.$/)).toBeVisible()
+    await screen.findByTestId('stream-panel-pace')
+    expect(paceAbout()).toMatch(/uses Strava's 9\.23 km session total\.$/)
   })
 
   it('shows no note when the line and the header format to the same pace', async () => {
     mockApi({ streams: jsonResult(streamsFixture({ speed_mps: [2.769, 2.769, 2.769, 2.769, 2.769] })) })
     renderActivityDetailAt('6116b2e90f551a6c')
-    const paceSection = paceSectionOf(await screen.findByTestId('stream-panel-pace'))
-    expect(within(paceSection).queryByText(/The line averages/)).toBeNull()
+    await screen.findByTestId('stream-panel-pace')
+    expect(paceAbout()).toBeNull()
   })
 
   it('gives the elevation panel the altitude stream and no reference line', async () => {
@@ -749,38 +903,59 @@ describe('ActivityDetail', () => {
     expect(call['average']).toBeNull()
   })
 
-  it('reads the run against the longest run of its 30 days, before Time in zone', async () => {
+  it('reads the run against the longest run of its 30 days, after Time in zone', async () => {
     mockApi()
     renderActivityDetailAt('6116b2e90f551a6c')
     const section = await screen.findByRole('region', { name: 'Against the last 30 days' })
-    // 0.7456 of the 10 km longest: 25% shorter, on a scale that still draws
-    // the published 10% line.
-    expect(within(section).getByText('25% shorter than the longest run of the previous 30 days')).toBeInTheDocument()
-    expect(within(section).getByText('10% longer')).toBeInTheDocument()
-    expect(precedes(section, screen.getByRole('region', { name: 'Time in zone' }))).toBe(true)
+    // 0.7456 of the 10 km longest: 25% shorter.
+    expect(
+      within(section).getByText('25% shorter than your longest run of the previous 30 days, 10.0 km.'),
+    ).toBeInTheDocument()
+    expect(precedes(screen.getByRole('region', { name: 'Time in zone' }), section)).toBe(true)
+    const about = explanationOf('About the dashed line', section)
+    expect(about).toHaveTextContent('Frandsen et al. 2025')
+    expect(about).toHaveTextContent('not a rule')
   })
 
-  it("states the API's reason when the longest prior run is not known", async () => {
-    const reason = "Not known until 'activity-analysis recompute' rewrites the store."
+  it('has no dashed line to explain on the first run in 30 days', async () => {
     mockApi({
       detail: detailFixture({
         derived: derivedFixture({
-          metrics: { ...derivedFixture().metrics, longest_prior_30d_m: null, longest_prior_30d_ratio: null },
-          spike_absent_reason: reason,
+          metrics: { ...derivedFixture().metrics, longest_prior_30d_m: 0, longest_prior_30d_ratio: null },
         }),
       }),
     })
     renderActivityDetailAt('6116b2e90f551a6c')
     const section = await screen.findByRole('region', { name: 'Against the last 30 days' })
-    expect(within(section).getByText(reason)).toBeInTheDocument()
+    expect(within(section).getByText(/^The first run in 30 days/)).toBeInTheDocument()
+    expect(within(section).queryByRole('button')).toBeNull()
   })
 
-  it('places the decoupling section after Time in zone and before the stream panels', async () => {
+  it('draws no section for what the run has no value of', async () => {
+    // No heart rate, so no zones and no decoupling, and no longest prior run
+    // known: a heading over a reason would say nothing about this run.
+    mockApi({
+      detail: detailFixture({
+        derived: derivedFixture({
+          zones: [],
+          metrics: { ...derivedFixture().metrics, longest_prior_30d_m: null, longest_prior_30d_ratio: null },
+        }),
+      }),
+    })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    await screen.findByTestId('stream-panel-pace')
+    for (const name of ['Time in zone', 'Aerobic decoupling', 'Against the last 30 days']) {
+      expect(screen.queryByRole('heading', { name })).toBeNull()
+    }
+  })
+
+  it('places the decoupling section after the charts and Time in zone', async () => {
     mockApi({
       detail: detailFixture({
         derived: derivedFixture({
           decoupling: {
             decoupling_pct: 13.076,
+            compared_from_t_s: 600,
             first_half_speed_mps: 2.5574,
             second_half_speed_mps: 2.4451,
             first_half_hr_bpm: 148.41,
@@ -788,7 +963,6 @@ describe('ActivityDetail', () => {
             is_aerobic_long_run: true,
             outside_population_reason: null,
           },
-          decoupling_absent_reason: null,
         }),
       }),
     })
@@ -798,14 +972,7 @@ describe('ActivityDetail', () => {
     const zones = screen.getByRole('region', { name: 'Time in zone' })
     const pacePanel = await screen.findByTestId('stream-panel-pace')
     expect(precedes(zones, section)).toBe(true)
-    expect(precedes(section, pacePanel)).toBe(true)
-  })
-
-  it('keeps the decoupling section for a run with no value, and states why', async () => {
-    mockApi()
-    renderActivityDetailAt('6116b2e90f551a6c')
-    const section = await screen.findByRole('region', { name: 'Aerobic decoupling' })
-    expect(within(section).getByRole('note')).toHaveTextContent('An interval session, which the efficiency fit leaves out.')
+    expect(precedes(pacePanel, zones)).toBe(true)
   })
 
   it('draws the four stream panels in a fixed order, elevation last', async () => {
@@ -827,63 +994,14 @@ describe('ActivityDetail', () => {
     ])
   })
 
-  describe('the time axis', () => {
-    /** Answers the desktop layout's query as a window at or past 60rem would. */
-    function atDesktopWidth() {
-      vi.stubGlobal('matchMedia', (query: string) => ({
-        matches: query === '(min-width: 60rem)',
-        media: query,
-        onchange: null,
-        addListener: () => {},
-        removeListener: () => {},
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        dispatchEvent: () => false,
-      }))
-    }
-    afterEach(() => {
-      vi.unstubAllGlobals()
-    })
-    const timeAxisByChannel = () =>
-      Object.fromEntries(streamPanelCalls.map((call) => [String(call['channel']), call['timeAxis']]))
-
-    it('is drawn by the bottom panel alone beside the pinned desktop hero', async () => {
-      atDesktopWidth()
-      mockApi()
-      renderActivityDetailAt('6116b2e90f551a6c')
-      await screen.findByTestId('stream-panel-elevation')
-      expect(timeAxisByChannel()).toEqual({ pace: false, hr: false, cadence: false, elevation: true })
-    })
-
-    it('moves up to the last panel with a chart when the bottom one has nothing to draw', async () => {
-      // A run with no altitude recorded: elevation shows its absence, so
-      // without this the stack would have no time axis at all.
-      atDesktopWidth()
-      mockApi({ streams: jsonResult(streamsFixture({ altitude_m: [null, null, null, null, null] })) })
-      renderActivityDetailAt('6116b2e90f551a6c')
-      await screen.findByTestId('stream-panel-elevation')
-      expect(timeAxisByChannel()).toEqual({ pace: false, hr: false, cadence: true, elevation: false })
-    })
-
-    it('is drawn by every panel on a phone', async () => {
-      // The test setup's own `matchMedia` answers no to every query.
-      mockApi()
-      renderActivityDetailAt('6116b2e90f551a6c')
-      await screen.findByTestId('stream-panel-elevation')
-      expect(timeAxisByChannel()).toEqual({ pace: true, hr: true, cadence: true, elevation: true })
-    })
-
-    it('is drawn by every panel on desktop when there is no hero to pin', async () => {
-      atDesktopWidth()
-      const noPosition = [null, null, null, null, null]
-      mockApi({ streams: jsonResult(streamsFixture({ lat_deg: noPosition, lon_deg: noPosition })) })
-      renderActivityDetailAt('6116b2e90f551a6c')
-      // No position at all, so the route is stated absent in its own
-      // section under the title and there is no hero.
-      await screen.findByTestId('stream-panel-elevation')
-      expect(screen.getByText('No GPS route recorded for this activity.')).toBeInTheDocument()
-      expect(timeAxisByChannel()).toEqual({ pace: true, hr: true, cadence: true, elevation: true })
-    })
+  it('gives the time axis to the last panel with a chart, and names the channel with none', async () => {
+    mockApi({ streams: jsonResult(streamsFixture({ altitude_m: [null, null, null, null, null] })) })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    await screen.findByTestId('stream-panel-cadence')
+    expect(
+      Object.fromEntries(streamPanelCalls.map((call) => [String(call['channel']), call['timeAxis']])),
+    ).toEqual({ pace: false, hr: false, cadence: true })
+    expect(screen.getByText('No elevation recorded.')).toBeInTheDocument()
   })
 
   it('opens on the route, above the title, with the way back floating over it', async () => {
@@ -996,7 +1114,7 @@ describe('ActivityDetail', () => {
     })
 
     it('draws the map when an area covers every sample', async () => {
-      mockBasemap({ areas: [{ id: 'abc', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr' })
+      mockBasemap({ areas: [{ id: 'abc', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'] })
       renderDetail()
       expect(await screen.findByTestId('route-map-stub')).toHaveAttribute('data-area', 'abc')
     })
@@ -1017,7 +1135,7 @@ describe('ActivityDetail', () => {
       // it; the boundary's fallback is what the assertions read.
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
-        mockBasemap({ areas: [{ id: 'abc', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr' })
+        mockBasemap({ areas: [{ id: 'abc', west: -180, south: -90, east: 180, north: 90 }], attribution: 'attr', sprites: ['light', 'grayscale', 'dark', 'black'] })
         renderDetail()
         expect(await screen.findByRole('img', { name: 'Route map' })).toBeInTheDocument()
         expect(screen.queryByTestId('route-map-stub')).toBeNull()
@@ -1027,7 +1145,22 @@ describe('ActivityDetail', () => {
     })
   })
 
-  it('asks how the run felt under the header, with the logged effort pressed', async () => {
+  it('offers the lanes on a track run', async () => {
+    mockApi({ detail: detailFixture({ summary: summaryFixture({ surface: 'track' }) }), streams: streamsFixture() })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    const region = await screen.findByRole('region', { name: 'Average lane' })
+    expect(await within(region).findByLabelText('Reps')).toBeInTheDocument()
+  })
+
+  it('neither offers nor asks for lanes on any other run', async () => {
+    mockApi({ detail: detailFixture({ summary: summaryFixture({ surface: 'road' }) }), streams: streamsFixture() })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    await screen.findByRole('region', { name: 'How it felt' })
+    expect(screen.queryByRole('region', { name: 'Average lane' })).toBeNull()
+    expect(api.GET).not.toHaveBeenCalledWith('/api/activities/{activity_id}/track-lanes', expect.anything())
+  })
+
+  it('says a rated run in one line with its note, and opens the control on Change', async () => {
     mockApi({
       efforts: jsonResult({
         items: [{ activity_id: '6116b2e90f551a6c', rpe: 6, note: 'windy', recorded_at: '2026-08-29T08:00:00Z' }],
@@ -1036,10 +1169,122 @@ describe('ActivityDetail', () => {
     renderActivityDetailAt('6116b2e90f551a6c')
 
     const region = await screen.findByRole('region', { name: 'How it felt' })
-    const values = await within(region).findByRole('group', { name: 'How hard the run felt, 1 to 10' })
+    expect(await within(region).findByText('6 of 10, moderate')).toBeInTheDocument()
+    expect(within(region).getByText('windy')).toBeInTheDocument()
+    expect(within(region).queryByRole('textbox')).toBeNull()
+
+    fireEvent.click(within(region).getByRole('button', { name: 'Change' }))
+    const values = within(region).getByRole('group', { name: 'How hard the run felt, 1 to 10' })
     expect(within(values).getByRole('button', { pressed: true })).toHaveTextContent('6')
     expect(within(region).getByRole('textbox')).toHaveValue('windy')
-    expect(within(region).getByText('What the numbers mean')).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: 'What the numbers mean' })).toBeInTheDocument()
+
+    fireEvent.click(within(region).getByRole('button', { name: 'Done' }))
+    expect(within(region).queryByRole('textbox')).toBeNull()
+  })
+
+  /** Opens the control on a run rated 6 with no note, over a server that keeps what `PUT` stores. */
+  async function openRatedRun() {
+    let stored = { activity_id: '6116b2e90f551a6c', rpe: 6, note: null as string | null, recorded_at: '2026-08-29T08:00:00Z' }
+    mockApi()
+    const base = vi.mocked(api.GET).getMockImplementation()!
+    vi.mocked(api.GET).mockImplementation((...args) =>
+      args[0] === '/api/efforts' ? Promise.resolve(jsonResult({ items: [stored] })) : base(...args),
+    )
+    const answers: ((failed?: boolean) => void)[] = []
+    const put = vi.mocked(api.PUT)
+    put.mockReset()
+    put.mockImplementation(((_path: string, init: { body: { rpe: number; note: string | null } }) =>
+      new Promise<ApiGetResult>((resolve) => {
+        answers.push((failed = false) => {
+          if (!failed) stored = { ...stored, ...init.body }
+          resolve(failed ? errorResult('the log does not validate', 503) : jsonResult(stored))
+        })
+      })) as unknown as typeof api.PUT)
+    renderActivityDetailAt('6116b2e90f551a6c')
+    const region = await screen.findByRole('region', { name: 'How it felt' })
+    fireEvent.click(await within(region).findByRole('button', { name: 'Change' }))
+    return {
+      region,
+      type: (note: string) => fireEvent.change(within(region).getByRole('textbox'), { target: { value: note } }),
+      tap: (name: string) => fireEvent.click(within(region).getByRole('button', { name })),
+      bodies: () => put.mock.calls.map((call) => (call[1] as unknown as { body: unknown }).body),
+      /** Answers the nth write, once it has been sent. */
+      answer: async (n: number, failed = false) => {
+        await waitFor(() => expect(answers).toHaveLength(n))
+        await act(async () => answers[n - 1]!(failed))
+      },
+      closed: () => waitFor(() => expect(within(region).queryByRole('textbox')).toBeNull()),
+    }
+  }
+
+  it('saves a typed note on Done, and closes only once it is stored', async () => {
+    const run = await openRatedRun()
+    run.type('heavy legs')
+    expect(within(run.region).queryByRole('button', { name: 'Save note' })).toBeNull()
+    run.tap('Done')
+    await waitFor(() => expect(run.bodies()).toHaveLength(1))
+    expect(within(run.region).getByRole('textbox')).toBeInTheDocument()
+    await run.answer(1)
+    await run.closed()
+    expect(run.bodies()).toEqual([{ rpe: 6, note: 'heavy legs' }])
+    expect(within(run.region).getByText('heavy legs')).toBeInTheDocument()
+  })
+
+  it('stays open with the note and the reason when the save fails, and Done tries again', async () => {
+    const run = await openRatedRun()
+    run.type('heavy legs')
+    run.tap('Done')
+    await run.answer(1, true)
+    expect(await within(run.region).findByText(/^Could not save the effort: the log does not validate/)).toBeInTheDocument()
+    expect(within(run.region).getByRole('textbox')).toHaveValue('heavy legs')
+
+    run.tap('Done')
+    await run.answer(2)
+    await run.closed()
+    expect(within(run.region).getByText('heavy legs')).toBeInTheDocument()
+  })
+
+  it('waits on Done for a number on its way, and tries that number again when it failed', async () => {
+    const run = await openRatedRun()
+    run.tap('9')
+    await waitFor(() => expect(within(run.region).getByRole('button', { name: '9' })).toHaveAttribute('aria-pressed', 'true'))
+    run.tap('Done')
+    await run.answer(1, true)
+    expect(await within(run.region).findByText(/^Could not save the effort/)).toBeInTheDocument()
+    expect(within(run.region).getByText('6 of 10, moderate')).toBeInTheDocument()
+
+    run.tap('Done')
+    await run.answer(2)
+    await run.closed()
+    expect(run.bodies()).toEqual([
+      { rpe: 9, note: null },
+      { rpe: 9, note: null },
+    ])
+    expect(within(run.region).getByText('9 of 10, very hard')).toBeInTheDocument()
+  })
+
+  it('stores a note typed while a number was on its way before Done closes', async () => {
+    const run = await openRatedRun()
+    run.tap('8')
+    run.type('windy')
+    run.tap('Done')
+    await run.answer(1)
+    await run.answer(2)
+    await run.closed()
+    expect(run.bodies()).toEqual([
+      { rpe: 8, note: null },
+      { rpe: 8, note: 'windy' },
+    ])
+    expect(within(run.region).getByText('windy')).toBeInTheDocument()
+  })
+
+  it('shows the control at once on a run with no effort', async () => {
+    mockApi({ efforts: jsonResult({ items: [] }) })
+    renderActivityDetailAt('6116b2e90f551a6c')
+    const region = await screen.findByRole('region', { name: 'How it felt' })
+    expect(await within(region).findByRole('group', { name: 'How hard the run felt, 1 to 10' })).toBeInTheDocument()
+    expect(within(region).queryByRole('button', { name: /Change|Done/ })).toBeNull()
   })
 
   it("states the server's reason when the efforts cannot be read", async () => {
@@ -1054,7 +1299,7 @@ describe('ActivityDetail', () => {
     mockApi({ detail: detailFixture({ summary: summaryFixture({ sport: 'walking', recorded_sport: 'running' }) }) })
     renderActivityDetailAt('6116b2e90f551a6c')
 
-    await screen.findByRole('heading', { level: 1 })
+    await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
     expect(screen.queryByRole('region', { name: 'How it felt' })).toBeNull()
   })
 
@@ -1065,7 +1310,7 @@ describe('ActivityDetail', () => {
     mockApi()
     renderActivityDetailAt('6116b2e90f551a6c')
 
-    const title = await screen.findByRole('heading', { level: 1 })
+    const title = await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
     expect(title).toHaveTextContent('Tuesday 25 August 2026')
     expect(title).not.toHaveTextContent('17:41')
     // The fixture's 3504 m from Jönköping's own point, well inside
@@ -1077,22 +1322,17 @@ describe('ActivityDetail', () => {
     expect(screen.queryByText(/near Jönköping/)).toBeNull()
   })
 
-  it('passes the all-null hr stream and a null average to the hr panel for a run with no heart rate - never a defaulted 0', async () => {
+  it('draws no heart rate chart for a run with none, and says so - never a defaulted 0', async () => {
     // A run with no heart rate: `hr_bpm` is null across the whole
-    // grid and `avg_hr_bpm` is null on the summary. Nothing in this view
-    // may substitute a 0 for either on the way to `StreamPanel`.
+    // grid and `avg_hr_bpm` is null on the summary.
     const allNullHr = Array<number | null>(5).fill(null)
     mockApi({
       detail: detailFixture({ summary: noHeartRateSummaryFixture() }),
       streams: jsonResult(streamsFixture({ activity_id: 'feed000000000001', hr_bpm: allNullHr })),
     })
     renderActivityDetailAt('feed000000000001')
-    await screen.findByTestId('stream-panel-hr')
-
-    const hrCall = streamPanelCalls.find((call) => call['channel'] === 'hr')
-    if (hrCall === undefined) throw new Error('expected an hr StreamPanel call')
-    expect(hrCall['values']).toEqual(allNullHr)
-    expect(hrCall['average']).toBeNull()
+    expect(await screen.findByText('No heart rate recorded.')).toBeInTheDocument()
+    expect(streamPanelCalls.some((call) => call['channel'] === 'hr')).toBe(false)
   })
 
   it("hands Splits the tag's rep_count and rep_pattern, and the intervals-tag criterion - never a count derived from the laps themselves", async () => {
@@ -1174,67 +1414,19 @@ describe('ActivityDetail', () => {
     })
   })
 
-  describe('every nullable header stat renders the no-value glyph, never a 0-shaped default', () => {
-    it('distance_m', async () => {
-      // Not observed with a null distance_m in the real running history,
-      // but the field is nullable per the schema (docs/reference/math/
-      // identity.md: "a recording that captured heart rate only"), so the
-      // no-value branch still has to be exercised.
-      mockApi({ detail: detailFixture({ summary: summaryFixture({ distance_m: null }) }) })
-      renderActivityDetailAt('6116b2e90f551a6c')
-      await screen.findByText('Distance')
-      expect(statValue('Distance')).toBe(NO_VALUE)
-    })
-
-    it('moving_time_s - the cycling shape', async () => {
-      mockApi({
-        detail: detailFixture({
-          summary: cyclingSummaryFixture(),
-          laps: [cyclingLapFixture()],
-          derived: null,
-          derived_absent_reason: 'the derived layer covers running only',
-        }),
-        streams: errorResult('no 1 Hz grid for feed000000000002: the derived layer covers running only'),
-      })
-      renderActivityDetailAt('feed000000000002')
-      await screen.findByText('the derived layer covers running only')
-      expect(statValue('Moving time')).toBe(NO_VALUE)
-    })
-
-    it('avg_speed_mps (pace) - the no-heart-rate shape', async () => {
-      mockApi({ detail: detailFixture({ summary: noHeartRateSummaryFixture() }) })
-      renderActivityDetailAt('feed000000000001')
-      // Not `findByText`: the default streams fixture's constant speed also
-      // gives the route hero a pace legend, whose caption is the same word.
-      await screen.findByText('Pace', { selector: 'dt' })
-      expect(statValue('Pace')).toBe(NO_VALUE)
-    })
-
-    it('avg_hr_bpm - the no-heart-rate shape', async () => {
-      mockApi({ detail: detailFixture({ summary: noHeartRateSummaryFixture() }) })
-      renderActivityDetailAt('feed000000000001')
-      await screen.findByText('Heart rate')
-      expect(statValue('Heart rate')).toBe(NO_VALUE)
-    })
-
-    it('avg_cadence_spm - the cycling shape', async () => {
-      mockApi({
-        detail: detailFixture({
-          summary: cyclingSummaryFixture(),
-          laps: [cyclingLapFixture()],
-          derived: null,
-          derived_absent_reason: 'the derived layer covers running only',
-        }),
-        streams: errorResult('no 1 Hz grid for feed000000000002: the derived layer covers running only'),
-      })
-      renderActivityDetailAt('feed000000000002')
-      await screen.findByText('the derived layer covers running only')
-      expect(statValue('Cadence')).toBe(NO_VALUE)
-    })
-
-    it('ascent_m - the treadmill shape', async () => {
-      mockApi({
-        detail: detailFixture({
+  it('renders the no-value glyph for every nullable header stat, never a 0-shaped default', async () => {
+    const cases: [stat: string, id: string, detail: ActivityDetailResponse][] = [
+      // Not observed null in the real running history, but nullable per the
+      // schema (docs/reference/math/identity.md: "a recording that captured
+      // heart rate only").
+      ['Distance', '6116b2e90f551a6c', detailFixture({ summary: summaryFixture({ distance_m: null }) })],
+      ['Pace', 'feed000000000001', detailFixture({ summary: noHeartRateSummaryFixture() })],
+      ['Heart rate', 'feed000000000001', detailFixture({ summary: noHeartRateSummaryFixture() })],
+      ['Cadence', '6116b2e90f551a6c', detailFixture({ summary: summaryFixture({ avg_cadence_spm: null }) })],
+      [
+        'Ascent',
+        'feed000000000003',
+        detailFixture({
           summary: summaryFixture({ activity_id: 'feed000000000003', sub_sport: 'treadmill', ascent_m: null, descent_m: null }),
           derived: derivedFixture({
             metrics: {
@@ -1258,11 +1450,17 @@ describe('ActivityDetail', () => {
             },
           }),
         }),
-      })
-      renderActivityDetailAt('feed000000000003')
-      await screen.findByText('Ascent')
-      expect(statValue('Ascent')).toBe(NO_VALUE)
-    })
+      ],
+    ]
+    for (const [stat, id, detail] of cases) {
+      mockApi({ detail })
+      renderActivityDetailAt(id)
+      // The `dt`: the default streams fixture's constant speed also gives the
+      // route hero a pace legend, whose caption is the same word.
+      await screen.findByText(stat, { selector: 'dt' })
+      expect(statValue(stat), stat).toBe(NO_VALUE)
+      cleanup()
+    }
   })
 
   describe('the route line under the title', () => {
@@ -1287,7 +1485,7 @@ describe('ActivityDetail', () => {
       mockApi({ detail: detailFixture({ route: routeFixture() }) })
       renderActivityDetailAt('6116b2e90f551a6c')
 
-      await screen.findByRole('heading', { level: 1 })
+      await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
       const link = routeLink()
       expect(link).not.toBeNull()
       expect(link).toHaveTextContent('Route: Jönköping 9.2 km · 27 runs · 4th fastest')
@@ -1298,7 +1496,7 @@ describe('ActivityDetail', () => {
       mockApi({ detail: detailFixture({ route: routeFixture({ rank: 1 }) }) })
       renderActivityDetailAt('6116b2e90f551a6c')
 
-      await screen.findByRole('heading', { level: 1 })
+      await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
       expect(routeLink()).toHaveTextContent('Route: Jönköping 9.2 km · 27 runs · fastest')
       expect(routeLink()).not.toHaveTextContent('1st')
     })
@@ -1307,7 +1505,7 @@ describe('ActivityDetail', () => {
       mockApi({ detail: detailFixture({ route: routeFixture({ rank: null }) }) })
       renderActivityDetailAt('6116b2e90f551a6c')
 
-      await screen.findByRole('heading', { level: 1 })
+      await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
       const link = routeLink()
       expect(link).not.toBeNull()
       expect(link?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Route: Jönköping 9.2 km · 27 runs')
@@ -1317,7 +1515,7 @@ describe('ActivityDetail', () => {
       mockApi({ detail: detailFixture({ route: null }) })
       renderActivityDetailAt('6116b2e90f551a6c')
 
-      await screen.findByRole('heading', { level: 1 })
+      await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
       expect(routeLink()).toBeNull()
       expect(screen.queryByText(/^Route:/)).toBeNull()
     })
@@ -1326,7 +1524,7 @@ describe('ActivityDetail', () => {
       mockApi({ detail: detailFixture({ route: routeFixture() }) })
       renderActivityDetailAt('6116b2e90f551a6c')
 
-      const title = await screen.findByRole('heading', { level: 1 })
+      const title = await screen.findByRole('heading', { level: 1, name: /20\d\d/ })
       const link = routeLink()
       if (link === null) throw new Error('no route line')
       expect(precedes(title, link)).toBe(true)

@@ -7,8 +7,13 @@ sdist, which is how ``uv build`` builds one, uses that build instead of
 needing Node a second time. The wheel puts it at ``activity_analysis/web``,
 where ``api/frontend.py`` looks first.
 
+It also puts the reference documents the planning chat's ``read_reference``
+tool serves at ``activity_analysis/reference``, where ``planner/tools.py``
+looks first; the sdist carries them under ``docs/reference``.
+
 An editable install, which is what ``uv sync`` makes of a checkout, is left
-alone: it runs from the checkout, where ``serve`` finds ``web/dist`` itself.
+alone: it runs from the checkout, where ``serve`` finds ``web/dist`` and the
+planner the reference documents itself.
 """
 
 from __future__ import annotations
@@ -19,6 +24,18 @@ from pathlib import Path
 from typing import Any
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
+
+#: The reference documents the planner serves, relative to ``docs/reference``.
+#: ``planner/tools.py``'s ``REFERENCES`` names the same files, and
+#: ``test_the_wheel_and_sdist_ship_the_references_the_planner_serves`` in
+#: ``tests/test_planner_prompt.py`` holds the two lists, and the sdist's, together.
+REFERENCE_DOCUMENTS = (
+    "plans.md",
+    "math/threshold-and-load.md",
+    "math/predictions.md",
+    "math/single-run-spike.md",
+    "math/plan-projection.md",
+)
 
 
 class FrontendBuildHook(BuildHookInterface):
@@ -46,3 +63,10 @@ class FrontendBuildHook(BuildHookInterface):
             raise RuntimeError(f"no plan-snapshot.html in {dist}; build it with 'npm run build'")
         target = "activity_analysis/web" if self.target_name == "wheel" else "web/dist"
         build_data["force_include"][str(dist)] = target
+        if self.target_name == "wheel":
+            reference = Path(self.root) / "docs" / "reference"
+            for name in REFERENCE_DOCUMENTS:
+                source = reference / name
+                if not source.is_file():
+                    raise RuntimeError(f"no reference document at {source} for the planner")
+                build_data["force_include"][str(source)] = f"activity_analysis/reference/{name}"

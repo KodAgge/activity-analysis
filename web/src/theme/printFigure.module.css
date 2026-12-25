@@ -1,0 +1,14 @@
+/*
+ * A drawing that stands on paper for a map, which cannot print: centred, its
+ * column's width or less for a tall one, so that it stays on one page at its
+ * own shape. Composed by `charts/Route.module.css` and
+ * `charts/TerritoryOutline.module.css`; the element states `--ratio`, its
+ * width over its height.
+ */
+@media print {
+  .figure {
+    width: min(100%, calc(180mm * var(--ratio)));
+    margin-inline: auto;
+    break-inside: avoid;
+  }
+}

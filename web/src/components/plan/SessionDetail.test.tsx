@@ -1,15 +1,18 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '../../api/schema'
-import { SessionDetail } from './SessionDetail'
+import { SessionAppendix, SessionDetail, WeekAppendix } from './SessionDetail'
 import detailStyles from './SessionDetail.module.css'
 import { KIND_MARK, kindSlotClass } from './sessionMarks'
 import type { RunLoad } from './planLoadMath'
 import { runsByLocalDay } from './planMath'
+import type { CeilingPaces } from './ceilingPace'
 import type { ActivitySummary, Outcome, Session, SessionState } from './planMath'
 import { activitySummaryFixture } from '../../testFixtures'
+import { explanationOf } from '../../testAbout'
 
 type S = components['schemas']
 
@@ -26,6 +29,7 @@ const INTERVALS: Session = {
   title: '6 × 800 m',
   description: 'Before the reps:\n- 2 km easy\n- 4 strides\n\nFeel: 7-8 out of 10, hard but controlled.',
   planned_duration_s: 3000,
+  rules: [],
   steps: [
     { role: 'warmup', repeat: 1, distance_m: 2500, speed: { low_mps: 2.5, high_mps: 2.7778 }, note: 'Easy, drills' },
     { role: 'work', repeat: 6, distance_m: 800, speed: { low_mps: 3.8462, high_mps: 3.9216 }, note: '7-8/10' },
@@ -36,6 +40,14 @@ const INTERVALS: Session = {
 
 function run(id: string, start: string, distance: number): ActivitySummary {
   return activitySummaryFixture({ activity_id: id, start_time_utc: start, utc_offset_s: 3600, distance_m: distance })
+}
+
+/** 161 bpm at 6:12/km. */
+const PACES: CeilingPaces = {
+  newest_run_date: '2026-11-13',
+  runs: 12,
+  long_runs: 0,
+  items: [{ ceiling_bpm: 161, speed_mps: 1000 / 372, long_speed_mps: null }],
 }
 
 /** Renders inside a router, since a run is a `Link`. */
@@ -53,6 +65,8 @@ function renderDetail(
     zoneBoundaries?: number[]
     runLoads?: RunLoad[]
     state?: SessionState
+    today?: Date
+    framed?: boolean
   } = {},
 ) {
   return renderInRouter(
@@ -60,8 +74,10 @@ function renderDetail(
       entry={{ session: over.session ?? INTERVALS, phase: 'build' }}
       outcome={over.outcome ?? null}
       runsByDay={runsByLocalDay(over.runs ?? [])}
-      today={new Date(2026, 10, 14)}
+      today={over.today ?? new Date(2026, 10, 14)}
       zoneBoundaries={over.zoneBoundaries ?? null}
+      ceilingPaces={PACES}
+      framed={over.framed ?? false}
       runLoads={over.runLoads ?? []}
       state={over.state ?? null}
     />,
@@ -142,7 +158,7 @@ describe('SessionDetail', () => {
 
     const [, work] = await steps()
     // The column header names the unit a phone's cells leave out of sight.
-    const columns = screen.getByText('Pace', { selector: 'span' })
+    const columns = screen.getByText('Pace', { selector: '[aria-hidden]' }).parentElement as HTMLElement
     expect(columns).toHaveTextContent('Pace /km')
     expect(columns.parentElement).toHaveTextContent('Pace /kmTreadmill km/hHeart rate bpm')
     // The cell's figure is its own text, its unit a span of its own after it.
@@ -276,7 +292,7 @@ describe('SessionDetail', () => {
   })
 
   it('a session with no steps and no plan figures shows its description alone', async () => {
-    const rest: S['Session'] = { id: 'w1-rest', date: '2026-11-18', kind: 'rest', title: 'Rest', description: 'Walk if you like.', steps: [] }
+    const rest: S['Session'] = { id: 'w1-rest', date: '2026-11-18', kind: 'rest', title: 'Rest', description: 'Walk if you like.', rules: [], steps: [] }
     renderDetail({ session: rest })
 
     expect(await screen.findByText('Walk if you like.')).toBeInTheDocument()
@@ -293,6 +309,7 @@ describe('SessionDetail', () => {
         outcome={null}
         runsByDay={runsByLocalDay([])}
         today={new Date(2026, 10, 14)}
+        ceilingPaces={PACES}
         headingLevel={2}
         framed
       />,
@@ -313,6 +330,7 @@ describe('SessionDetail', () => {
     kind: 'easy',
     title: 'Easy',
     description: '',
+    rules: [],
     steps: [{ role: 'work', repeat: 1, distance_m: 8000, heart_rate: { high_bpm: 161 } }],
   }
 
@@ -325,12 +343,61 @@ describe('SessionDetail', () => {
     ).toBeInTheDocument()
   })
 
+  it('an easy session still to come gives the pace its ceiling is likely to be run at', async () => {
+    renderDetail({ session: EASY, framed: true })
+
+    const [work] = await steps()
+    expect(stat('Pace', work)).toBe('about 6:20/km')
+    expect(stat('Treadmill', work)).toBe('–')
+    // Its columns hold two figures now, so the heart rate stays in its own.
+    expect(work).not.toHaveAttribute('data-hr-only')
+    expect(explanationOf('About the pace')).toHaveTextContent('your 12 easy and steady outdoor runs')
+  })
+
+  it.each<[string, { today?: Date; state?: SessionState }]>([
+    ['past', { today: new Date(2026, 10, 18) }],
+    ['done today', { today: new Date(2026, 10, 17), state: { state: 'ran', runs: [] } }],
+  ])('a session %s gives no estimate', async (_, over) => {
+    renderDetail({ session: EASY, framed: true, ...over })
+
+    const [work] = await steps()
+    expect(stat('Pace', work)).toBe('–')
+    expect(screen.queryByRole('button', { name: 'About the pace' })).toBeNull()
+  })
+
+  it('the print appendices give no estimate for a session already done, and no state', async () => {
+    const entries = [EASY, { ...EASY, id: 'w1-next', date: '2026-11-19' }].map((session) => ({ session, phase: 'build' as const }))
+    const shared = {
+      outcomes: new Map<string, Outcome>(),
+      states: new Map<string, SessionState>([
+        ['w1-easy', { state: 'ran', runs: [] }],
+        ['w1-next', { state: 'upcoming' }],
+      ]),
+      runsByDay: runsByLocalDay([]),
+      ceilingPaces: PACES,
+    }
+    const week = { start_date: '2026-11-16', phase: 'build' as const, focus: '', detailed: true, rules: [], sessions: [] }
+    renderInRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionAppendix entries={entries} today={new Date(2026, 10, 17)} {...shared} />
+        <WeekAppendix entry={{ week, sessions: entries }} today={new Date(2026, 10, 15)} {...shared} />
+      </QueryClientProvider>,
+    )
+
+    const tables = await screen.findAllByRole('list', { name: 'Steps' })
+    expect(tables.map((table) => stat('Pace', table))).toEqual(['–', 'about 6:20/km', '–', 'about 6:20/km'])
+    expect(screen.queryByText(/Done/)).toBeNull()
+  })
+
   it('an easy session shows the share of the matched run at or under its ceiling', async () => {
     const load: RunLoad = {
       activity_id: 'a1',
       local_date: '2026-11-17',
       lthr_bpm: 170,
+      sport: 'running',
       trimp: 50,
+      trimp_estimated: 0,
+      hr_left_out_s: null,
       rest_bpm: 50,
       max_bpm: 200,
       rest_from_setting: false,

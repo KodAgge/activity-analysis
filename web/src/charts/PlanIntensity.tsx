@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { Absent } from '../components/Absent'
+import type { PlanMoment } from '../components/plan/planLoadMath'
 import { kindSlotClass } from '../components/plan/sessionMarks'
 import { calendarDayOfDate, distance } from '../format'
 import { ChartReadout, ReadoutGuide, type ReadoutContent } from './ChartReadout'
@@ -24,6 +25,8 @@ import styles from './PlanIntensity.module.css'
 export interface PlanIntensityProps {
   /** From `planShapeMath.weeklyMix`, in date order; the first is `W1`. */
   weeks: MixWeek[]
+  /** Where today falls in the plan, which picks the figure over the bars. */
+  moment: PlanMoment
 }
 
 type Segment = 'easy' | 'quality' | 'race'
@@ -40,21 +43,42 @@ const SEGMENTS: readonly { segment: Segment; label: string; slot: string; of: (w
 ]
 
 const WEEK_LABEL_DY = 16
-/**
- * The stat row over the bars: the detailed weeks' planned kilometres of
- * each intensity, in the key's own words. An outline week has no split,
- * so it counts in none of them.
- */
-function mixStats(weeks: MixWeek[]): PlanChartStat[] {
-  const detailed = weeks.filter((w) => w.outlineM === null)
-  if (detailed.length === 0) return []
-  return SEGMENTS.map((seg) => ({
-    label: seg.label,
-    value: (detailed.reduce((sum, w) => sum + seg.of(w), 0) / 1000).toFixed(1),
-    unit: 'km',
-  }))
-}
 const LADDER_LABEL_DX = 6
+
+/** Kilometres to one decimal without the unit. */
+function km(metres: number): string {
+  return (metres / 1000).toFixed(1)
+}
+
+/** This week's planned distance and what kind of running it is; none outside the plan's weeks. */
+function weekKind(weeks: MixWeek[], moment: PlanMoment): PlanChartStat[] {
+  const week = moment.kind === 'week' ? weeks.find((w) => w.startDate === moment.start) : undefined
+  if (week === undefined) return []
+  const parts = SEGMENTS.filter((seg) => seg.of(week) > 0)
+  const detail =
+    week.outlineM !== null
+      ? 'not yet detailed'
+      : parts.length === 1
+        ? `all ${parts[0]?.label.toLowerCase() ?? ''}`
+        : parts.map((seg) => `${km(seg.of(week))} ${seg.label.toLowerCase()}`).join(', ')
+  return [
+    {
+      label: 'This week',
+      value: km(week.outlineM ?? SEGMENTS.reduce((sum, seg) => sum + seg.of(week), 0)),
+      unit: 'km planned',
+      ...(detail === '' ? {} : { detail }),
+    },
+  ]
+}
+
+/** The detailed weeks' kilometres of each intensity; an outline week has no split, so it counts in none. */
+function writtenOut(weeks: MixWeek[]): string | null {
+  const detailed = weeks.filter((w) => w.outlineM === null)
+  if (detailed.length === 0) return null
+  const parts = SEGMENTS.map((seg) => ({ label: seg.label.toLowerCase(), m: detailed.reduce((sum, w) => sum + seg.of(w), 0) }))
+  const [easy, ...rest] = parts.map(({ label, m }, i) => `${km(m)} ${i === 0 ? 'km ' : ''}${label}`)
+  return `Written out so far: ${[easy, ...rest].join(', ')}`
+}
 
 /**
  * A week's readout, as the time in zone chart's: each intensity top first
@@ -95,13 +119,13 @@ function mixReadout(week: MixWeek): Omit<ReadoutContent, 'heading'> {
  * bar per week of easy running, the work of the quality sessions, and the
  * work of the time trials and the race, as `planShapeMath.sessionMix`
  * splits a session. An outline week has no sessions to split, so it is
- * one hatched bar of its planned distance, "not yet detailed". A stat
- * row over the bars gives the detailed weeks' kilometres of each.
+ * one hatched bar of its planned distance, "not yet detailed". Over the
+ * bars stand this week's kinds and the detailed weeks' kilometres of each.
  *
  * Plain SVG, its viewBox the panel's measured width, as `PlanVolume`, on
  * the same whole-kilometre ladder.
  */
-export function PlanIntensity({ weeks }: PlanIntensityProps) {
+export function PlanIntensity({ weeks, moment }: PlanIntensityProps) {
   const [panelRef, measured] = usePanelWidth<HTMLDivElement>()
   const hatchId = `plan-intensity-hatch-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`
   const hoverAt = useSvgHover()
@@ -136,7 +160,21 @@ export function PlanIntensity({ weeks }: PlanIntensityProps) {
 
   return (
     <div className={styles.chart} data-chart="">
-      <PlanChartStats stats={mixStats(weeks)} />
+      <PlanChartStats stats={weekKind(weeks, moment)} line={writtenOut(weeks)} />
+      <ul className={styles.key} aria-hidden="true" data-part="key">
+        {SEGMENTS.map((s) => (
+          <li key={s.segment}>
+            <span className={`${styles.swatch} ${s.slot}`} />
+            {s.label}
+          </li>
+        ))}
+        {hasOutline && (
+          <li>
+            <span className={`${styles.swatch} ${styles.swatchOutline}`} />
+            Not yet detailed
+          </li>
+        )}
+      </ul>
       <div className={styles.panel} ref={panelRef} data-part="panel" {...panelProps}>
         <svg className={styles.svg} viewBox={`0 0 ${String(width)} ${String(height)}`} role="img" aria-label={label}>
           <defs>
@@ -211,20 +249,6 @@ export function PlanIntensity({ weeks }: PlanIntensityProps) {
           />
         )}
       </div>
-      <ul className={styles.key} aria-hidden="true" data-part="key">
-        {SEGMENTS.map((s) => (
-          <li key={s.segment}>
-            <span className={`${styles.swatch} ${s.slot}`} />
-            {s.label}
-          </li>
-        ))}
-        {hasOutline && (
-          <li>
-            <span className={`${styles.swatch} ${styles.swatchOutline}`} />
-            Not yet detailed
-          </li>
-        )}
-      </ul>
     </div>
   )
 }

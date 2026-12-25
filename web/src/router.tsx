@@ -3,17 +3,17 @@ import { activitySearchRedirectTarget, validateActivitySearch } from './api/acti
 import { distributionSearchRedirectTarget, validateDistributionSearch } from './api/distributionSearch'
 import { overviewSearchRedirectTarget, validateOverviewSearch } from './api/overviewSearch'
 import { planSearchRedirectTarget, validatePlanSearch } from './api/planSearch'
-import { progressionSearchRedirectTarget, validateProgressionSearch } from './api/progressionSearch'
-import { recordsSearchRedirectTarget, validateRecordsSearch } from './api/recordsSearch'
+import { OPEN_DISTANCE_ID, recordsSearchRedirectTarget, validateRecordsSearch } from './api/recordsSearch'
 import { territorySearchRedirectTarget, validateTerritorySearch } from './api/territorySearch'
-import { trendsSearchRedirectTarget, validateTrendsSearch } from './api/trendsSearch'
+import { trendsSearchRedirectTarget, validateTrendsSearch, type TrendsRouteSearch } from './api/trendsSearch'
 import { AppShell } from './components/AppShell'
 import { ActivityDetail } from './views/ActivityDetail'
 import { Activities } from './views/Activities'
 import { Distributions } from './views/Distributions'
+import { NotFound } from './views/NotFound'
 import { Overview } from './views/Overview'
 import { Plan } from './views/Plan'
-import { Progression } from './views/Progression'
+import { PlanMethod } from './views/PlanMethod'
 import { Records } from './views/Records'
 import { RouteDetail } from './views/RouteDetail'
 import { Territory } from './views/Territory'
@@ -25,6 +25,7 @@ const rootRoute = createRootRoute({
       <Outlet />
     </AppShell>
   ),
+  notFoundComponent: NotFound,
 })
 
 /**
@@ -104,9 +105,11 @@ const activityDetailRoute = createRoute({
 /**
  * Declared after `/activities/$activityId` and matched on a literal path, so
  * there is no ambiguity between them: `/records` is not a child of
- * `/activities` and cannot be read as an activity id. `year` is optional,
- * absent being the all-time ladder, so the redirect only strips an unknown
- * key or a malformed year.
+ * `/activities` and cannot be read as an activity id. `year` and `distance`
+ * are optional, absent being the all-time ladder with its default distance
+ * open, so the redirect only strips an unknown key, a malformed year or an
+ * empty distance. It carries the hash across, which `/progression` below
+ * leads here with.
  */
 const recordsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -115,7 +118,7 @@ const recordsRoute = createRoute({
   beforeLoad: ({ location }) => {
     const target = recordsSearchRedirectTarget(location.search)
     if (target !== null) {
-      throw redirect({ to: '/records', search: target, replace: true })
+      throw redirect({ to: '/records', search: target, hash: location.hash, replace: true })
     }
   },
   component: Records,
@@ -134,10 +137,8 @@ const routeDetailRoute = createRoute({
 })
 
 /**
- * The trend charts, over a period the reader picks. This and `/progression`
- * below are literal paths declared after `/activities/$activityId`, exactly
- * as `/records` is and for the same reason: neither can be read as an
- * activity id. Absent is the last 12 months,
+ * The trend charts, in three tabs over a period the reader picks. A literal
+ * path, as `/records` is. Absent is the Fitness tab over the last 12 months,
  * so the redirect only strips an unknown key or a malformed range, and it
  * carries the hash across because the activity page links to
  * `/trends#decoupling`.
@@ -145,7 +146,7 @@ const routeDetailRoute = createRoute({
 const trendsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/trends',
-  validateSearch: validateTrendsSearch,
+  validateSearch: (search: Record<string, unknown>): TrendsRouteSearch => validateTrendsSearch(search),
   beforeLoad: ({ location }) => {
     const target = trendsSearchRedirectTarget(location.search)
     if (target !== null) {
@@ -155,30 +156,28 @@ const trendsRoute = createRoute({
   component: Trends,
 })
 
+/**
+ * The page that drew every effort at one distance, joined into Records on
+ * 2026-12-23. An old link leads to Records with its distance open, and the
+ * hash scrolls to it.
+ */
 const progressionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/progression',
-  validateSearch: validateProgressionSearch,
-  /**
-   * The same pair as `/activities` above, for the same reason: validation
-   * alone leaves a bare `/progression` in the address bar while the chart
-   * shows 5 km, and leaves an unknown key sticky. The redirect makes the URL
-   * say what the view shows, once - `validateProgressionSearch` is
-   * idempotent, so the destination validates to itself.
-   */
   beforeLoad: ({ location }) => {
-    const target = progressionSearchRedirectTarget(location.search)
-    if (target !== null) {
-      throw redirect({ to: '/progression', search: target, replace: true })
-    }
+    const { distance } = validateRecordsSearch(location.search)
+    throw redirect({
+      to: '/records',
+      search: distance === undefined ? {} : { distance },
+      hash: OPEN_DISTANCE_ID,
+      replace: true,
+    })
   },
-  component: Progression,
 })
 
 /**
- * Declared after `/progression`, on its own literal path: the third route
- * with typed search state, `validateSearch` plus `beforeLoad` redirect
- * exactly as `/activities` and `/progression` are.
+ * On its own literal path, with typed search state: `validateSearch` plus a
+ * `beforeLoad` redirect exactly as `/activities` has.
  */
 const distributionsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -243,6 +242,16 @@ const planGoalRoute = createRoute({
   component: Plan,
 })
 
+/**
+ * How a plan is made. A literal path wins over `/plan/$goalId`, so `propose`
+ * refuses a goal with the id `method`. It reads no search params.
+ */
+const planMethodRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/plan/method',
+  component: PlanMethod,
+})
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   activitiesRoute,
@@ -255,6 +264,7 @@ const routeTree = rootRoute.addChildren([
   territoryRoute,
   planRoute,
   planGoalRoute,
+  planMethodRoute,
 ])
 
 export const router = createRouter({ routeTree })

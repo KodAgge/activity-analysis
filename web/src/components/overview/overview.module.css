@@ -1,0 +1,87 @@
+/* What stands inside the cards of the Overview. */
+
+/* The figures and the week's longest run: one under the other on a phone,
+   side by side on a desktop. */
+.lately {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4) var(--space-8);
+}
+
+.figures,
+.longest {
+  min-width: 0;
+}
+
+/* On a phone the widest of the three labels, `Last 4 weeks` with its icon
+   and its mark, has the width it needs for one line. */
+.figures {
+  --stat-columns: minmax(0, 5fr) minmax(0, 7fr) minmax(0, 6fr);
+}
+
+@media (min-width: 60rem) {
+  .figures {
+    --stat-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .withLongest {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sentence {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+}
+
+.sentence strong {
+  font-weight: var(--weight-bold);
+}
+
+/* The deep views' text link: ink and an underline. */
+.link {
+  composes: link from '../../views/ActivityDetail.module.css';
+  font-weight: inherit;
+}
+
+/* The ticks reach past the track by half its own height at each end. */
+.scale {
+  padding: var(--space-4) 0;
+}
+
+/* What each of the two distance charts covers. */
+.partHeading {
+  margin: 0 0 var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+}
+
+* + .partHeading:not(:nth-child(2)) {
+  margin-top: var(--space-4);
+}
+
+.zoneControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+
+/* The cards' heights while they load: what a history of a few years fills. */
+.latelyRoom {
+  min-height: 15rem;
+}
+
+.chartRoom {
+  min-height: 27rem;
+}
+
+@media (min-width: 60rem) {
+  .latelyRoom {
+    min-height: 8.5rem;
+  }
+}

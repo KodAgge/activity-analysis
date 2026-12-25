@@ -1,15 +1,16 @@
-import { Children, createContext, isValidElement, useContext } from 'react'
+import { Children } from 'react'
 import type { ReactNode } from 'react'
+import { unitText } from '../format'
 import type { Measure } from '../format'
+import { Marked } from './About'
+import { useAbout } from './useAbout'
+import { Icon } from './Icon'
+import type { IconName } from './Icon'
 import styles from './Stat.module.css'
 
 /**
- * The label-over-value stat, and the grid it sits in.
- *
- * This is the application's smallest unit of "a number, named". Five
- * screens show one or more of them and every one of them should look the
- * same, so it lives here rather than in the view that happened to need it
- * first.
+ * The label-over-value stat, and the row or grid it sits in: the app's one
+ * build of "a number, named". A view does not draw its own.
  *
  * **How the reference draws it, measured rather than assumed.** On
  * `.claude/design-bar/strava/you-tab-weekly-stats-streak-calendar.png`
@@ -17,24 +18,33 @@ import styles from './Stat.module.css'
  * 17.5 pt value at weight 700, with 17 px - 10.4 pt - between the label's
  * baseline and the value's cap, and nothing else: no fill, no border, no
  * radius, no rule. The separation between one stat and the next is
- * whitespace. The same shape appears on
- * `activity-detail-stat-grid-and-actions.png` and on
- * `activity-detail-header-stats-and-map.jpg`, at the same two type sizes.
+ * whitespace.
  *
  * **There is no card.** The version this replaced drew every stat on a
- * `--panel` fill inside a `--border` hairline, which at nine levels of
- * separation from the page was a box spending contrast on nothing while
- * making the five stats look like five buttons. Do not put one back.
+ * `--panel` fill inside a `--border` hairline, which was a box spending
+ * contrast on nothing while making the five stats look like five buttons.
+ * Do not put one back.
  *
- * **The unit is the value's equal.** Measured on three stat values in the
- * reference screenshots, two in km and one in mi: the x-height of the unit against the cap height of the
- * digits beside it is 0.725 in all three, which is this face's own ratio,
- * so the unit is set at the value's size and weight after one ordinary
- * word space. It is a separate element anyway, because the number gets
- * `font-variant-numeric` and the unit must not, and because
- * `--stat-unit-size` and `--stat-unit-weight` are then one place to change
- * if a later screen genuinely needs a subordinate unit.
+ * **Two sizes and one unit style.** The number is `--text-stat`, or
+ * `--text-stat-lg` where the group is `size="lg"`; the unit is dim, medium
+ * and `--text-small` beside either. The reference sets a unit at its
+ * value's size and weight, which holds for `km` and not for `spm per m/s`.
+ *
+ * **A row's numbers share one line** whichever label wraps;
+ * `Stat.module.css` says how.
  */
+
+/**
+ * How a figure moved from an earlier one, drawn as an arrow, the signed
+ * amount and what it is against: `+15% vs previous 4 weeks`.
+ */
+export interface StatChange {
+  direction: 'up' | 'down' | 'level'
+  /** The size with its sign, formatted by `src/format`: `+15%`, or `No change`. */
+  amount: string
+  /** What it is compared with, in words: `vs previous 4 weeks`. */
+  against: string
+}
 
 export interface StatProps {
   /** The name of the quantity. Sentence case; the CSS does not shout it. */
@@ -48,50 +58,55 @@ export interface StatProps {
    * ("48 of 52", a duration, a date).
    */
   value: Measure | string
+  /** The quantity's icon, before the label. Decoration: the label still names it. */
+  icon?: IconName
+  /**
+   * The figure against an earlier one, on the line under the value.
+   *
+   * **Neutral ink whichever way it points.** More distance is not better by
+   * itself, so no change is green or red; the sign and the arrow say which
+   * way, and where one way is better the card says so in words.
+   */
+  change?: StatChange
   /**
    * A quiet second line under the value, for the qualifier a value cannot
-   * carry itself: which window a count is out of, when a streak ended.
-   *
-   * Its height is reserved on every stat in a group where *any* stat has
-   * one, so every `Stat` in that group is the same object and two cells in
-   * a row cannot come out different heights - which is what a stat with a
-   * caption beside one without used to do. A group where nothing carries a
-   * caption reserves nothing: there is no ragged row to prevent, and
-   * reserving anyway cost the activity detail screen 21px per row and
-   * another 21 above the rule under it. `StatGroup` works out which case it
-   * is (see below), so no caller has to say.
-   *
-   * Keep it to a single line at the width the group is drawn at: a caption
-   * that wraps hangs below its row and reintroduces the fault the
-   * reservation exists to remove.
+   * carry itself: which window a count is out of, when a streak ended. A
+   * list is one line each.
    */
-  detail?: ReactNode
+  detail?: string | readonly string[]
+  /** An icon before the detail, where it is a figure of another kind than the value's. Decoration, as `icon` is. */
+  detailIcon?: IconName
   /**
    * How much of the group's width this stat takes: a third (the default),
-   * two thirds, a half, or all of it.
+   * a half, or all of it.
    *
-   * `StatGroup` is a six-track grid precisely so a row can be thirds,
-   * halves or a two-thirds-and-a-third pair and still start and end on the
-   * page gutter. **Give each row a share that fills it.** A fixed
-   * three-wide grid would leave a trailing cell empty on a group of five,
-   * which both round-1 critics read as an empty quadrant rather than as a
-   * line of text ending early.
+   * `StatGroup` is a six-track grid precisely so a row can be thirds or
+   * halves and still start and end on the page gutter. **Give each row
+   * shares that fill it**, or the trailing cell reads as an empty quadrant.
    *
-   * **Prefer shares built out of thirds, and reach for `half` only in a
-   * group whose every row is halves.** Thirds and halves do not share
-   * their interior column edges, so a row of halves under a row of thirds
-   * puts the same component on a column its neighbour above does not use:
-   * measured on the round-2 capture, "Consistency" started 65 px from
-   * "Last 4 weeks" and the block read as two grids stacked rather than one
-   * (round-3 critic). Two thirds plus a third fills a row the same way a
-   * pair of halves does, and every cell in the group still starts on one
-   * of the three column edges.
-   *
-   * `two-thirds` is also what a stat carrying a long caption needs: a
-   * third of 412 px is about 111 px, which is narrower than "through 10
-   * November 2025" and wraps it mid-date.
+   * **Reach for `half` only in a group whose every row is halves.** Thirds
+   * and halves do not share their interior column edges, so a row of halves
+   * under a row of thirds reads as two grids stacked rather than one.
    */
-  share?: 'third' | 'two-thirds' | 'half' | 'full'
+  share?: 'third' | 'half' | 'full'
+  /**
+   * The longest label, the widest value and the longest detail the stat may
+   * turn into, all its lines together, whose room is kept from the start: so a row of
+   * figures wraps the same before they are known.
+   */
+  room?: { label?: string; value?: string; detail?: string }
+  /**
+   * What the figure needs explained, in the pop-up of an information mark
+   * by the label; `About.tsx` says what goes in one. The long plan PDF
+   * prints it under the number.
+   */
+  about?: ReactNode
+  /** The mark's name, for one that is not `About` and the label. */
+  aboutName?: string
+  /** The value is a sentence standing in for a number: set at body size. */
+  sentence?: boolean
+  /** Written as `data-stat`, for a stylesheet or a test that has to find this one stat. */
+  name?: string
 }
 
 /**
@@ -104,112 +119,100 @@ export interface StatProps {
  * one description of this term", which is exactly what `value` and
  * `detail` are.
  */
-const SHARE_CLASS = {
-  third: 'third',
-  'two-thirds': 'twoThirds',
-  half: 'half',
-  full: 'full',
-} as const
-
-/**
- * Whether the surrounding group contains a caption anywhere, and so
- * whether a stat without one has to hold that line open.
- *
- * Context rather than a prop because a caller that forgot the prop would
- * get silently ragged rows, which is the exact fault the reservation was
- * introduced to remove. The default is `false` so a `Stat` rendered
- * outside a `StatGroup` reserves nothing rather than reserving against a
- * group that does not exist.
- */
-const GroupHasCaption = createContext(false)
-
-export function Stat({ label, value, detail, share = 'third' }: StatProps) {
+export function Stat({ label, value, icon, change, detail, detailIcon, share = 'third', room, about, aboutName, sentence = false, name }: StatProps) {
   const measure = typeof value === 'string' ? { value, unit: null } : value
-  // The caption's height is reserved as padding on the wrapper rather than
-  // by rendering an empty `<dd>`. An empty description is a real thing in
-  // the accessibility tree - a term announced as having a blank
-  // description - and reserving space is a layout concern, not a content
-  // one.
-  //
-  // Only in a group that has a caption to line up with, though: see
-  // `StatGroup`.
-  const groupHasCaption = useContext(GroupHasCaption)
-  const classes = [styles.stat, styles[SHARE_CLASS[share]] ?? '']
-  if (groupHasCaption && detail === undefined) classes.push(styles.reserved)
+  const details = typeof detail === 'string' ? [detail] : (detail ?? [])
+  const { mark, text } = useAbout({
+    name: aboutName ?? `About ${label}`,
+    text: about,
+    as: 'dd',
+    heading: false,
+    side: 'over',
+  })
   return (
-    <div className={classes.join(' ')}>
-      <dt className={styles.label}>{label}</dt>
-      <dd className={styles.value}>
-        <span className={styles.number}>{measure.value}</span>
-        {measure.unit !== null && <span className={styles.unit}> {measure.unit}</span>}
+    <div className={`${styles.stat ?? ''} ${styles[share] ?? ''}`} data-stat={name}>
+      <dt className={styles.label} data-room={room?.label}>
+        {icon !== undefined && <Icon name={icon} className={styles.icon} />}
+        {room?.label === undefined && mark === null ? (
+          label
+        ) : (
+          <span>
+            <Marked mark={mark}>{label}</Marked>
+          </span>
+        )}
+      </dt>
+      <dd className={sentence ? `${styles.value ?? ''} ${styles.sentence ?? ''}` : styles.value} data-room={room?.value}>
+        <span>{measure.value}</span>
+        {/* The space stands outside the unit, so it is the number's own word
+            space rather than the unit's narrower one. */}
+        {measure.unit !== null && unitText(measure.unit) !== measure.unit && ' '}
+        {measure.unit !== null && <span className={styles.unit}>{measure.unit}</span>}
       </dd>
-      {detail !== undefined && <dd className={styles.detail}>{detail}</dd>}
+      {change !== undefined && (
+        <dd className={styles.change}>
+          <span className={styles.amount}>
+            <Icon name={change.direction} className={styles.arrow} />
+            {change.amount}
+          </span>{' '}
+          {change.against}
+        </dd>
+      )}
+      {/* Left out rather than rendered empty: an empty `<dd>` is announced
+          as a blank description. One whose room is kept is hidden until
+          it says something, and holds every line, so the room is theirs
+          together. */}
+      {room?.detail !== undefined ? (
+        <dd className={styles.detail} data-room={room.detail} aria-hidden={details.length === 0 ? true : undefined}>
+          <span>
+            {details.map((line) => (
+              <span key={line} className={styles.line}>
+                {line}
+              </span>
+            ))}
+          </span>
+        </dd>
+      ) : (
+        details.map((line, index) => (
+          <dd key={line} className={styles.detail}>
+            {index === 0 && detailIcon !== undefined && <Icon name={detailIcon} className={styles.arrow} />}
+            {line}
+          </dd>
+        ))
+      )}
+      {text}
     </div>
   )
 }
 
 export interface StatGroupProps {
   children: ReactNode
+  /** The numbers' size: 18 px, or 24 px where they head their section or card. */
+  size?: 'md' | 'lg'
+  /**
+   * How the stats are placed.
+   *
+   * - `shares`, the default: a six-track grid each stat takes its `share` of.
+   * - `fit`: as many on a line as their numbers leave room for. For a row
+   *   whose figures come and go with the data.
+   * - `columns`: the grid the caller names in `--stat-columns` on an
+   *   element around the group, for a row that stands over a table's own
+   *   columns. `--stat-column-gap` sets the gap between them.
+   */
+  layout?: 'shares' | 'fit' | 'columns'
+  /** The chart card's row this group is seated on; see `charts/PlanChartCard.module.css`. */
+  'data-part'?: string
+  'aria-label'?: string
 }
 
 /**
- * The grid a set of stats sits in: a `<dl>`, because that is what a list
- * of named values is.
- *
- * Six tracks, not three. A row fills as three thirds, as two thirds and a
- * third, as two halves or as one full-width stat, so a group of five fills
- * two rows exactly while every row still starts and ends on the page
- * gutter. A fixed three-wide grid could only do it by leaving a sixth cell
- * empty, which both round-1 critics read as an empty quadrant.
- *
- * Thirds and halves do not share their interior edges - only a row's outer
- * edges can be common to both - so a group that mixes them lands the same
- * component on a different column in each row and reads as two grids
- * stacked. That is what `two-thirds` exists to avoid: it fills a row
- * alongside a third while keeping every cell in the group on one of the
- * three column edges the rest of the screen aligns to.
- *
- * **The group, not the stat, decides whether a caption line is reserved.**
- * It looks at its own children for a `detail` and tells them through
- * context, which sets both the reservation and the row gap that goes with
- * it: rows 21px taller need 8px between them, rows without need 16. A
- * `Stat` asked to decide alone can only see that *it* has no caption,
- * which is why the activity detail screen - where nothing has one - drew
- * every row 16px too tall and hung 21px of nothing under the last one.
+ * The row or grid a set of stats sits in: a `<dl>`, because that is what a
+ * list of named values is. `data-count` is how the browser tests find one.
  */
-export function StatGroup({ children }: StatGroupProps) {
-  const hasCaption = containsCaption(children)
+export function StatGroup({ children, size = 'md', layout = 'shares', ...rest }: StatGroupProps) {
+  const classes = [styles.group, styles[layout], size === 'lg' ? styles.lg : undefined]
   return (
-    <GroupHasCaption.Provider value={hasCaption}>
-      <dl className={hasCaption ? `${styles.group} ${styles.captioned}` : styles.group}>
-        {children}
-      </dl>
-    </GroupHasCaption.Provider>
+    <dl {...rest} className={classes.filter(Boolean).join(' ')} data-count={Children.count(children)}>
+      {children}
+    </dl>
   )
-}
-
-/**
- * Does anything in this group carry a `detail`?
- *
- * The group has to answer this itself, from its own children, because the
- * alternative - a prop on `StatGroup` - is a flag every caller has to
- * remember, and the one who forgets gets the ragged rows the reservation
- * exists to prevent. Registering from the children during render would
- * mean a second pass and a frame of the wrong layout.
- *
- * The walk descends through fragments and arrays, which is what
- * `{items.map(...)}` and `<>...</>` inside a group produce, and reads
- * `detail` with exactly the test `Stat` itself uses, so a caption computed
- * as `undefined` counts as absent in both places. It does **not** see a
- * `Stat` that some other component renders, because a component's
- * `children` are what was passed to it and not what it returns - keep
- * stats as children of the group, which is also what the `<dl>` content
- * model wants.
- */
-function containsCaption(children: ReactNode): boolean {
-  return Children.toArray(children).some((child) => {
-    if (!isValidElement(child)) return false
-    if (child.type === Stat) return (child.props as StatProps).detail !== undefined
-    return containsCaption((child.props as { children?: ReactNode }).children)
-  })
 }

@@ -7,6 +7,12 @@ type ActivityPage = components['schemas']['ActivityPage']
 /** The fixture intervals run of 25 August, the day of the e2e plan's intervals session. */
 const RUN_DAY = '2026-08-25'
 
+/**
+ * The reference run of 28 August, which no test sets an effort on: the phone
+ * test runs beside the one that sets the intervals run's.
+ */
+const RUN_WITHOUT_EFFORT = '854fd775d479ca9f'
+
 /** The intervals run's id, read from the store rather than pinned, as the other specs read theirs. */
 async function intervalsRun(request: APIRequestContext): Promise<string> {
   const response = await request.get(`/api/activities?from=${RUN_DAY}&to=2026-08-26`)
@@ -65,13 +71,17 @@ test('an effort set in the plan shows on the run, keeps its note across a reload
   await openRunByClicking(page, id)
   const region = page.getByRole('region', { name: 'How it felt' })
   const values = region.getByRole('group', { name: 'How hard the run felt, 1 to 10' })
+  await expect(region.getByText('7 of 10, hard')).toBeVisible()
+  await region.getByRole('button', { name: 'Change' }).click()
   await expect(values.getByRole('button', { pressed: true })).toHaveText('7')
 
   await region.getByRole('textbox').fill('Legs heavy after the gym')
-  await region.getByRole('button', { name: 'Save note' }).click()
-  await expect(region.getByRole('status')).toHaveText('Saved')
+  await region.getByRole('button', { name: 'Done' }).click()
+  await expect(region.getByRole('textbox')).toBeHidden()
+  await expect(region.getByText('Legs heavy after the gym')).toBeVisible()
   await page.reload()
-  await expect(values.getByRole('button', { pressed: true })).toHaveText('7')
+  await expect(region.getByText('Legs heavy after the gym')).toBeVisible()
+  await region.getByRole('button', { name: 'Change' }).click()
   await expect(region.getByRole('textbox')).toHaveValue('Legs heavy after the gym')
 
   await region.getByRole('button', { name: 'Remove' }).click()
@@ -87,9 +97,8 @@ test('an effort set in the plan shows on the run, keeps its note across a reload
  * enough for a thumb, and nothing on the page scrolls sideways.
  */
 test('on a phone the effort control fits the screen with thumb-sized values', async ({ page }) => {
-  const id = await intervalsRun(page.request)
   await page.setViewportSize({ width: 360, height: 780 })
-  await page.goto(`/activities/${id}`)
+  await page.goto(`/activities/${RUN_WITHOUT_EFFORT}`)
   const values = page
     .getByRole('region', { name: 'How it felt' })
     .getByRole('group', { name: 'How hard the run felt, 1 to 10' })

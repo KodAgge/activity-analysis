@@ -68,6 +68,12 @@ def read_manifest(paths: Paths) -> Manifest:
     )
 
 
+def installed_sprites(paths: Paths) -> list[str]:
+    """The sprite sheets on disk, by flavour. The install is atomic, so an index has its image."""
+    sheets = (paths.basemap_assets_dir / "sprites" / "v4").glob("*.json")
+    return sorted(p.stem for p in sheets if not p.stem.endswith("@2x"))
+
+
 def unreadable_manifest(paths: Paths, exc: ValueError) -> str:
     """What to tell a user whose manifest ``read_manifest`` refused."""
     return (

@@ -135,7 +135,8 @@ Until then, hills make a run look more economical than it was: the cost of the c
 **The qualifying rule** is Garmin's published one: a run of at least 10 minutes at 70% of maximum heart rate or above, compared over 20 to 30 second steady segments.
 Here that is `SEGMENT_SECONDS` 30, the top of that range and a divisor of the grid; `QUALIFYING_HR_FRACTION` 0.70; `MIN_QUALIFYING_SEGMENTS` 20, which is ten minutes.
 A segment must also be steady, within-segment speed standard deviation under `STEADY_SPEED_SD_MPS` 0.30 m/s, because during an acceleration heart rate is still catching up to a speed already reached and the pair says nothing about capacity; and it must be running, above `MIN_RUNNING_SPEED_MPS` 1.5 m/s, because the equation is for running.
-Sensor channels are null across pauses and outages on the grid, so a segment containing either fails the gate by itself.
+Sensor channels are null across recording gaps on the grid, stop or outage, so a segment containing one fails the gate by itself.
+A stop the watch recorded keeps its channels, and the two speed conditions are what reject it.
 Treadmill and not-known-outdoors activities are excluded from the heart-rate estimate for the same reason they are excluded from VDOT: the speed the oxygen cost is computed from comes from an uncalibrated footpod, which is also why `efficiency.md` excludes indoor runs.
 The 70% floor is not arbitrary: below roughly that intensity the heart rate to oxygen relation bends away from linear and the map in the next section stops holding.
 
@@ -203,6 +204,8 @@ The ACSM anchors in the last column are the older tabled relation Swain correcte
 `qualifying_segments` is stored beside the estimate so a consumer can tell an estimate from ten minutes of data from one from an hour.
 On the real store the run behind the highest estimate qualified on 39 segments, about twenty minutes.
 A count below 20 is a run that did not qualify, and its estimate is null.
+A segment that holds a second from before the watch found the pulse has no mean heart rate and does not qualify ([hr-misreadings.md](hr-misreadings.md)).
+Measured on 2026-12-22, leaving those segments out takes the estimate from two of 247 runs and moves the median estimate by nothing.
 
 ## The reported number is smoothed, and only the trend is claimed
 
@@ -259,7 +262,7 @@ The absolute level also scales directly with the configured maximum heart rate.
 A true maximum five beats lower would lift every estimate by about 4%.
 
 **Decision.** Report the raw model output.
-State on the chart that the level is model-dependent and that only the trend is defensible.
+State with the chart that the level is model-dependent and that only the trend is defensible.
 Do not calibrate the series onto the VDOT scale: the offset is stable, but a correction derived from our own two models with no external reference would invent precision, and it would stop the number matching what the athlete's watch reports.
 The ordinary-run race prediction in `predictions.md` does use a calibration, and the difference is that one is a regression of predicted performance on observed performance with a stated residual, not an adjustment of a headline number.
 "Against Garmin's own" below tests this decision against an external reference and keeps it.

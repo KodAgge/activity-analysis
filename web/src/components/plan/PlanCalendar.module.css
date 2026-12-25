@@ -1,8 +1,5 @@
-/* Half the smallest step: a pill's and a chip's height, a label's gap to its value. */
-.summary,
-.session,
-.other,
-.grid {
+/* Half the smallest step: a pill's and a chip's height. */
+.weeks {
   --half-step: calc(var(--space-1) / 2);
 }
 
@@ -18,43 +15,87 @@
   border: 0;
 }
 
-.error,
-.loading {
+.error {
   margin: 0 0 var(--space-3);
   color: var(--ink-dim);
 }
 
-/*
- * A week's head, Runna's week card: the dates small and dim, `Week 3`
- * bold with its phase as a pill, a dash per session, then the counts as
- * small capitals over bold values. Shared by the grid's row header and the
- * phone list's week.
- */
-.summary {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.range {
-  margin: 0;
+.loading {
   color: var(--ink-dim);
-  font-size: var(--text-label);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-small);
 }
 
-.weekTitle {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  margin: var(--space-1) 0 0;
-  font-size: var(--text-stat);
-  font-weight: var(--weight-bold);
-  line-height: var(--leading-tight);
+.weeks,
+.grouped,
+.days,
+.titles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/*
+ * A week, open or one row, between hairlines. The end of its first line is
+ * kept for one mark, `--mark-room`: the round `i` of an open week or the
+ * chevron of one that opens, so every distance ends on the same edge.
+ */
+.week {
+  --mark-room: var(--space-8);
+
+  position: relative;
+  padding: var(--space-3) 0;
+  border-top: var(--hairline);
+}
+
+.weeks > :first-child > .week {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.week > * + * {
+  margin-top: var(--space-3);
+}
+
+/* Several weeks behind one row. Its dates take a line of their own on a
+   phone, as a week's do there, with what was missed at that line's end. */
+.group .grouped > :last-child > .week {
+  padding-bottom: 0;
+}
+
+.group > .row .range {
+  display: block;
+}
+
+/* The week's line: its name, then its distance at the far end, and what a
+   closed week holds under them, or between them where the card is wide. */
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: last baseline;
+  padding-right: var(--mark-room);
+}
+
+.heading {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-body);
+}
+
+/* The distance ends the heading's last line, in the room its dates keep. */
+.row > .heading,
+.row > .distance {
+  grid-area: 1 / 1;
+}
+
+.row > .distance {
+  justify-self: end;
 }
 
 .weekNumber {
+  font-weight: var(--weight-bold);
   white-space: nowrap;
 }
 
@@ -65,71 +106,260 @@
   color: var(--ink);
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
-.dashes {
-  margin-top: var(--space-3);
-}
-
-.counts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-4);
-  margin: var(--space-2) 0 0;
-}
-
-.count {
+.range {
+  color: var(--ink-dim);
+  font-size: var(--text-small);
   white-space: nowrap;
 }
 
-.countLabel {
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.range::after {
+  content: attr(data-room);
+  padding-left: var(--space-2);
+  font-weight: var(--weight-bold);
+  visibility: hidden;
 }
 
-.countValue {
+.distance {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+/* The heading's button, its hit area the whole row. */
+.toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toggle::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-3)) 0;
+  border-radius: var(--radius-sm);
+}
+
+/* `Fold.module.css`'s chevron: down when closed, up when open. */
+.toggle::after {
+  content: '';
+  position: absolute;
+  top: 0.4em;
+  right: var(--space-1);
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid var(--ink-dim);
+  border-bottom: 2px solid var(--ink-dim);
+  transform: rotate(45deg);
+}
+
+.toggle[aria-expanded='true']::after {
+  top: 0.65em;
+  transform: rotate(-135deg);
+}
+
+.toggle:focus-visible {
+  outline: none;
+}
+
+.toggle:focus-visible::before {
+  outline: 2px solid var(--ink);
+}
+
+@media (hover: hover) {
+  .toggle:hover .weekNumber {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
+
+/* What a closed week holds: its sessions by title, or its focus. */
+.peek {
+  grid-column: 1 / -1;
+  margin: 0;
   color: var(--ink);
   font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+.titles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.titles[hidden] {
+  display: none;
+}
+
+.titleMark {
+  display: inline-block;
+  width: var(--space-3);
+  height: 0.25rem;
+  margin-right: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--kind);
+  vertical-align: middle;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.titleWord {
   font-weight: var(--weight-bold);
 }
 
-/* A day's date: the number big, a month beside it small. */
-.dateNumber {
-  display: inline-flex;
-  align-items: baseline;
+@container plan-cards (min-width: 48rem) {
+  .row {
+    grid-template-columns: 17rem minmax(0, 1fr) auto;
+    align-items: baseline;
+  }
+
+  .row > .peek {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .row > .distance {
+    grid-column: 3;
+  }
+
+  .range::after {
+    content: none;
+  }
+
+  .group > .row .range {
+    display: inline;
+  }
+}
+
+/* The mark of an open week, at the end of its line and centred on it. */
+@media screen {
+  .week > .corner {
+    position: absolute;
+    top: var(--space-3);
+    right: 0;
+    display: flex;
+    align-items: center;
+    margin: 0;
+    height: calc(var(--text-body) * var(--leading-body));
+  }
+
+  .weeks > :first-child > .week > .corner {
+    top: 0;
+  }
+}
+
+.whyName {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: var(--text-small);
+  line-height: var(--leading-body);
+}
+
+.why > .whyName + * {
+  margin-top: var(--space-2);
+}
+
+/* The long PDF names the rules itself, and the others leave them out. */
+@media print {
+  :global(:root:not([data-plan-print='full'])) .corner,
+  .why :has(> .whyName) {
+    display: none;
+  }
+}
+
+.focus {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+/* Why the weeks from here on have no days, said once above the first. */
+.outlineNote {
+  margin: 0;
+  padding: var(--space-3) 0;
+  border-top: var(--hairline);
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+
+.outlineDone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.body > * + * {
+  margin-top: var(--space-3);
+}
+
+/* The days that hold something, as many across as fit: one on a phone,
+   three on a desktop. */
+.days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+/* A day: Runna's narrow day column, the weekday small over the date big, then the day's blocks. */
+.day {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+.weekday {
+  color: var(--ink-dim);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
 }
 
 .dateDigits {
   color: var(--ink);
+  font-size: var(--text-stat);
   font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-figures);
   line-height: 1;
 }
 
-.dateMonth {
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  text-transform: uppercase;
+/* Today: the word, and the date in an ink disc, as Runna rings it. */
+.today .weekday {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
 }
 
-/* Today: the date in an ink disc, as Runna rings it. */
 .today .dateDigits {
   display: inline-grid;
   place-items: center;
   min-width: 1.75rem;
   height: 1.75rem;
-  padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--ink);
   color: var(--raised);
+  font-size: var(--text-body);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.dayBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 /*
@@ -140,7 +370,7 @@
  * profile is the tint it sits on.
  */
 .session {
-  --plan-surface: var(--kind-tint);
+  --surface: var(--kind-tint);
 
   position: relative;
   display: flex;
@@ -182,42 +412,41 @@
 
 /*
  * Done: a run on the session's day, or Claude's verdict that it was run.
- * The block is filled in the kind's dark ink, `--kind-ink`, rather than
- * tinted, its text in `--raised`: `sessionMarks.module.css` holds
- * `--kind-ink` at 5.70:1 or more against `--raised` for every kind, which
- * is the contrast both ways. The mini profile is redrawn in light tones
+ * The block is filled in the kind's deep colour, `--kind-done`, rather than
+ * tinted, its text in `--done-text`: `sessionMarks.module.css` holds the
+ * two at 5.70:1 or more for every kind, in both themes, which is the
+ * contrast both ways. The mini profile is redrawn in light tones
  * of the same ground, the work solid and the easy running and recoveries
  * fainter, so it keeps its shape on the dark fill.
  */
 .session.done {
-  --plan-surface: var(--kind-ink);
+  --surface: var(--kind-done);
 
-  background: var(--kind-ink);
-  color: var(--raised);
+  background: var(--kind-done);
+  color: var(--done-text);
   print-color-adjust: exact;
   -webkit-print-color-adjust: exact;
 }
 
-.done .target,
-.done .changedNote {
-  color: color-mix(in srgb, var(--raised) 86%, var(--kind-ink));
+.done .target {
+  color: color-mix(in srgb, var(--done-text) 86%, var(--kind-done));
 }
 
 .done .profile {
-  --kind: var(--raised);
-  --ink: var(--raised);
-  --ink-dim: color-mix(in srgb, var(--raised) 60%, var(--kind-ink));
-  --chart-rule: color-mix(in srgb, var(--raised) 35%, var(--kind-ink));
+  --kind: var(--done-text);
+  --ink: var(--done-text);
+  --ink-dim: color-mix(in srgb, var(--done-text) 60%, var(--kind-done));
+  --chart-rule: color-mix(in srgb, var(--done-text) 35%, var(--kind-done));
 }
 
 .done .glyph {
-  background: var(--raised);
-  color: var(--kind-ink);
+  background: var(--done-text);
+  color: var(--kind-done);
 }
 
 @media (hover: hover) {
   .session.done:hover {
-    background: color-mix(in srgb, var(--kind-ink) 88%, var(--raised));
+    background: color-mix(in srgb, var(--kind-done) 88%, var(--done-text));
   }
 }
 
@@ -225,18 +454,10 @@
   outline-color: var(--kind-ink);
 }
 
-/* The run the block counts, inside it: `Run 12.3 km · 1:13:44`. */
-.ranLine {
-  margin-top: var(--space-1);
-  font-size: var(--text-label);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: proportional-nums;
-}
-
 /*
  * Missed: the day has passed with no run. No fill, the edge dashed in the
  * kind and the bar faded, the title struck and dim, and the word. A struck
- * title still reads in `--ink-dim`, 5.13:1 on `--raised`.
+ * title still reads in `--ink-dim`, 6.19:1 on `--raised`.
  */
 .session.missed {
   border-top: 1.5px dashed var(--kind);
@@ -256,86 +477,51 @@
   color: var(--ink-dim);
 }
 
-.missedWord {
-  margin-top: var(--space-1);
-  color: var(--ink);
-  font-size: var(--text-label);
-  font-weight: var(--weight-bold);
-}
-
-/* Room in the corner for the verdict's disc. */
-.judged .title {
-  padding-right: var(--space-6);
+/* The title, and the corner's mark: the verdict's disc, or `Next`. As tall
+   as the disc without one, so a block keeps its height as the runs arrive. */
+.titleLine {
+  display: flex;
+  min-height: 1.375rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .title {
+  min-width: min-content;
+  overflow-wrap: break-word;
+  font-size: var(--text-body);
   font-weight: var(--weight-bold);
 }
 
-.target {
-  color: var(--kind-tint-dim);
+/* The target or the run and the profile on one line, the profile taking
+   what the text leaves, or on a line of its own when that is too little. */
+.detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.target,
+.ran {
   font-size: var(--text-small);
   font-variant-numeric: proportional-nums;
 }
 
-/* The target and the profile on one line, so a block is two lines tall:
-   the profile takes what the target leaves. */
-.detail {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
+.target {
+  color: var(--kind-tint-dim);
 }
 
-.target {
-  flex: none;
+.ran {
+  font-weight: var(--weight-bold);
 }
 
 .profile {
   display: block;
-  flex: 1 1 0;
+  flex: 1 1 5rem;
   min-width: 0;
-}
-
-.verdict {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-1);
-  font-size: var(--text-label);
-}
-
-/* The glyph in a disc in the block's corner: ink, never the kind's colour. */
-.session .glyph {
-  position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
-}
-
-.glyph {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: var(--radius-pill);
-  background: var(--ink);
-  color: var(--raised);
-  font-size: var(--text-label);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-}
-
-.verdictWord {
-  margin-top: var(--space-2);
-  font-weight: var(--weight-bold);
-}
-
-.changedNote {
-  margin-top: var(--space-1);
-  color: var(--kind-tint-dim);
-  font-size: var(--text-label);
-  font-style: italic;
 }
 
 /* A run done that day: a chip that links to it. */
@@ -373,101 +559,12 @@
   outline-offset: 2px;
 }
 
-/* A week not yet written out: a quiet well in place of its days. */
-.outline {
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-card);
-  background: var(--panel);
-}
-
-.focus {
-  margin: 0;
-  font-size: var(--text-small);
-  font-weight: var(--weight-medium);
-}
-
-.outlineNote {
-  margin: var(--space-1) 0 0;
-  color: var(--ink-dim);
-  font-size: var(--text-label);
-}
-
-.outlineRuns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-/*
- * The grid. `table-layout: fixed` gives the seven days equal columns
- * whatever a cell holds, so a long title wraps inside its own day rather
- * than widening it and shifting every day after it out of line.
- */
-.grid {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-  font-size: var(--text-small);
-}
-
-/*
- * The columns. Under a fixed layout the first row sets the widths, so the
- * header row's cells are where they are set: the week column, then the
- * weekdays no week has anything on, shrunk to their dates. The weekdays
- * that hold sessions share the rest, so a block grows with the screen and
- * its title stays on one line, as Runna's full-width workout card does.
- */
-.corner {
-  width: 10rem;
-}
-
-.restColumn {
-  width: 2.5rem;
-}
-
-/* A shrunk day's month goes under its number, which is all the width holds. */
-.restDay .dateNumber {
-  flex-direction: column;
-  gap: 0;
-}
-
-/* In the narrow week column the counts stack as Runna's stats do, label over value. */
-.grid .counts {
-  justify-content: flex-start;
-  gap: var(--space-5);
-}
-
-.grid .count {
-  display: flex;
-  flex-direction: column;
-  gap: var(--half-step);
-}
-
-/* A day with nothing on it steps back, so the days with sessions lead the row. */
-.empty .dateDigits {
-  color: var(--ink-dim);
-  font-weight: var(--weight-medium);
-}
-
-.weekday {
-  padding: 0 var(--space-2) var(--space-3);
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
-  text-align: left;
-  text-transform: uppercase;
-}
-
 /*
  * Another sport done that day, the gym, a ride or tennis: a card smaller
  * than a session's block, tinted in its kind (`sessionMarks`) with a thin
  * bar of it, its name over one or two figures in the label size. Smaller
- * and lighter than a session, since it counts toward nothing the plan
- * measures; its figures in `--kind-tint-dim`, the dim text a tint needs.
+ * and lighter than a session, since it is nothing the plan asked for; its
+ * figures in `--kind-tint-dim`, the dim text a tint needs.
  */
 .other {
   --kind-bar-width: 3px;
@@ -506,184 +603,35 @@
   outline-offset: 2px;
 }
 
-.grid .other {
-  display: flex;
-  flex-direction: column;
-  width: fit-content;
-  max-width: 100%;
-  margin-top: var(--space-1);
-  padding: var(--half-step) var(--space-1) var(--half-step) var(--space-2);
-}
-
-.weekHead {
-  padding: var(--space-3) var(--space-3) var(--space-4) 0;
-  border-top: var(--hairline);
-  font-weight: var(--weight-regular);
-  text-align: left;
-  vertical-align: top;
-}
-
-.day {
-  padding: var(--space-3) var(--space-1) var(--space-4);
-  border-top: var(--hairline);
-  vertical-align: top;
-}
-
-.date {
-  display: block;
-  padding: 0 var(--space-1);
-  font-size: var(--text-body);
-}
-
-.grid .session,
-.grid .run {
-  margin-top: var(--space-2);
-}
-
-.grid .session {
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-}
-
-.grid .title {
-  font-size: var(--text-body);
-}
-
-.grid .target {
-  font-size: var(--text-small);
-}
-
-/* In a day's column the profile has the block's width under the target. */
-.grid .detail {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
-}
-
-.grid .profile {
-  flex: none;
-}
-
-.grid .judged .title {
-  padding-right: var(--space-5);
-}
-
-.grid .session .glyph {
-  top: var(--space-1);
-  right: var(--space-1);
-}
-
-.grid .run {
-  padding: var(--half-step) var(--space-2);
-  font-size: var(--text-label);
-}
-
-.outlineCell {
-  padding: var(--space-3) var(--space-1) var(--space-4);
-  border-top: var(--hairline);
-  vertical-align: top;
-}
-
-/* The phone list: weeks, each with the days that have something on them. */
-.weeks,
-.days {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* The week, not the day, is the unit: wide air above each week's head,
-   where Runna starts a new card. */
-.listWeek + .listWeek {
-  margin-top: var(--space-10);
-}
-
-.days {
-  margin-top: var(--space-3);
-}
-
-/* A day: Runna's narrow day column, weekday small over the date big, then the day's blocks. */
-.listDay {
-  display: grid;
-  grid-template-columns: 2.75rem minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-2) 0;
-  border-top: var(--hairline);
-}
-
-.dayColumn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  margin: 0;
-  padding-top: var(--space-1);
-}
-
-.weekdayShort {
-  color: var(--ink-dim);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.dayColumn .dateNumber {
-  flex-direction: column;
-  align-items: center;
-  gap: 0;
-  font-size: var(--text-stat);
-}
-
-.todayWord {
-  color: var(--ink);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.dayBody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.listDay .title {
-  font-size: var(--text-body);
-}
-
-.listOutline {
-  margin-top: var(--space-3);
-}
-
-.nothing {
-  margin: 0;
-  padding-top: var(--space-1);
-  color: var(--ink-dim);
-  font-size: var(--text-small);
-}
-
-/* The key: the kinds as Runna's squares, the verdicts in their discs. */
+/* The key, only what the calendar draws. */
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  margin: var(--space-6) 0 0;
-  padding: var(--space-4) 0 0;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) 0 0;
   border-top: var(--hairline);
   color: var(--ink);
   font-size: var(--text-label);
   list-style: none;
+  break-inside: avoid;
 }
 
-.legendKind {
+.legendItem {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.legendItem .glyph {
+  width: 1rem;
+  height: 1rem;
+  font-size: var(--text-tab);
+}
+
+.legendNote {
+  color: var(--ink-dim);
 }
 
 .swatch {
@@ -695,7 +643,7 @@
   width: var(--space-3);
   height: var(--space-3);
   border-radius: 2px;
-  background: var(--kind-ink);
+  background: var(--kind-done);
 }
 
 .swatchMissed {
@@ -714,46 +662,58 @@
   border-radius: 2px;
 }
 
-.legendVerdicts {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-
-.legendVerdict {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  white-space: nowrap;
-}
-
-.legendVerdict .glyph {
-  width: 1rem;
-  height: 1rem;
-  font-size: var(--text-tab);
-}
-
-.legendNote {
-  color: var(--ink-dim);
-}
-
-/* On paper no week row splits across a page, and the colours print. */
+/* On paper every week is open, so nothing opens and no row lists what its
+   blocks say; a day never splits across a page, and the colours print. */
 @media print {
-  .grid {
-    print-color-adjust: exact;
-    -webkit-print-color-adjust: exact;
-    font-size: var(--text-label);
+  .body[hidden] {
+    display: block;
   }
 
-  .grid tr {
+  .titles,
+  .toggle::before,
+  .toggle::after {
+    display: none;
+  }
+
+  .row {
+    padding-right: 0;
+    break-after: avoid;
+  }
+
+  .week,
+  .day {
     break-inside: avoid;
   }
 
-  .corner {
-    width: 8rem;
+  /* A group is no part of the paper: its weeks print as the others do. */
+  .week.group {
+    padding: 0;
+    border-top: 0;
+    break-inside: auto;
   }
 
-  .legend {
-    break-inside: avoid;
+  .group > .row {
+    display: none;
+  }
+
+  .group > .body {
+    margin-top: 0;
+  }
+
+  .group .grouped > :last-child > .week {
+    padding-bottom: var(--space-3);
+  }
+
+  .weeks > :first-child > .group .grouped > :first-child > .week {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .outlineNote {
+    break-after: avoid;
+  }
+
+  .days {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

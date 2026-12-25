@@ -12,6 +12,7 @@ import type { components } from '../api/schema'
 import type { HistogramProps } from '../charts/Histogram'
 import { Distributions } from './Distributions'
 import { errorResult, jsonResult } from '../testFixtures'
+import { explanationOf } from '../testAbout'
 
 type DistributionRun = components['schemas']['DistributionRun']
 type DistributionsResponse = components['schemas']['Distributions']
@@ -55,6 +56,7 @@ function run(overrides: Partial<DistributionRun> = {}): DistributionRun {
     start_time_utc: '2026-01-13T16:00:00Z',
     utc_offset_s: 7200,
     is_indoor: false,
+    surface: 'road',
     distance_m: 6000,
     moving_time_s: 2100,
     elapsed_time_s: 2160,
@@ -74,19 +76,19 @@ function run(overrides: Partial<DistributionRun> = {}): DistributionRun {
 
 /**
  * Ten runs over three calendar years, weekday and weekend, two of them on
- * a treadmill, three with no heart rate. Three fall in the 6 to 7 km
+ * a treadmill and one on a track, three with no heart rate. Three fall in the 6 to 7 km
  * bucket, on three different days, so the bucket list has an order to
  * get right; 7000 m exactly is the next bucket's, not this one's.
  */
 const RUNS: DistributionRun[] = [
-  run({ activity_id: 'r01', start_time_utc: '2024-05-06T16:00:00Z', distance_m: 5200, avg_hr_bpm: null }), // Mon
+  run({ activity_id: 'r01', start_time_utc: '2024-05-06T16:00:00Z', distance_m: 5200, avg_hr_bpm: null, surface: 'track' }), // Mon
   run({ activity_id: 'r02', start_time_utc: '2024-11-09T10:00:00Z', distance_m: 12000, avg_hr_bpm: null }), // Sat
   run({ activity_id: 'r03', start_time_utc: '2025-02-04T16:00:00Z', distance_m: 6100, avg_hr_bpm: null }), // Tue
   run({ activity_id: 'r04', start_time_utc: '2025-06-14T10:00:00Z', distance_m: 6500 }), // Sat
-  run({ activity_id: 'r05', start_time_utc: '2025-10-01T16:00:00Z', distance_m: 8000, is_indoor: true }), // Wed
+  run({ activity_id: 'r05', start_time_utc: '2025-10-01T16:00:00Z', distance_m: 8000, is_indoor: true, surface: 'treadmill' }), // Wed
   run({ activity_id: 'r06', start_time_utc: '2026-01-13T16:00:00Z', distance_m: 6900 }), // Tue
   run({ activity_id: 'r07', start_time_utc: '2026-03-21T10:00:00Z', distance_m: 15000 }), // Sat
-  run({ activity_id: 'r08', start_time_utc: '2026-05-05T16:00:00Z', distance_m: 5500, is_indoor: true }), // Tue
+  run({ activity_id: 'r08', start_time_utc: '2026-05-05T16:00:00Z', distance_m: 5500, is_indoor: true, surface: 'treadmill' }), // Tue
   run({ activity_id: 'r09', start_time_utc: '2026-07-18T10:00:00Z', distance_m: 10000 }), // Sat
   run({ activity_id: 'r10', start_time_utc: '2026-09-29T16:00:00Z', distance_m: 7000 }), // Tue
 ]
@@ -185,7 +187,8 @@ describe('Distributions', () => {
     mockApi()
     renderDistributions()
     expect(await screen.findByRole('listbox', { name: 'Distance, runs per bucket' })).toBeInTheDocument()
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('Distance, km. 10 of 10 runs, median run 6.95 km.')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('In km. 10 of 10 runs, median run 6.95 km.')
+    expect(screen.getByRole('heading', { level: 2, name: 'Distance' })).toBeInTheDocument()
     const histogram = lastHistogram()
     expect(histogram.series).toHaveLength(1)
     // 5 to 16 km in 1 km buckets, the axis built from every run.
@@ -197,7 +200,7 @@ describe('Distributions', () => {
     mockApi()
     renderDistributions('/?variable=avg_hr')
     await screen.findByRole('listbox', { name: 'Average heart rate, runs per bucket' })
-    expect(screen.getByText(/^Average heart rate, bpm\./)).toHaveTextContent('7 of 10 runs, 3 left out')
+    expect(screen.getByText(/^In bpm\./)).toHaveTextContent('7 of 10 runs, 3 left out')
   })
 
   it('offers the fifteen variables, naming the reference pace from the payload', async () => {
@@ -243,16 +246,39 @@ describe('Distributions', () => {
     expect(screen.getByRole('group', { name: 'Days' })).toBeEnabled()
     expect(screen.getByRole('radio', { name: 'Weekends' })).toBeChecked()
     // And the filter applies again: four of the ten runs are on a weekend.
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('4 of 4 runs')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('4 of 4 runs')
   })
 
-  it('disables the treadmill checkbox while comparing outdoor with treadmill', async () => {
+  it('draws one chart per surface, on one y scale, and disables the treadmill checkbox', async () => {
     mockApi()
     renderDistributions('/?variable=distance&compare=surface')
-    await screen.findByRole('listbox')
+    const charts = await screen.findAllByRole('listbox')
+    expect(charts.map((chart) => chart.getAttribute('aria-label'))).toEqual([
+      'Distance, Road',
+      'Distance, Track',
+      'Distance, Treadmill',
+    ])
+    expect(screen.getByText(/^Road: 7 of 7 runs/)).toBeInTheDocument()
+    expect(screen.getByText(/^Track: 1 of 1 run/)).toBeInTheDocument()
+    expect(screen.getByText(/^Treadmill: 2 of 2 runs/)).toBeInTheDocument()
+    const drawn = histogramCalls.slice(-3)
+    expect(new Set(drawn.map((props) => props.yMax)).size).toBe(1)
     expect(screen.getByRole('checkbox', { name: 'Include treadmill runs' })).toBeDisabled()
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('Outdoor: 8 of 8 runs')
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('Treadmill: 2 of 2 runs')
+    expect(explanationOf('How the surfaces are told apart')).toHaveTextContent('Road is every other outdoor run')
+  })
+
+  it('says a surface has no runs rather than drawing an empty chart', async () => {
+    mockApi({ ...PAYLOAD, runs: RUNS.filter((r) => r.surface !== 'track') })
+    renderDistributions('/?variable=distance&compare=surface')
+    expect(await screen.findAllByRole('listbox')).toHaveLength(2)
+    expect(screen.getByText('Track: no runs')).toBeInTheDocument()
+  })
+
+  it('explains the surfaces only while comparing them', async () => {
+    mockApi()
+    renderDistributions('/?variable=distance&compare=days')
+    await screen.findByRole('listbox')
+    expect(screen.queryByRole('button', { name: 'How the surfaces are told apart' })).not.toBeInTheDocument()
   })
 
   it('leaves treadmill runs out when the checkbox is cleared', async () => {
@@ -260,7 +286,7 @@ describe('Distributions', () => {
     const { router } = renderDistributions()
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Include treadmill runs' }))
     await waitFor(() => expect(search(router)).toEqual({ variable: 'distance', treadmill: 'exclude' }))
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('8 of 8 runs')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('8 of 8 runs')
   })
 
   it('writes the bar measure to the URL', async () => {
@@ -275,7 +301,7 @@ describe('Distributions', () => {
     mockApi({ references: { median_mps: 2.6667 }, runs: RUNS.filter((r) => !['r02', 'r04', 'r07', 'r09'].includes(r.activity_id)) })
     renderDistributions('/?variable=distance&compare=days')
     await screen.findByRole('listbox')
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('Weekends: 0 of 0 runs')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('Weekends: 0 of 0 runs')
     const weekends = lastHistogram().series[1]
     expect(weekends?.label).toBe('Weekends')
     expect(weekends?.values.every((v) => v === 0)).toBe(true)
@@ -287,7 +313,7 @@ describe('Distributions', () => {
     renderDistributions('/?variable=decoupling')
     expect(await screen.findByRole('note')).toHaveTextContent('Aerobic decoupling')
     expect(screen.queryByRole('listbox')).toBeNull()
-    expect(screen.getByText(/^Aerobic decoupling, %\./)).toHaveTextContent('0 of 10 runs, 10 left out')
+    expect(screen.getByText(/^In %\./)).toHaveTextContent('0 of 10 runs, 10 left out')
   })
 
   it('warns that pace moves raw cadence across periods, and links to the reference-pace variable', async () => {
@@ -379,7 +405,7 @@ describe('Distributions', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), { target: { value: 'year_2025' } })
     await waitFor(() => expect(search(router)).toEqual({ variable: 'distance', period: 'year_2025' }))
     // 2025's runs span 6.1 to 8 km alone, and the axis still runs 5 to 16.
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('3 of 3 runs')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('3 of 3 runs')
     expect(lastHistogram().buckets.map((b) => b.key)).toEqual(keys)
   })
 
@@ -436,7 +462,7 @@ describe('Distributions', () => {
     ])
     fireEvent.change(period, { target: { value: 'year_2025' } })
     await waitFor(() => expect(search(router)).toEqual({ variable: 'distance', period: 'year_2025' }))
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('3 of 3 runs')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('3 of 3 runs')
   })
 
   it('takes a custom range\'s last day inclusive and stores the day after it', async () => {
@@ -450,6 +476,6 @@ describe('Distributions', () => {
       expect(search(router)).toEqual({ variable: 'distance', period: 'custom', from: '2025-01-01', to: '2025-06-15' }),
     )
     // The last day counts: the run on 14 June is in.
-    expect(screen.getByText(/^Distance, km\./)).toHaveTextContent('2 of 2 runs')
+    expect(screen.getByText(/^In km\./)).toHaveTextContent('2 of 2 runs')
   })
 })

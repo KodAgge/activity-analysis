@@ -1,15 +1,15 @@
 .absent {
-  padding: 1rem;
+  padding: var(--space-4);
   border: 1px dashed var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--panel);
   color: var(--ink-dim);
 }
 
 .label {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--weight-bold);
 }
 
 .reason {

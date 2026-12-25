@@ -31,17 +31,6 @@ describe('the /activities route cleans its own search state, not just the reques
     expect(activitiesMatchSearch(testRouter)).toEqual({ sport: 'running' })
   })
 
-  it('redirects a value that is merely out of bounds, even though the key set does not change', async () => {
-    // The key set is identical on both sides here (`sport`, `limit`) - only
-    // the value of `limit` differs once clamped. A comparison that checked
-    // key sets rather than values would wrongly see no difference and never
-    // fire the redirect, leaving 9999 in the address bar - misleading to
-    // bookmark or share - even though the app is really using 200.
-    const testRouter = await loadAt('/activities?sport=running&limit=9999')
-    expect(testRouter.state.location.search).toEqual({ sport: 'running', limit: 200 })
-    expect(activitiesMatchSearch(testRouter)).toEqual({ sport: 'running', limit: 200 })
-  })
-
   it('does not redirect a URL that is already exactly the clean shape (the loop guard)', async () => {
     const testRouter = await loadAt('/activities?sport=running')
     const hrefAfterFirstLoad = testRouter.state.location.href
@@ -71,43 +60,24 @@ describe('the phase 4 routes', () => {
     expect(testRouter.state.matches.map((m) => m.routeId)).not.toContain('/activities/$activityId')
   })
 
-  it('routes /progression to the progression view', async () => {
-    const testRouter = await loadAt('/progression?distance=10k')
-    expect(testRouter.state.matches.map((m) => m.routeId)).toContain('/progression')
-    expect(testRouter.state.matches.map((m) => m.routeId)).not.toContain('/activities/$activityId')
-  })
-
-  it('keeps the chosen distance in the URL', async () => {
-    const testRouter = await loadAt('/progression?distance=10k')
-    expect(testRouter.state.location.search).toEqual({ distance: '10k' })
-    const match = testRouter.state.matches.find((m) => m.routeId === '/progression')
-    expect(match?.search).toEqual({ distance: '10k' })
-  })
-
-  it('redirects a bare /progression to the default distance, so the address bar says what the chart shows', async () => {
-    const testRouter = await loadAt('/progression')
-    expect(testRouter.state.location.search).toEqual({ distance: '5k' })
-    // And converges in one redirect: the destination does not move again.
-    const href = testRouter.state.location.href
+  it.each([
+    ['/progression', '/records#distance'],
+    ['/progression?distance=5k', '/records?distance=5k#distance'],
+    ['/progression?distance=10k&other=1', '/records?distance=10k#distance'],
+  ])('leads an old link, %s, to Records with its distance open', async (from, to) => {
+    const testRouter = await loadAt(from)
+    expect(testRouter.state.location.href).toBe(to)
+    // And converges: the destination does not move again.
     await testRouter.load()
-    expect(testRouter.state.location.href).toBe(href)
-  })
-
-  it('drops an unknown key from /progression while keeping the distance', async () => {
-    const testRouter = await loadAt('/progression?distance=1mi&unknown=x')
-    expect(testRouter.state.location.search).toEqual({ distance: '1mi' })
+    expect(testRouter.state.location.href).toBe(to)
   })
 })
 
 describe('the /distributions route', () => {
-  it('routes /distributions to the distributions view', async () => {
+  it('routes /distributions to the distributions view and keeps the chosen variable in the URL', async () => {
     const testRouter = await loadAt('/distributions?variable=avg_hr')
     expect(testRouter.state.matches.map((m) => m.routeId)).toContain('/distributions')
     expect(testRouter.state.matches.map((m) => m.routeId)).not.toContain('/activities/$activityId')
-  })
-
-  it('keeps the chosen variable in the URL', async () => {
-    const testRouter = await loadAt('/distributions?variable=avg_hr')
     expect(testRouter.state.location.search).toEqual({ variable: 'avg_hr' })
     const match = testRouter.state.matches.find((m) => m.routeId === '/distributions')
     expect(match?.search).toEqual({ variable: 'avg_hr' })
@@ -120,11 +90,6 @@ describe('the /distributions route', () => {
     const href = testRouter.state.location.href
     await testRouter.load()
     expect(testRouter.state.location.href).toBe(href)
-  })
-
-  it('drops an unknown key and an invalid period from /distributions while keeping the variable', async () => {
-    const testRouter = await loadAt('/distributions?variable=avg_hr&period=year_20x5&unknown=x')
-    expect(testRouter.state.location.search).toEqual({ variable: 'avg_hr' })
   })
 
   it('keeps a hand-typed numeric ?bucket=5000 as the bucket selection rather than losing it to a redirect', async () => {
@@ -180,21 +145,6 @@ describe('the redirects fire on an in-app navigation, not only on a first load',
     const testRouter = await navigateFromTrends('/activities?limit=9999&unknown=x')
     expect(testRouter.state.location.pathname).toBe('/activities')
     expect(addressBarSearch(testRouter)).toEqual({ sport: 'running', limit: '200' })
-    expect(pathAfterBack(testRouter)).toBe('/trends')
-  })
-
-  it('rewrites a dirty /progression navigation in place', async () => {
-    // An unknown key, not a bare path: building the navigation's location
-    // already writes the default distance into a bare `/progression`, so
-    // only a key the validator drops needs the redirect to leave the URL.
-    const testRouter = await navigateFromTrends('/progression?distance=1mi&unknown=x')
-    expect(addressBarSearch(testRouter)).toEqual({ distance: '1mi' })
-    expect(pathAfterBack(testRouter)).toBe('/trends')
-  })
-
-  it('rewrites a dirty /distributions navigation in place', async () => {
-    const testRouter = await navigateFromTrends('/distributions?variable=avg_hr&unknown=x')
-    expect(addressBarSearch(testRouter)).toEqual({ variable: 'avg_hr' })
     expect(pathAfterBack(testRouter)).toBe('/trends')
   })
 })

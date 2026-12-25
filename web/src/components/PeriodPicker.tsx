@@ -5,6 +5,8 @@ import {
   type CustomBounds,
   type Period,
 } from '../api/period'
+import { DateField } from './DateField'
+import { SelectField } from './Field'
 import styles from './PeriodPicker.module.css'
 
 export interface PeriodPickerProps {
@@ -16,6 +18,8 @@ export interface PeriodPickerProps {
   years: readonly number[]
   onPeriod: (period: Period) => void
   onBounds: (bounds: CustomBounds) => void
+  /** The caller's own layout for the group, added to its class, never replacing it. */
+  className?: string
 }
 
 /**
@@ -27,8 +31,12 @@ export interface PeriodPickerProps {
  * The URL's `to` is exclusive and the "To" input is not: it shows and
  * takes the last day the range includes, and `customBoundChange` stores the
  * day after it.
+ *
+ * A date past the other one moves that one along: at once when picked from
+ * the calendar, and when its field is left if typed, because 12 typed into
+ * a month reads as 1 first.
  */
-export function PeriodPicker({ label, period, bounds, years, onPeriod, onBounds }: PeriodPickerProps) {
+export function PeriodPicker({ label, period, bounds, years, onPeriod, onBounds, className }: PeriodPickerProps) {
   const presets: Period[] = ['all', 'last_12_months', 'previous_12_months']
   const yearPeriods = [...years].reverse().map((year): Period => `year_${year}`)
   // A URL naming a year no run is in still gets its option, or the select
@@ -38,35 +46,33 @@ export function PeriodPicker({ label, period, bounds, years, onPeriod, onBounds 
   options.push('custom')
 
   return (
-    <div className={styles.picker} role="group" aria-label={label}>
-      <label className={styles.field}>
-        {label}
-        <select value={period} onChange={(event) => onPeriod(event.target.value as Period)}>
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {option === 'custom' ? 'Custom range' : periodLabel(option, undefined, undefined)}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div
+      className={className === undefined ? styles.picker : `${styles.picker} ${className}`}
+      data-custom={period === 'custom' ? '' : undefined}
+      role="group"
+      aria-label={label}
+    >
+      <SelectField label={label} value={period} onChange={(event) => onPeriod(event.target.value as Period)}>
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option === 'custom' ? 'Custom range' : periodLabel(option, undefined, undefined)}
+          </option>
+        ))}
+      </SelectField>
       {period === 'custom' && (
         <>
-          <label className={styles.field}>
-            From
-            <input
-              type="date"
-              value={bounds.from ?? ''}
-              onChange={(event) => onBounds(customBoundChange(bounds, 'from', event.target.value))}
-            />
-          </label>
-          <label className={styles.field}>
-            To
-            <input
-              type="date"
-              value={bounds.to === undefined ? '' : inclusiveLastDay(bounds.to)}
-              onChange={(event) => onBounds(customBoundChange(bounds, 'lastDay', event.target.value))}
-            />
-          </label>
+          <DateField
+            label="From"
+            value={bounds.from ?? ''}
+            onCommit={(day) => onBounds(customBoundChange(bounds, 'from', day))}
+            waits={(day) => customBoundChange(bounds, 'from', day).to !== bounds.to}
+          />
+          <DateField
+            label="To"
+            value={bounds.to === undefined ? '' : inclusiveLastDay(bounds.to)}
+            onCommit={(day) => onBounds(customBoundChange(bounds, 'lastDay', day))}
+            waits={(day) => customBoundChange(bounds, 'lastDay', day).from !== bounds.from}
+          />
         </>
       )}
     </div>

@@ -1,10 +1,11 @@
 """How hard each run felt: the efforts in ``data/athlete_log.json``, read and written.
 
-The only routes that write. ``PUT`` sets a run's effort and ``DELETE``
-removes it, through ``athlete_log.log_effort`` and ``forget_effort``, the
-functions ``activity-analysis log effort`` calls, so an effort set in the app
-is the one ``plan context`` and the ``/training-plan`` skill read. Both are
-narrow: one run's effort, nothing else in the log and nothing in the store.
+With the track lanes' (``track_lanes.py``), the only routes of a plain ``serve``
+that write. ``PUT`` sets a run's effort and ``DELETE`` removes it, through
+``athlete_log.log_effort`` and ``forget_effort``, the functions
+``activity-analysis log effort`` calls, so an effort set in the app is the one
+``plan context`` and the ``/training-plan`` skill read. Both are narrow: one
+run's effort, nothing else in the log and nothing in the store.
 
 Read as a file, as ``GET /api/athlete-log`` is, never through DuckDB, so a
 write shows from the next request with no recompute. The cursor is used only

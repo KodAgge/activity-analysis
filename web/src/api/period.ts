@@ -65,7 +65,7 @@ export function resolvePeriodFields(periodRaw: unknown, fromRaw: unknown, toRaw:
 
 /** A bucket-space calendar date back from a `Date`, in `YYYY-MM-DD`, read with `getUTC*`. */
 function toDateString(date: Date): string {
-  const year = date.getUTCFullYear()
+  const year = String(date.getUTCFullYear()).padStart(4, '0')
   const month = String(date.getUTCMonth() + 1).padStart(2, '0')
   const day = String(date.getUTCDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
@@ -77,10 +77,14 @@ function toDateString(date: Date): string {
  * month or day itself, which is exactly what a 29 February today shifted
  * back 12 months needs: the target year has no 29 February, so it lands on
  * 1 March instead, deliberately, rather than being clamped to the 28th.
+ * The year is set apart, since `Date.UTC` reads 26 as 1926, and a date
+ * input reports the year 0002 while a reader types 2026.
  */
-function shiftDate(dateStr: string, months: number, days: number): string {
+export function shiftDate(dateStr: string, months: number, days: number): string {
   const [year, month, day] = dateStr.split('-').map(Number) as [number, number, number]
-  return toDateString(new Date(Date.UTC(year, month - 1 + months, day + days)))
+  const shifted = new Date(0)
+  shifted.setUTCFullYear(year, month - 1 + months, day + days)
+  return toDateString(shifted)
 }
 
 /** A half-open range of local calendar dates, `from` inclusive and `to` exclusive. Either side is `null` for an unbounded end. */

@@ -161,10 +161,9 @@ export function paceAxisSplits(scaleMin: number, scaleMax: number, plotHeightPx?
 }
 
 /**
- * uPlot's default axis font is 12px (`node_modules/uplot/dist/uPlot.esm.js`,
- * the module-level `font` constant), so two tick labels need roughly one em
- * box plus a little air between their baselines before they read as two
- * labels rather than one smudge.
+ * The panel's axis font is 11px (`StreamPanel`'s `AXIS_FONT`), so two tick
+ * labels need roughly one em box plus a little air between their baselines
+ * before they read as two labels rather than one smudge.
  *
  * A **CSS**-pixel quantity, because that is the unit the font size is in.
  * Every height reaching this module is therefore CSS pixels too.
@@ -387,6 +386,21 @@ function at<T>(arr: readonly T[], index: number): T {
 }
 
 /**
+ * The stopped seconds a channel is not drawn across. A stop the watch
+ * recorded keeps its heart rate, which counts in the zones and the load, so
+ * the line carries on through its band; the heart still beats while the
+ * runner stands. Pace and cadence are left out of every stop.
+ */
+export function undrawnStops(
+  channel: StreamChannel,
+  values: (number | null)[],
+  paused: (boolean | null)[],
+): (boolean | null)[] {
+  if (channel !== 'hr') return paused
+  return paused.map((p, i) => (p === true && values[i] !== null ? false : p))
+}
+
+/**
  * One band per contiguous run of `paused` or `outage` being true, in
  * elapsed-time coordinates. Computed once from the flag arrays rather than
  * inside the draw hook, which would otherwise redo this scan on every
@@ -432,10 +446,9 @@ export function hasChartableValue(
 
 /**
  * Nulls the channel's values across every paused or outage second. The
- * derived layer already nulls the sensor channels there, but this masks
- * again defensively rather than trusting the caller, because a broken line
- * is the one thing that must never silently regress into a straight line
- * drawn through a stop.
+ * derived layer nulls the sensor channels only where the watch recorded
+ * nothing, so a stop it recorded is broken here. A panel passes
+ * `undrawnStops` as `paused`, which keeps heart rate drawn across one.
  */
 export function maskSeries(
   values: (number | null)[],
@@ -492,8 +505,8 @@ function isPositive(value: number | null): value is number {
 }
 
 /**
- * The sentence under the pace panel that reconciles its line with the
- * header's Pace, or null when the two format the same or a figure is
+ * The sentence behind the pace chart's mark that reconciles its line with
+ * the header's Pace, or null when the two format the same or a figure is
  * missing.
  *
  * Both paces divide by the same moving time, so the sentence states the
@@ -516,8 +529,8 @@ export function paceLineNote({
   const source =
     isIndoor === true ? `Strava's ${distance(distanceM)} session total` : `the run's ${distance(distanceM)}`
   return (
-    `The line averages the watch's speed reading, which covers ${distance(traceSpeedMps * movingTimeS)} ` +
-    `in the moving time; the ${pace(summarySpeedMps)} pace above uses ${source}.`
+    `The dashed pace is the watch's own speed over ${distance(traceSpeedMps * movingTimeS)}; ` +
+    `${pace(summarySpeedMps)} uses ${source}.`
   )
 }
 
@@ -590,6 +603,19 @@ export function formatAverage(channel: StreamChannel, average: number): string {
   }
 }
 
+/** Shades the plot from its start to `untilS`, the part the watch read wrong. `StreamPanel.module.css` keys it. */
+export function shadeHook(untilS: number, color: string) {
+  return (u: uPlot) => {
+    const { ctx } = u
+    ctx.save()
+    ctx.globalAlpha = 0.14
+    ctx.fillStyle = color
+    const right = u.valToPos(untilS, 'x', true)
+    ctx.fillRect(u.bbox.left, u.bbox.top, right - u.bbox.left, u.bbox.height)
+    ctx.restore()
+  }
+}
+
 /**
  * Draws the pause/outage bands and the average reference line, in that
  * order, so both sit behind the series stroke drawn immediately after this
@@ -645,46 +671,48 @@ export function backgroundHook(params: {
 }
 
 /**
- * uPlot draws an axis label as its own rotated text at a fixed gutter it
- * reserves from the canvas, sized by `labelSize`. 22px is enough for one
- * line of `StreamPanel`'s 11px label font and no more, because every pixel
- * of it comes off the plot area of a panel that is only 200px tall to
- * begin with.
+ * The steps the elapsed-time axis may tick by, in seconds: round minutes,
+ * with seconds below them for a recording of a few minutes and hours above
+ * them for an ultra. uPlot takes the finest that leaves `timeTickSpacePx`
+ * between ticks, and draws no tick at all when none does, which is why the
+ * ladder runs on past an hour. Its own default steps are powers of ten, so
+ * it marked 16:40 and 33:20.
  */
-export const AXIS_LABEL_SIZE = 22
+export const TIME_AXIS_INCRS = [
+  1, 2, 5, 10, 15, 30,
+  60, 120, 300, 600, 900, 1800, 3600,
+  7200, 14_400, 21_600, 43_200, 86_400,
+]
 
 /**
- * The time axis's own height above its title, ticks and labels: uPlot's
- * default for an x axis, stated in `StreamPanel`'s options rather than
- * inherited, because `chartFurniturePx` adds it up and a default that moved
- * underneath would leave the sum wrong.
+ * The least room between two time ticks, in CSS pixels: uPlot's own 50, and
+ * more from ten hours, where `10:00:00` is 48px wide.
  */
-export const TIME_AXIS_SIZE = 50
+export function timeTickSpacePx(maxSeconds: number): number {
+  return maxSeconds >= 36_000 ? 64 : 50
+}
+
+/** The height of the time axis, its ticks and one line of labels. */
+export const TIME_AXIS_SIZE = 30
+
+/** The width of the values at the right of each plot: uPlot's 15px of tick and gap, then room for `12:00` and `1850 m`. */
+export const VALUE_AXIS_SIZE = 56
 
 /** The gap `StreamPanel` leaves above the plot, so a line along its top is not clipped. */
 export const PLOT_PADDING_TOP = 8
 
 /**
- * The gap below the plot of a panel with no time axis under it. A y label
- * is centred on its gridline, so the one on the floor gridline hangs half
- * of uPlot's 12px axis font below the plot, and without this the canvas
- * edge cut it in half - the cadence panel's `0`, seen at 1280x800.
+ * The gap below the plot of a panel with no time axis under it. A value is
+ * centred on its gridline, so the one on the floor gridline hangs half of
+ * the 11px axis font below the plot, and without this the canvas edge cut
+ * it in half - the cadence panel's `0`.
  */
 export const BARE_PLOT_PADDING_BOTTOM = 8
 
-/** The time axis with its title, which the axis's own `size` and `labelSize` reserve below the plot. */
-const TIME_AXIS_HEIGHT = TIME_AXIS_SIZE + AXIS_LABEL_SIZE
+/** The plot's height in the activity page's stack, where four channels are read against one time axis. */
+export const STACK_PLOT_PX = 80
 
-/**
- * How much of a stream panel's canvas is not plot: the top padding, and
- * below the plot either the time axis with its title or the bare panel's
- * bottom padding - 80px with the axis and 16px without, so a full 200px
- * panel has a 120px plot.
- *
- * `StreamPanel.module.css` adds this to `--stream-plot-height`, which is
- * how the activity view's compact desktop charts give four panels equal
- * plots though only the bottom one carries the axis.
- */
+/** A panel's height outside its plot. The page gives the plot a height and adds this, so every plot of a stack is as tall. */
 export function chartFurniturePx(timeAxis: boolean): number {
-  return PLOT_PADDING_TOP + (timeAxis ? TIME_AXIS_HEIGHT : BARE_PLOT_PADDING_BOTTOM)
+  return PLOT_PADDING_TOP + (timeAxis ? TIME_AXIS_SIZE : BARE_PLOT_PADDING_BOTTOM)
 }

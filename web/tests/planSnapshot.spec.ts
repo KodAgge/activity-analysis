@@ -53,10 +53,8 @@ test('the snapshot draws the plan from a file and asks nothing of the network', 
   const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(scroll, 'the page scrolls sideways').toBeLessThanOrEqual(0)
 
-  // Summary: the phone's glance card at the top, the plan card's counts,
-  // the next session, fitness and fatigue, and the accumulated card's
-  // switch, which is the page's own state and works from the file.
-  for (const card of ['Next session', 'Fitness and fatigue']) {
+  // Summary: the goal line and its four cards.
+  for (const card of ['Next session', 'This week', 'Am I on track?', 'The plan']) {
     await expect(page.getByRole('heading', { level: 2, name: card })).toBeVisible()
   }
   // The next session's description is folded here as on the live page, and opens from the file.
@@ -64,34 +62,45 @@ test('the snapshot draws the plan from a file and asks nothing of the network', 
   await expect(fold).not.toHaveAttribute('open', '')
   await fold.locator('summary').click()
   await expect(fold.locator('summary + div')).toBeVisible()
-  const glance = page.getByRole('region', { name: 'Progress at a glance' })
-  await expect(glance.getByText('Sessions done')).toBeVisible()
-  await expect(glance.getByText('Run so far')).toBeVisible()
-  await expect(glance.getByText('Race day')).toBeVisible()
-  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) })
-  await expect(header.getByText('Sessions done')).toBeVisible()
-  const accumulated = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Accumulated' }) })
-  await accumulated.getByText('Load', { exact: true }).click()
-  await expect(accumulated.getByTestId('accumulated-load')).toBeVisible()
-  await expect(accumulated.getByTestId('accumulated-distance')).toBeHidden()
-
+  // An explanation opens by a tap on its mark, and closes on a tap elsewhere.
+  const estimate = page.getByText(/^If raced on /)
+  await page.getByRole('button', { name: "About Claude's estimate" }).tap()
+  await expect(estimate).toBeVisible()
+  await page.touchscreen.tap(4, 4)
+  await expect(estimate).toBeHidden()
+  await expect(page.locator('header', { has: page.getByRole('heading', { level: 1 }) })).toContainText('22 days to go')
+  await expect(page.getByText('2 of 3 sessions')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save or print' })).toBeVisible()
   // Progression: the charts, and the aerobic fitness card with its chart, from the embedded /api/trends.
   await tabs.getByRole('link', { name: 'Progression' }).click()
   expect(new URL(page.url()).hash).toMatch(/\?tab=progression$/)
-  for (const chart of ['Weekly distance', 'Weekly load', 'Trajectory']) {
+  for (const chart of ['Am I getting faster?', 'Am I fresh enough?']) {
     await expect(page.getByRole('heading', { level: 2, name: chart })).toBeVisible()
   }
-  const aerobic = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Aerobic fitness' }) })
-  await expect(aerobic.getByText('Now', { exact: true })).toBeVisible()
+  // The work done has its switches as on the live page, their choice in the fragment.
+  const training = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Am I doing the work?' }) })
+  await training.getByText('Load', { exact: true }).click()
+  await training.getByText('Added up', { exact: true }).click()
+  await expect(training.locator('[data-view]').filter({ visible: true })).toHaveCount(1)
+  await expect(training.locator('[data-view="load-added"]')).toBeVisible()
+  expect(new URL(page.url()).hash).toMatch(/\?tab=progression&training=load&view=added$/)
+  const aerobic = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Is the base growing?' }) })
+  await expect(aerobic.getByText(/^Heart rate at /)).toBeVisible()
   await expect(aerobic.getByText('Long-run decoupling')).toBeVisible()
-  await expect(aerobic.getByRole('img', { name: /^Aerobic fitness from / })).toBeVisible()
+  await expect(aerobic.getByRole('img', { name: /^Aerobic fitness from .*Garmin VO2max expected/ })).toBeVisible()
 
-  // Schedule: the phone's layout of the calendar, the list rather than the grid, and the checkpoints.
+  // Schedule: the calendar folded as in the app, a tap opening a week, and the key sessions.
   await tabs.getByRole('link', { name: 'Schedule' }).click()
   const calendar = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Calendar' }) })
   await expect(calendar).toBeVisible()
-  await expect(calendar.getByRole('row').filter({ has: page.getByRole('rowheader') })).toHaveCount(0)
-  await expect(page.getByRole('heading', { level: 2, name: 'Checkpoints' })).toBeVisible()
+  const shown = calendar.locator('[data-session-id]').filter({ visible: true })
+  await expect(shown).toHaveCount(6)
+  await calendar.getByRole('button', { name: /^Week 1 / }).tap()
+  await expect(shown).toHaveCount(8)
+  await page.emulateMedia({ media: 'print' })
+  await expect(shown).toHaveCount(11)
+  await page.emulateMedia({ media: null })
+  await expect(page.getByRole('heading', { level: 2, name: 'Key sessions' })).toBeVisible()
 
   // Back steps through the tabs, in the fragment.
   await page.goBack()
@@ -102,11 +111,129 @@ test('the snapshot draws the plan from a file and asks nothing of the network', 
   expect(errors).toEqual([])
 })
 
+test("the snapshot starts in the device's theme, changes it from its top line, and prints light", async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  const ground = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto(`file://${file}`)
+  const button = page.getByRole('button', { name: 'Theme' })
+  await button.waitFor()
+  const dark = await ground()
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect.poll(ground).not.toBe(dark)
+  const light = await ground()
+
+  const group = page.getByRole('group', { name: 'Theme' })
+  await expect(group).toHaveCount(0)
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    // On the line about the file, which is no taller for it.
+    const heights = await page.evaluate(() => {
+      const main = document.querySelector('main')
+      const theme = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Theme')?.parentElement
+      if (!(theme instanceof HTMLElement) || main === null) throw new Error('no theme button')
+      const top = () => main.querySelector('h1')?.getBoundingClientRect().top
+      const shown = top()
+      theme.style.display = 'none'
+      const without = top()
+      theme.style.display = ''
+      return [shown, without]
+    })
+    expect(heights[0], `the plan's top at ${String(width)} px`).toBe(heights[1])
+    await button.tap()
+    await expect(group.getByRole('radio', { name: 'System' })).toBeChecked()
+    for (const label of ['System', 'Light', 'Dark']) {
+      await expect(group.getByText(label, { exact: true })).toBeInViewport({ ratio: 1 })
+    }
+    const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(scroll, `scrolls sideways at ${String(width)} px`).toBeLessThanOrEqual(0)
+    // A tap elsewhere closes it; the title is partly under the panel here.
+    await page.getByRole('heading', { level: 2, name: 'Next session' }).tap()
+    await expect(group).toHaveCount(0)
+  }
+
+  await button.tap()
+  await group.getByText('Dark', { exact: true }).tap()
+  await expect.poll(ground).toBe(dark)
+  await page.keyboard.press('Escape')
+  await expect(button).toBeFocused()
+
+  // Paper is white in both themes, so the ink is what shows which printed.
+  const ink = () => page.evaluate(() => getComputedStyle(document.body).color)
+  await page.emulateMedia({ media: 'print' })
+  await expect(button).toBeHidden()
+  const inkFromDark = await ink()
+  await page.emulateMedia({ media: null })
+  await button.tap()
+  await group.getByText('Light', { exact: true }).tap()
+  await expect.poll(ground).toBe(light)
+  expect(inkFromDark).toBe(await ink())
+  expect(errors).toEqual([])
+})
+
+test('the snapshot keeps a theme while it is open where the phone refuses it storage', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get: () => {
+        throw new DOMException('denied', 'SecurityError')
+      },
+    })
+  })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto(`file://${file}`)
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme)
+  await page.getByRole('button', { name: 'Theme' }).tap()
+  await page.getByRole('group', { name: 'Theme' }).getByText('Dark', { exact: true }).tap()
+  await expect.poll(theme).toBe('dark')
+  await page.getByRole('navigation', { name: 'Plan pages' }).getByRole('link', { name: 'Schedule' }).tap()
+  await expect(page.getByRole('heading', { level: 2, name: 'Calendar' })).toBeVisible()
+  expect(await theme()).toBe('dark')
+  expect(errors).toEqual([])
+})
+
+test('the page on how the plan is made opens from the file, with its rules, and leads back', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
+  await page.goto(`file://${file}`)
+  await page.getByRole('link', { name: 'How your plan is made' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'How your plan is made' })).toBeVisible()
+  // One distance at a time on a phone.
+  await page.getByText('Half', { exact: true }).tap()
+  await expect(page.getByRole('radio', { name: 'Half', exact: true })).toBeChecked()
+  const sources = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Sources' }) })
+  const study = sources.getByRole('link', { name: 'Frandsen et al. 2025' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sources.locator('summary').first().click()
+  await expect(study).toBeHidden()
+  const subjects = sources.locator('details')
+  for (const [i, subject] of (await subjects.all()).entries()) {
+    const summary = subject.locator('summary')
+    if (i === 0) await summary.tap()
+    else await summary.press(i % 2 === 0 ? 'Enter' : 'Space')
+    await expect(subject).toHaveAttribute('open', '')
+  }
+  await expect(study).toBeVisible()
+  const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(scroll, 'the page scrolls sideways').toBeLessThanOrEqual(0)
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('5 km under 25:00')
+})
+
 test("a session's detail opens in the fragment, so back closes it", async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-08-29T12:00:00'))
   await page.goto(`file://${file}`)
+  // From This week, over Summary, a done session with its run from the file.
+  await page.getByRole('button', { name: /^Tuesday 25 August Intervals / }).tap()
+  await expect(page.locator('dialog[open]').getByTestId('plan-vs-actual')).toBeVisible()
+  expect(new URL(page.url()).hash).toMatch(/^#\/plan\/[^?]+\?session=2026-08-25-intervals$/)
+  await page.goBack()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
   await page.getByRole('navigation', { name: 'Plan pages' }).getByRole('link', { name: 'Schedule' }).click()
-  await page.locator('button[data-session-id]').first().click()
+  await page.locator('button[data-session-id]').filter({ visible: true }).first().click()
   await expect(page.locator('dialog[open]')).toBeVisible()
   expect(new URL(page.url()).hash).toMatch(/\?tab=schedule&session=/)
   await page.goBack()
@@ -189,7 +316,7 @@ test('the tab bar stays at the bottom of the screen, clear of the last card and 
   expect(scroll, 'the page scrolls sideways at 360 px').toBeLessThanOrEqual(0)
 
   // A session's dialog is over the bar.
-  await page.locator('button[data-session-id]').first().click()
+  await page.locator('button[data-session-id]').filter({ visible: true }).first().click()
   await expect(page.locator('dialog[open]')).toBeVisible()
   const bar = await tabs.boundingBox()
   if (bar === null) return
@@ -240,8 +367,8 @@ test("a tap reads a chart out from the file, as on the live page", async ({ page
   // which a phone does not have, and the browser moves it back over the
   // page whenever the page's layout changes.
   await page.getByRole('navigation', { name: 'Plan pages' }).getByRole('link', { name: 'Progression' }).tap()
-  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Weekly distance' }) })
-  const svg = card.locator('[data-chart] svg[role="img"]')
+  const card = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: 'Am I doing the work?' }) })
+  const svg = card.locator('[data-view="distance-week"] svg[role="img"]')
   await svg.scrollIntoViewIfNeeded()
   const box = await svg.boundingBox()
   if (box === null) throw new Error('no chart')

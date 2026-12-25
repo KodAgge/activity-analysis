@@ -7,6 +7,7 @@ import type { components } from '../api/schema'
 import { SessionProfile } from './SessionProfile'
 import styles from './SessionProfile.module.css'
 import { kindSlotClass } from '../components/plan/sessionMarks'
+import { THEMES, tokenReader } from '../theme/tokenFile'
 
 type S = components['schemas']
 
@@ -17,6 +18,7 @@ const INTERVALS: S['Session'] = {
   kind: 'intervals',
   title: 'Intervals',
   description: '',
+  rules: [],
   steps: [
     { role: 'warmup', repeat: 1, duration_s: 900 },
     { role: 'strides', repeat: 4, duration_s: 20 },
@@ -26,7 +28,7 @@ const INTERVALS: S['Session'] = {
   ],
 }
 
-const REST: S['Session'] = { id: 'r', date: '2026-03-05', kind: 'rest', title: 'Rest', description: '', steps: [] }
+const REST: S['Session'] = { id: 'r', date: '2026-03-05', kind: 'rest', title: 'Rest', description: '', rules: [], steps: [] }
 
 function segments(container: HTMLElement): Element[] {
   return Array.from(container.querySelectorAll('[data-mark="segment"]'))
@@ -149,10 +151,15 @@ describe('SessionProfile, full', () => {
     // Each stride at least 4px wide, at the 600px the test draws.
     const strides = drawn.filter((r) => r.getAttribute('data-role') === 'strides')
     for (const r of strides) expect(Number(r.getAttribute('width'))).toBeGreaterThanOrEqual(4)
-    // No walk drawn under a spike lower than the warm-up it continues.
-    const warmTop = Number(drawn.find((r) => r.getAttribute('data-role') === 'warmup')?.getAttribute('y'))
-    const walks = drawn.filter((r) => r.getAttribute('data-role') === 'recovery' && Number(r.getAttribute('y')) === warmTop)
-    expect(walks).toHaveLength(3)
+    // The walks, painted first so the spikes stand over them, are lower
+    // than the warm-up and no taller than a recovery between the reps.
+    const height = (r: Element | undefined) => Number(r?.getAttribute('height'))
+    const recoveries = drawn.filter((r) => r.getAttribute('data-role') === 'recovery')
+    for (const walk of recoveries.slice(0, 3)) {
+      expect(height(walk)).toBeGreaterThan(0)
+      expect(height(walk)).toBeLessThan(height(drawn.find((r) => r.getAttribute('data-role') === 'warmup')))
+      expect(height(walk)).toBeLessThanOrEqual(height(recoveries.at(-1)))
+    }
   })
 
   it('draws an easy run by effort: its whole distance in the easy tone, keyed as easy running, and a low plot', () => {
@@ -228,8 +235,8 @@ describe('SessionProfile, mini', () => {
  */
 const HERE = join(fileURLToPath(import.meta.url), '..')
 const CSS = readFileSync(join(HERE, 'SessionProfile.module.css'), 'utf8')
-const TOKENS = readFileSync(join(HERE, '..', 'theme', 'tokens.css'), 'utf8')
 
+type Token = (name: string) => string
 type Declarations = Readonly<Record<string, string>>
 
 /** The stylesheet as its rules, each selector's declarations by property, comments dropped. */
@@ -255,12 +262,6 @@ function rule(selector: string): Declarations {
   return declarations
 }
 
-function token(name: string): string {
-  const match = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(TOKENS)
-  if (match?.[1] === undefined) throw new Error(`no --${name}`)
-  return match[1]
-}
-
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255
@@ -281,7 +282,7 @@ function fillToken(selector: string): string {
 }
 
 /** A declaration's value with every `var(--token)` replaced by the token's colour; throws on any other variable, `--kind` among them. */
-function resolved(value: string): string {
+function resolved(value: string, token: Token): string {
   return value.replace(/var\(--([a-z0-9-]+)\)/g, (_, name: string) => token(name))
 }
 
@@ -290,24 +291,26 @@ function resolved(value: string): string {
  * resolved through the tokens: every single-class rule whose module class
  * the element carries, merged.
  */
-function styleOf(element: Element): Record<string, string> {
+function styleOf(element: Element, token: Token): Record<string, string> {
   const style: Record<string, string> = {}
   for (const [selector, declarations] of RULES) {
     const name = /^\.([A-Za-z][\w-]*)$/.exec(selector)?.[1]
     const moduleClass = name === undefined ? undefined : (styles as Record<string, string | undefined>)[name]
     if (moduleClass === undefined || !element.classList.contains(moduleClass)) continue
-    for (const [property, value] of Object.entries(declarations)) style[property] = resolved(value)
+    for (const [property, value] of Object.entries(declarations)) style[property] = resolved(value, token)
   }
   return style
 }
 
-describe('SessionProfile colours', () => {
+describe.each(THEMES)('SessionProfile colours, %s', (theme) => {
+  const token = tokenReader(theme)
+
   it('draws warm-up and cool-down in one fixed token, not a tint of the kind, whatever the session', () => {
     const styleOfRole = (s: S['Session'], role: string) => {
       const { container, unmount } = render(<SessionProfile session={s} size="mini" />)
       const element = container.querySelector(`[data-role="${role}"]`)
       if (element === null) throw new Error(`no ${role} segment`)
-      const style = styleOf(element)
+      const style = styleOf(element, token)
       unmount()
       return style
     }
@@ -319,10 +322,10 @@ describe('SessionProfile colours', () => {
     }
   })
 
-  it('gives warm-up at least 3:1 against the raised sheet and the page, and recovery a lighter grey', () => {
+  it('gives warm-up at least 3:1 against the raised sheet and the page, and recovery a fainter grey', () => {
     const warm = token(fillToken('.soft'))
     for (const surface of ['raised', 'page']) expect(contrast(warm, token(surface))).toBeGreaterThanOrEqual(3)
     const recovery = token(fillToken('.recovery'))
-    expect(luminance(recovery)).toBeGreaterThan(luminance(warm))
+    expect(contrast(recovery, token('raised'))).toBeLessThan(contrast(warm, token('raised')))
   })
 })

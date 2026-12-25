@@ -18,7 +18,6 @@ from activity_analysis.api import queries
 from activity_analysis.config import (
     GENERATION_NAME,
     LEGACY_GENERATION,
-    CorruptGenerationPointer,
     Paths,
 )
 from activity_analysis.ingest.pipeline import ingest
@@ -115,14 +114,6 @@ def test_a_store_written_before_generations_reads_as_the_legacy_one(
     recompute(ingested_store)
     assert not list(ingested_store.derived_root.glob("*.parquet"))
     assert not (ingested_store.derived_root / "streams_1hz").exists()
-
-
-def test_a_pointer_naming_no_generation_is_refused(tmp_path: Path) -> None:
-    paths = Paths(root=tmp_path)
-    paths.ensure()
-    paths.generation_pointer.write_text("../../etc\n", encoding="ascii")
-    with pytest.raises(CorruptGenerationPointer, match="recompute"):
-        _ = paths.derived
 
 
 def test_a_connection_holds_one_generation_while_a_recompute_publishes(

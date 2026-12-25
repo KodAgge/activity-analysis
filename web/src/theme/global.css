@@ -2,8 +2,8 @@
    deliberately offline and private, and a remote font import is a network
    dependency for the same reasons the basemap is self-hosted - it
    silently falls back to the system stack offline, and reports every
-   session to a third party online. Both families are OFL licensed; see the
-   accompanying OFL-*.txt files in ./fonts. */
+   session to a third party online. The family is OFL licensed; see the
+   accompanying OFL-schibsted-grotesk.txt in ./fonts. */
 
 @font-face {
   font-family: 'Schibsted Grotesk';
@@ -37,33 +37,54 @@
   src: url('./fonts/schibsted-grotesk-700.woff2') format('woff2');
 }
 
+/* The digits alone, each as wide as the next, for `--font-figures`. The
+   face's own `tnum` widens the colon, the period, the comma and the percent
+   sign to a digit's width too, so `font-variant-numeric: tabular-nums`
+   prints `1 : 23 : 45`; ranging the feature over the digits prints
+   `1:23:45` in columns that still line up. Same files, fetched once. */
 @font-face {
-  font-family: 'IBM Plex Mono';
+  font-family: 'Schibsted Figures';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('./fonts/ibm-plex-mono-400.woff2') format('woff2');
+  src: url('./fonts/schibsted-grotesk-400.woff2') format('woff2');
+  unicode-range: U+30-39;
+  font-feature-settings: 'tnum';
 }
 
 @font-face {
-  font-family: 'IBM Plex Mono';
+  font-family: 'Schibsted Figures';
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url('./fonts/ibm-plex-mono-500.woff2') format('woff2');
+  src: url('./fonts/schibsted-grotesk-500.woff2') format('woff2');
+  unicode-range: U+30-39;
+  font-feature-settings: 'tnum';
 }
 
 @font-face {
-  font-family: 'IBM Plex Mono';
+  font-family: 'Schibsted Figures';
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url('./fonts/ibm-plex-mono-600.woff2') format('woff2');
+  src: url('./fonts/schibsted-grotesk-600.woff2') format('woff2');
+  unicode-range: U+30-39;
+  font-feature-settings: 'tnum';
 }
 
-/* Nordic Daylight. Light mode only: dark mode is not built yet, needs its
-   own separately validated palette, and must never be derived by inverting
-   this one. No prefers-color-scheme block on purpose. */
+@font-face {
+  font-family: 'Schibsted Figures';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./fonts/schibsted-grotesk-700.woff2') format('woff2');
+  unicode-range: U+30-39;
+  font-feature-settings: 'tnum';
+}
+
+/* Two themes, each its own validated set of values for the same tokens in
+   tokens.css. No rule here or in a component asks which theme is on: a
+   colour that has to differ is a token. */
 
 * {
   box-sizing: border-box;
@@ -78,7 +99,7 @@ body {
 body {
   background: var(--page);
   color: var(--ink);
-  font-family: 'Schibsted Grotesk', system-ui, sans-serif;
+  font-family: var(--font-text);
   font-size: var(--text-body);
   line-height: var(--leading-body);
   /* A measured type scale is worth nothing if the browser then inflates it
@@ -130,10 +151,21 @@ h3 {
   line-height: var(--leading-tight);
 }
 
-/* For anything numeric that stacks in a column: heart rate, pace, counts. */
-.mono {
-  font-family: 'IBM Plex Mono', ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
+/* For numbers that stack in a column: heart rate, pace, counts. */
+.figures {
+  font-family: var(--font-figures);
+}
+
+/* What the reader types, and a file's path. */
+code,
+pre {
+  font-family: ui-monospace, monospace;
+  font-size: 0.92em;
+}
+
+.maplibregl-ctrl-icon,
+.maplibregl-ctrl-attrib {
+  filter: var(--map-furniture-filter);
 }
 
 /* Paper is white: the page's tint would print as a grey wash over the sheet. */

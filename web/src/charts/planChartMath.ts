@@ -1,4 +1,5 @@
 import { dayMonthLabel, yearLabel } from '../format'
+import { CHART_HEIGHT_PX } from './chartHeights'
 
 /**
  * The scales behind the Plan view's two SVG charts, `PlanVolume` and
@@ -21,7 +22,7 @@ export interface Ladder {
 }
 
 /** Both charts' drawn height. Wide enough a ladder at the phone's width, short enough to sit under the calendar. */
-export const PLAN_CHART_HEIGHT_PX = 200
+export const PLAN_CHART_HEIGHT_PX = CHART_HEIGHT_PX.normal
 
 /** The width a chart lays out at before it has measured its panel, as in jsdom. */
 export const PLAN_CHART_FALLBACK_WIDTH_PX = 600
@@ -36,7 +37,8 @@ const RIGHT_GUTTER_PX = 44
 const TOP_PX = 20
 /** Room below the baseline for the week or date labels. */
 const BOTTOM_PX = 24
-const LEFT_PX = 8
+/** The plot starts on its card's text edge, as Trends' charts do. */
+const LEFT_PX = 0
 
 /** The lead-in's plot top: room over its tallest bar for a record's pointer and label. */
 export const LEAD_IN_TOP_PX = 34
@@ -53,23 +55,16 @@ export function plotBox(widthPx: number, heightPx: number): Plot {
   return { left: LEFT_PX, right: widthPx - RIGHT_GUTTER_PX, top: TOP_PX, bottom: heightPx - BOTTOM_PX }
 }
 
-/** The trajectory's plot height, and the shorter one for three predictions or fewer. */
-export const TRAJECTORY_PLOT_PX = 156
-export const TRAJECTORY_COMPACT_PLOT_PX = 104
 /**
- * The widest a chart draws compact: a phone's column. On a desktop the
- * trajectory stands beside the target paces, whose plot row it shares, so
- * a shorter plot there buys only white under it.
+ * The widest a chart draws compact: a phone's column.
  */
 const TRAJECTORY_COMPACT_MAX_WIDTH_PX = 440
 /** The most predictions the compact plot is drawn for: one dot and a target line need little height. */
 const TRAJECTORY_COMPACT_POINTS = 3
 /** The date labels' baseline under the plot's bottom rule. */
 const TRAJECTORY_DATE_DY = 17
-/** From the date labels' baseline to the checkpoint row's rule, its name's baseline and its marks' middle. */
-const STRIP_RULE_DY = 12
-const STRIP_NAME_DY = 28
-const STRIP_MARK_DY = 46
+/** From the date labels' baseline to the middle of the checkpoint row's marks. */
+const STRIP_MARK_DY = 20
 /** Under the checkpoint row's marks, room for a diamond's lower half and air. */
 const STRIP_FOOT_PX = 12
 
@@ -78,8 +73,8 @@ export interface TrajectoryLayout {
   plot: Plot
   /** The date labels' baseline. */
   dateY: number
-  /** The checkpoint row under the date labels: its rule, its name's baseline and its marks' middle; null without checkpoints. */
-  strip: { ruleY: number; nameY: number; markY: number } | null
+  /** The middle of the checkpoint row's marks, under the date labels; null without checkpoints. */
+  stripY: number | null
   height: number
 }
 
@@ -91,21 +86,25 @@ export interface TrajectoryLayout {
  * another distance - a 3 km time trial toward a 5 km goal - so any height
  * on the time axis would claim a time it does not have; drawn just under
  * the slowest rule, a diamond still read as a time slower than it. So the
- * checkpoints have a row of their own below the dates, under a rule and a
- * name, "Checkpoints", where nothing reads as a time on the ladder.
+ * checkpoints have a row of their own below the dates, where nothing
+ * reads as a time on the ladder; each one's label says what it is.
  *
- * Three predictions or fewer at a phone's width get the compact plot:
- * one dot and a target line spend no more height than they need.
+ * Three predictions or fewer at a phone's width get the compact chart, one
+ * step down the chart heights: one dot and a target line spend no more
+ * height than they need. The plot is what the labels and the checkpoint row
+ * leave of the chart's height.
  */
 export function trajectoryLayout(widthPx: number, pointCount: number, withCheckpoints: boolean): TrajectoryLayout {
   const compact = pointCount <= TRAJECTORY_COMPACT_POINTS && widthPx <= TRAJECTORY_COMPACT_MAX_WIDTH_PX
-  const plotHeight = compact ? TRAJECTORY_COMPACT_PLOT_PX : TRAJECTORY_PLOT_PX
+  const heights = compact
+    ? { plain: CHART_HEIGHT_PX.small, strip: CHART_HEIGHT_PX.normal }
+    : { plain: CHART_HEIGHT_PX.normal, strip: CHART_HEIGHT_PX.tall }
+  const height = withCheckpoints ? heights.strip : heights.plain
+  const below = withCheckpoints ? TRAJECTORY_DATE_DY + STRIP_MARK_DY + STRIP_FOOT_PX : BOTTOM_PX
   const top = plotBox(widthPx, 0).top
-  const plot = { left: LEFT_PX, right: widthPx - RIGHT_GUTTER_PX, top, bottom: top + plotHeight }
+  const plot = { left: LEFT_PX, right: widthPx - RIGHT_GUTTER_PX, top, bottom: height - below }
   const dateY = plot.bottom + TRAJECTORY_DATE_DY
-  if (!withCheckpoints) return { plot, dateY, strip: null, height: plot.bottom + BOTTOM_PX }
-  const strip = { ruleY: dateY + STRIP_RULE_DY, nameY: dateY + STRIP_NAME_DY, markY: dateY + STRIP_MARK_DY }
-  return { plot, dateY, strip, height: strip.markY + STRIP_FOOT_PX }
+  return { plot, dateY, stripY: withCheckpoints ? dateY + STRIP_MARK_DY : null, height }
 }
 
 /** A linear map from `[d0, d1]` onto `[r0, r1]`; a degenerate domain maps to the middle. */
@@ -164,29 +163,32 @@ export function timeLadder(values: number[]): Ladder {
   return bracketLadder(values, TIME_STEPS_S, MAX_TIME_INTERVALS)
 }
 
-/** Steps the VO2max outlook's ladders may take, in ml/kg/min. */
-const VO2MAX_STEPS = [0.5, 1, 2, 5, 10]
-/** Fewer intervals than the time ladder, since each outlook panel is shorter than a chart. */
-const MAX_VO2MAX_INTERVALS = 3
-
-/** The VO2max outlook's ladder, `timeLadder`'s rule on steps of half a unit and up. */
-export function vo2maxLadder(values: number[]): Ladder {
-  return bracketLadder(values, VO2MAX_STEPS, MAX_VO2MAX_INTERVALS)
-}
-
 /** Steps the aerobic fitness chart's heart rate ladder may take, in whole beats. */
 const HEART_RATE_STEPS = [1, 2, 5, 10, 20]
-/** Steps its decoupling ladder may take, in percentage points. */
-const DECOUPLING_STEPS = [0.5, 1, 2, 5, 10]
+/** Steps its VO2max ladder may take: wide, since a point or two is all a block of training moves it. */
+const VO2MAX_STEPS = [5, 10, 20]
+/** Fewer intervals than the time ladder, since each of its two panels is shorter than a chart. */
+const MAX_AEROBIC_INTERVALS = 3
 
-/** The aerobic fitness chart's heart rate ladder, `vo2maxLadder`'s rule on whole beats. */
+/** The aerobic fitness chart's heart rate ladder, `timeLadder`'s rule on whole beats. */
 export function heartRateLadder(values: number[]): Ladder {
-  return bracketLadder(values, HEART_RATE_STEPS, MAX_VO2MAX_INTERVALS)
+  return bracketLadder(values, HEART_RATE_STEPS, MAX_AEROBIC_INTERVALS)
 }
 
-/** Its decoupling ladder, the same rule on steps of half a point and up. */
-export function decouplingLadder(values: number[]): Ladder {
-  return bracketLadder(values, DECOUPLING_STEPS, MAX_VO2MAX_INTERVALS)
+/**
+ * Its VO2max ladder, the same rule on steps of 5 and up, and never fewer
+ * than two of them: a change of one, the least the watch shows, is then at
+ * most a tenth of the panel's height, however little the values differ.
+ */
+export function vo2maxLadder(values: number[]): Ladder {
+  const ladder = bracketLadder(values, VO2MAX_STEPS, MAX_AEROBIC_INTERVALS)
+  if (ladder.ticks.length > 2) return ladder
+  const { min, max } = ladder
+  const step = max - min
+  // On the side the values lie nearer, so they sit towards the middle.
+  return Math.min(...values) - min < max - Math.max(...values)
+    ? { min: min - step, max, ticks: [min - step, min, max] }
+    : { min, max: max + step, ticks: [min, max, max + step] }
 }
 
 /**
@@ -210,8 +212,7 @@ function bracketLadder(values: number[], steps: readonly number[], maxIntervals:
     }) ?? (steps.at(-1) as number)
   const { min, max } = bracket(step)
   const ticks: number[] = []
-  // Counted rather than accumulated, so a step of 0.5 lands on its multiples exactly.
-  for (let i = 0; min + i * step <= max + 1e-9; i++) ticks.push(min + i * step)
+  for (let t = min; t <= max; t += step) ticks.push(t)
   return { min, max, ticks }
 }
 
@@ -355,6 +356,30 @@ export function roundedTopBar(x: number, top: number, width: number, bottom: num
   ].join(' ')
 }
 
+/** Stacked bars' gap, so the parts read apart without colour. */
+const STACK_GAP_PX = 1.5
+
+/**
+ * A bar in two parts, `lower` standing on `bottom` and `upper` on top of it:
+ * the lower one square and shorter by the gap, the upper one with the bar's
+ * rounded top. A part of no height gives the other the whole bar.
+ */
+export function stackedBar(
+  x: number,
+  lowerTop: number,
+  upperTop: number,
+  width: number,
+  bottom: number,
+): { lower: string | null; upper: string | null } {
+  if (upperTop >= lowerTop) return { lower: roundedTopBar(x, lowerTop, width, bottom), upper: null }
+  if (lowerTop >= bottom) return { lower: null, upper: roundedTopBar(x, upperTop, width, bottom) }
+  const square = Math.min(bottom, lowerTop + STACK_GAP_PX)
+  return {
+    lower: `M ${String(x)} ${String(bottom)} V ${String(square)} H ${String(x + width)} V ${String(bottom)} Z`,
+    upper: roundedTopBar(x, upperTop, width, lowerTop),
+  }
+}
+
 /**
  * An estimate of one character's advance at `--text-label` (12 px) in the
  * sans, the size every plan chart's axis and annotation text is set at:
@@ -389,16 +414,13 @@ export interface LabelBox {
 }
 
 /** A `--text-label` line split at its baseline: ascent above, descent below. */
-const LABEL_ASCENT_PX = 10
+const LABEL_ASCENT_PX = 12
 const LABEL_DESCENT_PX = 3
-/** Where a line of figures' visual middle sits above its baseline. */
-const LABEL_MIDDLE_PX = 4
-/** How far a label may slide off its mark's middle and still read as beside it. */
-const BESIDE_REACH_PX = 14
-/** The air between a mark's edge and the label beside it. */
-const BESIDE_GAP_PX = 5
+/** From one label's baseline to the next's, so that their boxes do not meet. */
+export const LABEL_LINE_PX = LABEL_ASCENT_PX + LABEL_DESCENT_PX
 
-function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
+/** Whether two boxes share any area. */
+export function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
@@ -407,65 +429,32 @@ export function labelBox(left: number, width: number, baseline: number): LabelBo
   return { left, right: left + width, top: baseline - LABEL_ASCENT_PX, bottom: baseline + LABEL_DESCENT_PX }
 }
 
-/** A mark that wants a label beside it: its middle, its half width and its vertical extent. */
-export interface BesideItem {
-  cx: number
-  half: number
-  top: number
-  bottom: number
-  text: string
-  width: number
-  /** The side tried first: `start` reads rightward from the mark, `end` leftward. */
-  prefer: 'start' | 'end'
-}
-
-/** Where a label beside its mark is drawn. */
-export interface BesidePlacement {
-  x: number
-  anchor: 'start' | 'end'
-  baseline: number
+/** Whether a line drawn through `points`, left to right, passes through `box`. */
+function lineCrosses(points: readonly { x: number; y: number }[], box: LabelBox): boolean {
+  return points.some((b, i) => {
+    const a = points[i - 1]
+    if (a === undefined || b.x < box.left || a.x > box.right) return false
+    const at = (x: number) => (b.x === a.x ? b.y : a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x))
+    const from = at(Math.max(a.x, box.left))
+    const to = at(Math.min(b.x, box.right))
+    return Math.min(from, to) < box.bottom && Math.max(from, to) > box.top
+  })
 }
 
 /**
- * Labels set beside their marks, never above or below them, so a label
- * can cover no mark's end and no line across the chart.
- *
- * Each label sits level with its mark's middle on the side it prefers,
- * then the other; failing both it may slide up or down by up to
- * `BESIDE_REACH_PX`, about a line, still level with the mark's edge, so a range
- * that straddles the goal line can still be labelled clear of it. A
- * label may cover no `obstacles` - every mark, the lines across the plot,
- * their labels - nor a label already placed, nor leave `bounds`. A text
- * already printed is not printed again: a range repeated week after week
- * is labelled once, where it first appears. A label with nowhere to go is
- * null and left to the chart's text alternative.
+ * Of the places a label may go, best first, the first that covers no line
+ * and no label already placed; failing that, the one that covers fewest
+ * labels, then fewest lines: text over a line can be read, over text it cannot.
  */
-export function besideLabels(items: BesideItem[], obstacles: LabelBox[], bounds: LabelBox): (BesidePlacement | null)[] {
-  const placed: LabelBox[] = []
-  const printed = new Set<string>()
-  return items.map((it) => {
-    if (printed.has(it.text)) return null
-    const middle = (it.top + it.bottom) / 2
-    const reach = Math.max(BESIDE_REACH_PX, (it.bottom - it.top) / 2)
-    const offsets = [0, -7, 7, -10, 10, -14, 14].filter((o) => Math.abs(o) <= reach)
-    const sides = it.prefer === 'start' ? (['start', 'end'] as const) : (['end', 'start'] as const)
-    for (const dy of offsets) {
-      for (const anchor of sides) {
-        const x = anchor === 'start' ? it.cx + it.half + BESIDE_GAP_PX : it.cx - it.half - BESIDE_GAP_PX
-        const left = anchor === 'start' ? x : x - it.width
-        const baseline = middle + dy + LABEL_MIDDLE_PX
-        const box = labelBox(left, it.width, baseline)
-        const inside =
-          box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom
-        if (inside && obstacles.every((o) => !boxesOverlap(box, o)) && placed.every((p) => !boxesOverlap(box, p))) {
-          placed.push(box)
-          printed.add(it.text)
-          return { x, anchor, baseline }
-        }
-      }
-    }
-    return null
-  })
+export function clearestBox<T extends LabelBox>(
+  options: readonly [T, ...T[]],
+  lines: readonly (readonly { x: number; y: number }[])[],
+  taken: readonly LabelBox[],
+): T {
+  const covered = (box: T) =>
+    lines.filter((line) => lineCrosses(line, box)).length +
+    (lines.length + 1) * taken.filter((other) => boxesOverlap(box, other)).length
+  return options.reduce((best, option) => (covered(option) < covered(best) ? option : best))
 }
 
 /**
@@ -503,21 +492,6 @@ export function hoverDays(series: readonly (readonly { day: number }[])[], first
  */
 export function pointOn<T extends { day: number }>(points: readonly T[], day: number): T | undefined {
   return points.findLast((p) => p.day === day)
-}
-
-/**
- * A held series' value on `day`: its last point on or before it, as the
- * watch holds its number between readings, or undefined before its first
- * and after its last, where its line ends and the watch has read nothing.
- */
-export function heldOn<T extends { day: number }>(points: readonly T[], day: number): T | undefined {
-  let held: T | undefined
-  let read = false
-  for (const p of points) {
-    if (p.day >= day) read = true
-    if (p.day <= day && (held === undefined || p.day >= held.day)) held = p
-  }
-  return read ? held : undefined
 }
 
 /** Day 4 of the epoch, 5 January 1970, was a Monday. */

@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from activity_analysis.analysis.best_efforts import distance_trusted
+from activity_analysis.analysis.hr_misreading import misread_seconds
 
 #: A lap at or above this cadence is unambiguously running. Measured over the
 #: nine real interval sessions, rep laps and recovery laps form two cadence
@@ -76,7 +77,7 @@ ALL_OUT_SHARE = 0.10
 #: heart rate at all, the lowest coverage is 66.3% and the first percentile is
 #: 84.6%, so 50% rejects none of them and leaves 16 points of margin below the
 #: worst real run. The denominator is every second on the grid, including the
-#: paused and outage seconds the derived layer nulls heart rate across, which
+#: seconds of a gap, stop or outage, the derived layer nulls heart rate across, which
 #: is why ordinary runs sit below 100% at all.
 MIN_HR_COVERAGE = 0.50
 
@@ -281,6 +282,15 @@ def classify_effort(
         return Effort(None, "no heart rate recorded, and no recorded reps to classify from")
     coverage = hr.size / seconds.size
     if coverage < MIN_HR_COVERAGE:
+        wrong = int(misread_seconds(grid).sum())
+        if (hr.size + wrong) / seconds.size >= MIN_HR_COVERAGE:
+            return Effort(
+                None,
+                f"the watch read heart rate wrong for the run's first "
+                f"{_format_duration(wrong)}, which leaves {coverage * 100:.0f}% of the run, "
+                f"under the {MIN_HR_COVERAGE * 100:.0f}% a classification is read from, "
+                f"and no recorded reps to classify from",
+            )
         return Effort(
             None,
             f"heart rate recorded for only {coverage * 100:.1f}% of the run's "

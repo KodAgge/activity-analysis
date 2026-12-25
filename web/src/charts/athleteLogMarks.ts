@@ -25,7 +25,7 @@ export const STATUS_LABEL: Record<EntryStatus, string> = {
   resolved: 'Resolved',
 }
 
-/** A day's middle, `trainingLoadMath`'s, so a mark sits on the same x as the day's 7-day distance. */
+/** A day's middle, `trainingLoadMath`'s, so a mark sits on the same x as its day. */
 const DAY_MIDDLE = 0.5
 
 /** One mark: a day that holds entries, at its middle, with the most severe status among them. */

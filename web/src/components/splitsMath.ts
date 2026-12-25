@@ -7,11 +7,17 @@ const KM_METRES = 1000
 export interface KmSplit {
   /** 1-based ordinal among this run's splits, full and partial alike. */
   index: number
-  elapsedS: number
+  /** Moving time. The splits sum to the run's own. */
+  movingS: number
+  /** The stopped seconds inside the split, which `movingS` leaves out. */
+  stoppedS: number
   distanceM: number
   /** True for the leftover distance below a full kilometre. */
   partial: boolean
-  /** `distanceM / elapsedS`, null for a split with no elapsed time - see `averageSpeedMps`. */
+  /**
+   * `distanceM` less what the odometer advanced in the stopped seconds, over
+   * `movingS`; null for a split with no moving time - see `averageSpeedMps`.
+   */
   avgSpeedMps: number | null
   avgHrBpm: number | null
   avgCadenceSpm: number | null
@@ -102,31 +108,87 @@ function elevationDelta(altitudeM: (number | null)[], startIndex: number, endInd
 }
 
 /**
- * Distance over elapsed time, null when no time elapsed. Two kilometre
+ * The average heart rate of what is left of a split, null when under half of
+ * what was recorded is, as `hr_misreading.kept_mean` has it. A split that ends
+ * just after the watch found the pulse would otherwise be given the heart rate
+ * of its last seconds. A second without a recorded heart rate, as in a stop,
+ * counts neither way.
+ */
+function averageOfMost(
+  kept: (number | null)[],
+  recorded: (number | null)[],
+  start: number,
+  end: number,
+): number | null {
+  let known = 0
+  let lost = 0
+  for (let i = start; i < end; i++) {
+    if (atIndex(kept, i, null) !== null) known++
+    else if (atIndex(recorded, i, null) !== null) lost++
+  }
+  return known >= lost ? average(kept, start, end) : null
+}
+
+/**
+ * The moving and the stopped seconds between two times, and the metres the
+ * odometer advanced in the stopped ones, catching up after a halt or drifting
+ * while the runner stands. A sample stands for the second that ends at it, and
+ * a kilometre can turn inside one.
+ */
+function timesBetween(
+  t: number[],
+  distances: number[],
+  paused: (boolean | null)[],
+  startT: number,
+  endT: number,
+): { movingS: number; stoppedS: number; stoppedM: number } {
+  const sums = { movingS: 0, stoppedS: 0, stoppedM: 0 }
+  for (let i = 1; i < t.length; i++) {
+    const before = atIndex(t, i - 1, 0)
+    const at = atIndex(t, i, 0)
+    const inside = Math.min(endT, at) - Math.max(startT, before)
+    if (inside <= 0) continue
+    if (paused[i] !== true) {
+      sums.movingS += inside
+      continue
+    }
+    sums.stoppedS += inside
+    sums.stoppedM += (inside / (at - before)) * (atIndex(distances, i, 0) - atIndex(distances, i - 1, 0))
+  }
+  return sums
+}
+
+/**
+ * Distance over moving time, null when there is none. Two kilometre
  * crossings that resolve to the same sample give a zero-second split, and
  * a speed divided out of it would be Infinity or NaN rather than a pace.
  */
-export function averageSpeedMps(distanceM: number, elapsedS: number): number | null {
-  if (elapsedS <= 0) return null
-  return distanceM / elapsedS
+export function averageSpeedMps(distanceM: number, movingS: number): number | null {
+  if (movingS <= 0) return null
+  return distanceM / movingS
 }
 
 /**
  * Per-kilometre splits computed from the 1 Hz grid, never from the
- * device's own laps: a split is the elapsed time
+ * device's own laps: a split is the moving time
  * between two 1000 m crossings of the run's own odometer, found by
  * linear interpolation between the bracketing grid samples.
  *
  * The final leftover distance below a full kilometre is returned as one
  * more entry with `partial: true` rather than being dropped or padded out
  * to a full split it did not cover.
+ *
+ * `hrBpm` is the heart rate without what the watch read wrong and
+ * `hrRecordedBpm` all it recorded, so that a split knows what it lost.
  */
 export function perKilometreSplits(
   t: number[],
   distanceM: (number | null)[],
   hrBpm: (number | null)[],
+  hrRecordedBpm: (number | null)[],
   cadenceSpm: (number | null)[],
   altitudeM: (number | null)[],
+  paused: (boolean | null)[],
 ): KmSplit[] {
   if (t.length === 0) return []
 
@@ -140,20 +202,23 @@ export function perKilometreSplits(
     boundaryTimes.push(crossing ?? atIndex(boundaryTimes, boundaryTimes.length - 1, 0))
   }
 
+  const movingCadence = cadenceSpm.map((v, i) => (paused[i] === true ? null : v))
   const splits: KmSplit[] = []
   for (let km = 1; km <= fullSplitCount; km++) {
     const startT = atIndex(boundaryTimes, km - 1, 0)
     const endT = atIndex(boundaryTimes, km, startT)
     const startIndex = indexAtOrAfter(t, startT)
     const endIndex = indexAtOrAfter(t, endT)
+    const { movingS, stoppedS, stoppedM } = timesBetween(t, distances, paused, startT, endT)
     splits.push({
       index: km,
-      elapsedS: endT - startT,
+      movingS,
+      stoppedS,
       distanceM: KM_METRES,
       partial: false,
-      avgSpeedMps: averageSpeedMps(KM_METRES, endT - startT),
-      avgHrBpm: average(hrBpm, startIndex, endIndex),
-      avgCadenceSpm: average(cadenceSpm, startIndex, endIndex),
+      avgSpeedMps: averageSpeedMps(KM_METRES - stoppedM, movingS),
+      avgHrBpm: averageOfMost(hrBpm, hrRecordedBpm, startIndex, endIndex),
+      avgCadenceSpm: average(movingCadence, startIndex, endIndex),
       elevationChangeM: elevationDelta(altitudeM, startIndex, endIndex),
     })
   }
@@ -168,14 +233,16 @@ export function perKilometreSplits(
     const startT = atIndex(boundaryTimes, boundaryTimes.length - 1, 0)
     const endT = atIndex(t, t.length - 1, startT)
     const startIndex = indexAtOrAfter(t, startT)
+    const { movingS, stoppedS, stoppedM } = timesBetween(t, distances, paused, startT, endT)
     splits.push({
       index: fullSplitCount + 1,
-      elapsedS: endT - startT,
+      movingS,
+      stoppedS,
       distanceM: remainder,
       partial: true,
-      avgSpeedMps: averageSpeedMps(remainder, endT - startT),
-      avgHrBpm: average(hrBpm, startIndex, t.length),
-      avgCadenceSpm: average(cadenceSpm, startIndex, t.length),
+      avgSpeedMps: averageSpeedMps(remainder - stoppedM, movingS),
+      avgHrBpm: averageOfMost(hrBpm, hrRecordedBpm, startIndex, t.length),
+      avgCadenceSpm: average(movingCadence, startIndex, t.length),
       elevationChangeM: elevationDelta(altitudeM, startIndex, t.length),
     })
   }

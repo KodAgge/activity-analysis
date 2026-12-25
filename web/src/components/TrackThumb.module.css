@@ -1,19 +1,19 @@
 /*
- * The activity card's route thumbnail. See `TrackThumb.tsx`.
+ * The activity row's route thumbnail. See `TrackThumb.tsx`.
  *
- * A fixed square, so the card's head is the same height whether the
+ * A fixed square, so the row is the same height whether the
  * picture has arrived or not and nothing below it moves when it does. The
  * size is `THUMB_SIZE_PX` in the component, which frames the image and the
  * trace to it; the two have to agree.
  */
 .thumb {
   position: relative;
-  width: 88px;
-  height: 88px;
+  width: 60px;
+  height: 60px;
   overflow: hidden;
   background: var(--panel);
   border-radius: var(--radius-sm);
-  /* The card is one stretched link (`Activities.module.css`, `.link::after`)
+  /* The row is one stretched link (`Activities.module.css`, `.link::after`)
      painted under this positioned box, so a tap on the picture has to fall
      through to it rather than land on nothing. */
   pointer-events: none;
@@ -43,7 +43,7 @@
 .casing {
   fill: none;
   stroke: var(--raised);
-  stroke-width: 4.5;
+  stroke-width: 3.5;
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0.9;
@@ -52,7 +52,7 @@
 .line {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 2.25;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -64,7 +64,7 @@
   stroke-width: 1.5;
 }
 
-/* No track: a stated absence, in the card's quiet colour, rather than an empty map. */
+/* No track: a stated absence, in the row's quiet colour, rather than an empty map. */
 .absent {
   display: flex;
   flex-direction: column;

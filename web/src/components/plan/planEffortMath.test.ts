@@ -10,7 +10,7 @@ type S = components['schemas']
 const day = calendarDayOfDate
 
 function session(id: string, date: string, over: Partial<S['Session']> = {}): S['Session'] {
-  return { id, date, kind: 'easy', title: id, description: '', steps: [], ...over }
+  return { id, date, kind: 'easy', title: id, description: '', rules: [], steps: [], ...over }
 }
 
 function plan(sessions: S['Session'][], provenance: Partial<S['Provenance']> = {}): S['PlanVersion'] {
@@ -35,7 +35,7 @@ function detail(versions: { number: number; status: S['PlanVersionEntry']['statu
   return {
     goal_id: '5k-2027-02-21',
     status: 'active',
-    versions: versions.map((v) => ({ ...v, expected_prediction: [] })),
+    versions: versions.map((v) => ({ ...v, expected_prediction: [], expected_race_time: { points: [], missing: 'no_estimate' } })),
   }
 }
 

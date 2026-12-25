@@ -28,6 +28,8 @@ from activity_analysis.plan.models import (
     VersionEntry,
 )
 from activity_analysis.plan.projection import Projection, project_load
+from activity_analysis.plan.rule_checks import check_rules
+from activity_analysis.plan.rules import registry
 from activity_analysis.plan.validate import check_draft
 
 
@@ -45,6 +47,15 @@ class Prepared:
     projection_note: str | None
     #: One sentence per check the draft fails; ``write`` refuses unless empty.
     problems: list[str]
+    #: What the training rules say of the plan without refusing it, its verdict first.
+    notes: list[str]
+
+    def remarks(self) -> list[str]:
+        """The lines ``check`` and ``propose`` print after the plan."""
+        lines = list(self.notes)
+        if self.projection_note is not None:
+            lines.append(f"No expected fitness and fatigue: {self.projection_note}.")
+        return lines
 
     def refusal(self) -> str:
         return "the draft was refused:\n" + "\n".join(f"- {p}" for p in self.problems)
@@ -201,7 +212,12 @@ class PlanStore:
         previous = self.accepted(goal_id) if exists else None
         newest = (context.get("freshness") or {}).get("newest_run_local_date")
         data_through = date.fromisoformat(newest) if newest else None
+        built_for = context.get("generated_for")
+        others = self._to_be_run(goal_id)
         problems = check_draft(draft, previous=previous, context=context, data_through=data_through)
+        rules = check_rules(
+            draft, previous=previous, context=context, data_through=data_through, others=others
+        )
         number = max((e.number for e in index.versions), default=0) + 1
         zones = context.get("zones") or {}
         per_minute = zones.get("trimp_per_minute")
@@ -212,7 +228,9 @@ class PlanStore:
                 draft,
                 load=context.get("load") or [],
                 per_minute=per_minute,
-                others=self._to_be_run(goal_id),
+                others=others,
+                today=date.fromisoformat(built_for) if built_for else None,
+                ran_through=data_through,
             )
         )
         estimate = draft.assessment.estimate_s
@@ -229,10 +247,15 @@ class PlanStore:
             target_vdot=vdot(goal.distance_m, goal.target_time_s),
             estimate_vdot=None if estimate is None else vdot(goal.distance_m, estimate),
             expected_load=projection.expected,
+            rules_version=registry().version,
         )
         version = PlanVersion.model_validate({**draft.model_dump(), "provenance": provenance})
         return Prepared(
-            version=version, index=index, projection_note=projection.reason, problems=problems
+            version=version,
+            index=index,
+            projection_note=projection.reason,
+            problems=[*problems, *rules.problems],
+            notes=rules.notes,
         )
 
     def propose(self, draft: PlanDraft, context: dict[str, Any], *, now: datetime) -> PlanVersion:
@@ -255,16 +278,22 @@ class PlanStore:
         self._write_index(index)
         return version
 
-    def _pending_entry(self, index: GoalIndex) -> VersionEntry:
+    def _pending_entry(self, index: GoalIndex, expected: int | None) -> VersionEntry:
         for entry in index.versions:
             if entry.status == "proposed":
+                if expected is not None and entry.number != expected:
+                    raise PlanStoreError(
+                        f"v{expected} of {index.goal_id} is no longer the pending version; "
+                        f"v{entry.number} is, so read it before deciding"
+                    )
                 return entry
         raise PlanStoreError(f"goal {index.goal_id} has nothing pending")
 
-    def accept(self, goal_id: str) -> PlanVersion:
+    def accept(self, goal_id: str, expected: int | None = None) -> PlanVersion:
+        """Accept the goal's pending version, refused unless it is ``expected`` when given."""
         index = self.index(goal_id)
         _refuse_finished(index, "takes no verdict")
-        entry = self._pending_entry(index)
+        entry = self._pending_entry(index, expected)
         version = self.version(goal_id, entry.number)
         first_acceptance = not any(e.status in ("accepted", "superseded") for e in index.versions)
         for other in index.versions:
@@ -287,10 +316,11 @@ class PlanStore:
                     self._write_index(goal)
         return version
 
-    def reject(self, goal_id: str) -> PlanVersion:
+    def reject(self, goal_id: str, expected: int | None = None) -> PlanVersion:
+        """Reject the goal's pending version, refused unless it is ``expected`` when given."""
         index = self.index(goal_id)
         _refuse_finished(index, "takes no verdict")
-        entry = self._pending_entry(index)
+        entry = self._pending_entry(index, expected)
         entry.status = "rejected"
         self._write_index(index)
         return self.version(goal_id, entry.number)

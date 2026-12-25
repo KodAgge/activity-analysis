@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Where the end-to-end suite's two servers listen and which store the API
+ * Where the end-to-end suite's servers listen and which store the API
  * serves, shared by `playwright.config.ts` and `preconditions.setup.ts` so
  * the check and the thing it checks cannot name different ones.
  *
@@ -12,14 +12,17 @@ import { fileURLToPath } from 'node:url'
  * runs beside a developer's own `serve` and `npm run dev` rather than
  * adopting them through `reuseExistingServer`: those serve whatever store
  * the developer pointed them at, and this suite asserts the committed
- * fixtures' values. `E2E_API_PORT` and `E2E_WEB_PORT` move them when these
- * two are taken.
+ * fixtures' values. `E2E_API_PORT`, `E2E_WEB_PORT` and `E2E_BUILT_PORT`
+ * move them when these are taken.
  */
 export const API_PORT = Number(process.env.E2E_API_PORT ?? 8100)
 export const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5180)
+export const BUILT_PORT = Number(process.env.E2E_BUILT_PORT ?? 5181)
 
 export const API_ORIGIN = `http://127.0.0.1:${String(API_PORT)}`
 export const WEB_ORIGIN = `http://localhost:${String(WEB_PORT)}`
+/** The production build under `vite preview`, for what the dev server cannot show. */
+export const BUILT_ORIGIN = `http://localhost:${String(BUILT_PORT)}`
 
 /**
  * The Python project root, resolved from this file rather than from the
@@ -48,3 +51,6 @@ export const STORE_ROOT = join(
   tmpdir(),
   `activity-analysis-e2e-${createHash('sha256').update(PROJECT_ROOT).digest('hex').slice(0, 12)}`,
 )
+
+/** Where that build goes: beside the store, which the API server deletes on start, and not `web/dist`, which is the developer's. */
+export const BUILT_DIR = `${STORE_ROOT}-dist`

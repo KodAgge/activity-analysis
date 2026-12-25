@@ -62,7 +62,13 @@
 .chart {
   position: relative;
   width: 100%;
-  height: var(--chart-load-height);
+  height: var(--chart-tall);
+}
+
+@media (min-width: 60rem) {
+  .chart {
+    height: var(--chart-hero);
+  }
 }
 
 /* `TrendChart`'s readout, so one pointer gesture means one thing across the page. */
@@ -86,8 +92,6 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
 .readoutRow {
@@ -102,8 +106,7 @@
 
 /*
  * Proportional, not tabular: each value is read on its own, and Schibsted
- * Grotesk's tabular figures widen the period in `31.4 km` and the sign in
- * `+5` to a figure's width.
+ * Grotesk's tabular figures widen the sign in `+5` to a figure's width.
  */
 .readoutValue {
   color: var(--ink);

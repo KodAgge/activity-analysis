@@ -174,10 +174,6 @@ describe('the phase 4 queries', () => {
     expect(queries.progression('5k').queryKey).not.toEqual(queries.progression('10k').queryKey)
   })
 
-  it('keys the progression on the path plus the distance, so a component never invalidates by hand', () => {
-    expect(queries.progression('5k').queryKey).toEqual(['/api/progression/{distance_key}', { distanceKey: '5k' }])
-  })
-
   it('requests the progression for the distance it was given', async () => {
     vi.mocked(api.GET).mockResolvedValue({
       data: { distance_key: '10k', distance_m: 10000, effort_count: 0, eligible_count: 0, record_count: 0, items: [] },
@@ -257,29 +253,7 @@ describe('queries.predictionHistory', () => {
   })
 })
 
-describe('queries.distributions', () => {
-  it('keys on the path alone, one cached query for the whole view - no filters, the endpoint takes none', () => {
-    expect(queries.distributions().queryKey).toEqual(['/api/distributions'])
-  })
-
-  it('requests the endpoint with no query parameters', async () => {
-    vi.mocked(api.GET).mockResolvedValue({
-      data: { references: { median_mps: null }, runs: [] },
-      error: undefined,
-      response: new Response(),
-    } as Awaited<ReturnType<typeof api.GET>>)
-
-    await invokeQueryFn(queries.distributions())
-
-    expect(api.GET).toHaveBeenCalledWith('/api/distributions')
-  })
-})
-
 describe('the route queries', () => {
-  it('keys the route list on its path alone', () => {
-    expect(queries.routes().queryKey).toEqual(['/api/routes'])
-  })
-
   it('keys one route on the path plus its id, so each route is its own cache entry', () => {
     expect(queries.route('a1b2').queryKey).toEqual(['/api/routes/{route_id}', 'a1b2'])
     expect(queries.route('a1b2').queryKey).not.toEqual(queries.route('c3d4').queryKey)

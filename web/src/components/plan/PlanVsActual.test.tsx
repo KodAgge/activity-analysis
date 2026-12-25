@@ -32,7 +32,7 @@ const SESSION = {
   ],
 } as unknown as Session
 
-const RUN = activitySummaryFixture({ activity_id: 'run', distance_m: 3800, moving_time_s: 1500, avg_hr_bpm: 150 })
+const RUN = activitySummaryFixture({ activity_id: 'run', distance_m: 3800, session_time_s: 1500, avg_hr_bpm: 150 })
 
 function lap(index: number, distance: number, seconds: number, maxHr: number) {
   return lapFixture({ lap_index: index, distance_m: distance, elapsed_time_s: seconds, max_hr_bpm: maxHr })
@@ -90,7 +90,10 @@ describe('PlanVsActual', () => {
       activity_id: 'run',
       local_date: '2026-08-25',
       lthr_bpm: 170,
+      sport: 'running',
       trimp: 61.4,
+      trimp_estimated: 0,
+      hr_left_out_s: null,
       rest_bpm: 50,
       max_bpm: 200,
       rest_from_setting: false,
@@ -101,7 +104,12 @@ describe('PlanVsActual', () => {
     }
     const { unmount } = renderCard([RUN], [load])
     expect(screen.getByText('Load').nextSibling).toHaveTextContent('61 TRIMP')
+    expect(screen.queryByText(/The watch read heart rate too low/)).toBeNull()
     unmount()
+    const wrongStart = renderCard([RUN], [{ ...load, trimp_estimated: 12.3, hr_left_out_s: 750 }])
+    expect(screen.getByText('Load').parentElement).toHaveTextContent('20% estimated')
+    expect(screen.getByText(/too low for the first 12:30, so heart rate and zones leave/)).toBeInTheDocument()
+    wrongStart.unmount()
     renderCard([RUN], [])
     expect(screen.queryByText('Load')).toBeNull()
   })

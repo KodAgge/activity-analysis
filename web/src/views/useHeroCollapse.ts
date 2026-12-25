@@ -74,7 +74,7 @@ function restingTopOf(hero: HTMLElement): number {
 const PROPERTIES = ['--hero-collapse', '--hero-collapsed-scale', '--hero-natural-height'] as const
 
 /**
- * Collapses the activity view's pinned phone hero as the page scrolls - see
+ * Collapses the activity view's phone hero as the page scrolls - see
  * docs/reference/frontend.md's ActivityDetail and `ActivityDetail.module.css`'s phone
  * block, which turns the three properties written here into the hero's
  * height and its picture's scale.
@@ -91,8 +91,8 @@ const PROPERTIES = ['--hero-collapse', '--hero-collapsed-scale', '--hero-natural
  * own size changes (a notice appearing above the hero is one), never
  * measured from the scroll handler, so a frame forces no layout of its own.
  * The collapse gives the height it takes back as margin, so the document's
- * size holds still while the hero collapses and the observer stays quiet. Nothing runs at the desktop layout, where the hero is
- * pinned beside the charts instead, and the properties are removed there so
+ * size holds still while the hero collapses and the observer stays quiet. Nothing runs at the desktop layout, where the hero
+ * scrolls with the page, and the properties are removed there so
  * nothing of the collapse survives a window widened past the breakpoint.
  */
 export function useHeroCollapse(): (hero: HTMLElement | null) => void {
